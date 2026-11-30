@@ -93,12 +93,26 @@ export interface PipelineJobState {
   progress: number; // 0 - 100
 }
 
+export type AiProvider = 'openai' | 'openrouter';
+
 export interface AppConfigSummary {
   videosDirectory: string;
+  aiProvider: AiProvider;
   hasGptToken: boolean;
   maskedGptToken: string;
+  hasOpenRouterToken: boolean;
+  maskedOpenRouterToken: string;
+  openRouterModel: string;
   ffmpegInstalled: boolean;
 }
+
+export const OPENROUTER_MODELS = [
+  { id: 'openai/gpt-4o-mini', label: 'OpenAI GPT-4o Mini (Hızlı & Ekonomik)' },
+  { id: 'google/gemini-2.5-flash', label: 'Google Gemini 2.5 Flash' },
+  { id: 'anthropic/claude-3.5-haiku', label: 'Anthropic Claude 3.5 Haiku' },
+  { id: 'deepseek/deepseek-chat-v3-0324', label: 'DeepSeek V3' },
+  { id: 'meta-llama/llama-3.3-70b-instruct', label: 'Meta Llama 3.3 70B' }
+];
 
 export interface SelectedMediaFile {
   path: string;

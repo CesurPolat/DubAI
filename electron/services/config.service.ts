@@ -1,9 +1,14 @@
 import Store from 'electron-store';
 
 // Configuration keys interface for type safety
+export type AiProvider = 'openai' | 'openrouter';
+
 interface ConfigSchema {
     videosDirectory?: string;
     gptToken?: string;
+    aiProvider?: AiProvider;
+    openRouterToken?: string;
+    openRouterModel?: string;
 }
 
 // Default configuration values

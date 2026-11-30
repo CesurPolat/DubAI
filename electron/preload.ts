@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { AiProvider } from './services/config.service';
 import { AppConfigSummary, SelectedMediaFile, SetupStatus } from './services/setup.service';
 import { Content } from './DTOs/content';
 import {
@@ -16,6 +17,9 @@ export interface IAPIs {
   // Setup Service
   SelectDirectory: () => Promise<string>;
   SetGPTToken: (token: string) => Promise<boolean>;
+  SetAiProvider: (provider: AiProvider) => Promise<boolean>;
+  SetOpenRouterToken: (token: string) => Promise<boolean>;
+  SetOpenRouterModel: (model: string) => Promise<boolean>;
   SetupChecker: () => Promise<SetupStatus>;
   GetConfig: () => Promise<AppConfigSummary>;
   SelectMediaFile: () => Promise<SelectedMediaFile | null>;
@@ -40,6 +44,9 @@ const APIs: IAPIs = {
   // Setup Service
   SelectDirectory: () => ipcRenderer.invoke('selectVideosDirectory'),
   SetGPTToken: (token: string) => ipcRenderer.invoke('setGPTToken', token),
+  SetAiProvider: (provider: AiProvider) => ipcRenderer.invoke('setAiProvider', provider),
+  SetOpenRouterToken: (token: string) => ipcRenderer.invoke('setOpenRouterToken', token),
+  SetOpenRouterModel: (model: string) => ipcRenderer.invoke('setOpenRouterModel', model),
   SetupChecker: () => ipcRenderer.invoke('setupChecker'),
   GetConfig: () => ipcRenderer.invoke('getConfig'),
   SelectMediaFile: () => ipcRenderer.invoke('selectMediaFile'),

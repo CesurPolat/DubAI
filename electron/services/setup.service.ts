@@ -2,7 +2,7 @@ import { ipcMain, dialog } from "electron";
 import { exec } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService } from "./config.service";
+import { AiProvider, ConfigService } from "./config.service";
 
 export enum SetupStatus {
   OK = 0,
@@ -13,8 +13,12 @@ export enum SetupStatus {
 
 export interface AppConfigSummary {
   videosDirectory: string;
+  aiProvider: AiProvider;
   hasGptToken: boolean;
   maskedGptToken: string;
+  hasOpenRouterToken: boolean;
+  maskedOpenRouterToken: string;
+  openRouterModel: string;
   ffmpegInstalled: boolean;
 }
 
@@ -34,6 +38,9 @@ export class SetupService {
   initListeners(): void {
     ipcMain.handle('selectVideosDirectory', () => this.selectVideosDirectory());
     ipcMain.handle('setGPTToken', (event, token: string) => this.setGPTToken(token));
+    ipcMain.handle('setAiProvider', (event, provider: AiProvider) => this.setAiProvider(provider));
+    ipcMain.handle('setOpenRouterToken', (event, token: string) => this.setOpenRouterToken(token));
+    ipcMain.handle('setOpenRouterModel', (event, model: string) => this.setOpenRouterModel(model));
     ipcMain.handle('setupChecker', async () => this.setupChecker());
     ipcMain.handle('getConfig', async () => this.getConfig());
     ipcMain.handle('selectMediaFile', () => this.selectMediaFile());
@@ -82,23 +89,52 @@ export class SetupService {
   }
 
   setGPTToken(token: string): boolean {
-    ConfigService.set('gptToken', token);
+    ConfigService.set('gptToken', token.trim());
     return true;
+  }
+
+  setAiProvider(provider: AiProvider): boolean {
+    const safe: AiProvider = provider === 'openrouter' ? 'openrouter' : 'openai';
+    ConfigService.set('aiProvider', safe);
+    return true;
+  }
+
+  setOpenRouterToken(token: string): boolean {
+    ConfigService.set('openRouterToken', token.trim());
+    return true;
+  }
+
+  setOpenRouterModel(model: string): boolean {
+    const trimmed = model.trim() || 'openai/gpt-4o-mini';
+    ConfigService.set('openRouterModel', trimmed);
+    return true;
+  }
+
+  private maskToken(token: string): string {
+    const trimmed = token.trim();
+    if (!trimmed) return '';
+    if (trimmed.length <= 8) return '••••••••';
+    return `${trimmed.slice(0, 4)}••••••••${trimmed.slice(-4)}`;
   }
 
   async getConfig(): Promise<AppConfigSummary> {
     const videosDirectory = ConfigService.get('videosDirectory') || '';
-    const token = ConfigService.get('gptToken') || '';
-    const hasGptToken = token.trim().length > 0;
-    const maskedGptToken = hasGptToken
-      ? `${token.slice(0, 4)}••••••••${token.slice(-4)}`
-      : '';
+    const aiProvider: AiProvider = ConfigService.get('aiProvider') || 'openai';
+    const gptToken = ConfigService.get('gptToken') || '';
+    const openRouterToken = ConfigService.get('openRouterToken') || '';
+    const openRouterModel = ConfigService.get('openRouterModel') || 'openai/gpt-4o-mini';
+    const hasGptToken = gptToken.trim().length > 0;
+    const hasOpenRouterToken = openRouterToken.trim().length > 0;
     const ffmpegInstalled = await this.checkFFmpeg();
 
     return {
       videosDirectory,
+      aiProvider,
       hasGptToken,
-      maskedGptToken,
+      maskedGptToken: this.maskToken(gptToken),
+      hasOpenRouterToken,
+      maskedOpenRouterToken: this.maskToken(openRouterToken),
+      openRouterModel,
       ffmpegInstalled
     };
   }
@@ -121,7 +157,10 @@ export class SetupService {
     if (!ConfigService.has('videosDirectory'))
       return SetupStatus.NO_VIDEOS_DIRECTORY;
 
-    if (!ConfigService.has('gptToken'))
+    const hasAnyKey =
+      Boolean((ConfigService.get('gptToken') || '').trim()) ||
+      Boolean((ConfigService.get('openRouterToken') || '').trim());
+    if (!hasAnyKey)
       return SetupStatus.NO_GPT_TOKEN;
 
     if (!(await this.checkFFmpeg()))

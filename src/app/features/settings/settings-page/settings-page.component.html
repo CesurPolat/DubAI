@@ -11,7 +11,7 @@
       </a>
       <div>
         <h1 class="font-display font-bold text-base text-white">Stüdyo Ayarları</h1>
-        <p class="text-[11px] text-slate-400">Çalışma dizini, API anahtarları ve sistem bağımlılıkları</p>
+        <p class="text-[11px] text-slate-400">Çalışma dizini, AI sağlayıcıları (OpenAI / OpenRouter) ve sistem bağımlılıkları</p>
       </div>
     </div>
 
@@ -33,12 +33,19 @@
         </div>
       }
 
+      @if (errorFeedback()) {
+        <div class="p-3 rounded-xl bg-rose-500/12 border border-rose-400/30 text-xs text-rose-300 flex items-center gap-2">
+          <ng-icon name="matError" class="text-base"></ng-icon>
+          <span>{{ errorFeedback() }}</span>
+        </div>
+      }
+
       <!-- Workspace Directory Card -->
       <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
         <div class="flex items-center justify-between">
           <div>
             <h2 class="font-display font-semibold text-sm text-white">Medya & Proje Klasörü</h2>
-            <p class="text-xs text-slate-400 mt-0.5">İndirilen videolar ve dışa aktarılan dublaj çıktıları buraya kaydedilir.</p>
+            <p class="text-xs text-slate-400 mt-0.5">Önizleme dosyaları, üretilen dublaj kanalları ve dışa aktarımlar buraya kaydedilir.</p>
           </div>
           <button
             (click)="changeDirectory()"
@@ -54,12 +61,142 @@
         </div>
       </section>
 
-      <!-- OpenAI / GPT Token Card -->
+      <!-- Translation Provider Selector -->
       <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
+        <div>
+          <h2 class="font-display font-semibold text-sm text-white">Çeviri Sağlayıcısı</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Altyazı çevirisi için OpenAI veya OpenRouter arasında seçim yapın.</p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <button
+            (click)="selectProvider('openai')"
+            class="p-3.5 rounded-xl border text-left transition cursor-pointer"
+            [ngClass]="config()?.aiProvider !== 'openrouter'
+              ? 'bg-sky-500/12 border-sky-400/50 text-white'
+              : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold">OpenAI</span>
+              @if (config()?.aiProvider !== 'openrouter') {
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-400/20 text-sky-300 font-medium">Aktif</span>
+              }
+            </div>
+            <p class="text-[11px] text-slate-400 mt-1">Doğrudan OpenAI API (`gpt-4o-mini`)</p>
+          </button>
+
+          <button
+            (click)="selectProvider('openrouter')"
+            class="p-3.5 rounded-xl border text-left transition cursor-pointer"
+            [ngClass]="config()?.aiProvider === 'openrouter'
+              ? 'bg-violet-500/12 border-violet-400/50 text-white'
+              : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold">OpenRouter</span>
+              @if (config()?.aiProvider === 'openrouter') {
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-violet-400/20 text-violet-300 font-medium">Aktif</span>
+              }
+            </div>
+            <p class="text-[11px] text-slate-400 mt-1">Gemini, Claude, DeepSeek, GPT, Llama modelleri</p>
+          </button>
+        </div>
+      </section>
+
+      <!-- OpenRouter Card -->
+      <section
+        class="rounded-2xl bg-[#0f1524] border p-5 space-y-4 transition"
+        [ngClass]="config()?.aiProvider === 'openrouter' ? 'border-violet-400/35' : 'border-white/[0.08]'"
+      >
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="font-display font-semibold text-sm text-white">OpenAI / GPT API Anahtarı</h2>
-            <p class="text-xs text-slate-400 mt-0.5">Whisper transkripsiyon, çeviri ve ses sentezi için kullanılır.</p>
+            <h2 class="font-display font-semibold text-sm text-white">OpenRouter API Anahtarı & Model</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Çeviri sağlayıcısı OpenRouter seçiliyken kullanılır.</p>
+          </div>
+          @if (config()?.hasOpenRouterToken) {
+            <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+              Kayıtlı ({{ config()?.maskedOpenRouterToken }})
+            </span>
+          } @else {
+            <span class="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/25">
+              Tanımlı Değil
+            </span>
+          }
+        </div>
+
+        <div class="flex items-center gap-2">
+          <div class="relative flex-1">
+            <input
+              [type]="showOpenRouterTokenInput() ? 'text' : 'password'"
+              [(ngModel)]="newOpenRouterToken"
+              (keydown.enter)="saveOpenRouterToken()"
+              placeholder="sk-or-v1-..."
+              class="w-full font-mono-code bg-black/35 border border-white/[0.1] focus:border-violet-400/60 rounded-xl pl-3.5 pr-10 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+            />
+            <button
+              (click)="showOpenRouterTokenInput.set(!showOpenRouterTokenInput())"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              title="Göster / Gizle"
+            >
+              <ng-icon [name]="showOpenRouterTokenInput() ? 'matVisibilityOff' : 'matVisibility'" class="text-base"></ng-icon>
+            </button>
+          </div>
+
+          <button
+            (click)="saveOpenRouterToken()"
+            [disabled]="!newOpenRouterToken.trim()"
+            class="px-4 py-2 rounded-xl bg-violet-500 hover:bg-violet-400 disabled:opacity-45 text-white text-xs font-semibold transition cursor-pointer"
+          >
+            Kaydet
+          </button>
+        </div>
+
+        <!-- Model Selection -->
+        <div class="space-y-2 pt-1 border-t border-white/[0.06]">
+          <label class="block text-[11px] text-slate-400">OpenRouter Çeviri Modeli (Hazır seçim veya özel model kimliği)</label>
+          <div class="flex flex-wrap gap-1.5">
+            @for (m of openRouterModels; track m.id) {
+              <button
+                (click)="saveOpenRouterModel(m.id)"
+                class="px-2.5 py-1 rounded-lg text-[11px] border transition cursor-pointer"
+                [ngClass]="config()?.openRouterModel === m.id
+                  ? 'bg-violet-500/20 border-violet-400/50 text-violet-200 font-medium'
+                  : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+              >
+                {{ m.label }}
+              </button>
+            }
+          </div>
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              [(ngModel)]="openRouterModelInput"
+              (keydown.enter)="saveOpenRouterModel()"
+              placeholder="ör. google/gemini-2.5-flash"
+              class="flex-1 font-mono-code bg-black/35 border border-white/[0.1] focus:border-violet-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+            />
+            <button
+              (click)="saveOpenRouterModel()"
+              [disabled]="!openRouterModelInput.trim()"
+              class="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-45 text-slate-100 text-xs font-medium transition cursor-pointer"
+            >
+              Modeli Uygula
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- OpenAI / GPT Token Card -->
+      <section
+        class="rounded-2xl bg-[#0f1524] border p-5 space-y-3 transition"
+        [ngClass]="config()?.aiProvider !== 'openrouter' ? 'border-sky-400/35' : 'border-white/[0.08]'"
+      >
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="font-display font-semibold text-sm text-white">OpenAI API Anahtarı</h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+              OpenAI çeviri ve dublaj ses sentezi (TTS) için kullanılır.
+            </p>
           </div>
           @if (config()?.hasGptToken) {
             <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">

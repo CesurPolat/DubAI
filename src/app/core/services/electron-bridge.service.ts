@@ -8,6 +8,7 @@ import type {
   TranslateRequest
 } from '../../../../electron/services/dubbing.service';
 import type {
+  AiProvider,
   AppConfigSummary,
   MediaProbeResult,
   PipelineProgressEvent,
@@ -44,14 +45,39 @@ export class ElectronBridgeService {
     return true;
   }
 
+  async setAiProvider(provider: AiProvider): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SetAiProvider === 'function') {
+      return window.API.SetAiProvider(provider);
+    }
+    return true;
+  }
+
+  async setOpenRouterToken(token: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SetOpenRouterToken === 'function') {
+      return window.API.SetOpenRouterToken(token);
+    }
+    return true;
+  }
+
+  async setOpenRouterModel(model: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SetOpenRouterModel === 'function') {
+      return window.API.SetOpenRouterModel(model);
+    }
+    return true;
+  }
+
   async getConfig(): Promise<AppConfigSummary> {
     if (this.isElectron && typeof window.API.GetConfig === 'function') {
       return window.API.GetConfig();
     }
     return {
       videosDirectory: 'C:\\Users\\Studio\\Videos\\DubAI (Tarayıcı Önizleme)',
+      aiProvider: 'openai',
       hasGptToken: false,
       maskedGptToken: '',
+      hasOpenRouterToken: false,
+      maskedOpenRouterToken: '',
+      openRouterModel: 'openai/gpt-4o-mini',
       ffmpegInstalled: false
     };
   }
