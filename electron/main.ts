@@ -12,7 +12,7 @@ function createWindow() {
     width: 800,
     height: 600,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js')
+      preload: path.join(__dirname, 'preload.cjs')
     }
   })
 
@@ -27,7 +27,11 @@ function createWindow() {
 
   win.webContents.session.on('will-download', (event, item, webContents) => webInstallationService.downloadEventListener(event, item, webContents));
 
-  win.loadURL('http://localhost:4200/')
+  if (app.isPackaged) {
+    win.loadFile(path.join(__dirname, '../dub-ai/browser/index.html'));
+  } else {
+    win.loadURL('http://localhost:4200/');
+  }
 
 }
 

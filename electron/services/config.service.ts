@@ -54,7 +54,11 @@ export class ConfigService {
      */
     static set<K extends keyof ConfigSchema>(key: K, value: ConfigSchema[K]): void {
         this.ensureInitialized();
-        this.store.set(key, value);
+        if (value === undefined) {
+            this.store.delete(key);
+        } else {
+            this.store.set(key, value as Exclude<ConfigSchema[K], undefined>);
+        }
     }
 
     /**
@@ -95,7 +99,7 @@ export class ConfigService {
     static setMultiple(config: Partial<ConfigSchema>): void {
         this.ensureInitialized();
         Object.entries(config).forEach(([key, value]) => {
-            this.store.set(key as keyof ConfigSchema, value);
+            this.set(key as keyof ConfigSchema, value);
         });
     }
 
