@@ -130,10 +130,20 @@
                         />
                       </div>
                       <div>
-                        <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">AI Ses</label>
+                        <div class="flex items-center justify-between mb-0.5">
+                          <label class="block text-[10px] uppercase tracking-wider text-slate-500">AI Ses</label>
+                          <button
+                            (click)="store.applyVoiceToSpeaker(seg.speaker, seg.voice)"
+                            class="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
+                            title="Bu sesi aynı konuşmacının tüm satırlarına uygula"
+                          >
+                            Tümüne uygula
+                          </button>
+                        </div>
                         <select
                           [ngModel]="seg.voice"
                           (ngModelChange)="store.updateSegment(seg.id, { voice: $event })"
+                          aria-label="AI Ses"
                           class="w-full bg-black/30 border border-white/[0.08] focus:border-sky-400/50 rounded-md px-2 py-1 text-xs text-slate-100 outline-none cursor-pointer"
                         >
                           @for (v of voices; track v.id) {
@@ -141,6 +151,20 @@
                           }
                         </select>
                       </div>
+                    </div>
+
+                    <!-- Speaking Style / TTS Delivery Instruction -->
+                    <div>
+                      <label class="block text-[10px] uppercase tracking-wider text-amber-400/80 mb-0.5">
+                        Konuşma Tonu / Duygu (TTS Instructions)
+                      </label>
+                      <input
+                        type="text"
+                        [ngModel]="seg.speakingStyle || ''"
+                        (ngModelChange)="store.updateSegment(seg.id, { speakingStyle: $event })"
+                        placeholder="ör. Speak urgently and tensely, Whisper nervously..."
+                        class="w-full bg-amber-950/20 border border-amber-400/25 focus:border-amber-400/60 rounded-md px-2 py-1 text-xs text-amber-100 placeholder:text-slate-500 outline-none"
+                      />
                     </div>
 
                     <!-- Timing Row -->

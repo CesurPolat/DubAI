@@ -61,45 +61,67 @@
         </div>
       </section>
 
-      <!-- Translation Provider Selector -->
-      <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
+      <!-- Provider Selectors (Translation + Dubbing TTS) -->
+      <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-4">
         <div>
-          <h2 class="font-display font-semibold text-sm text-white">Çeviri Sağlayıcısı</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Altyazı çevirisi için OpenAI veya OpenRouter arasında seçim yapın.</p>
+          <h2 class="font-display font-semibold text-sm text-white">AI Sağlayıcı Seçimi</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Çeviri ve dublaj (TTS) adımları için OpenAI veya OpenRouter seçebilirsiniz.</p>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <button
-            (click)="selectProvider('openai')"
-            class="p-3.5 rounded-xl border text-left transition cursor-pointer"
-            [ngClass]="config()?.aiProvider !== 'openrouter'
-              ? 'bg-sky-500/12 border-sky-400/50 text-white'
-              : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-          >
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-semibold">OpenAI</span>
-              @if (config()?.aiProvider !== 'openrouter') {
-                <span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-400/20 text-sky-300 font-medium">Aktif</span>
-              }
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <!-- Translation Provider -->
+          <div class="space-y-2">
+            <span class="block text-[11px] font-medium text-slate-300">Çeviri Sağlayıcısı</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                (click)="selectProvider('openai')"
+                class="p-2.5 rounded-xl border text-left transition cursor-pointer"
+                [ngClass]="config()?.aiProvider !== 'openrouter'
+                  ? 'bg-sky-500/12 border-sky-400/50 text-white'
+                  : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+              >
+                <span class="block text-xs font-semibold">OpenAI</span>
+                <span class="block text-[10px] text-slate-400 mt-0.5">gpt-4o-mini</span>
+              </button>
+              <button
+                (click)="selectProvider('openrouter')"
+                class="p-2.5 rounded-xl border text-left transition cursor-pointer"
+                [ngClass]="config()?.aiProvider === 'openrouter'
+                  ? 'bg-violet-500/12 border-violet-400/50 text-white'
+                  : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+              >
+                <span class="block text-xs font-semibold">OpenRouter</span>
+                <span class="block text-[10px] text-slate-400 mt-0.5">Çoklu model</span>
+              </button>
             </div>
-            <p class="text-[11px] text-slate-400 mt-1">Doğrudan OpenAI API (`gpt-4o-mini`)</p>
-          </button>
+          </div>
 
-          <button
-            (click)="selectProvider('openrouter')"
-            class="p-3.5 rounded-xl border text-left transition cursor-pointer"
-            [ngClass]="config()?.aiProvider === 'openrouter'
-              ? 'bg-violet-500/12 border-violet-400/50 text-white'
-              : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-          >
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-semibold">OpenRouter</span>
-              @if (config()?.aiProvider === 'openrouter') {
-                <span class="text-[10px] px-1.5 py-0.5 rounded bg-violet-400/20 text-violet-300 font-medium">Aktif</span>
-              }
+          <!-- Dubbing TTS Provider -->
+          <div class="space-y-2">
+            <span class="block text-[11px] font-medium text-slate-300">Dublaj (TTS) Sağlayıcısı</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                (click)="selectTtsProvider('openai')"
+                class="p-2.5 rounded-xl border text-left transition cursor-pointer"
+                [ngClass]="config()?.ttsProvider !== 'openrouter'
+                  ? 'bg-sky-500/12 border-sky-400/50 text-white'
+                  : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+              >
+                <span class="block text-xs font-semibold">OpenAI</span>
+                <span class="block text-[10px] text-slate-400 mt-0.5">tts-1</span>
+              </button>
+              <button
+                (click)="selectTtsProvider('openrouter')"
+                class="p-2.5 rounded-xl border text-left transition cursor-pointer"
+                [ngClass]="config()?.ttsProvider === 'openrouter'
+                  ? 'bg-emerald-500/12 border-emerald-400/50 text-white'
+                  : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+              >
+                <span class="block text-xs font-semibold">OpenRouter</span>
+                <span class="block text-[10px] text-slate-400 mt-0.5">/audio/speech</span>
+              </button>
             </div>
-            <p class="text-[11px] text-slate-400 mt-1">Gemini, Claude, DeepSeek, GPT, Llama modelleri</p>
-          </button>
+          </div>
         </div>
       </section>
 
@@ -181,6 +203,110 @@
               class="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-45 text-slate-100 text-xs font-medium transition cursor-pointer"
             >
               Modeli Uygula
+            </button>
+          </div>
+        </div>
+
+        <!-- TTS Model Selection -->
+        <div class="space-y-2 pt-2 border-t border-white/[0.06]">
+          <label class="block text-[11px] text-slate-400">OpenRouter Dublaj (TTS) Modeli</label>
+          <div class="flex flex-wrap gap-1.5">
+            @for (m of openRouterTtsModels; track m.id) {
+              <button
+                (click)="saveOpenRouterTtsModel(m.id)"
+                class="px-2.5 py-1 rounded-lg text-[11px] border transition cursor-pointer"
+                [ngClass]="config()?.openRouterTtsModel === m.id
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-medium'
+                  : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+              >
+                {{ m.label }}
+              </button>
+            }
+          </div>
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              [(ngModel)]="openRouterTtsModelInput"
+              (keydown.enter)="saveOpenRouterTtsModel()"
+              placeholder="ör. fish-audio/s2.1-pro-free:free"
+              class="flex-1 font-mono-code bg-black/35 border border-white/[0.1] focus:border-emerald-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+            />
+            <button
+              (click)="saveOpenRouterTtsModel()"
+              [disabled]="!openRouterTtsModelInput.trim()"
+              class="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-45 text-slate-100 text-xs font-medium transition cursor-pointer"
+            >
+              TTS Modelini Uygula
+            </button>
+          </div>
+        </div>
+
+        <!-- TTS Voice / Reference ID Selection -->
+        <div class="space-y-2 pt-2 border-t border-white/[0.06]">
+          <div class="flex items-center justify-between">
+            <label class="block text-[11px] text-slate-400">
+              OpenRouter TTS Voice / Reference ID
+              <span class="text-slate-500">(Fish Audio, Mistral vb. için modele özel ses ID)</span>
+            </label>
+            <button
+              (click)="loadLiveTtsModels()"
+              class="text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
+            >
+              {{ isLoadingVoices() ? 'Yükleniyor...' : 'Sesleri Yenile' }}
+            </button>
+          </div>
+
+          @if (activeModelVoices().length > 0) {
+            <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+              @for (v of activeModelVoices(); track v) {
+                <button
+                  (click)="saveOpenRouterTtsVoice(v)"
+                  class="px-2 py-0.5 rounded-md font-mono-code text-[11px] border transition cursor-pointer"
+                  [ngClass]="config()?.openRouterTtsVoice === v
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-medium'
+                    : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                >
+                  {{ v }}
+                </button>
+              }
+            </div>
+          }
+
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              [(ngModel)]="openRouterTtsVoiceInput"
+              (keydown.enter)="saveOpenRouterTtsVoice()"
+              placeholder="ör. Zephyr, b347db033a6549378b48d00acb0d06cd veya nova"
+              class="flex-1 font-mono-code bg-black/35 border border-white/[0.1] focus:border-emerald-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+            />
+            <button
+              (click)="saveOpenRouterTtsVoice()"
+              class="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 text-xs font-medium transition cursor-pointer"
+            >
+              Voice ID Kaydet
+            </button>
+          </div>
+        </div>
+
+        <!-- Optional TTS Style / Instructions -->
+        <div class="space-y-2 pt-2 border-t border-white/[0.06]">
+          <label class="block text-[11px] text-slate-400">
+            TTS Konuşma Stili / Instructions <span class="text-slate-500">(İsteğe bağlı — Gemini TTS & GPT-4o Mini TTS)</span>
+          </label>
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              [(ngModel)]="openRouterTtsInstructionsInput"
+              (keydown.enter)="saveOpenRouterTtsInstructions()"
+              placeholder="ör. Speak naturally and clearly, Speak angry..."
+              class="flex-1 bg-black/35 border border-white/[0.1] focus:border-emerald-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+            />
+            <button
+              (click)="saveOpenRouterTtsInstructions()"
+              class="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-slate-100 text-xs font-medium transition cursor-pointer"
+            >
+              Stili Kaydet
             </button>
           </div>
         </div>

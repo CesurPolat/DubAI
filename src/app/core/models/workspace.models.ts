@@ -31,6 +31,7 @@ export interface PipelineProgressEvent {
   stage: string;
   label: string;
   progress: number;
+  paused?: boolean;
 }
 
 export interface SubtitleSegment {
@@ -41,6 +42,7 @@ export interface SubtitleSegment {
   originalText: string;
   translatedText: string;
   voice: string;
+  speakingStyle?: string;
   status: SegmentStatus;
 }
 
@@ -91,18 +93,29 @@ export interface PipelineJobState {
   running: boolean;
   label: string;
   progress: number; // 0 - 100
+  paused?: boolean;
 }
 
 export type AiProvider = 'openai' | 'openrouter';
 
+export interface OpenRouterTtsModelInfo {
+  id: string;
+  name: string;
+  supportedVoices: string[];
+}
+
 export interface AppConfigSummary {
   videosDirectory: string;
   aiProvider: AiProvider;
+  ttsProvider: AiProvider;
   hasGptToken: boolean;
   maskedGptToken: string;
   hasOpenRouterToken: boolean;
   maskedOpenRouterToken: string;
   openRouterModel: string;
+  openRouterTtsModel: string;
+  openRouterTtsVoice: string;
+  openRouterTtsInstructions: string;
   ffmpegInstalled: boolean;
 }
 
@@ -114,6 +127,14 @@ export const OPENROUTER_MODELS = [
   { id: 'meta-llama/llama-3.3-70b-instruct', label: 'Meta Llama 3.3 70B' }
 ];
 
+export const OPENROUTER_TTS_MODELS = [
+  { id: 'google/gemini-3.8-flash-lite-tts', label: 'Google Gemini 3.8 Flash Lite TTS', defaultVoice: 'Zephyr' },
+  { id: 'fish-audio/s2.1-pro-free:free', label: 'Fish Audio S2.1 Pro (Ücretsiz)', defaultVoice: 'b347db033a6549378b48d00acb0d06cd' },
+  { id: 'openai/gpt-4o-mini-tts-2025-12-15', label: 'OpenAI GPT-4o Mini TTS', defaultVoice: 'nova' },
+  { id: 'openai/tts-1', label: 'OpenAI TTS-1', defaultVoice: 'nova' },
+  { id: 'mistralai/voxtral-mini-tts-2603', label: 'Mistral Voxtral Mini TTS', defaultVoice: '' }
+];
+
 export interface SelectedMediaFile {
   path: string;
   name: string;
@@ -122,12 +143,12 @@ export interface SelectedMediaFile {
 }
 
 export const AI_VOICES = [
-  { id: 'alloy', label: 'Alloy (Nötr)' },
-  { id: 'nova', label: 'Nova (Doğal Kadın)' },
-  { id: 'onyx', label: 'Onyx (Derin Erkek)' },
-  { id: 'echo', label: 'Echo (Sıcak Erkek)' },
-  { id: 'shimmer', label: 'Shimmer (Enerjik)' },
-  { id: 'fable', label: 'Fable (Anlatıcı)' }
+  { id: 'alloy', label: 'Alloy / Zephyr (Nötr)' },
+  { id: 'nova', label: 'Nova / Kore (Doğal Kadın)' },
+  { id: 'shimmer', label: 'Shimmer / Aoede (Enerjik Kadın)' },
+  { id: 'onyx', label: 'Onyx / Charon (Derin Erkek)' },
+  { id: 'echo', label: 'Echo / Fenrir (Sıcak Erkek)' },
+  { id: 'fable', label: 'Fable / Puck (Anlatıcı)' }
 ];
 
 export const LANGUAGE_OPTIONS = [

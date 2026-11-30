@@ -1,4 +1,4 @@
-import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
+import { Injectable, NgZone, computed, effect, inject, signal } from '@angular/core';
 import {
   AudioMixMode,
   InspectorTab,
@@ -43,6 +43,8 @@ export class WorkspaceStoreService {
   readonly rightPanelCollapsed = signal<boolean>(false);
   readonly inspectorTab = signal<InspectorTab>('segments');
   readonly importModalOpen = signal<boolean>(false);
+  readonly testMode = signal<boolean>(false);
+  readonly testSegmentLimit = signal<number>(5);
 
   // Playback & Preview State
   readonly currentTime = signal<number>(0);
@@ -121,21 +123,165 @@ export class WorkspaceStoreService {
   });
 
   private playTimer: ReturnType<typeof setInterval> | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private hydrated = false;
 
   constructor() {
     this.bridge.onPipelineProgress((evt) => {
       this.zone.run(() => {
         this.jobState.set({
-          running: evt.progress < 100,
+          running: evt.progress < 100 || Boolean(evt.paused),
           label: evt.label,
-          progress: evt.progress
+          progress: evt.progress,
+          paused: Boolean(evt.paused)
         });
       });
     });
+
+    this.bridge.onTranslationBatch((batch) => {
+      this.zone.run(() => {
+        this.applyTranslatedBatch(batch);
+      });
+    });
+
+    this.bridge.onAnalysisBatch((batch) => {
+      this.zone.run(() => {
+        this.applyAnalysisBatch(batch);
+      });
+    });
+
+    this.hydrateSavedWorkspace();
+
+    effect(() => {
+      const projects = this.projects();
+      const activeProjectId = this.activeProjectId();
+      if (!this.hydrated) return;
+
+      if (this.saveTimer) clearTimeout(this.saveTimer);
+      this.saveTimer = setTimeout(() => {
+        const payload = JSON.stringify({ activeProjectId, projects });
+        this.bridge.saveWorkspaceState(payload).catch(() => {});
+      }, 600);
+    });
+  }
+
+  private async hydrateSavedWorkspace(): Promise<void> {
+    try {
+      const raw = await this.bridge.loadWorkspaceState();
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          activeProjectId?: string;
+          projects?: StudioProject[];
+        };
+        if (Array.isArray(parsed.projects) && parsed.projects.length > 0) {
+          this.projects.set(parsed.projects);
+          const validActive =
+            parsed.activeProjectId &&
+            parsed.projects.some((p) => p.id === parsed.activeProjectId)
+              ? parsed.activeProjectId
+              : parsed.projects[0].id;
+          this.activeProjectId.set(validActive);
+          const activeProj = parsed.projects.find((p) => p.id === validActive);
+          this.selectedSegmentId.set(activeProj?.segments?.[0]?.id ?? null);
+          this.statusMessage.set(`Önceki proje yüklendi: ${activeProj?.name ?? ''}`);
+        }
+      }
+    } catch {
+      // Ignore corrupted saved state
+    } finally {
+      this.hydrated = true;
+    }
   }
 
   clearError(): void {
     this.errorMessage.set('');
+  }
+
+  async togglePauseActiveJob(): Promise<void> {
+    const state = this.jobState();
+    if (!state.running) return;
+    if (state.paused) {
+      await this.bridge.resumePipeline();
+    } else {
+      await this.bridge.pausePipeline();
+    }
+  }
+
+  async cancelActiveJob(): Promise<void> {
+    if (!this.jobState().running) return;
+    await this.bridge.cancelPipeline();
+    this.jobState.set({ running: false, label: '', progress: 0, paused: false });
+    this.statusMessage.set('İşlem iptal edildi.');
+  }
+
+  private applyAnalysisBatch(
+    batch: Array<{ id: string; speaker: string; voice: string; speakingStyle: string }>
+  ): void {
+    if (!batch.length) return;
+    const byId = new Map(batch.map((r) => [r.id, r]));
+    const activeId = this.activeProjectId();
+    this.projects.update((list) =>
+      list.map((p) => {
+        if (p.id !== activeId) return p;
+        return {
+          ...p,
+          updatedAt: 'Az önce',
+          segments: p.segments.map((s) => {
+            const info = byId.get(s.id);
+            if (!info) return s;
+            return {
+              ...s,
+              speaker: info.speaker,
+              voice: info.voice,
+              speakingStyle: info.speakingStyle
+            };
+          })
+        };
+      })
+    );
+  }
+
+  applyVoiceToSpeaker(speaker: string, voice: string): void {
+    const targetSpeaker = speaker.trim().toLowerCase();
+    if (!targetSpeaker) return;
+    const activeId = this.activeProjectId();
+    this.projects.update((list) =>
+      list.map((p) => {
+        if (p.id !== activeId) return p;
+        return {
+          ...p,
+          updatedAt: 'Az önce',
+          segments: p.segments.map((s) =>
+            s.speaker.trim().toLowerCase() === targetSpeaker ? { ...s, voice } : s
+          )
+        };
+      })
+    );
+    this.statusMessage.set(`"${speaker}" karakterinin tüm satırlarına "${voice}" sesi uygulandı.`);
+  }
+
+  private applyTranslatedBatch(batch: Array<{ id: string; translatedText: string }>): void {
+    if (!batch.length) return;
+    const byId = new Map(batch.map((r) => [r.id, r.translatedText]));
+    const activeId = this.activeProjectId();
+    this.projects.update((list) =>
+      list.map((p) => {
+        if (p.id !== activeId) return p;
+        return {
+          ...p,
+          updatedAt: 'Az önce',
+          segments: p.segments.map((s) => {
+            const translated = byId.get(s.id);
+            if (!translated) return s;
+            return {
+              ...s,
+              translatedText: translated,
+              status: s.status === 'draft' ? 'translated' : s.status
+            };
+          })
+        };
+      })
+    );
   }
 
   // --- Project actions ---
@@ -163,6 +309,59 @@ export class WorkspaceStoreService {
     };
     this.projects.update((list) => [newProj, ...list]);
     this.selectProject(id);
+  }
+
+  deleteProject(projectId: string): void {
+    const existing = this.projects();
+    const target = existing.find((p) => p.id === projectId);
+    if (!target) return;
+
+    const remaining = existing.filter((p) => p.id !== projectId);
+    if (remaining.length === 0) {
+      const fresh: StudioProject = {
+        id: `proj-${Date.now()}`,
+        name: 'Yeni MKV Dublaj Projesi',
+        sourceLang: 'en',
+        targetLang: 'tr',
+        updatedAt: 'Hazır',
+        activeMediaId: null,
+        mediaAssets: [],
+        segments: []
+      };
+      this.pause();
+      this.projects.set([fresh]);
+      this.activeProjectId.set(fresh.id);
+      this.selectedSegmentId.set(null);
+      this.currentTime.set(0);
+    } else {
+      this.projects.set(remaining);
+      if (this.activeProjectId() === projectId) {
+        this.selectProject(remaining[0].id);
+      }
+    }
+
+    this.statusMessage.set(`Proje silindi: ${target.name}`);
+  }
+
+  deleteMediaAsset(mediaId: string): void {
+    const activeId = this.activeProjectId();
+    this.pause();
+    this.projects.update((list) =>
+      list.map((p) => {
+        if (p.id !== activeId) return p;
+        const nextAssets = p.mediaAssets.filter((m) => m.id !== mediaId);
+        const nextActive =
+          p.activeMediaId === mediaId ? (nextAssets[0]?.id ?? null) : p.activeMediaId;
+        return {
+          ...p,
+          updatedAt: 'Az önce',
+          mediaAssets: nextAssets,
+          activeMediaId: nextActive
+        };
+      })
+    );
+    this.currentTime.set(0);
+    this.statusMessage.set('Medya projeden kaldırıldı.');
   }
 
   updateActiveProjectMeta(patch: Partial<Pick<StudioProject, 'name' | 'sourceLang' | 'targetLang'>>): void {
@@ -364,8 +563,14 @@ export class WorkspaceStoreService {
     try {
       const segments = await this.bridge.importSrtFile(filePath);
       if (!segments) return;
-      this.replaceActiveSegments(segments);
-      this.statusMessage.set(`Harici SRT yüklendi (${segments.length} segment).`);
+      // Treat externally dropped/loaded SRT as ready-to-dub translated lines too
+      const readySegments: SubtitleSegment[] = segments.map((s) => ({
+        ...s,
+        translatedText: s.translatedText || s.originalText,
+        status: 'translated'
+      }));
+      this.replaceActiveSegments(readySegments);
+      this.statusMessage.set(`Harici SRT yüklendi (${readySegments.length} segment — doğrudan dublaj üretebilirsiniz).`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SRT dosyası okunamadı.';
       this.errorMessage.set(msg);
@@ -559,8 +764,8 @@ export class WorkspaceStoreService {
     }
   }
 
-  // --- Real Studio Workflow Actions (Translate & Dub) ---
-  async runStudioAction(mode: 'translate' | 'dub'): Promise<void> {
+  // --- Real Studio Workflow Actions (Translate, Character Analysis & Dub) ---
+  async runStudioAction(mode: 'translate' | 'analyze' | 'dub'): Promise<void> {
     if (this.jobState().running) return;
     this.errorMessage.set('');
 
@@ -572,11 +777,68 @@ export class WorkspaceStoreService {
       return;
     }
 
+    const isTest = this.testMode();
+    const limit = this.testSegmentLimit();
+
+    if (mode === 'analyze') {
+      const allTargets = project.segments
+        .map((s) => ({
+          id: s.id,
+          start: s.start,
+          end: s.end,
+          text: (s.translatedText || s.originalText).trim()
+        }))
+        .filter((s) => s.text.length > 0);
+      const targets = isTest ? allTargets.slice(0, limit) : allTargets;
+
+      if (targets.length === 0) {
+        const msg = 'Analiz edilecek dolu altyazı segmenti bulunamadı.';
+        this.errorMessage.set(msg);
+        this.statusMessage.set(msg);
+        return;
+      }
+
+      this.jobState.set({
+        running: true,
+        label: isTest
+          ? `Test Modu: İlk ${targets.length} segment analiz ediliyor...`
+          : 'Karakterler, sesler ve konuşma tonları teşhis ediliyor...',
+        progress: 5,
+        paused: false
+      });
+      try {
+        const results = await this.bridge.analyzeCharacters({ segments: targets });
+        this.applyAnalysisBatch(results);
+        const uniqueSpeakers = new Set(results.map((r) => r.speaker)).size;
+        this.statusMessage.set(
+          `${isTest ? '[Test Modu] ' : ''}Karakter analizi tamamlandı: ${uniqueSpeakers} karakter ve ${results.length} satır tonu atandı.`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Karakter analizi sırasında hata oluştu.';
+        this.errorMessage.set(msg);
+        this.statusMessage.set(msg);
+      } finally {
+        this.jobState.set({ running: false, label: '', progress: 0, paused: false });
+      }
+      return;
+    }
+
     if (mode === 'translate') {
-      this.jobState.set({ running: true, label: 'Altyazılar çevriliyor...', progress: 5 });
+      const pending = project.segments.filter(
+        (s) => s.originalText.trim().length > 0 && s.translatedText.trim().length === 0
+      );
+      const baseTargets = pending.length > 0 ? pending : project.segments;
+      const targets = isTest ? baseTargets.slice(0, limit) : baseTargets;
+
+      this.jobState.set({
+        running: true,
+        label: isTest ? `Test Modu: İlk ${targets.length} segment çevriliyor...` : 'Altyazılar çevriliyor...',
+        progress: 5,
+        paused: false
+      });
       try {
         const results = await this.bridge.translateSegments({
-          segments: project.segments.map((s) => ({
+          segments: targets.map((s) => ({
             id: s.id,
             originalText: s.originalText,
             start: s.start,
@@ -586,58 +848,51 @@ export class WorkspaceStoreService {
           targetLang: project.targetLang
         });
 
-        const byId = new Map(results.map((r) => [r.id, r.translatedText]));
-        const activeId = project.id;
-        this.projects.update((list) =>
-          list.map((p) => {
-            if (p.id !== activeId) return p;
-            return {
-              ...p,
-              updatedAt: 'Az önce',
-              segments: p.segments.map((s) => {
-                const translated = byId.get(s.id);
-                if (!translated) return s;
-                return {
-                  ...s,
-                  translatedText: translated,
-                  status: s.status === 'draft' ? 'translated' : s.status
-                };
-              })
-            };
-          })
+        this.applyTranslatedBatch(results);
+        this.statusMessage.set(
+          `${isTest ? '[Test Modu] ' : ''}${results.length} segment ${project.targetLang.toUpperCase()} diline çevrildi.`
         );
-        this.statusMessage.set(`${results.length} segment ${project.targetLang.toUpperCase()} diline çevrildi.`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Çeviri sırasında hata oluştu.';
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
       } finally {
-        this.jobState.set({ running: false, label: '', progress: 0 });
+        this.jobState.set({ running: false, label: '', progress: 0, paused: false });
       }
       return;
     }
 
     if (mode === 'dub') {
-      const translatedSegments = project.segments.filter((s) => s.translatedText.trim().length > 0);
-      if (translatedSegments.length === 0) {
-        const msg = 'Dublaj üretmek için önce "Çevir" adımını çalıştırın.';
+      const allDubTargets = project.segments
+        .map((s) => ({
+          id: s.id,
+          start: s.start,
+          end: s.end,
+          translatedText: (s.translatedText || s.originalText).trim(),
+          voice: s.voice,
+          speakingStyle: s.speakingStyle || ''
+        }))
+        .filter((s) => s.translatedText.length > 0);
+      const dubTargets = isTest ? allDubTargets.slice(0, limit) : allDubTargets;
+
+      if (dubTargets.length === 0) {
+        const msg = 'Dublaj üretmek için en az bir dolu altyazı segmenti gerekir.';
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
         return;
       }
 
-      this.jobState.set({ running: true, label: 'Dublaj sesleri sentezleniyor...', progress: 5 });
+      this.jobState.set({
+        running: true,
+        label: isTest ? `Test Modu: İlk ${dubTargets.length} segment dublajlanıyor...` : 'Dublaj sesleri sentezleniyor...',
+        progress: 5,
+        paused: false
+      });
       try {
         const res = await this.bridge.synthesizeDub({
           projectId: project.id,
           duration: this.duration(),
-          segments: translatedSegments.map((s) => ({
-            id: s.id,
-            start: s.start,
-            end: s.end,
-            translatedText: s.translatedText,
-            voice: s.voice
-          }))
+          segments: dubTargets
         });
 
         const dubbedSet = new Set(res.synthesizedIds);
@@ -721,7 +976,7 @@ export class WorkspaceStoreService {
     }
   }
 
-  exportSrt(which: 'translated' | 'original' = 'translated'): void {
+  async exportSrt(which: 'translated' | 'original' = 'translated'): Promise<void> {
     const project = this.activeProject();
     if (project.segments.length === 0) {
       this.statusMessage.set('Dışa aktarılacak altyazı segmenti yok.');
@@ -732,12 +987,33 @@ export class WorkspaceStoreService {
       const text = which === 'translated' ? (seg.translatedText || seg.originalText) : seg.originalText;
       return `${index + 1}\n${formatSrtTimestamp(seg.start)} --> ${formatSrtTimestamp(seg.end)}\n${text}\n`;
     });
+    const content = lines.join('\n');
+    const baseName = `${project.name.toLowerCase().replace(/[^a-z0-9]+/gi, '_')}_${which}`;
 
-    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    if (this.bridge.isElectron) {
+      try {
+        const savedPath = await this.bridge.exportSrtFile({
+          content,
+          defaultFileName: baseName
+        });
+        if (savedPath) {
+          this.statusMessage.set(`SRT kaydedildi: ${savedPath}`);
+        } else {
+          this.statusMessage.set('SRT dışa aktarma iptal edildi.');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'SRT dosyası kaydedilemedi.';
+        this.errorMessage.set(msg);
+        this.statusMessage.set(msg);
+      }
+      return;
+    }
+
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${project.name.toLowerCase().replace(/[^a-z0-9]+/gi, '_')}_${which}.srt`;
+    a.download = `${baseName}.srt`;
     a.click();
     URL.revokeObjectURL(url);
     this.statusMessage.set('SRT altyazı dosyası dışa aktarıldı.');

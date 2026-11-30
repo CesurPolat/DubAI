@@ -7,8 +7,12 @@ interface ConfigSchema {
     videosDirectory?: string;
     gptToken?: string;
     aiProvider?: AiProvider;
+    ttsProvider?: AiProvider;
     openRouterToken?: string;
     openRouterModel?: string;
+    openRouterTtsModel?: string;
+    openRouterTtsVoice?: string;
+    openRouterTtsInstructions?: string;
 }
 
 // Default configuration values

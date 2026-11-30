@@ -7,6 +7,7 @@ import {
   matAudiotrack,
   matChevronLeft,
   matChevronRight,
+  matDelete,
   matFolder,
   matLink,
   matMovie,
@@ -25,6 +26,7 @@ import { formatShortTime } from '../../../../core/models/workspace.models';
       matAudiotrack,
       matChevronLeft,
       matChevronRight,
+      matDelete,
       matFolder,
       matLink,
       matMovie,
@@ -54,6 +56,16 @@ export class MediaBinComponent {
     this.store.createProject(this.newProjectName);
     this.creatingProject.set(false);
     this.newProjectName = '';
+  }
+
+  onDeleteProject(event: Event, projectId: string): void {
+    event.stopPropagation();
+    this.store.deleteProject(projectId);
+  }
+
+  onDeleteMedia(event: Event, mediaId: string): void {
+    event.stopPropagation();
+    this.store.deleteMediaAsset(mediaId);
   }
 
   onDragOver(event: DragEvent): void {

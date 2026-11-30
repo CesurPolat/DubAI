@@ -6,8 +6,11 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAdd,
   matAutoAwesome,
+  matClose,
   matDownload,
   matGraphicEq,
+  matPause,
+  matPlayArrow,
   matRecordVoiceOver,
   matSettings,
   matSubtitles,
@@ -25,8 +28,11 @@ import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
     provideIcons({
       matAdd,
       matAutoAwesome,
+      matClose,
       matDownload,
       matGraphicEq,
+      matPause,
+      matPlayArrow,
       matRecordVoiceOver,
       matSettings,
       matSubtitles,

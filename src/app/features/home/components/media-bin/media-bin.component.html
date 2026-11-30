@@ -68,14 +68,14 @@
 
         <div class="space-y-1">
           @for (project of store.projects(); track project.id) {
-            <button
+            <div
               (click)="store.selectProject(project.id)"
               class="w-full text-left px-2.5 py-2 rounded-lg border transition cursor-pointer group"
               [ngClass]="project.id === store.activeProjectId()
                 ? 'bg-sky-500/12 border-sky-400/30 text-white'
                 : 'bg-transparent border-transparent hover:bg-white/[0.04] text-slate-300'"
             >
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center justify-between gap-1.5">
                 <div class="flex items-center gap-2 min-w-0">
                   <ng-icon
                     name="matFolder"
@@ -84,15 +84,24 @@
                   ></ng-icon>
                   <span class="text-xs font-medium truncate">{{ project.name }}</span>
                 </div>
-                <span class="font-mono-code text-[10px] uppercase px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-400 shrink-0">
-                  {{ project.sourceLang }}→{{ project.targetLang }}
-                </span>
+                <div class="flex items-center gap-1 shrink-0">
+                  <span class="font-mono-code text-[10px] uppercase px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-400">
+                    {{ project.sourceLang }}→{{ project.targetLang }}
+                  </span>
+                  <button
+                    (click)="onDeleteProject($event, project.id)"
+                    class="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                    title="Projeyi Sil"
+                  >
+                    <ng-icon name="matDelete" class="text-sm"></ng-icon>
+                  </button>
+                </div>
               </div>
               <div class="mt-1 pl-6 flex items-center justify-between text-[10px] text-slate-500">
                 <span>{{ project.segments.length }} segment</span>
                 <span>{{ project.updatedAt }}</span>
               </div>
-            </button>
+            </div>
           }
         </div>
       </section>

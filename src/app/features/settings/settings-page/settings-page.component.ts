@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -16,7 +16,9 @@ import { ElectronBridgeService } from '../../../core/services/electron-bridge.se
 import {
   AiProvider,
   AppConfigSummary,
-  OPENROUTER_MODELS
+  OPENROUTER_MODELS,
+  OPENROUTER_TTS_MODELS,
+  OpenRouterTtsModelInfo
 } from '../../../core/models/workspace.models';
 
 @Component({
@@ -47,13 +49,26 @@ export class SettingsPageComponent implements OnInit {
   readonly feedback = signal<string>('');
   readonly errorFeedback = signal<string>('');
   readonly openRouterModels = OPENROUTER_MODELS;
+  readonly openRouterTtsModels = OPENROUTER_TTS_MODELS;
+  readonly liveTtsModels = signal<OpenRouterTtsModelInfo[]>([]);
+  readonly isLoadingVoices = signal<boolean>(false);
+
+  readonly activeModelVoices = computed<string[]>(() => {
+    const activeId = (this.config()?.openRouterTtsModel || this.openRouterTtsModelInput).trim();
+    const found = this.liveTtsModels().find((m) => m.id === activeId);
+    return found?.supportedVoices ?? [];
+  });
 
   newToken = '';
   newOpenRouterToken = '';
   openRouterModelInput = 'openai/gpt-4o-mini';
+  openRouterTtsModelInput = 'openai/gpt-4o-mini-tts-2025-12-15';
+  openRouterTtsVoiceInput = '';
+  openRouterTtsInstructionsInput = '';
 
   async ngOnInit(): Promise<void> {
     await this.loadConfig();
+    this.loadLiveTtsModels();
   }
 
   async loadConfig(): Promise<void> {
@@ -62,8 +77,23 @@ export class SettingsPageComponent implements OnInit {
       const cfg = await this.bridge.getConfig();
       this.config.set(cfg);
       this.openRouterModelInput = cfg.openRouterModel || 'openai/gpt-4o-mini';
+      this.openRouterTtsModelInput = cfg.openRouterTtsModel || 'openai/gpt-4o-mini-tts-2025-12-15';
+      this.openRouterTtsVoiceInput = cfg.openRouterTtsVoice || '';
+      this.openRouterTtsInstructionsInput = cfg.openRouterTtsInstructions || '';
     } finally {
       this.isLoading.set(false);
+    }
+  }
+
+  async loadLiveTtsModels(): Promise<void> {
+    this.isLoadingVoices.set(true);
+    try {
+      const models = await this.bridge.getOpenRouterTtsModels();
+      this.liveTtsModels.set(models);
+    } catch {
+      // Non-blocking: user can still enter any voice/reference ID manually
+    } finally {
+      this.isLoadingVoices.set(false);
     }
   }
 
@@ -82,6 +112,16 @@ export class SettingsPageComponent implements OnInit {
       provider === 'openrouter'
         ? 'Çeviri sağlayıcısı OpenRouter olarak ayarlandı.'
         : 'Çeviri sağlayıcısı OpenAI olarak ayarlandı.'
+    );
+  }
+
+  async selectTtsProvider(provider: AiProvider): Promise<void> {
+    await this.bridge.setTtsProvider(provider);
+    await this.loadConfig();
+    this.showFeedback(
+      provider === 'openrouter'
+        ? 'Dublaj (TTS) sağlayıcısı OpenRouter olarak ayarlandı.'
+        : 'Dublaj (TTS) sağlayıcısı OpenAI olarak ayarlandı.'
     );
   }
 
@@ -117,7 +157,51 @@ export class SettingsPageComponent implements OnInit {
     this.openRouterModelInput = target;
     await this.bridge.setOpenRouterModel(target);
     await this.loadConfig();
-    this.showFeedback(`OpenRouter modeli güncellendi: ${target}`);
+    this.showFeedback(`OpenRouter çeviri modeli güncellendi: ${target}`);
+  }
+
+  async saveOpenRouterTtsModel(model?: string): Promise<void> {
+    const target = (model ?? this.openRouterTtsModelInput).trim();
+    if (!target) return;
+    this.openRouterTtsModelInput = target;
+    await this.bridge.setOpenRouterTtsModel(target);
+    await this.loadConfig();
+
+    const preset = this.openRouterTtsModels.find((m) => m.id === target);
+    const liveMatch = this.liveTtsModels().find((m) => m.id === target);
+    const suggestedVoice =
+      preset?.defaultVoice ||
+      (liveMatch && liveMatch.supportedVoices.length > 0 ? liveMatch.supportedVoices[0] : '');
+
+    if (suggestedVoice) {
+      this.openRouterTtsVoiceInput = suggestedVoice;
+      await this.bridge.setOpenRouterTtsVoice(suggestedVoice);
+      await this.loadConfig();
+    }
+
+    this.showFeedback(`OpenRouter dublaj (TTS) modeli güncellendi: ${target}`);
+  }
+
+  async saveOpenRouterTtsVoice(voice?: string): Promise<void> {
+    const target = (voice ?? this.openRouterTtsVoiceInput).trim();
+    this.openRouterTtsVoiceInput = target;
+    await this.bridge.setOpenRouterTtsVoice(target);
+    await this.loadConfig();
+    this.showFeedback(
+      target
+        ? `OpenRouter TTS Voice ID kaydedildi: ${target}`
+        : 'OpenRouter TTS Voice ID temizlendi.'
+    );
+  }
+
+  async saveOpenRouterTtsInstructions(): Promise<void> {
+    const target = this.openRouterTtsInstructionsInput.trim();
+    this.openRouterTtsInstructionsInput = target;
+    await this.bridge.setOpenRouterTtsInstructions(target);
+    await this.loadConfig();
+    this.showFeedback(
+      target ? 'TTS konuşma stili (instructions) kaydedildi.' : 'TTS konuşma stili temizlendi.'
+    );
   }
 
   private showFeedback(msg: string): void {

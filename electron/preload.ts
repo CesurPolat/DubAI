@@ -1,8 +1,15 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { AiProvider } from './services/config.service';
-import { AppConfigSummary, SelectedMediaFile, SetupStatus } from './services/setup.service';
+import {
+  AppConfigSummary,
+  OpenRouterTtsModelInfo,
+  SelectedMediaFile,
+  SetupStatus
+} from './services/setup.service';
 import { Content } from './DTOs/content';
 import {
+  AnalyzeCharactersRequest,
+  ExportSrtRequest,
   ExportVideoRequest,
   MediaProbeResult,
   PipelineProgressEvent,
@@ -12,14 +19,20 @@ import {
   TranslatedSegmentDTO,
   TranslateRequest
 } from './services/dubbing.service';
+import { AnalyzedLineResult } from './services/gpt.service';
 
 export interface IAPIs {
   // Setup Service
   SelectDirectory: () => Promise<string>;
   SetGPTToken: (token: string) => Promise<boolean>;
   SetAiProvider: (provider: AiProvider) => Promise<boolean>;
+  SetTtsProvider: (provider: AiProvider) => Promise<boolean>;
   SetOpenRouterToken: (token: string) => Promise<boolean>;
   SetOpenRouterModel: (model: string) => Promise<boolean>;
+  SetOpenRouterTtsModel: (model: string) => Promise<boolean>;
+  SetOpenRouterTtsVoice: (voice: string) => Promise<boolean>;
+  SetOpenRouterTtsInstructions: (instructions: string) => Promise<boolean>;
+  GetOpenRouterTtsModels: () => Promise<OpenRouterTtsModelInfo[]>;
   SetupChecker: () => Promise<SetupStatus>;
   GetConfig: () => Promise<AppConfigSummary>;
   SelectMediaFile: () => Promise<SelectedMediaFile | null>;
@@ -34,10 +47,19 @@ export interface IAPIs {
   PreparePreview: (filePath: string, projectId: string) => Promise<string>;
   ExtractSubtitleTrack: (filePath: string, streamIndex: number) => Promise<SubtitleSegmentDTO[]>;
   ImportSrtFile: (filePath?: string) => Promise<SubtitleSegmentDTO[] | null>;
+  AnalyzeCharacters: (req: AnalyzeCharactersRequest) => Promise<AnalyzedLineResult[]>;
   TranslateSegments: (req: TranslateRequest) => Promise<TranslatedSegmentDTO[]>;
   SynthesizeDub: (req: SynthesizeDubRequest) => Promise<SynthesizeDubResult>;
   ExportDubbedVideo: (req: ExportVideoRequest) => Promise<string | null>;
+  ExportSrtFile: (req: ExportSrtRequest) => Promise<string | null>;
+  CancelPipeline: () => Promise<boolean>;
+  PausePipeline: () => Promise<boolean>;
+  ResumePipeline: () => Promise<boolean>;
+  SaveWorkspaceState: (json: string) => Promise<boolean>;
+  LoadWorkspaceState: () => Promise<string | null>;
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => () => void;
+  OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
+  OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => () => void;
 }
 
 const APIs: IAPIs = {
@@ -45,8 +67,14 @@ const APIs: IAPIs = {
   SelectDirectory: () => ipcRenderer.invoke('selectVideosDirectory'),
   SetGPTToken: (token: string) => ipcRenderer.invoke('setGPTToken', token),
   SetAiProvider: (provider: AiProvider) => ipcRenderer.invoke('setAiProvider', provider),
+  SetTtsProvider: (provider: AiProvider) => ipcRenderer.invoke('setTtsProvider', provider),
   SetOpenRouterToken: (token: string) => ipcRenderer.invoke('setOpenRouterToken', token),
   SetOpenRouterModel: (model: string) => ipcRenderer.invoke('setOpenRouterModel', model),
+  SetOpenRouterTtsModel: (model: string) => ipcRenderer.invoke('setOpenRouterTtsModel', model),
+  SetOpenRouterTtsVoice: (voice: string) => ipcRenderer.invoke('setOpenRouterTtsVoice', voice),
+  SetOpenRouterTtsInstructions: (instructions: string) =>
+    ipcRenderer.invoke('setOpenRouterTtsInstructions', instructions),
+  GetOpenRouterTtsModels: () => ipcRenderer.invoke('getOpenRouterTtsModels'),
   SetupChecker: () => ipcRenderer.invoke('setupChecker'),
   GetConfig: () => ipcRenderer.invoke('getConfig'),
   SelectMediaFile: () => ipcRenderer.invoke('selectMediaFile'),
@@ -63,13 +91,30 @@ const APIs: IAPIs = {
   ExtractSubtitleTrack: (filePath: string, streamIndex: number) =>
     ipcRenderer.invoke('extractSubtitleTrack', filePath, streamIndex),
   ImportSrtFile: (filePath?: string) => ipcRenderer.invoke('importSrtFile', filePath),
+  AnalyzeCharacters: (req: AnalyzeCharactersRequest) => ipcRenderer.invoke('analyzeCharacters', req),
   TranslateSegments: (req: TranslateRequest) => ipcRenderer.invoke('translateSegments', req),
   SynthesizeDub: (req: SynthesizeDubRequest) => ipcRenderer.invoke('synthesizeDub', req),
   ExportDubbedVideo: (req: ExportVideoRequest) => ipcRenderer.invoke('exportDubbedVideo', req),
+  ExportSrtFile: (req: ExportSrtRequest) => ipcRenderer.invoke('exportSrtFile', req),
+  CancelPipeline: () => ipcRenderer.invoke('cancelPipeline'),
+  PausePipeline: () => ipcRenderer.invoke('pausePipeline'),
+  ResumePipeline: () => ipcRenderer.invoke('resumePipeline'),
+  SaveWorkspaceState: (json: string) => ipcRenderer.invoke('saveWorkspaceState', json),
+  LoadWorkspaceState: () => ipcRenderer.invoke('loadWorkspaceState'),
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: PipelineProgressEvent) => cb(payload);
     ipcRenderer.on('pipeline:progress', listener);
     return () => ipcRenderer.removeListener('pipeline:progress', listener);
+  },
+  OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: TranslatedSegmentDTO[]) => cb(payload);
+    ipcRenderer.on('pipeline:translationBatch', listener);
+    return () => ipcRenderer.removeListener('pipeline:translationBatch', listener);
+  },
+  OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: AnalyzedLineResult[]) => cb(payload);
+    ipcRenderer.on('pipeline:analysisBatch', listener);
+    return () => ipcRenderer.removeListener('pipeline:analysisBatch', listener);
   }
 };
 

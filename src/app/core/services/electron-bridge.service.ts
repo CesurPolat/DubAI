@@ -1,16 +1,20 @@
 import { Injectable } from '@angular/core';
 import type { Content } from '../../../../electron/DTOs/content';
 import type {
+  AnalyzeCharactersRequest,
+  ExportSrtRequest,
   ExportVideoRequest,
   SynthesizeDubRequest,
   SynthesizeDubResult,
   TranslatedSegmentDTO,
   TranslateRequest
 } from '../../../../electron/services/dubbing.service';
+import type { AnalyzedLineResult } from '../../../../electron/services/gpt.service';
 import type {
   AiProvider,
   AppConfigSummary,
   MediaProbeResult,
+  OpenRouterTtsModelInfo,
   PipelineProgressEvent,
   SelectedMediaFile,
   SubtitleSegment
@@ -52,6 +56,13 @@ export class ElectronBridgeService {
     return true;
   }
 
+  async setTtsProvider(provider: AiProvider): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SetTtsProvider === 'function') {
+      return window.API.SetTtsProvider(provider);
+    }
+    return true;
+  }
+
   async setOpenRouterToken(token: string): Promise<boolean> {
     if (this.isElectron && typeof window.API.SetOpenRouterToken === 'function') {
       return window.API.SetOpenRouterToken(token);
@@ -66,6 +77,34 @@ export class ElectronBridgeService {
     return true;
   }
 
+  async setOpenRouterTtsModel(model: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SetOpenRouterTtsModel === 'function') {
+      return window.API.SetOpenRouterTtsModel(model);
+    }
+    return true;
+  }
+
+  async setOpenRouterTtsVoice(voice: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SetOpenRouterTtsVoice === 'function') {
+      return window.API.SetOpenRouterTtsVoice(voice);
+    }
+    return true;
+  }
+
+  async setOpenRouterTtsInstructions(instructions: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SetOpenRouterTtsInstructions === 'function') {
+      return window.API.SetOpenRouterTtsInstructions(instructions);
+    }
+    return true;
+  }
+
+  async getOpenRouterTtsModels(): Promise<OpenRouterTtsModelInfo[]> {
+    if (this.isElectron && typeof window.API.GetOpenRouterTtsModels === 'function') {
+      return window.API.GetOpenRouterTtsModels();
+    }
+    return [];
+  }
+
   async getConfig(): Promise<AppConfigSummary> {
     if (this.isElectron && typeof window.API.GetConfig === 'function') {
       return window.API.GetConfig();
@@ -73,11 +112,15 @@ export class ElectronBridgeService {
     return {
       videosDirectory: 'C:\\Users\\Studio\\Videos\\DubAI (Tarayıcı Önizleme)',
       aiProvider: 'openai',
+      ttsProvider: 'openai',
       hasGptToken: false,
       maskedGptToken: '',
       hasOpenRouterToken: false,
       maskedOpenRouterToken: '',
       openRouterModel: 'openai/gpt-4o-mini',
+      openRouterTtsModel: 'openai/gpt-4o-mini-tts-2025-12-15',
+      openRouterTtsVoice: '',
+      openRouterTtsInstructions: '',
       ffmpegInstalled: false
     };
   }
@@ -127,6 +170,11 @@ export class ElectronBridgeService {
     return window.API.ImportSrtFile(filePath);
   }
 
+  async analyzeCharacters(req: AnalyzeCharactersRequest): Promise<AnalyzedLineResult[]> {
+    this.requireElectron('Karakter ve ton analizi');
+    return window.API.AnalyzeCharacters(req);
+  }
+
   async translateSegments(req: TranslateRequest): Promise<TranslatedSegmentDTO[]> {
     this.requireElectron('AI Çeviri');
     return window.API.TranslateSegments(req);
@@ -142,9 +190,72 @@ export class ElectronBridgeService {
     return window.API.ExportDubbedVideo(req);
   }
 
+  async exportSrtFile(req: ExportSrtRequest): Promise<string | null> {
+    this.requireElectron('SRT kaydetme');
+    return window.API.ExportSrtFile(req);
+  }
+
+  async cancelPipeline(): Promise<boolean> {
+    if (this.isElectron && typeof window.API.CancelPipeline === 'function') {
+      return window.API.CancelPipeline();
+    }
+    return true;
+  }
+
+  async pausePipeline(): Promise<boolean> {
+    if (this.isElectron && typeof window.API.PausePipeline === 'function') {
+      return window.API.PausePipeline();
+    }
+    return false;
+  }
+
+  async resumePipeline(): Promise<boolean> {
+    if (this.isElectron && typeof window.API.ResumePipeline === 'function') {
+      return window.API.ResumePipeline();
+    }
+    return false;
+  }
+
+  async saveWorkspaceState(json: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SaveWorkspaceState === 'function') {
+      return window.API.SaveWorkspaceState(json);
+    }
+    try {
+      localStorage.setItem('dubai_workspace_state', json);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async loadWorkspaceState(): Promise<string | null> {
+    if (this.isElectron && typeof window.API.LoadWorkspaceState === 'function') {
+      return window.API.LoadWorkspaceState();
+    }
+    try {
+      return localStorage.getItem('dubai_workspace_state');
+    } catch {
+      return null;
+    }
+  }
+
   onPipelineProgress(cb: (event: PipelineProgressEvent) => void): () => void {
     if (this.isElectron && typeof window.API.OnPipelineProgress === 'function') {
       return window.API.OnPipelineProgress(cb);
+    }
+    return () => {};
+  }
+
+  onTranslationBatch(cb: (batch: TranslatedSegmentDTO[]) => void): () => void {
+    if (this.isElectron && typeof window.API.OnTranslationBatch === 'function') {
+      return window.API.OnTranslationBatch(cb);
+    }
+    return () => {};
+  }
+
+  onAnalysisBatch(cb: (batch: AnalyzedLineResult[]) => void): () => void {
+    if (this.isElectron && typeof window.API.OnAnalysisBatch === 'function') {
+      return window.API.OnAnalysisBatch(cb);
     }
     return () => {};
   }
