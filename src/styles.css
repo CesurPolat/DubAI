@@ -1,2 +1,67 @@
-/* You can add global styles to this file, and also import other style files */
 @import "tailwindcss";
+
+:root {
+  /* Atmospheric Flow Gradients (Welcome / Setup) */
+  --dub-bg-primary: radial-gradient(circle at 50% 0%, #60a5fa 0%, #3b82f6 42%, #1d4ed8 100%);
+  --dub-bg-success: radial-gradient(circle at 50% 0%, #34d399 0%, #10b981 45%, #047857 100%);
+  --dub-bg-error: radial-gradient(circle at 50% 0%, #fb7185 0%, #f43f5e 45%, #be123c 100%);
+
+  /* Dark Studio Surfaces (NLE Workspace) */
+  --dub-studio-bg: #0b0f19;
+  --dub-studio-panel: #0f1524;
+  --dub-studio-elevated: #141c2f;
+  --dub-studio-surface: rgba(255, 255, 255, 0.04);
+  --dub-studio-border: rgba(255, 255, 255, 0.08);
+  --dub-studio-border-strong: rgba(255, 255, 255, 0.14);
+  --dub-studio-accent: #38bdf8;
+  --dub-studio-accent-soft: rgba(56, 189, 248, 0.14);
+
+  /* Glass & Motion */
+  --dub-glass-bg: rgba(255, 255, 255, 0.08);
+  --dub-glass-border: rgba(255, 255, 255, 0.16);
+  --dub-ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background-color: var(--dub-studio-bg);
+  color: #e2e8f0;
+}
+
+.font-display {
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+}
+
+.font-mono-code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Studio custom thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}
+
+/* Subtle dot grid for stage background */
+.studio-stage-grid {
+  background-color: #070a12;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px);
+  background-size: 20px 20px;
+}

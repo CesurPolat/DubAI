@@ -1,60 +1,51 @@
-import { Component } from '@angular/core';
-import { NgIcon, provideIcons } from "@ng-icons/core";
-import { matCopyright, matSettings, matMenu, matClose, matSubtitles } from '@ng-icons/material-icons/baseline';
-import { ContentPickerComponent } from "../components/content-picker/content-picker.component";
-import { ContentViewerComponent } from "../components/content-viewer/content-viewer.component";
-import { gsap } from "gsap";
+import { Component, HostListener, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { slidingComponents } from '../../../shared/utils/animation.utils';
-import { Content } from '../../../../../electron/DTOs/content';
-import { RouterLink } from '@angular/router';
+import { WorkspaceStoreService } from '../../../core/services/workspace-store.service';
+import { StudioTopbarComponent } from '../components/studio-topbar/studio-topbar.component';
+import { MediaBinComponent } from '../components/media-bin/media-bin.component';
+import { PreviewStageComponent } from '../components/preview-stage/preview-stage.component';
+import { DubbingInspectorComponent } from '../components/dubbing-inspector/dubbing-inspector.component';
+import { StudioTimelineComponent } from '../components/studio-timeline/studio-timeline.component';
+import { ImportModalComponent } from '../components/import-modal/import-modal.component';
 
 @Component({
   selector: 'app-home-page',
-  imports: [NgIcon, CommonModule, ContentPickerComponent, ContentViewerComponent, RouterLink],
-  providers: [provideIcons({ matSettings, matCopyright, matMenu, matClose, matSubtitles })],
+  standalone: true,
+  imports: [
+    CommonModule,
+    StudioTopbarComponent,
+    MediaBinComponent,
+    PreviewStageComponent,
+    DubbingInspectorComponent,
+    StudioTimelineComponent,
+    ImportModalComponent
+  ],
   templateUrl: './home-page.component.html',
   styleUrl: './home-page.component.css'
 })
 export class HomePageComponent {
+  readonly store = inject(WorkspaceStoreService);
 
-  backgroundColor:string = "bg-blue-400";
+  @HostListener('window:keydown', ['$event'])
+  onKeyDown(event: KeyboardEvent): void {
+    const target = event.target as HTMLElement | null;
+    const isEditingField =
+      target?.tagName === 'INPUT' ||
+      target?.tagName === 'TEXTAREA' ||
+      target?.tagName === 'SELECT' ||
+      target?.isContentEditable;
 
-  currentView: 'contentPicker' | 'contentViewer' = 'contentPicker';
+    if (isEditingField) return;
 
-  contentInfo?: Content;
-
-  isMenuOpen: boolean = false;
-
-  ngAfterViewInit() {
-    //this.changeView('contentPicker');
-    gsap.set(`#${this.currentView}`, { display: 'block' });
-
+    if (event.code === 'Space') {
+      event.preventDefault();
+      this.store.togglePlay();
+    } else if (event.code === 'ArrowLeft') {
+      event.preventDefault();
+      this.store.skip(-2);
+    } else if (event.code === 'ArrowRight') {
+      event.preventDefault();
+      this.store.skip(2);
+    }
   }
-
-  onContentPicked(contentInfo: Content) {
-    this.contentInfo = contentInfo;
-    slidingComponents(this.currentView, 'contentViewer');
-
-  }
-
-  settingsButtonEntered() {
-    gsap.to("#settingsBtn", {
-      rotate: 60,
-      duration: 0.2,
-    });
-
-  }
-
-  settingsButtonExited() {
-    gsap.to("#settingsBtn", {
-      rotate: 0,
-      duration: 0.2,
-    });
-  }
-
-  toggleMenu() {
-    this.isMenuOpen = !this.isMenuOpen;
-  }
-
 }

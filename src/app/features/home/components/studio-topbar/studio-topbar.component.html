@@ -1,0 +1,126 @@
+<header class="h-12 shrink-0 bg-[#0f1524] border-b border-white/[0.08] px-3 flex items-center justify-between gap-3 select-none">
+  <!-- Brand + Active Project Name -->
+  <div class="flex items-center gap-3 min-w-0">
+    <div class="flex items-center gap-2 pr-3 border-r border-white/[0.08]">
+      <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-sm shadow-sky-500/20">
+        <ng-icon name="matGraphicEq" class="text-white text-base"></ng-icon>
+      </div>
+      <div class="leading-none">
+        <span class="font-display font-bold text-sm tracking-tight text-white">DubAI</span>
+        <span class="block text-[10px] text-sky-400/90 font-medium tracking-wider uppercase">Studio</span>
+      </div>
+    </div>
+
+    <input
+      type="text"
+      [ngModel]="store.activeProject().name"
+      (ngModelChange)="onProjectNameChange($event)"
+      aria-label="Proje Adı"
+      class="bg-transparent hover:bg-white/[0.04] focus:bg-white/[0.06] text-sm font-medium text-slate-100 px-2 py-1 rounded-md border border-transparent focus:border-sky-400/50 outline-none truncate w-48 lg:w-64 transition"
+    />
+
+    <!-- Source -> Target Language Pair -->
+    <div class="hidden xl:flex items-center gap-1.5 bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1 text-xs">
+      <select
+        [ngModel]="store.activeProject().sourceLang"
+        (ngModelChange)="onSourceLangChange($event)"
+        class="bg-transparent text-slate-200 outline-none cursor-pointer"
+        aria-label="Kaynak Dil"
+      >
+        @for (lang of languages; track lang.code) {
+          <option [value]="lang.code" class="bg-[#0f1524] text-slate-100">{{ lang.label }}</option>
+        }
+      </select>
+      <span class="text-slate-500">→</span>
+      <select
+        [ngModel]="store.activeProject().targetLang"
+        (ngModelChange)="onTargetLangChange($event)"
+        class="bg-transparent text-sky-300 font-medium outline-none cursor-pointer"
+        aria-label="Hedef Dil"
+      >
+        @for (lang of languages; track lang.code) {
+          <option [value]="lang.code" class="bg-[#0f1524] text-slate-100">{{ lang.label }}</option>
+        }
+      </select>
+    </div>
+  </div>
+
+  <!-- Center: Active Job Progress OR Studio Pipeline Quick Actions -->
+  <div class="flex items-center gap-2">
+    @if (store.jobState().running) {
+      <div class="flex items-center gap-2.5 bg-sky-500/10 border border-sky-400/30 rounded-lg px-3 py-1.5">
+        <span class="w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span>
+        <span class="text-xs text-sky-200 font-medium truncate max-w-48">{{ store.jobState().label }}</span>
+        <div class="w-20 h-1.5 bg-white/10 rounded-full overflow-hidden">
+          <div class="h-full bg-sky-400 transition-all duration-200" [style.width.%]="store.jobState().progress"></div>
+        </div>
+        <span class="font-mono-code text-[11px] text-sky-300">{{ store.jobState().progress }}%</span>
+      </div>
+    } @else {
+      <div class="flex items-center bg-white/[0.03] border border-white/[0.08] rounded-lg p-0.5 gap-0.5">
+        <button
+          (click)="store.runStudioAction('transcribe')"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+          title="Sesten metin çıkar"
+        >
+          <ng-icon name="matAutoAwesome" class="text-sm text-sky-400"></ng-icon>
+          <span class="hidden md:inline">Transcribe</span>
+        </button>
+        <button
+          (click)="store.runStudioAction('translate')"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+          title="Segmentleri hedef dile çevir"
+        >
+          <ng-icon name="matTranslate" class="text-sm text-violet-400"></ng-icon>
+          <span class="hidden md:inline">Çevir</span>
+        </button>
+        <button
+          (click)="store.runStudioAction('dub')"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+          title="Dublaj kanalını sentezle"
+        >
+          <ng-icon name="matRecordVoiceOver" class="text-sm text-emerald-400"></ng-icon>
+          <span class="hidden md:inline">Dublaj Üret</span>
+        </button>
+      </div>
+    }
+  </div>
+
+  <!-- Right: Import, Export, Views, Settings -->
+  <div class="flex items-center gap-1.5">
+    <button
+      (click)="store.importModalOpen.set(true)"
+      class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] text-slate-100 border border-white/[0.08] transition cursor-pointer"
+    >
+      <ng-icon name="matUploadFile" class="text-sm text-sky-400"></ng-icon>
+      <span>İçe Aktar</span>
+    </button>
+
+    <button
+      (click)="store.exportSrt('translated')"
+      class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition shadow-sm shadow-sky-500/20 cursor-pointer"
+      title="Çevrilmiş SRT dosyasını indir"
+    >
+      <ng-icon name="matDownload" class="text-sm"></ng-icon>
+      <span>Dışa Aktar</span>
+    </button>
+
+    <div class="w-px h-5 bg-white/[0.08] mx-1"></div>
+
+    <a
+      routerLink="/subtitle-editor"
+      class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+      title="Tam Ekran Altyazı Tablosu"
+    >
+      <ng-icon name="matSubtitles" class="text-lg"></ng-icon>
+    </a>
+
+    <a
+      routerLink="/settings"
+      class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+      title="Stüdyo Ayarları"
+    >
+      <ng-icon name="matSettings" class="text-lg"></ng-icon>
+    </a>
+  </div>
+</header>

@@ -1,61 +1,22 @@
-<div class="text-white h-screen flex flex-col items-center justify-between transition duration-300"
-    [ngClass]="backgroundColor">
+<div class="h-screen w-screen overflow-hidden bg-[#0b0f19] text-slate-100 flex flex-col">
+  <!-- Top Command & Status Bar -->
+  <app-studio-topbar></app-studio-topbar>
 
-    <div class="w-full h-6 relative z-[70]">
-        <!-- <ng-icon name="matSettings" id="settingsBtn" class="float-end text-3xl m-4 cursor-pointer"
-            (mouseenter)="settingsButtonEntered()" (mouseleave)="settingsButtonExited()"></ng-icon> -->
-        
-        <!-- Animated Hamburger to Close Button -->
-        <button (click)="toggleMenu()" class="float-end m-4 focus:outline-none group select-none cursor-pointer" aria-label="Menu">
-            <svg class="w-8 h-8 fill-current text-white transition-transform duration-500" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                <!-- Top Line -->
-                <rect 
-                    class="transition-all duration-300 origin-center"
-                    [attr.y]="isMenuOpen ? '11' : '5'" 
-                    x="4" width="16" height="2" rx="1"
-                    [class.rotate-45]="isMenuOpen">
-                </rect>
-                <!-- Middle Line -->
-                <rect 
-                    class="transition-all duration-300"
-                    [class.opacity-0]="isMenuOpen"
-                    y="11" x="4" width="16" height="2" rx="1">
-                </rect>
-                <!-- Bottom Line -->
-                <rect 
-                    class="transition-all duration-300 origin-center"
-                    [attr.y]="isMenuOpen ? '11' : '17'" 
-                    x="4" width="16" height="2" rx="1"
-                    [class.-rotate-45]="isMenuOpen">
-                </rect>
-            </svg>
-        </button>
-    </div>
+  <!-- Center 3-Panel NLE Workspace -->
+  <div class="flex-1 min-h-0 flex overflow-hidden">
+    <!-- Left: Projects & Media Bin -->
+    <app-media-bin></app-media-bin>
 
-    <div class="">
-        <app-content-picker id="contentPicker" class="component" (contentPicked)="onContentPicked($event)"></app-content-picker>
-        <app-content-viewer id="contentViewer" class="component" [contentInfo]="contentInfo"></app-content-viewer>
-    </div>
+    <!-- Center: Preview Stage & Transport -->
+    <app-preview-stage class="flex-1 min-w-0"></app-preview-stage>
 
-    <div class="h-6">
-        <a class="font-medium underline mt-2 text-sm text-white w-sm" target="_blank"
-            href="https://github.com/CesurPolat/DubAI">github.com/CesurPolat/DubAI</a>
-    </div>
+    <!-- Right: Subtitle & Dubbing Inspector -->
+    <app-dubbing-inspector></app-dubbing-inspector>
+  </div>
 
-    <!-- Full screen Menu Overlay -->
-    <div *ngIf="isMenuOpen" class="fixed inset-0 bg-black/90 z-50 flex flex-col items-center justify-center transition-all duration-300 select-none">
-        <div class="flex flex-col items-center space-y-10">
-            <button routerLink="/subtitle-editor" (click)="toggleMenu()" class="text-white text-4xl font-light transition-all transform hover:scale-110 cursor-pointer group relative pb-2 flex items-center space-x-4">
-                <ng-icon name="matSubtitles" class="text-4xl"></ng-icon>
-                <span>Subtitle Editor</span>
-                <span class="absolute bottom-0 left-0 w-full h-[2px] bg-white transform scale-x-0 group-hover:scale-x-100 transition-transform duration-300 origin-left"></span>
-            </button>
-            <button routerLink="/settings" (click)="toggleMenu()" class="text-white text-4xl font-light transition-all transform hover:scale-110 cursor-pointer group relative pb-2 flex items-center space-x-4">
-                <ng-icon name="matSettings" class="text-4xl"></ng-icon>
-                <span>Settings</span>
-                <span class="absolute bottom-0 left-0 w-full h-[2px] bg-white transform scale-x-0 group-hover:scale-x-100 transition-transform duration-300 origin-left"></span>
-            </button>
-        </div>
-    </div>
+  <!-- Bottom: Multi-Track Interactive Timeline -->
+  <app-studio-timeline></app-studio-timeline>
 
+  <!-- Import Media Modal (URL / Local) -->
+  <app-import-modal></app-import-modal>
 </div>

@@ -1,0 +1,120 @@
+@if (store.importModalOpen()) {
+  <div
+    class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    (click)="close()"
+  >
+    <div
+      class="w-full max-w-lg rounded-2xl bg-[#0f1524] border border-white/[0.12] shadow-2xl shadow-black/70 overflow-hidden"
+      (click)="$event.stopPropagation()"
+    >
+      <!-- Modal Header -->
+      <div class="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
+        <div>
+          <h2 class="font-display font-semibold text-base text-white">Projeye Medya İçe Aktar</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Web bağlantısı çekin veya yerel video/ses dosyası ekleyin.</p>
+        </div>
+        <button
+          (click)="close()"
+          class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] cursor-pointer"
+        >
+          <ng-icon name="matClose" class="text-lg"></ng-icon>
+        </button>
+      </div>
+
+      <!-- Tabs -->
+      <div class="px-5 pt-4 flex gap-2">
+        <button
+          (click)="activeTab.set('url'); errorMessage.set('')"
+          class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium border transition cursor-pointer"
+          [ngClass]="activeTab() === 'url'
+            ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
+            : 'bg-white/[0.02] border-white/[0.08] text-slate-400 hover:text-slate-200'"
+        >
+          <ng-icon name="matLink" class="text-base"></ng-icon>
+          <span>Web URL (yt-dlp)</span>
+        </button>
+
+        <button
+          (click)="activeTab.set('local'); errorMessage.set('')"
+          class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium border transition cursor-pointer"
+          [ngClass]="activeTab() === 'local'
+            ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
+            : 'bg-white/[0.02] border-white/[0.08] text-slate-400 hover:text-slate-200'"
+        >
+          <ng-icon name="matFolderOpen" class="text-base"></ng-icon>
+          <span>Yerel Dosya</span>
+        </button>
+      </div>
+
+      <!-- Content -->
+      <div class="p-5">
+        @if (activeTab() === 'url') {
+          <div class="space-y-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1.5">Medya URL</label>
+              <input
+                type="url"
+                [(ngModel)]="urlInput"
+                (keydown.enter)="submitUrl()"
+                placeholder="https://www.youtube.com/watch?v=..."
+                class="w-full bg-black/35 border border-white/[0.12] focus:border-sky-400/60 focus:ring-2 focus:ring-sky-500/20 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none"
+              />
+            </div>
+
+            @if (errorMessage()) {
+              <div class="p-3 rounded-lg bg-rose-500/12 border border-rose-500/30 text-xs text-rose-300">
+                {{ errorMessage() }}
+              </div>
+            }
+
+            <div class="flex justify-end gap-2 pt-2">
+              <button
+                (click)="close()"
+                class="px-4 py-2 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/[0.06] cursor-pointer"
+              >İptal</button>
+              <button
+                (click)="submitUrl()"
+                [disabled]="isLoading()"
+                class="px-5 py-2 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 flex items-center gap-2 transition cursor-pointer"
+              >
+                @if (isLoading()) {
+                  <app-loading class="scale-75"></app-loading>
+                  <span>Metadata Alınıyor...</span>
+                } @else {
+                  <span>Projeye Ekle</span>
+                }
+              </button>
+            </div>
+          </div>
+        } @else {
+          <div
+            (dragover)="onDragOver($event)"
+            (dragleave)="onDragLeave($event)"
+            (drop)="onDrop($event)"
+            class="rounded-xl border-2 border-dashed p-8 text-center transition"
+            [ngClass]="isDragOver()
+              ? 'border-sky-400 bg-sky-500/12'
+              : 'border-white/[0.14] bg-black/25'"
+          >
+            <ng-icon name="matUploadFile" class="text-4xl text-sky-400 mb-2"></ng-icon>
+            <p class="text-sm font-medium text-white">Video veya ses dosyasını buraya sürükleyin</p>
+            <p class="text-xs text-slate-400 mt-1">MP4, MKV, MOV, WEBM, MP3, WAV desteklenir</p>
+
+            <div class="mt-5 flex items-center justify-center gap-2">
+              <label class="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold cursor-pointer transition">
+                Bilgisayardan Seç
+                <input type="file" accept="video/*,audio/*" class="hidden" (change)="onFileInputSelected($event)" />
+              </label>
+              <button
+                (click)="pickLocalDialog()"
+                class="px-4 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-slate-200 cursor-pointer transition"
+              >
+                Electron Diyaloğu
+              </button>
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+  </div>
+}

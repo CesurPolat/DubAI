@@ -1,10 +1,10 @@
 import { DownloadItem, Event, ipcMain, WebContents } from "electron";
 import { ConfigService } from "./config.service";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import { promisify } from "util";
 import { Content } from "../DTOs/content";
 
-const execPromise = promisify(exec);
+const execFilePromise = promisify(execFile);
 
 export class WebInstallationService {
 
@@ -61,13 +61,26 @@ export class WebInstallationService {
   }
 
   async getContent(url: string): Promise<Content> {
+    const trimmed = url.trim();
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error('Geçersiz URL formatı.');
+    }
 
-    const { stdout } = await execPromise(`yt-dlp -J "${url}"`, {encoding:"utf-8"});
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Yalnızca http:// veya https:// adresleri desteklenir.');
+    }
+
+    const { stdout } = await execFilePromise('yt-dlp', ['-J', trimmed], {
+      encoding: 'utf-8',
+      maxBuffer: 25 * 1024 * 1024
+    });
 
     const jsonResult: Content = JSON.parse(stdout);
 
     return jsonResult;
-
   }
 
   

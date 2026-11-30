@@ -1,0 +1,116 @@
+export type SegmentStatus = 'draft' | 'translated' | 'dubbed';
+
+export type AudioMixMode = 'original' | 'mix' | 'dubbed';
+
+export type SubtitleOverlayMode = 'both' | 'translated' | 'original' | 'off';
+
+export type InspectorTab = 'segments' | 'media';
+
+export interface SubtitleSegment {
+  id: string;
+  start: number; // seconds
+  end: number;   // seconds
+  speaker: string;
+  originalText: string;
+  translatedText: string;
+  voice: string;
+  status: SegmentStatus;
+}
+
+export interface MediaAsset {
+  id: string;
+  title: string;
+  sourceType: 'url' | 'local' | 'demo';
+  sourcePathOrUrl: string;
+  objectUrl?: string;
+  thumbnailUrl?: string;
+  duration: number; // seconds
+  resolution?: string;
+  uploader?: string;
+  formatLabel?: string;
+  fileSizeBytes?: number;
+  addedAt: string;
+}
+
+export interface TrackState {
+  id: 'video' | 'originalAudio' | 'dubAudio' | 'subtitles';
+  label: string;
+  code: string;
+  muted: boolean;
+  solo: boolean;
+  locked: boolean;
+}
+
+export interface StudioProject {
+  id: string;
+  name: string;
+  sourceLang: string;
+  targetLang: string;
+  updatedAt: string;
+  mediaAssets: MediaAsset[];
+  activeMediaId: string | null;
+  segments: SubtitleSegment[];
+}
+
+export interface PipelineJobState {
+  running: boolean;
+  label: string;
+  progress: number; // 0 - 100
+}
+
+export interface AppConfigSummary {
+  videosDirectory: string;
+  hasGptToken: boolean;
+  maskedGptToken: string;
+  ffmpegInstalled: boolean;
+}
+
+export interface SelectedMediaFile {
+  path: string;
+  name: string;
+  size: number;
+  ext: string;
+}
+
+export const AI_VOICES = [
+  { id: 'alloy', label: 'Alloy (Nötr)' },
+  { id: 'nova', label: 'Nova (Doğal Kadın)' },
+  { id: 'onyx', label: 'Onyx (Derin Erkek)' },
+  { id: 'echo', label: 'Echo (Sıcak Erkek)' },
+  { id: 'shimmer', label: 'Shimmer (Enerjik)' },
+  { id: 'fable', label: 'Fable (Anlatıcı)' }
+];
+
+export const LANGUAGE_OPTIONS = [
+  { code: 'en', label: 'İngilizce (EN)' },
+  { code: 'tr', label: 'Türkçe (TR)' },
+  { code: 'de', label: 'Almanca (DE)' },
+  { code: 'es', label: 'İspanyolca (ES)' },
+  { code: 'fr', label: 'Fransızca (FR)' },
+  { code: 'ja', label: 'Japonca (JA)' }
+];
+
+export function formatTimecode(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = Math.floor(safe % 60);
+  const cs = Math.floor((safe % 1) * 100);
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+export function formatShortTime(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const mins = Math.floor(safe / 60);
+  const secs = Math.floor(safe % 60);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatSrtTimestamp(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = Math.floor(safe % 60);
+  const ms = Math.floor((safe % 1) * 1000);
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}

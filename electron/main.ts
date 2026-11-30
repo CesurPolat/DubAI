@@ -9,8 +9,11 @@ import { ConfigService } from './services/config.service';
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 800,
-    height: 600,
+    width: 1280,
+    height: 800,
+    minWidth: 1024,
+    minHeight: 680,
+    backgroundColor: '#0b0f19',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs')
     }

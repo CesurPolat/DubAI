@@ -1,0 +1,174 @@
+<section class="flex-1 min-w-0 h-full flex flex-col bg-[#070a12] select-none">
+  <!-- Stage Canvas -->
+  <div class="flex-1 min-h-0 studio-stage-grid p-4 flex items-center justify-center relative overflow-hidden">
+    @if (store.activeMedia(); as media) {
+      <div class="relative w-full max-w-3xl aspect-video rounded-xl overflow-hidden bg-[#0b0f19] border border-white/[0.1] shadow-2xl shadow-black/60 flex items-center justify-center">
+        <!-- Real Local Video if dropped -->
+        @if (media.objectUrl && !media.resolution?.includes('Audio')) {
+          <video
+            #videoPlayer
+            [src]="media.objectUrl"
+            (loadedmetadata)="onVideoMetadataLoaded($event)"
+            class="w-full h-full object-contain bg-black"
+          ></video>
+        } @else if (media.thumbnailUrl) {
+          <img [src]="media.thumbnailUrl" [alt]="media.title" class="w-full h-full object-cover opacity-85" />
+          <div class="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/30"></div>
+        } @else {
+          <!-- Stylized Studio Monitor Canvas -->
+          <div class="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(56,189,248,0.16),_transparent_60%),linear-gradient(180deg,#0e1526_0%,#080c16_100%)]"></div>
+          <div class="relative z-10 flex flex-col items-center text-center px-6">
+            <div class="w-14 h-14 rounded-2xl bg-sky-500/12 border border-sky-400/25 flex items-center justify-center mb-3">
+              <ng-icon
+                [name]="media.resolution?.includes('Audio') ? 'matAudiotrack' : 'matMovie'"
+                class="text-3xl text-sky-400"
+              ></ng-icon>
+            </div>
+            <p class="font-display font-semibold text-base text-white/95 max-w-md truncate">{{ media.title }}</p>
+            <p class="text-xs text-slate-400 mt-1">
+              {{ media.resolution || '1920×1080' }} • {{ media.formatLabel || 'MP4' }} • {{ media.uploader || 'Stüdyo' }}
+            </p>
+            <!-- Animated Mini EQ Bars while playing -->
+            <div class="mt-4 flex items-end gap-1 h-6">
+              @for (bar of [35, 70, 50, 90, 60, 80, 45, 75, 55, 65, 40]; track $index) {
+                <span
+                  class="w-1 rounded-full bg-sky-400/70 transition-all duration-150"
+                  [style.height.%]="store.isPlaying() ? ((bar + ($index * 17)) % 95) + 10 : 18"
+                ></span>
+              }
+            </div>
+          </div>
+        }
+
+        <!-- Top-left Monitor Telemetry Pill -->
+        <div class="absolute top-3 left-3 z-20 flex items-center gap-2 px-2.5 py-1 rounded-md bg-black/60 backdrop-blur-md border border-white/[0.1] text-[11px]">
+          <span class="w-1.5 h-1.5 rounded-full" [ngClass]="store.isPlaying() ? 'bg-emerald-400 animate-pulse' : 'bg-sky-400'"></span>
+          <span class="font-mono-code text-slate-200">{{ formatTimecode(store.currentTime()) }}</span>
+          <span class="text-slate-500">|</span>
+          <span class="text-slate-400 uppercase text-[10px]">{{ store.audioMixMode() }}</span>
+        </div>
+
+        <!-- Top-right Completion Badge -->
+        <div class="absolute top-3 right-3 z-20 px-2.5 py-1 rounded-md bg-black/60 backdrop-blur-md border border-white/[0.1] text-[11px] text-slate-300">
+          <span class="font-mono-code text-emerald-400">{{ store.completionStats().dubbed }}</span>/{{ store.completionStats().total }} dublaj
+        </div>
+
+        <!-- Live Synced Subtitle Overlay -->
+        @if (store.subtitleOverlayMode() !== 'off' && store.activeSegmentAtPlayhead(); as seg) {
+          <div class="absolute bottom-4 inset-x-6 z-20 flex flex-col items-center pointer-events-none">
+            <div class="max-w-xl px-4 py-2 rounded-lg bg-black/78 backdrop-blur-md border border-white/[0.12] text-center shadow-lg">
+              @if (store.subtitleOverlayMode() === 'both' || store.subtitleOverlayMode() === 'translated') {
+                <p class="text-sm md:text-base font-medium text-white leading-snug">
+                  {{ seg.translatedText || seg.originalText }}
+                </p>
+              }
+              @if (store.subtitleOverlayMode() === 'both' || store.subtitleOverlayMode() === 'original') {
+                <p
+                  class="leading-snug"
+                  [ngClass]="store.subtitleOverlayMode() === 'both' ? 'text-xs text-slate-300/80 mt-1' : 'text-sm md:text-base font-medium text-white'"
+                >
+                  {{ seg.originalText }}
+                </p>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    } @else {
+      <!-- Empty Project Stage -->
+      <div class="text-center max-w-sm p-8 rounded-2xl bg-[#0f1524]/90 border border-white/[0.08]">
+        <div class="w-12 h-12 mx-auto rounded-xl bg-sky-500/15 border border-sky-400/25 flex items-center justify-center mb-3">
+          <ng-icon name="matMovie" class="text-2xl text-sky-400"></ng-icon>
+        </div>
+        <h2 class="font-display font-semibold text-base text-white">Sahne Boş</h2>
+        <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+          Çalışmaya başlamak için bir web URL'si yapıştırın veya bilgisayarınızdan video/ses dosyası içe aktarın.
+        </p>
+        <button
+          (click)="store.importModalOpen.set(true)"
+          class="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold transition cursor-pointer"
+        >
+          <ng-icon name="matAdd" class="text-base"></ng-icon>
+          <span>Medya İçe Aktar</span>
+        </button>
+      </div>
+    }
+  </div>
+
+  <!-- Transport & Monitoring Bar -->
+  <div class="h-11 shrink-0 bg-[#0f1524] border-t border-white/[0.08] px-4 flex items-center justify-between gap-3">
+    <!-- Left: Timecode -->
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="font-mono-code text-xs text-sky-400 font-medium">{{ formatTimecode(store.currentTime()) }}</span>
+      <span class="font-mono-code text-xs text-slate-600">/</span>
+      <span class="font-mono-code text-xs text-slate-400">{{ formatTimecode(store.duration()) }}</span>
+    </div>
+
+    <!-- Center: Transport Controls -->
+    <div class="flex items-center gap-1.5">
+      <button
+        (click)="store.skip(-5)"
+        class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+        title="5 saniye geri"
+      >
+        <ng-icon name="matReplay5" class="text-lg"></ng-icon>
+      </button>
+
+      <button
+        (click)="store.togglePlay()"
+        class="w-8 h-8 rounded-full bg-white text-slate-950 hover:bg-sky-300 flex items-center justify-center transition shadow-sm cursor-pointer"
+        title="Oynat / Duraklat (Boşluk)"
+      >
+        <ng-icon [name]="store.isPlaying() ? 'matPause' : 'matPlayArrow'" class="text-xl"></ng-icon>
+      </button>
+
+      <button
+        (click)="store.skip(5)"
+        class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+        title="5 saniye ileri"
+      >
+        <ng-icon name="matForward5" class="text-lg"></ng-icon>
+      </button>
+    </div>
+
+    <!-- Right: Audio Mix, Subtitle Overlay & Playback Rate -->
+    <div class="flex items-center gap-2">
+      <!-- Audio Mix Segmented Control -->
+      <div class="hidden sm:flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg p-0.5 text-[11px]">
+        @for (mode of mixModes; track mode.id) {
+          <button
+            (click)="store.audioMixMode.set(mode.id)"
+            class="px-2 py-0.5 rounded-md transition cursor-pointer"
+            [ngClass]="store.audioMixMode() === mode.id
+              ? 'bg-sky-500/20 text-sky-300 font-medium'
+              : 'text-slate-400 hover:text-slate-200'"
+          >
+            {{ mode.label }}
+          </button>
+        }
+      </div>
+
+      <!-- Subtitle Overlay Mode -->
+      <button
+        (click)="cycleOverlayMode()"
+        class="flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11px] text-slate-300 cursor-pointer"
+        title="Altyazı önizleme modunu değiştir"
+      >
+        <ng-icon name="matSubtitles" class="text-sm text-sky-400"></ng-icon>
+        <span class="hidden md:inline">{{ overlayModeLabel }}</span>
+      </button>
+
+      <!-- Speed Selector -->
+      <select
+        [value]="store.playbackRate()"
+        (change)="store.playbackRate.set(+$any($event.target).value)"
+        aria-label="Oynatma Hızı"
+        class="bg-white/[0.04] border border-white/[0.08] rounded-md px-1.5 py-1 font-mono-code text-[11px] text-slate-300 outline-none cursor-pointer"
+      >
+        @for (r of rates; track r) {
+          <option [value]="r" class="bg-[#0f1524] text-slate-100">{{ r }}x</option>
+        }
+      </select>
+    </div>
+  </div>
+</section>

@@ -1,5 +1,7 @@
-import { ipcMain, dialog, ipcRenderer } from "electron";
+import { ipcMain, dialog } from "electron";
 import { exec } from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
 import { ConfigService } from "./config.service";
 
 export enum SetupStatus {
@@ -9,6 +11,20 @@ export enum SetupStatus {
   NO_FFMPEG = -3,
 }
 
+export interface AppConfigSummary {
+  videosDirectory: string;
+  hasGptToken: boolean;
+  maskedGptToken: string;
+  ffmpegInstalled: boolean;
+}
+
+export interface SelectedMediaFile {
+  path: string;
+  name: string;
+  size: number;
+  ext: string;
+}
+
 export class SetupService {
 
   constructor() {
@@ -16,10 +32,11 @@ export class SetupService {
   }
 
   initListeners(): void {
-    ipcMain.handle('selectVideosDirectory', this.selectVideosDirectory)
-    ipcMain.handle('setGPTToken', (event, token: string) => this.setGPTToken(token))
-    ipcMain.handle('setupChecker', async (event) => this.setupChecker())
-
+    ipcMain.handle('selectVideosDirectory', () => this.selectVideosDirectory());
+    ipcMain.handle('setGPTToken', (event, token: string) => this.setGPTToken(token));
+    ipcMain.handle('setupChecker', async () => this.setupChecker());
+    ipcMain.handle('getConfig', async () => this.getConfig());
+    ipcMain.handle('selectMediaFile', () => this.selectMediaFile());
   }
 
   selectVideosDirectory(): string {
@@ -36,9 +53,54 @@ export class SetupService {
 
   }
 
+  selectMediaFile(): SelectedMediaFile | null {
+    const result = dialog.showOpenDialogSync({
+      properties: ['openFile'],
+      filters: [
+        {
+          name: 'Media Files',
+          extensions: ['mp4', 'mkv', 'mov', 'webm', 'avi', 'mp3', 'wav', 'm4a', 'ogg']
+        }
+      ]
+    })?.[0];
+
+    if (!result) return null;
+
+    let size = 0;
+    try {
+      size = fs.statSync(result).size;
+    } catch {
+      size = 0;
+    }
+
+    return {
+      path: result,
+      name: path.basename(result),
+      size,
+      ext: path.extname(result).replace('.', '').toLowerCase()
+    };
+  }
+
   setGPTToken(token: string): boolean {
     ConfigService.set('gptToken', token);
     return true;
+  }
+
+  async getConfig(): Promise<AppConfigSummary> {
+    const videosDirectory = ConfigService.get('videosDirectory') || '';
+    const token = ConfigService.get('gptToken') || '';
+    const hasGptToken = token.trim().length > 0;
+    const maskedGptToken = hasGptToken
+      ? `${token.slice(0, 4)}••••••••${token.slice(-4)}`
+      : '';
+    const ffmpegInstalled = await this.checkFFmpeg();
+
+    return {
+      videosDirectory,
+      hasGptToken,
+      maskedGptToken,
+      ffmpegInstalled
+    };
   }
 
   async checkFFmpeg(): Promise<boolean> {

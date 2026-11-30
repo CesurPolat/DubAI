@@ -1,14 +1,151 @@
-<div class="min-h-screen bg-slate-900 text-white p-8">
-    <div class="max-w-4xl mx-auto">
-        <div class="flex items-center space-x-4 mb-8">
-            <a routerLink="/home" class="p-2 hover:bg-slate-800 rounded-full transition-colors cursor-pointer">
-                <ng-icon name="matArrowBack" class="text-3xl"></ng-icon>
-            </a>
-            <h1 class="text-4xl font-bold">Settings</h1>
-        </div>
-        
-        <div class="bg-slate-800 rounded-xl p-6 shadow-xl">
-            <p class="text-slate-400">Settings configuration will be here.</p>
-        </div>
+<div class="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col">
+  <!-- Header -->
+  <header class="h-14 bg-[#0f1524] border-b border-white/[0.08] px-5 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <a
+        routerLink="/home"
+        class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+        title="Stüdyoya Dön"
+      >
+        <ng-icon name="matArrowBack" class="text-xl"></ng-icon>
+      </a>
+      <div>
+        <h1 class="font-display font-bold text-base text-white">Stüdyo Ayarları</h1>
+        <p class="text-[11px] text-slate-400">Çalışma dizini, API anahtarları ve sistem bağımlılıkları</p>
+      </div>
     </div>
+
+    <a
+      routerLink="/welcome"
+      class="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition cursor-pointer"
+    >
+      Kurulum Sihirbazını Aç
+    </a>
+  </header>
+
+  <!-- Main Settings Content -->
+  <main class="flex-1 p-6">
+    <div class="max-w-3xl mx-auto space-y-5">
+      @if (feedback()) {
+        <div class="p-3 rounded-xl bg-emerald-500/12 border border-emerald-400/30 text-xs text-emerald-300 flex items-center gap-2">
+          <ng-icon name="matCheckCircle" class="text-base"></ng-icon>
+          <span>{{ feedback() }}</span>
+        </div>
+      }
+
+      <!-- Workspace Directory Card -->
+      <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="font-display font-semibold text-sm text-white">Medya & Proje Klasörü</h2>
+            <p class="text-xs text-slate-400 mt-0.5">İndirilen videolar ve dışa aktarılan dublaj çıktıları buraya kaydedilir.</p>
+          </div>
+          <button
+            (click)="changeDirectory()"
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-white transition cursor-pointer"
+          >
+            <ng-icon name="matFolderOpen" class="text-base text-sky-400"></ng-icon>
+            <span>Klasör Seç</span>
+          </button>
+        </div>
+
+        <div class="font-mono-code text-xs text-slate-300 bg-black/35 border border-white/[0.08] rounded-xl px-3.5 py-2.5 break-all">
+          {{ config()?.videosDirectory || 'Henüz klasör seçilmedi' }}
+        </div>
+      </section>
+
+      <!-- OpenAI / GPT Token Card -->
+      <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="font-display font-semibold text-sm text-white">OpenAI / GPT API Anahtarı</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Whisper transkripsiyon, çeviri ve ses sentezi için kullanılır.</p>
+          </div>
+          @if (config()?.hasGptToken) {
+            <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+              Kayıtlı ({{ config()?.maskedGptToken }})
+            </span>
+          } @else {
+            <span class="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/25">
+              Tanımlı Değil
+            </span>
+          }
+        </div>
+
+        <div class="flex items-center gap-2">
+          <div class="relative flex-1">
+            <input
+              [type]="showTokenInput() ? 'text' : 'password'"
+              [(ngModel)]="newToken"
+              (keydown.enter)="saveToken()"
+              placeholder="sk-proj-..."
+              class="w-full font-mono-code bg-black/35 border border-white/[0.1] focus:border-sky-400/60 rounded-xl pl-3.5 pr-10 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+            />
+            <button
+              (click)="showTokenInput.set(!showTokenInput())"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              title="Göster / Gizle"
+            >
+              <ng-icon [name]="showTokenInput() ? 'matVisibilityOff' : 'matVisibility'" class="text-base"></ng-icon>
+            </button>
+          </div>
+
+          <button
+            (click)="saveToken()"
+            [disabled]="!newToken.trim()"
+            class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 text-xs font-semibold transition cursor-pointer"
+          >
+            Kaydet
+          </button>
+        </div>
+      </section>
+
+      <!-- System Health Card -->
+      <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="font-display font-semibold text-sm text-white">Sistem Bağımlılıkları</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Yerel ses/video işleme araçlarının durumu</p>
+          </div>
+          <button
+            (click)="loadConfig()"
+            class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs text-slate-300 transition cursor-pointer"
+          >
+            <ng-icon name="matRefresh" class="text-sm"></ng-icon>
+            <span>Yenile</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 flex items-center justify-between">
+            <div>
+              <p class="text-xs font-medium text-white">FFmpeg</p>
+              <p class="text-[11px] text-slate-400">Ses ayrıştırma ve render</p>
+            </div>
+            @if (config()?.ffmpegInstalled) {
+              <span class="flex items-center gap-1 text-xs text-emerald-400 font-medium">
+                <ng-icon name="matCheckCircle" class="text-base"></ng-icon>
+                Hazır
+              </span>
+            } @else {
+              <span class="flex items-center gap-1 text-xs text-rose-400 font-medium">
+                <ng-icon name="matError" class="text-base"></ng-icon>
+                Bulunamadı
+              </span>
+            }
+          </div>
+
+          <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 flex items-center justify-between">
+            <div>
+              <p class="text-xs font-medium text-white">yt-dlp</p>
+              <p class="text-[11px] text-slate-400">Web medya metadata çekimi</p>
+            </div>
+            <span class="font-mono-code text-[11px] text-sky-300 bg-sky-500/10 px-2 py-0.5 rounded">
+              execFile aktif
+            </span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
 </div>

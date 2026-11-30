@@ -1,14 +1,159 @@
-<div class="min-h-screen bg-slate-900 text-white p-8">
-    <div class="max-w-4xl mx-auto">
-        <div class="flex items-center space-x-4 mb-8">
-            <a routerLink="/home" class="p-2 hover:bg-slate-800 rounded-full transition-colors cursor-pointer">
-                <ng-icon name="matArrowBack" class="text-3xl"></ng-icon>
-            </a>
-            <h1 class="text-4xl font-bold">Subtitle Editor</h1>
-        </div>
-        
-        <div class="bg-slate-800 rounded-xl p-6 shadow-xl">
-            <p class="text-slate-400">Subtitle editing tools will be here.</p>
-        </div>
+<div class="h-screen w-screen overflow-hidden bg-[#0b0f19] text-slate-100 flex flex-col">
+  <!-- Header -->
+  <header class="h-14 shrink-0 bg-[#0f1524] border-b border-white/[0.08] px-5 flex items-center justify-between gap-4">
+    <div class="flex items-center gap-3 min-w-0">
+      <a
+        routerLink="/home"
+        class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+        title="Stüdyoya Dön"
+      >
+        <ng-icon name="matArrowBack" class="text-xl"></ng-icon>
+      </a>
+      <div class="min-w-0">
+        <h1 class="font-display font-bold text-base text-white truncate">Altyazı Tablosu — {{ store.activeProject().name }}</h1>
+        <p class="text-[11px] text-slate-400">
+          {{ store.activeProject().sourceLang.toUpperCase() }} → {{ store.activeProject().targetLang.toUpperCase() }}
+          • {{ store.activeProject().segments.length }} segment
+        </p>
+      </div>
     </div>
+
+    <div class="flex items-center gap-2">
+      <button
+        (click)="store.addSegment()"
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-slate-100 transition cursor-pointer"
+      >
+        <ng-icon name="matAdd" class="text-sm text-sky-400"></ng-icon>
+        <span>Satır Ekle</span>
+      </button>
+
+      <button
+        (click)="store.runStudioAction('translate')"
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/30 text-violet-200 transition cursor-pointer"
+      >
+        <ng-icon name="matTranslate" class="text-sm"></ng-icon>
+        <span>Eksikleri Çevir</span>
+      </button>
+
+      <button
+        (click)="store.exportSrt('translated')"
+        class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition cursor-pointer"
+      >
+        <ng-icon name="matDownload" class="text-sm"></ng-icon>
+        <span>SRT İndir</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Filter Bar -->
+  <div class="px-5 py-3 border-b border-white/[0.06] bg-[#0d1321] flex flex-wrap items-center justify-between gap-3 shrink-0">
+    <div class="relative w-72">
+      <ng-icon name="matSearch" class="text-base text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></ng-icon>
+      <input
+        type="text"
+        [ngModel]="searchQuery()"
+        (ngModelChange)="searchQuery.set($event)"
+        placeholder="Metin veya konuşmacı ara..."
+        class="w-full bg-black/30 border border-white/[0.1] focus:border-sky-400/50 rounded-lg pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 outline-none"
+      />
+    </div>
+
+    <div class="flex items-center gap-1 bg-white/[0.04] border border-white/[0.08] rounded-lg p-0.5 text-xs">
+      @for (tab of [
+        { id: 'all', label: 'Tümü' },
+        { id: 'draft', label: 'Taslak' },
+        { id: 'translated', label: 'Çevrildi' },
+        { id: 'dubbed', label: 'Dublaj Hazır' }
+      ]; track tab.id) {
+        <button
+          (click)="statusFilter.set($any(tab.id))"
+          class="px-2.5 py-1 rounded-md transition cursor-pointer"
+          [ngClass]="statusFilter() === tab.id ? 'bg-sky-500/20 text-sky-300 font-medium' : 'text-slate-400 hover:text-slate-200'"
+        >{{ tab.label }}</button>
+      }
+    </div>
+  </div>
+
+  <!-- Table Body -->
+  <div class="flex-1 overflow-y-auto p-5">
+    <div class="max-w-6xl mx-auto space-y-2">
+      @if (filteredSegments().length === 0) {
+        <div class="rounded-2xl border border-dashed border-white/[0.1] bg-white/[0.02] p-12 text-center text-sm text-slate-400">
+          Filtreye uyan altyazı satırı bulunamadı.
+        </div>
+      } @else {
+        @for (seg of filteredSegments(); track seg.id; let idx = $index) {
+          <div class="grid grid-cols-12 gap-3 items-start rounded-xl bg-[#0f1524] border border-white/[0.08] hover:border-white/[0.16] p-3 transition">
+            <!-- Index & Timecode -->
+            <div class="col-span-12 md:col-span-2 space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-mono-code text-xs text-slate-500">#{{ idx + 1 }}</span>
+                <span
+                  class="text-[10px] px-1.5 py-0.5 rounded font-medium"
+                  [ngClass]="{
+                    'bg-emerald-500/15 text-emerald-300': seg.status === 'dubbed',
+                    'bg-violet-500/15 text-violet-300': seg.status === 'translated',
+                    'bg-slate-500/20 text-slate-400': seg.status === 'draft'
+                  }"
+                >{{ seg.status }}</span>
+              </div>
+              <div class="font-mono-code text-[11px] text-sky-300 bg-sky-500/10 rounded px-2 py-1">
+                {{ formatSrtTimestamp(seg.start) }}<br />{{ formatSrtTimestamp(seg.end) }}
+              </div>
+            </div>
+
+            <!-- Original Text -->
+            <div class="col-span-12 md:col-span-4">
+              <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-1">Orijinal</label>
+              <textarea
+                rows="2"
+                [ngModel]="seg.originalText"
+                (ngModelChange)="store.updateSegment(seg.id, { originalText: $event })"
+                class="w-full bg-black/30 border border-white/[0.08] focus:border-sky-400/50 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none resize-none"
+              ></textarea>
+            </div>
+
+            <!-- Translated Text -->
+            <div class="col-span-12 md:col-span-4">
+              <label class="block text-[10px] uppercase tracking-wider text-sky-400/80 mb-1">Çeviri / Dublaj</label>
+              <textarea
+                rows="2"
+                [ngModel]="seg.translatedText"
+                (ngModelChange)="store.updateSegment(seg.id, { translatedText: $event, status: $event ? 'translated' : 'draft' })"
+                class="w-full bg-sky-950/20 border border-sky-400/25 focus:border-sky-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none resize-none"
+              ></textarea>
+            </div>
+
+            <!-- Speaker, Voice & Delete -->
+            <div class="col-span-12 md:col-span-2 flex flex-col gap-1.5">
+              <div class="flex items-center gap-1">
+                <input
+                  type="text"
+                  [ngModel]="seg.speaker"
+                  (ngModelChange)="store.updateSegment(seg.id, { speaker: $event })"
+                  class="w-full bg-black/30 border border-white/[0.08] rounded-md px-2 py-1 text-xs text-slate-200 outline-none"
+                />
+                <button
+                  (click)="store.deleteSegment(seg.id)"
+                  class="p-1.5 rounded-md text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                  title="Sil"
+                >
+                  <ng-icon name="matDelete" class="text-sm"></ng-icon>
+                </button>
+              </div>
+              <select
+                [ngModel]="seg.voice"
+                (ngModelChange)="store.updateSegment(seg.id, { voice: $event })"
+                class="w-full bg-black/30 border border-white/[0.08] rounded-md px-2 py-1 text-xs text-slate-300 outline-none cursor-pointer"
+              >
+                @for (v of voices; track v.id) {
+                  <option [value]="v.id" class="bg-[#0f1524] text-slate-100">{{ v.label }}</option>
+                }
+              </select>
+            </div>
+          </div>
+        }
+      }
+    </div>
+  </div>
 </div>

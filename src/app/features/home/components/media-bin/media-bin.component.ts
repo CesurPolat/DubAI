@@ -1,0 +1,77 @@
+import { Component, inject, signal } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { NgIcon, provideIcons } from '@ng-icons/core';
+import {
+  matAdd,
+  matAudiotrack,
+  matChevronLeft,
+  matChevronRight,
+  matFolder,
+  matLink,
+  matMovie,
+  matUploadFile
+} from '@ng-icons/material-icons/baseline';
+import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
+import { formatShortTime } from '../../../../core/models/workspace.models';
+
+@Component({
+  selector: 'app-media-bin',
+  standalone: true,
+  imports: [CommonModule, FormsModule, NgIcon],
+  providers: [
+    provideIcons({
+      matAdd,
+      matAudiotrack,
+      matChevronLeft,
+      matChevronRight,
+      matFolder,
+      matLink,
+      matMovie,
+      matUploadFile
+    })
+  ],
+  templateUrl: './media-bin.component.html'
+})
+export class MediaBinComponent {
+  readonly store = inject(WorkspaceStoreService);
+  readonly isDragOver = signal<boolean>(false);
+  readonly creatingProject = signal<boolean>(false);
+  newProjectName = '';
+
+  readonly formatShortTime = formatShortTime;
+
+  startNewProject(): void {
+    this.creatingProject.set(true);
+    this.newProjectName = '';
+  }
+
+  confirmNewProject(): void {
+    if (!this.newProjectName.trim()) {
+      this.creatingProject.set(false);
+      return;
+    }
+    this.store.createProject(this.newProjectName);
+    this.creatingProject.set(false);
+    this.newProjectName = '';
+  }
+
+  onDragOver(event: DragEvent): void {
+    event.preventDefault();
+    this.isDragOver.set(true);
+  }
+
+  onDragLeave(event: DragEvent): void {
+    event.preventDefault();
+    this.isDragOver.set(false);
+  }
+
+  onDrop(event: DragEvent): void {
+    event.preventDefault();
+    this.isDragOver.set(false);
+    const file = event.dataTransfer?.files?.[0];
+    if (file) {
+      this.store.importDroppedFile(file);
+    }
+  }
+}

@@ -5,6 +5,7 @@ import { SettingsPageComponent } from './features/settings/settings-page/setting
 import { SubtitleEditorPageComponent } from './features/subtitle-editor/subtitle-editor-page/subtitle-editor-page.component';
 
 export const routes: Routes = [
+    { path: '', redirectTo: 'home', pathMatch: 'full' },
     { path: 'welcome', component: WelcomePageComponent },
     { path: 'home', component: HomePageComponent },
     { path: 'settings', component: SettingsPageComponent },
