@@ -1,4 +1,4 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import {
   AudioMixMode,
   InspectorTab,
@@ -15,130 +15,14 @@ import { Content } from '../../../../electron/DTOs/content';
 
 const INITIAL_PROJECTS: StudioProject[] = [
   {
-    id: 'proj-showcase',
-    name: 'DubAI Tanıtım — Türkçe Dublaj',
+    id: 'proj-main',
+    name: 'Yeni MKV Dublaj Projesi',
     sourceLang: 'en',
     targetLang: 'tr',
-    updatedAt: 'Bugün, 13:30',
-    activeMediaId: 'media-demo-1',
-    mediaAssets: [
-      {
-        id: 'media-demo-1',
-        title: 'Keynote_Product_Launch_1080p.mp4',
-        sourceType: 'demo',
-        sourcePathOrUrl: 'demo://Keynote_Product_Launch_1080p.mp4',
-        duration: 45,
-        resolution: '1920×1080',
-        uploader: 'DubAI Studio Örnek',
-        formatLabel: 'MP4 • H.264',
-        addedAt: 'Bugün'
-      }
-    ],
-    segments: [
-      {
-        id: 'seg-1',
-        start: 0.5,
-        end: 6.2,
-        speaker: 'Konuşmacı 1',
-        originalText: 'Welcome to the next generation of desktop AI dubbing workflows.',
-        translatedText: 'Yeni nesil masaüstü yapay zekâ dublaj çalışma ortamına hoş geldiniz.',
-        voice: 'nova',
-        status: 'dubbed'
-      },
-      {
-        id: 'seg-2',
-        start: 6.8,
-        end: 13.5,
-        speaker: 'Konuşmacı 1',
-        originalText: 'Instead of dropping a file and hoping for the best, you stay in full control.',
-        translatedText: 'Dosyayı bırakıp şansa güvenmek yerine her aşamada tam kontrol sizde.',
-        voice: 'nova',
-        status: 'dubbed'
-      },
-      {
-        id: 'seg-3',
-        start: 14.2,
-        end: 21.0,
-        speaker: 'Konuşmacı 2',
-        originalText: 'Inspect every timecode, refine translations, and match voices per speaker.',
-        translatedText: 'Her zaman kodunu inceleyin, çevirileri rafine edin ve konuşmacıya özel ses atayın.',
-        voice: 'onyx',
-        status: 'translated'
-      },
-      {
-        id: 'seg-4',
-        start: 22.0,
-        end: 29.4,
-        speaker: 'Konuşmacı 1',
-        originalText: 'Preview original audio alongside the dubbed track directly on the timeline.',
-        translatedText: 'Orijinal sesi dublaj kanalıyla yan yana, doğrudan zaman çizelgesi üzerinde önizleyin.',
-        voice: 'nova',
-        status: 'translated'
-      },
-      {
-        id: 'seg-5',
-        start: 30.2,
-        end: 37.8,
-        speaker: 'Konuşmacı 2',
-        originalText: 'When everything feels natural, export clean SRT subtitles or your final mix.',
-        translatedText: 'Her şey doğal hissettirdiğinde temiz SRT altyazınızı veya son miksinizi dışa aktarın.',
-        voice: 'onyx',
-        status: 'draft'
-      },
-      {
-        id: 'seg-6',
-        start: 38.6,
-        end: 44.0,
-        speaker: 'Konuşmacı 1',
-        originalText: 'Let us start creating something remarkable together.',
-        translatedText: 'Hadi birlikte harika bir iş çıkarmaya başlayalım.',
-        voice: 'nova',
-        status: 'draft'
-      }
-    ]
-  },
-  {
-    id: 'proj-podcast',
-    name: 'Tech Podcast — Bölüm 12',
-    sourceLang: 'en',
-    targetLang: 'tr',
-    updatedAt: 'Dün',
-    activeMediaId: 'media-demo-2',
-    mediaAssets: [
-      {
-        id: 'media-demo-2',
-        title: 'Episode_12_Audio_Master.wav',
-        sourceType: 'demo',
-        sourcePathOrUrl: 'demo://Episode_12_Audio_Master.wav',
-        duration: 60,
-        resolution: 'Audio • 48kHz',
-        uploader: 'Podcast Master',
-        formatLabel: 'WAV • PCM',
-        addedAt: 'Dün'
-      }
-    ],
-    segments: [
-      {
-        id: 'p-seg-1',
-        start: 1.0,
-        end: 8.5,
-        speaker: 'Sunucu',
-        originalText: 'Today we are talking about local-first creative tools and why speed matters.',
-        translatedText: 'Bugün yerel çalışan kreatif araçları ve hızın neden önemli olduğunu konuşuyoruz.',
-        voice: 'echo',
-        status: 'translated'
-      },
-      {
-        id: 'p-seg-2',
-        start: 9.2,
-        end: 17.0,
-        speaker: 'Konuk',
-        originalText: 'A great workspace lets you iterate in seconds without leaving your flow.',
-        translatedText: 'İyi bir çalışma ortamı akışınızdan kopmadan saniyeler içinde yineleme yapmanızı sağlar.',
-        voice: 'alloy',
-        status: 'draft'
-      }
-    ]
+    updatedAt: 'Hazır',
+    activeMediaId: null,
+    mediaAssets: [],
+    segments: []
   }
 ];
 
@@ -147,11 +31,12 @@ const INITIAL_PROJECTS: StudioProject[] = [
 })
 export class WorkspaceStoreService {
   private bridge = inject(ElectronBridgeService);
+  private zone = inject(NgZone);
 
   // Projects & Selection
   readonly projects = signal<StudioProject[]>(INITIAL_PROJECTS);
   readonly activeProjectId = signal<string>(INITIAL_PROJECTS[0].id);
-  readonly selectedSegmentId = signal<string | null>(INITIAL_PROJECTS[0].segments[0].id);
+  readonly selectedSegmentId = signal<string | null>(null);
 
   // Layout & Inspector UI State
   readonly leftPanelCollapsed = signal<boolean>(false);
@@ -160,10 +45,10 @@ export class WorkspaceStoreService {
   readonly importModalOpen = signal<boolean>(false);
 
   // Playback & Preview State
-  readonly currentTime = signal<number>(1.2);
+  readonly currentTime = signal<number>(0);
   readonly isPlaying = signal<boolean>(false);
   readonly playbackRate = signal<number>(1);
-  readonly audioMixMode = signal<AudioMixMode>('mix');
+  readonly audioMixMode = signal<AudioMixMode>('original');
   readonly subtitleOverlayMode = signal<SubtitleOverlayMode>('both');
 
   // Timeline State
@@ -175,15 +60,16 @@ export class WorkspaceStoreService {
     { id: 'subtitles', label: 'Altyazı', code: 'T1', muted: false, solo: false, locked: false }
   ]);
 
-  // Background AI Job indicator
+  // Background AI / FFmpeg Job indicator
   readonly jobState = signal<PipelineJobState>({
     running: false,
     label: '',
     progress: 0
   });
 
-  // Toast / Status message
-  readonly statusMessage = signal<string>('Stüdyo hazır');
+  // Toast / Status & Error message
+  readonly statusMessage = signal<string>('Başlamak için bir MKV dosyasını pencereye sürükleyip bırakın.');
+  readonly errorMessage = signal<string>('');
 
   // Computed selectors
   readonly activeProject = computed<StudioProject>(() => {
@@ -198,6 +84,12 @@ export class WorkspaceStoreService {
       project.mediaAssets.find((m) => m.id === project.activeMediaId) ??
       project.mediaAssets[0]
     );
+  });
+
+  readonly hasPlayableVideo = computed<boolean>(() => {
+    const media = this.activeMedia();
+    if (!media) return false;
+    return Boolean((media.previewUrl || media.objectUrl) && !media.resolution?.includes('Audio'));
   });
 
   readonly duration = computed<number>(() => {
@@ -230,6 +122,22 @@ export class WorkspaceStoreService {
 
   private playTimer: ReturnType<typeof setInterval> | null = null;
 
+  constructor() {
+    this.bridge.onPipelineProgress((evt) => {
+      this.zone.run(() => {
+        this.jobState.set({
+          running: evt.progress < 100,
+          label: evt.label,
+          progress: evt.progress
+        });
+      });
+    });
+  }
+
+  clearError(): void {
+    this.errorMessage.set('');
+  }
+
   // --- Project actions ---
   selectProject(projectId: string): void {
     this.pause();
@@ -255,7 +163,6 @@ export class WorkspaceStoreService {
     };
     this.projects.update((list) => [newProj, ...list]);
     this.selectProject(id);
-    this.importModalOpen.set(true);
   }
 
   updateActiveProjectMeta(patch: Partial<Pick<StudioProject, 'name' | 'sourceLang' | 'targetLang'>>): void {
@@ -297,38 +204,43 @@ export class WorkspaceStoreService {
   async importLocalViaDialog(): Promise<MediaAsset | null> {
     const selected = await this.bridge.selectMediaFile();
     if (!selected) return null;
-
-    const asset: MediaAsset = {
-      id: `media-${Date.now()}`,
-      title: selected.name,
-      sourceType: 'local',
-      sourcePathOrUrl: selected.path,
-      duration: 90,
-      resolution: ['mp3', 'wav', 'm4a', 'ogg'].includes(selected.ext) ? 'Audio' : 'Local Video',
-      uploader: 'Yerel Disk',
-      formatLabel: selected.ext.toUpperCase(),
-      fileSizeBytes: selected.size,
-      addedAt: 'Az önce'
-    };
-
-    this.attachMediaToActiveProject(asset);
-    return asset;
+    return this.importLocalFilePath(selected.path);
   }
 
-  importDroppedFile(file: File): MediaAsset {
-    const ext = file.name.split('.').pop()?.toLowerCase() || 'media';
+  async importDroppedFile(file: File): Promise<MediaAsset | null> {
+    this.errorMessage.set('');
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const realPath = this.bridge.getPathForFile(file);
+
+    if (ext === 'srt') {
+      if (realPath && this.bridge.isElectron) {
+        await this.importExternalSrt(realPath);
+      } else {
+        const text = await file.text();
+        const segs = this.parseSrtFallback(text);
+        this.replaceActiveSegments(segs);
+        this.statusMessage.set(`${segs.length} altyazı segmenti yüklendi.`);
+      }
+      return null;
+    }
+
+    if (realPath && this.bridge.isElectron) {
+      return this.importLocalFilePath(realPath);
+    }
+
+    // Browser-only fallback when not running inside Electron
     const isAudio = file.type.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'ogg'].includes(ext);
     const objectUrl = URL.createObjectURL(file);
-
     const asset: MediaAsset = {
       id: `media-${Date.now()}`,
       title: file.name,
       sourceType: 'local',
-      sourcePathOrUrl: (file as unknown as { path?: string }).path || file.name,
+      sourcePathOrUrl: file.name,
       objectUrl,
+      previewUrl: objectUrl,
       duration: 60,
       resolution: isAudio ? 'Audio' : 'Video',
-      uploader: 'Sürükle-Bırak',
+      uploader: 'Tarayıcı Önizleme',
       formatLabel: ext.toUpperCase(),
       fileSizeBytes: file.size,
       addedAt: 'Az önce'
@@ -338,27 +250,160 @@ export class WorkspaceStoreService {
     return asset;
   }
 
+  async importLocalFilePath(filePath: string): Promise<MediaAsset | null> {
+    this.errorMessage.set('');
+    const ext = filePath.split('.').pop()?.toLowerCase() || '';
+
+    if (ext === 'srt') {
+      await this.importExternalSrt(filePath);
+      return null;
+    }
+
+    const activeId = this.activeProjectId();
+    this.jobState.set({ running: true, label: 'Medya dosyası analiz ediliyor...', progress: 10 });
+
+    try {
+      const probe = await this.bridge.inspectMedia(filePath);
+      const firstTextTrack = probe.subtitleTracks.find((t) => t.isTextBased) ?? null;
+
+      const assetId = `media-${Date.now()}`;
+      const asset: MediaAsset = {
+        id: assetId,
+        title: probe.fileName,
+        sourceType: 'local',
+        sourcePathOrUrl: probe.filePath,
+        localFilePath: probe.filePath,
+        duration: probe.duration > 0 ? probe.duration : 60,
+        resolution: probe.resolution,
+        videoCodec: probe.videoCodec,
+        audioCodec: probe.audioCodec,
+        uploader: 'Yerel Disk',
+        formatLabel: `${ext.toUpperCase()}${probe.videoCodec ? ' • ' + probe.videoCodec.toUpperCase() : ''}`,
+        fileSizeBytes: probe.fileSize,
+        subtitleTracks: probe.subtitleTracks,
+        activeSubtitleTrackIndex: firstTextTrack ? firstTextTrack.streamIndex : null,
+        addedAt: 'Az önce'
+      };
+
+      this.attachMediaToActiveProject(asset);
+
+      // Update project name if it's still the default name
+      if (this.activeProject().name === 'Yeni MKV Dublaj Projesi') {
+        const cleanTitle = probe.fileName.replace(/\.[^.]+$/, '');
+        this.updateActiveProjectMeta({ name: cleanTitle });
+      }
+
+      // Extract first embedded text subtitle track automatically if present
+      if (firstTextTrack) {
+        const segments = await this.bridge.extractSubtitleTrack(
+          probe.filePath,
+          firstTextTrack.streamIndex
+        );
+        this.replaceActiveSegments(segments);
+        if (firstTextTrack.language && firstTextTrack.language !== 'und') {
+          const lang2 = firstTextTrack.language.slice(0, 2).toLowerCase();
+          if (['en', 'tr', 'de', 'es', 'fr', 'ja'].includes(lang2)) {
+            this.updateActiveProjectMeta({ sourceLang: lang2 });
+          }
+        }
+      }
+
+      // Prepare browser-playable preview (remuxes MKV -> MP4 if needed)
+      const previewPath = await this.bridge.preparePreview(probe.filePath, activeId);
+      const previewUrl = `${this.bridge.getMediaUrl(previewPath)}&v=${Date.now()}`;
+      this.patchMediaAsset(assetId, { previewUrl, objectUrl: previewUrl });
+
+      this.jobState.set({ running: false, label: '', progress: 0 });
+
+      if (firstTextTrack) {
+        this.statusMessage.set(
+          `${probe.fileName} yüklendi — ${this.activeProject().segments.length} gömülü altyazı segmenti çıkarıldı.`
+        );
+      } else if (probe.subtitleTracks.length > 0) {
+        this.statusMessage.set(
+          `${probe.fileName} yüklendi. Gömülü altyazılar görüntü tabanlı (PGS/VobSub) olduğu için harici .srt yükleyebilirsiniz.`
+        );
+      } else {
+        this.statusMessage.set(
+          `${probe.fileName} yüklendi. Gömülü altyazı bulunamadı — harici .srt sürükleyip bırakabilirsiniz.`
+        );
+      }
+
+      return this.activeMedia();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Medya dosyası işlenemedi.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+      this.jobState.set({ running: false, label: '', progress: 0 });
+      throw err;
+    }
+  }
+
+  async selectSubtitleTrack(streamIndex: number): Promise<void> {
+    const media = this.activeMedia();
+    if (!media?.localFilePath) return;
+
+    this.errorMessage.set('');
+    this.jobState.set({ running: true, label: 'Altyazı kanalı çıkarılıyor...', progress: 25 });
+    try {
+      const segments = await this.bridge.extractSubtitleTrack(media.localFilePath, streamIndex);
+      this.replaceActiveSegments(segments);
+      this.patchMediaAsset(media.id, { activeSubtitleTrackIndex: streamIndex });
+      this.statusMessage.set(`Altyazı kanalı yüklendi (${segments.length} segment).`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Altyazı kanalı çıkarılamadı.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+    } finally {
+      this.jobState.set({ running: false, label: '', progress: 0 });
+    }
+  }
+
+  async importExternalSrt(filePath?: string): Promise<void> {
+    this.errorMessage.set('');
+    try {
+      const segments = await this.bridge.importSrtFile(filePath);
+      if (!segments) return;
+      this.replaceActiveSegments(segments);
+      this.statusMessage.set(`Harici SRT yüklendi (${segments.length} segment).`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'SRT dosyası okunamadı.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+    }
+  }
+
   updateActiveMediaDuration(duration: number): void {
     if (!Number.isFinite(duration) || duration <= 0) return;
-    const activeProjId = this.activeProjectId();
     const activeMediaId = this.activeMedia()?.id;
     if (!activeMediaId) return;
+    this.patchMediaAsset(activeMediaId, { duration: Math.round(duration * 10) / 10 });
+  }
 
+  private patchMediaAsset(mediaId: string, patch: Partial<MediaAsset>): void {
+    const activeProjId = this.activeProjectId();
     this.projects.update((list) =>
       list.map((p) => {
         if (p.id !== activeProjId) return p;
         return {
           ...p,
-          mediaAssets: p.mediaAssets.map((m) =>
-            m.id === activeMediaId ? { ...m, duration: Math.round(duration * 10) / 10 } : m
-          )
+          mediaAssets: p.mediaAssets.map((m) => (m.id === mediaId ? { ...m, ...patch } : m))
         };
       })
     );
   }
 
+  private replaceActiveSegments(segments: SubtitleSegment[]): void {
+    const activeId = this.activeProjectId();
+    this.projects.update((list) =>
+      list.map((p) => (p.id === activeId ? { ...p, segments, updatedAt: 'Az önce' } : p))
+    );
+    this.selectedSegmentId.set(segments[0]?.id ?? null);
+  }
+
   private attachMediaToActiveProject(asset: MediaAsset): void {
     const activeId = this.activeProjectId();
+    this.pause();
     this.projects.update((list) =>
       list.map((p) => {
         if (p.id !== activeId) return p;
@@ -389,16 +434,20 @@ export class WorkspaceStoreService {
       this.currentTime.set(0);
     }
     this.isPlaying.set(true);
-    const stepMs = 50;
-    this.playTimer = setInterval(() => {
-      const next = this.currentTime() + (stepMs / 1000) * this.playbackRate();
-      if (next >= this.duration()) {
-        this.currentTime.set(this.duration());
-        this.pause();
-      } else {
-        this.currentTime.set(next);
-      }
-    }, stepMs);
+
+    // Only use virtual timer when there's no real HTML5 video driving playback
+    if (!this.hasPlayableVideo()) {
+      const stepMs = 50;
+      this.playTimer = setInterval(() => {
+        const next = this.currentTime() + (stepMs / 1000) * this.playbackRate();
+        if (next >= this.duration()) {
+          this.currentTime.set(this.duration());
+          this.pause();
+        } else {
+          this.currentTime.set(next);
+        }
+      }, stepMs);
+    }
   }
 
   pause(): void {
@@ -407,6 +456,17 @@ export class WorkspaceStoreService {
       clearInterval(this.playTimer);
       this.playTimer = null;
     }
+  }
+
+  syncTimeFromMedia(seconds: number): void {
+    if (Number.isFinite(seconds)) {
+      this.currentTime.set(seconds);
+    }
+  }
+
+  onMediaEnded(): void {
+    this.pause();
+    this.currentTime.set(this.duration());
   }
 
   seek(seconds: number): void {
@@ -499,102 +559,175 @@ export class WorkspaceStoreService {
     }
   }
 
-  // --- Studio Workflow Actions ---
-  runStudioAction(mode: 'transcribe' | 'translate' | 'dub'): void {
+  // --- Real Studio Workflow Actions (Translate & Dub) ---
+  async runStudioAction(mode: 'translate' | 'dub'): Promise<void> {
     if (this.jobState().running) return;
+    this.errorMessage.set('');
 
-    const labels = {
-      transcribe: 'Ses analiz ediliyor ve altyazı çıkarılıyor...',
-      translate: 'Altyazı segmentleri hedef dile çevriliyor...',
-      dub: 'AI Dublaj sesleri sentezleniyor...'
-    };
+    const project = this.activeProject();
+    if (project.segments.length === 0) {
+      const msg = 'Önce altyazı içeren bir MKV dosyası veya harici .srt dosyası ekleyin.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+      return;
+    }
 
-    this.jobState.set({ running: true, label: labels[mode], progress: 12 });
-
-    const interval = setInterval(() => {
-      const current = this.jobState();
-      if (current.progress >= 96) {
-        clearInterval(interval);
-        this.completeStudioAction(mode);
-      } else {
-        this.jobState.set({
-          ...current,
-          progress: Math.min(98, current.progress + 18)
+    if (mode === 'translate') {
+      this.jobState.set({ running: true, label: 'Altyazılar çevriliyor...', progress: 5 });
+      try {
+        const results = await this.bridge.translateSegments({
+          segments: project.segments.map((s) => ({
+            id: s.id,
+            originalText: s.originalText,
+            start: s.start,
+            end: s.end
+          })),
+          sourceLang: project.sourceLang,
+          targetLang: project.targetLang
         });
+
+        const byId = new Map(results.map((r) => [r.id, r.translatedText]));
+        const activeId = project.id;
+        this.projects.update((list) =>
+          list.map((p) => {
+            if (p.id !== activeId) return p;
+            return {
+              ...p,
+              updatedAt: 'Az önce',
+              segments: p.segments.map((s) => {
+                const translated = byId.get(s.id);
+                if (!translated) return s;
+                return {
+                  ...s,
+                  translatedText: translated,
+                  status: s.status === 'draft' ? 'translated' : s.status
+                };
+              })
+            };
+          })
+        );
+        this.statusMessage.set(`${results.length} segment ${project.targetLang.toUpperCase()} diline çevrildi.`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Çeviri sırasında hata oluştu.';
+        this.errorMessage.set(msg);
+        this.statusMessage.set(msg);
+      } finally {
+        this.jobState.set({ running: false, label: '', progress: 0 });
       }
-    }, 220);
+      return;
+    }
+
+    if (mode === 'dub') {
+      const translatedSegments = project.segments.filter((s) => s.translatedText.trim().length > 0);
+      if (translatedSegments.length === 0) {
+        const msg = 'Dublaj üretmek için önce "Çevir" adımını çalıştırın.';
+        this.errorMessage.set(msg);
+        this.statusMessage.set(msg);
+        return;
+      }
+
+      this.jobState.set({ running: true, label: 'Dublaj sesleri sentezleniyor...', progress: 5 });
+      try {
+        const res = await this.bridge.synthesizeDub({
+          projectId: project.id,
+          duration: this.duration(),
+          segments: translatedSegments.map((s) => ({
+            id: s.id,
+            start: s.start,
+            end: s.end,
+            translatedText: s.translatedText,
+            voice: s.voice
+          }))
+        });
+
+        const dubbedSet = new Set(res.synthesizedIds);
+        const activeId = project.id;
+        this.projects.update((list) =>
+          list.map((p) => {
+            if (p.id !== activeId) return p;
+            return {
+              ...p,
+              updatedAt: 'Az önce',
+              segments: p.segments.map((s) =>
+                dubbedSet.has(s.id) ? { ...s, status: 'dubbed' } : s
+              )
+            };
+          })
+        );
+
+        const media = this.activeMedia();
+        if (media) {
+          const dubTrackUrl = `${this.bridge.getMediaUrl(res.dubTrackPath)}&v=${Date.now()}`;
+          this.patchMediaAsset(media.id, {
+            dubTrackPath: res.dubTrackPath,
+            dubTrackUrl
+          });
+        }
+
+        if (this.audioMixMode() === 'original') {
+          this.audioMixMode.set('mix');
+        }
+        this.statusMessage.set(`Dublaj kanalı hazır (${res.synthesizedIds.length} segment sentezlendi).`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Dublaj üretimi sırasında hata oluştu.';
+        this.errorMessage.set(msg);
+        this.statusMessage.set(msg);
+      } finally {
+        this.jobState.set({ running: false, label: '', progress: 0 });
+      }
+    }
   }
 
-  private completeStudioAction(mode: 'transcribe' | 'translate' | 'dub'): void {
-    const activeId = this.activeProjectId();
-    this.projects.update((list) =>
-      list.map((p) => {
-        if (p.id !== activeId) return p;
+  async exportDubbedVideo(): Promise<void> {
+    if (this.jobState().running) return;
+    this.errorMessage.set('');
 
-        if (mode === 'transcribe' && p.segments.length === 0) {
-          const generated: SubtitleSegment[] = [
-            {
-              id: `seg-${Date.now()}-1`,
-              start: 0.5,
-              end: 5.5,
-              speaker: 'Konuşmacı 1',
-              originalText: 'Auto-transcribed opening line from your media track.',
-              translatedText: '',
-              voice: 'nova',
-              status: 'draft'
-            },
-            {
-              id: `seg-${Date.now()}-2`,
-              start: 6.2,
-              end: 12.0,
-              speaker: 'Konuşmacı 1',
-              originalText: 'You can edit timings and translations directly in the workspace.',
-              translatedText: '',
-              voice: 'nova',
-              status: 'draft'
-            }
-          ];
-          return { ...p, segments: generated, updatedAt: 'Az önce' };
-        }
+    const media = this.activeMedia();
+    if (!media?.localFilePath) {
+      const msg = 'Dışa aktarmak için önce yerel bir video (MKV/MP4) yükleyin.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+      return;
+    }
 
-        if (mode === 'translate') {
-          return {
-            ...p,
-            updatedAt: 'Az önce',
-            segments: p.segments.map((s) => ({
-              ...s,
-              translatedText: s.translatedText || `[${p.targetLang.toUpperCase()}] ${s.originalText}`,
-              status: s.status === 'draft' ? 'translated' : s.status
-            }))
-          };
-        }
+    if (this.audioMixMode() !== 'original' && !media.dubTrackPath) {
+      const msg = 'Dublajlı dışa aktarım için önce "Dublaj Üret" adımını çalıştırın.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+      return;
+    }
 
-        if (mode === 'dub') {
-          return {
-            ...p,
-            updatedAt: 'Az önce',
-            segments: p.segments.map((s) => ({
-              ...s,
-              status: 'dubbed'
-            }))
-          };
-        }
+    this.jobState.set({ running: true, label: 'Dublajlı video dışa aktarılıyor...', progress: 5 });
+    try {
+      const outPath = await this.bridge.exportDubbedVideo({
+        projectId: this.activeProject().id,
+        sourceFilePath: media.localFilePath,
+        dubTrackPath: media.dubTrackPath || '',
+        mixMode: this.audioMixMode(),
+        defaultFileName: this.activeProject().name
+      });
 
-        return p;
-      })
-    );
-
-    this.jobState.set({ running: false, label: '', progress: 0 });
-    const doneMessages = {
-      transcribe: 'Transkripsiyon tamamlandı.',
-      translate: 'Tüm segmentler çevrildi.',
-      dub: 'Dublaj kanalı sentezlendi.'
-    };
-    this.statusMessage.set(doneMessages[mode]);
+      if (outPath) {
+        this.statusMessage.set(`Video kaydedildi: ${outPath}`);
+      } else {
+        this.statusMessage.set('Video dışa aktarma iptal edildi.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Video dışa aktarılamadı.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+    } finally {
+      this.jobState.set({ running: false, label: '', progress: 0 });
+    }
   }
 
   exportSrt(which: 'translated' | 'original' = 'translated'): void {
     const project = this.activeProject();
+    if (project.segments.length === 0) {
+      this.statusMessage.set('Dışa aktarılacak altyazı segmenti yok.');
+      return;
+    }
+
     const lines = project.segments.map((seg, index) => {
       const text = which === 'translated' ? (seg.translatedText || seg.originalText) : seg.originalText;
       return `${index + 1}\n${formatSrtTimestamp(seg.start)} --> ${formatSrtTimestamp(seg.end)}\n${text}\n`;
@@ -608,5 +741,45 @@ export class WorkspaceStoreService {
     a.click();
     URL.revokeObjectURL(url);
     this.statusMessage.set('SRT altyazı dosyası dışa aktarıldı.');
+  }
+
+  private parseSrtFallback(raw: string): SubtitleSegment[] {
+    const normalized = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
+    if (!normalized) return [];
+    const blocks = normalized.split(/\n{2,}/);
+    const segments: SubtitleSegment[] = [];
+
+    for (const block of blocks) {
+      const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+      const timeIdx = lines.findIndex((l) => l.includes('-->'));
+      if (timeIdx === -1) continue;
+      const match = lines[timeIdx].match(
+        /(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})/
+      );
+      if (!match) continue;
+
+      const toSec = (ts: string) => {
+        const [hms, msStr] = ts.replace('.', ',').split(',');
+        const [h, m, s] = hms.split(':').map(Number);
+        return h * 3600 + m * 60 + s + Number((msStr || '0').padEnd(3, '0').slice(0, 3)) / 1000;
+      };
+
+      const start = toSec(match[1]);
+      const end = toSec(match[2]);
+      const text = lines.slice(timeIdx + 1).join(' ').replace(/<[^>]+>/g, '').trim();
+      if (!text) continue;
+
+      segments.push({
+        id: `seg-${segments.length + 1}-${Date.now()}`,
+        start: Math.round(start * 100) / 100,
+        end: Math.round(Math.max(end, start + 0.4) * 100) / 100,
+        speaker: 'Konuşmacı 1',
+        originalText: text,
+        translatedText: '',
+        voice: 'nova',
+        status: 'draft'
+      });
+    }
+    return segments;
   }
 }

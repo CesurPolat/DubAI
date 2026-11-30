@@ -1,6 +1,19 @@
 import { Injectable } from '@angular/core';
 import type { Content } from '../../../../electron/DTOs/content';
-import type { AppConfigSummary, SelectedMediaFile } from '../models/workspace.models';
+import type {
+  ExportVideoRequest,
+  SynthesizeDubRequest,
+  SynthesizeDubResult,
+  TranslatedSegmentDTO,
+  TranslateRequest
+} from '../../../../electron/services/dubbing.service';
+import type {
+  AppConfigSummary,
+  MediaProbeResult,
+  PipelineProgressEvent,
+  SelectedMediaFile,
+  SubtitleSegment
+} from '../models/workspace.models';
 
 @Injectable({
   providedIn: 'root'
@@ -37,9 +50,9 @@ export class ElectronBridgeService {
     }
     return {
       videosDirectory: 'C:\\Users\\Studio\\Videos\\DubAI (Tarayıcı Önizleme)',
-      hasGptToken: true,
-      maskedGptToken: 'sk-p••••••••demo',
-      ffmpegInstalled: true
+      hasGptToken: false,
+      maskedGptToken: '',
+      ffmpegInstalled: false
     };
   }
 
@@ -50,29 +63,76 @@ export class ElectronBridgeService {
     return null;
   }
 
+  getPathForFile(file: File): string {
+    if (this.isElectron && typeof window.API.GetPathForFile === 'function') {
+      try {
+        return window.API.GetPathForFile(file) || '';
+      } catch {
+        return '';
+      }
+    }
+    return (file as unknown as { path?: string }).path || '';
+  }
+
+  getMediaUrl(filePath: string): string {
+    if (this.isElectron && typeof window.API.GetMediaUrl === 'function') {
+      return window.API.GetMediaUrl(filePath);
+    }
+    return filePath;
+  }
+
+  async inspectMedia(filePath: string): Promise<MediaProbeResult> {
+    this.requireElectron('Medya analizi (ffprobe)');
+    return window.API.InspectMedia(filePath);
+  }
+
+  async preparePreview(filePath: string, projectId: string): Promise<string> {
+    this.requireElectron('MKV önizleme hazırlama (ffmpeg)');
+    return window.API.PreparePreview(filePath, projectId);
+  }
+
+  async extractSubtitleTrack(filePath: string, streamIndex: number): Promise<SubtitleSegment[]> {
+    this.requireElectron('MKV altyazı çıkarma (ffmpeg)');
+    return window.API.ExtractSubtitleTrack(filePath, streamIndex);
+  }
+
+  async importSrtFile(filePath?: string): Promise<SubtitleSegment[] | null> {
+    this.requireElectron('SRT dosyası içe aktarma');
+    return window.API.ImportSrtFile(filePath);
+  }
+
+  async translateSegments(req: TranslateRequest): Promise<TranslatedSegmentDTO[]> {
+    this.requireElectron('AI Çeviri');
+    return window.API.TranslateSegments(req);
+  }
+
+  async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
+    this.requireElectron('AI Dublaj sentezi');
+    return window.API.SynthesizeDub(req);
+  }
+
+  async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {
+    this.requireElectron('Video dışa aktarma');
+    return window.API.ExportDubbedVideo(req);
+  }
+
+  onPipelineProgress(cb: (event: PipelineProgressEvent) => void): () => void {
+    if (this.isElectron && typeof window.API.OnPipelineProgress === 'function') {
+      return window.API.OnPipelineProgress(cb);
+    }
+    return () => {};
+  }
+
   async getContent(url: string): Promise<Content> {
     if (this.isElectron && typeof window.API.GetContent === 'function') {
       return window.API.GetContent(url);
     }
+    throw new Error('URL içe aktarma yalnızca Electron masaüstü uygulamasında çalışır.');
+  }
 
-    // Browser dev fallback so UI flow can be tested without Electron
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    let host = 'web';
-    try {
-      host = new URL(url).hostname.replace('www.', '');
-    } catch {
-      throw new Error('Geçersiz URL formatı.');
+  private requireElectron(featureName: string): void {
+    if (!this.isElectron) {
+      throw new Error(`${featureName} için uygulamayı Electron üzerinden (npm run dev) çalıştırın.`);
     }
-
-    return {
-      id: `demo-${Date.now()}`,
-      title: `İçe Aktarılan Medya (${host})`,
-      duration: 128,
-      duration_string: '02:08',
-      uploader: host,
-      webpage_url: url,
-      resolution: '1920x1080',
-      ext: 'mp4'
-    } as Content;
   }
 }

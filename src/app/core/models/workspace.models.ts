@@ -6,6 +6,33 @@ export type SubtitleOverlayMode = 'both' | 'translated' | 'original' | 'off';
 
 export type InspectorTab = 'segments' | 'media';
 
+export interface EmbeddedSubtitleTrack {
+  streamIndex: number;
+  codec: string;
+  language: string;
+  title: string;
+  isTextBased: boolean;
+}
+
+export interface MediaProbeResult {
+  filePath: string;
+  fileName: string;
+  fileSize: number;
+  duration: number;
+  resolution: string;
+  videoCodec: string;
+  audioCodec: string;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  subtitleTracks: EmbeddedSubtitleTrack[];
+}
+
+export interface PipelineProgressEvent {
+  stage: string;
+  label: string;
+  progress: number;
+}
+
 export interface SubtitleSegment {
   id: string;
   start: number; // seconds
@@ -22,13 +49,21 @@ export interface MediaAsset {
   title: string;
   sourceType: 'url' | 'local' | 'demo';
   sourcePathOrUrl: string;
+  localFilePath?: string;
+  previewUrl?: string;
   objectUrl?: string;
+  dubTrackPath?: string;
+  dubTrackUrl?: string;
   thumbnailUrl?: string;
   duration: number; // seconds
   resolution?: string;
+  videoCodec?: string;
+  audioCodec?: string;
   uploader?: string;
   formatLabel?: string;
   fileSizeBytes?: number;
+  subtitleTracks?: EmbeddedSubtitleTrack[];
+  activeSubtitleTrackIndex?: number | null;
   addedAt: string;
 }
 

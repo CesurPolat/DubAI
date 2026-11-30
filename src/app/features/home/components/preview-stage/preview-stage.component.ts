@@ -58,23 +58,62 @@ export class PreviewStageComponent {
   readonly rates = [0.75, 1, 1.25, 1.5];
 
   @ViewChild('videoPlayer') videoPlayer?: ElementRef<HTMLVideoElement>;
+  @ViewChild('dubPlayer') dubPlayer?: ElementRef<HTMLAudioElement>;
 
   constructor() {
     effect(() => {
       const playing = this.store.isPlaying();
       const rate = this.store.playbackRate();
       const time = this.store.currentTime();
-      const el = this.videoPlayer?.nativeElement;
-      if (!el) return;
+      const mixMode = this.store.audioMixMode();
+      const hasDub = Boolean(this.store.activeMedia()?.dubTrackUrl);
 
-      el.playbackRate = rate;
-      if (Math.abs(el.currentTime - time) > 0.35) {
-        el.currentTime = time;
+      const videoEl = this.videoPlayer?.nativeElement;
+      const dubEl = this.dubPlayer?.nativeElement;
+
+      if (videoEl) {
+        videoEl.playbackRate = rate;
+        if (Math.abs(videoEl.currentTime - time) > 0.35) {
+          videoEl.currentTime = time;
+        }
+
+        if (!hasDub || mixMode === 'original') {
+          videoEl.muted = false;
+          videoEl.volume = 1;
+        } else if (mixMode === 'mix') {
+          videoEl.muted = false;
+          videoEl.volume = 0.22;
+        } else {
+          videoEl.muted = true;
+          videoEl.volume = 0;
+        }
+
+        if (playing && videoEl.paused) {
+          videoEl.play().catch(() => {});
+        } else if (!playing && !videoEl.paused) {
+          videoEl.pause();
+        }
       }
-      if (playing && el.paused) {
-        el.play().catch(() => {});
-      } else if (!playing && !el.paused) {
-        el.pause();
+
+      if (dubEl) {
+        dubEl.playbackRate = rate;
+        if (Math.abs(dubEl.currentTime - time) > 0.35) {
+          dubEl.currentTime = time;
+        }
+
+        if (mixMode === 'original') {
+          dubEl.muted = true;
+          dubEl.volume = 0;
+        } else {
+          dubEl.muted = false;
+          dubEl.volume = 1;
+        }
+
+        if (playing && dubEl.paused && time < (dubEl.duration || Infinity)) {
+          dubEl.play().catch(() => {});
+        } else if (!playing && !dubEl.paused) {
+          dubEl.pause();
+        }
       }
     });
   }
@@ -83,6 +122,13 @@ export class PreviewStageComponent {
     const el = event.target as HTMLVideoElement;
     if (el.duration && Number.isFinite(el.duration)) {
       this.store.updateActiveMediaDuration(el.duration);
+    }
+  }
+
+  onVideoTimeUpdate(event: Event): void {
+    const el = event.target as HTMLVideoElement;
+    if (this.store.isPlaying()) {
+      this.store.syncTimeFromMedia(el.currentTime);
     }
   }
 

@@ -3,12 +3,14 @@
   <div class="flex-1 min-h-0 studio-stage-grid p-4 flex items-center justify-center relative overflow-hidden">
     @if (store.activeMedia(); as media) {
       <div class="relative w-full max-w-3xl aspect-video rounded-xl overflow-hidden bg-[#0b0f19] border border-white/[0.1] shadow-2xl shadow-black/60 flex items-center justify-center">
-        <!-- Real Local Video if dropped -->
-        @if (media.objectUrl && !media.resolution?.includes('Audio')) {
+        <!-- Real Playable Video (MKV preview / MP4 / Dropped) -->
+        @if ((media.previewUrl || media.objectUrl) && !media.resolution?.includes('Audio')) {
           <video
             #videoPlayer
-            [src]="media.objectUrl"
+            [src]="media.previewUrl || media.objectUrl"
             (loadedmetadata)="onVideoMetadataLoaded($event)"
+            (timeupdate)="onVideoTimeUpdate($event)"
+            (ended)="store.onMediaEnded()"
             class="w-full h-full object-contain bg-black"
           ></video>
         } @else if (media.thumbnailUrl) {
@@ -38,6 +40,11 @@
               }
             </div>
           </div>
+        }
+
+        <!-- Synced Dubbed Audio Track -->
+        @if (media.dubTrackUrl) {
+          <audio #dubPlayer [src]="media.dubTrackUrl" preload="auto" class="hidden"></audio>
         }
 
         <!-- Top-left Monitor Telemetry Pill -->
@@ -80,9 +87,9 @@
         <div class="w-12 h-12 mx-auto rounded-xl bg-sky-500/15 border border-sky-400/25 flex items-center justify-center mb-3">
           <ng-icon name="matMovie" class="text-2xl text-sky-400"></ng-icon>
         </div>
-        <h2 class="font-display font-semibold text-base text-white">Sahne Boş</h2>
+        <h2 class="font-display font-semibold text-base text-white">MKV Dosyanı Buraya Sürükle</h2>
         <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
-          Çalışmaya başlamak için bir web URL'si yapıştırın veya bilgisayarınızdan video/ses dosyası içe aktarın.
+          Bir .mkv dosyasını pencereye sürükleyip bırakın — gömülü altyazılar otomatik çıkarılır, ardından çeviri ve dublaj üretebilirsiniz.
         </p>
         <button
           (click)="store.importModalOpen.set(true)"

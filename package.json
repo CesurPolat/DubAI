@@ -7,8 +7,8 @@
     "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --out-extension:.js=.cjs --outdir=dist/electron --external:electron",
     "build:angular": "ng build",
     "build": "npm run build:angular && npm run build:electron",
-    "start:electron": "npm run build:electron && wait-on http://localhost:4200 && electron .",
-    "start": "concurrently -k \"ng serve\" \"npm run start:electron\"",
+    "dev:electron": "npm run build:electron && wait-on http://localhost:4200 && electron .",
+    "dev": "concurrently -k \"ng serve\" \"npm run dev:electron\"",
     "watch": "ng build --watch --configuration development",
     "test": "ng test"
   },

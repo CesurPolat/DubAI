@@ -1,4 +1,4 @@
-import { Component, HostListener, inject } from '@angular/core';
+import { Component, HostListener, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { WorkspaceStoreService } from '../../../core/services/workspace-store.service';
 import { StudioTopbarComponent } from '../components/studio-topbar/studio-topbar.component';
@@ -25,6 +25,56 @@ import { ImportModalComponent } from '../components/import-modal/import-modal.co
 })
 export class HomePageComponent {
   readonly store = inject(WorkspaceStoreService);
+  readonly isDraggingFile = signal<boolean>(false);
+
+  private dragCounter = 0;
+
+  @HostListener('window:dragenter', ['$event'])
+  onWindowDragEnter(event: DragEvent): void {
+    if (event.dataTransfer?.types?.includes('Files')) {
+      event.preventDefault();
+      this.dragCounter++;
+      this.isDraggingFile.set(true);
+    }
+  }
+
+  @HostListener('window:dragover', ['$event'])
+  onWindowDragOver(event: DragEvent): void {
+    if (event.dataTransfer?.types?.includes('Files')) {
+      event.preventDefault();
+    }
+  }
+
+  @HostListener('window:dragleave', ['$event'])
+  onWindowDragLeave(event: DragEvent): void {
+    if (event.dataTransfer?.types?.includes('Files')) {
+      event.preventDefault();
+      this.dragCounter = Math.max(0, this.dragCounter - 1);
+      if (this.dragCounter === 0) {
+        this.isDraggingFile.set(false);
+      }
+    }
+  }
+
+  @HostListener('window:drop', ['$event'])
+  async onWindowDrop(event: DragEvent): Promise<void> {
+    if (!event.dataTransfer?.files?.length) return;
+    event.preventDefault();
+    this.dragCounter = 0;
+    this.isDraggingFile.set(false);
+
+    // If Import Modal is open, let the modal handle its own drop
+    if (this.store.importModalOpen()) return;
+
+    const files = Array.from(event.dataTransfer.files);
+    for (const file of files) {
+      try {
+        await this.store.importDroppedFile(file);
+      } catch {
+        // Error is already surfaced in store.errorMessage
+      }
+    }
+  }
 
   @HostListener('window:keydown', ['$event'])
   onKeyDown(event: KeyboardEvent): void {

@@ -71,11 +71,11 @@
         <div class="flex-1 overflow-y-auto p-2.5 space-y-2">
           @if (store.activeProject().segments.length === 0) {
             <div class="p-6 text-center rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02]">
-              <p class="text-xs text-slate-400">Henüz altyazı segmenti yok.</p>
+              <p class="text-xs text-slate-400">Henüz altyazı segmenti yok. Gömülü altyazılı bir MKV sürükleyin veya harici SRT yükleyin.</p>
               <button
-                (click)="store.runStudioAction('transcribe')"
+                (click)="store.importExternalSrt()"
                 class="mt-3 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-xs text-sky-300 font-medium cursor-pointer"
-              >Otomatik Transcribe Başlat</button>
+              >Harici .SRT Yükle</button>
             </div>
           } @else {
             @for (seg of store.activeProject().segments; track seg.id; let idx = $index) {
@@ -238,6 +238,38 @@
                 <span class="block text-[10px] text-slate-500">Boyut</span>
                 <span class="font-mono-code text-slate-200">{{ formatFileSize(media.fileSizeBytes) }}</span>
               </div>
+            </div>
+
+            <div>
+              <span class="block text-[10px] uppercase tracking-wider text-slate-500 mb-1">Gömülü Altyazı Kanalları</span>
+              @if (media.subtitleTracks && media.subtitleTracks.length > 0) {
+                <select
+                  [ngModel]="media.activeSubtitleTrackIndex"
+                  (ngModelChange)="store.selectSubtitleTrack(+$event)"
+                  aria-label="Altyazı Kanalı"
+                  class="w-full bg-black/35 border border-white/[0.1] focus:border-sky-400/50 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 outline-none cursor-pointer"
+                >
+                  @for (track of media.subtitleTracks; track track.streamIndex) {
+                    <option
+                      [value]="track.streamIndex"
+                      [disabled]="!track.isTextBased"
+                      class="bg-[#0f1524] text-slate-100"
+                    >
+                      #{{ track.streamIndex }} • {{ track.language.toUpperCase() }} — {{ track.title }} ({{ track.codec }}{{ track.isTextBased ? '' : ' • görüntü' }})
+                    </option>
+                  }
+                </select>
+              } @else {
+                <p class="text-[11px] text-slate-400 bg-black/25 border border-white/[0.06] rounded-lg p-2">
+                  Gömülü metin altyazı kanalı bulunamadı.
+                </p>
+              }
+              <button
+                (click)="store.importExternalSrt()"
+                class="mt-2 w-full px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-xs font-medium text-slate-200 transition cursor-pointer"
+              >
+                Harici .SRT Dosyası Yükle
+              </button>
             </div>
 
             <div>

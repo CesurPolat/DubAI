@@ -75,12 +75,16 @@ export class ImportModalComponent {
     }
   }
 
-  onFileInputSelected(event: Event): void {
+  async onFileInputSelected(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     if (file) {
-      this.store.importDroppedFile(file);
       this.store.importModalOpen.set(false);
+      try {
+        await this.store.importDroppedFile(file);
+      } catch {
+        // Surfaced via store.errorMessage
+      }
     }
   }
 
@@ -94,13 +98,17 @@ export class ImportModalComponent {
     this.isDragOver.set(false);
   }
 
-  onDrop(event: DragEvent): void {
+  async onDrop(event: DragEvent): Promise<void> {
     event.preventDefault();
     this.isDragOver.set(false);
     const file = event.dataTransfer?.files?.[0];
     if (file) {
-      this.store.importDroppedFile(file);
       this.store.importModalOpen.set(false);
+      try {
+        await this.store.importDroppedFile(file);
+      } catch {
+        // Surfaced via store.errorMessage
+      }
     }
   }
 }
