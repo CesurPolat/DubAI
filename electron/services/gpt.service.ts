@@ -10,6 +10,13 @@ export interface TranslationInputItem {
   text: string;
   start: number;
   end: number;
+  speaker?: string;
+  gapAfterSec?: number;
+}
+
+export interface TranslationContextWindow {
+  previous?: Array<{ speaker?: string; original: string; translated: string }>;
+  next?: Array<{ speaker?: string; original: string }>;
 }
 
 export interface CharacterAnalysisItem {
@@ -17,11 +24,14 @@ export interface CharacterAnalysisItem {
   text: string;
   start: number;
   end: number;
+  pitchHz?: number;
+  audioGenderHint?: 'female' | 'male' | 'uncertain';
 }
 
 export interface CharacterProfile {
   name: string;
   voice: string;
+  gender?: 'female' | 'male';
 }
 
 export interface AnalyzedLineResult {
@@ -206,7 +216,8 @@ export class GptService {
     items: TranslationInputItem[],
     sourceLang: string,
     targetLang: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    context?: TranslationContextWindow
   ): Promise<Record<string, string>> {
     if (items.length === 0) return {};
 
@@ -216,25 +227,48 @@ export class GptService {
 
     const payload = items.map((item) => ({
       id: item.id,
+      ...(item.speaker ? { speaker: item.speaker } : {}),
       durationSec: Math.max(0.5, Math.round((item.end - item.start) * 10) / 10),
+      ...(item.gapAfterSec !== undefined && item.gapAfterSec <= 0.65
+        ? { continuesNext: true }
+        : {}),
       text: item.text
     }));
 
+    const turkishStyleGuidance =
+      targetLang === 'tr'
+        ? ` For Turkish dubbing: write genuinely natural, idiomatic, everyday spoken Turkish — NEVER stiff literal "translate-ese". ` +
+          `Use natural spoken rhythm, contractions, and exclamations appropriate to the character's age and emotion. ` +
+          `Keep "sen/siz" formality strictly consistent between the same characters across lines and with previousContext. `
+        : '';
+
+    const userPayload: Record<string, unknown> = { items: payload };
+    if (context?.previous && context.previous.length > 0) {
+      userPayload['previousContext'] = context.previous;
+    }
+    if (context?.next && context.next.length > 0) {
+      userPayload['nextContext'] = context.next;
+    }
+
     const body: Record<string, unknown> = {
       model: cfg.model,
-      temperature: 0.2,
+      temperature: 0.3,
       messages: [
         {
           role: 'system',
           content:
-            `You are an expert audiovisual dubbing translator. Translate subtitle lines from ${srcName} to natural, spoken ${dstName} suitable for voiceover dubbing. ` +
-            `Keep each translated line concise enough to fit comfortably within its durationSec. ` +
-            `Preserve tone and meaning. Escape any double quotes inside strings properly (or use single quotes). ` +
+            `You are a senior audiovisual dubbing dialogue adapter translating from ${srcName} into natural, idiomatic spoken ${dstName} for professional voice acting. ` +
+            `Rules: ` +
+            `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, recurring names/terms, tone, and register before translating. ` +
+            `2) When consecutive lines by the same speaker form one continuous sentence (especially when "continuesNext": true), adapt the FULL sentence naturally in ${dstName} word order first, then split it smoothly across those line IDs so it flows seamlessly when spoken aloud. ` +
+            `3) Keep each line's spoken length natural for its durationSec so voice actors do not have to rush or clip words. ` +
+            turkishStyleGuidance +
+            `4) Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. ` +
             `Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`
         },
         {
           role: 'user',
-          content: JSON.stringify({ items: payload })
+          content: JSON.stringify(userPayload)
         }
       ]
     };
@@ -282,8 +316,20 @@ export class GptService {
     // If model returned malformed JSON on a multi-item batch, split in half and retry automatically
     if (items.length > 1) {
       const mid = Math.ceil(items.length / 2);
-      const left = await this.translateBatch(items.slice(0, mid), sourceLang, targetLang, signal);
-      const right = await this.translateBatch(items.slice(mid), sourceLang, targetLang, signal);
+      const left = await this.translateBatch(
+        items.slice(0, mid),
+        sourceLang,
+        targetLang,
+        signal,
+        context
+      );
+      const right = await this.translateBatch(
+        items.slice(mid),
+        sourceLang,
+        targetLang,
+        signal,
+        context
+      );
       return { ...left, ...right };
     }
 
@@ -296,8 +342,46 @@ export class GptService {
     return { [items[0].id]: fallbackText || items[0].text };
   }
 
+  private readonly femaleVoices = new Set(['nova', 'shimmer', 'alloy']);
+  private readonly maleVoices = new Set(['onyx', 'echo', 'fable']);
+
+  private inferGenderFromSpeakerName(name: string): 'female' | 'male' | null {
+    const n = name.toLowerCase();
+    if (
+      /\b(kadın|kadin|kız|kiz|anne|abla|teyze|hala|nine|hemşire|hemsire|kraliçe|kralice|prenses|hanım|hanim|bayan|woman|girl|female|mother|mom|sister|aunt|nurse|queen|princess|lady|mrs\.?|ms\.?|miss)\b/i.test(
+        n
+      )
+    ) {
+      return 'female';
+    }
+    if (
+      /\b(erkek|adam|baba|abi|ağabey|amca|dayı|dede|kral|prens|bay|man|boy|male|father|dad|brother|uncle|king|prince|mr\.?|sir)\b/i.test(
+        n
+      )
+    ) {
+      return 'male';
+    }
+    return null;
+  }
+
+  private normalizeVoiceForGender(
+    voice: string,
+    gender: 'female' | 'male' | null,
+    pitchHz?: number
+  ): string {
+    const v = voice.toLowerCase();
+    if (gender === 'female' && !this.femaleVoices.has(v)) {
+      return pitchHz && pitchHz >= 225 ? 'shimmer' : 'nova';
+    }
+    if (gender === 'male' && !this.maleVoices.has(v)) {
+      return pitchHz && pitchHz <= 115 ? 'onyx' : 'echo';
+    }
+    return v;
+  }
+
   private parseAnalysisJson(
-    rawContent: string
+    rawContent: string,
+    itemsById?: Map<string, CharacterAnalysisItem>
   ): { characters: CharacterProfile[]; lines: AnalyzedLineResult[] } | null {
     const cleaned = rawContent
       .trim()
@@ -308,34 +392,68 @@ export class GptService {
     const tryParse = (candidate: string) => {
       try {
         const parsed = JSON.parse(candidate) as {
-          characters?: Array<{ name?: string; voice?: string }>;
+          characters?: Array<{ name?: string; voice?: string; gender?: string }>;
           lines?: Array<{
             id?: string;
             speaker?: string;
             voice?: string;
+            gender?: string;
             speakingStyle?: string;
           }>;
         };
         if (!Array.isArray(parsed?.lines)) return null;
         const validVoices = new Set(['alloy', 'nova', 'onyx', 'echo', 'shimmer', 'fable']);
+
+        const charGenderMap = new Map<string, 'female' | 'male'>();
         const characters: CharacterProfile[] = (parsed.characters || [])
           .filter((c) => c && typeof c.name === 'string' && c.name.trim().length > 0)
-          .map((c) => ({
-            name: c.name!.trim(),
-            voice: validVoices.has(String(c.voice || '').toLowerCase())
+          .map((c) => {
+            const name = c.name!.trim();
+            const rawGender = String(c.gender || '').toLowerCase();
+            const explicitGender: 'female' | 'male' | null =
+              rawGender === 'female' || rawGender === 'male'
+                ? rawGender
+                : this.inferGenderFromSpeakerName(name);
+            const rawVoice = validVoices.has(String(c.voice || '').toLowerCase())
               ? String(c.voice).toLowerCase()
-              : 'nova'
-          }));
+              : explicitGender === 'male'
+                ? 'echo'
+                : 'nova';
+            const voice = this.normalizeVoiceForGender(rawVoice, explicitGender);
+            const finalGender: 'female' | 'male' =
+              explicitGender ?? (this.femaleVoices.has(voice) ? 'female' : 'male');
+            charGenderMap.set(name.toLowerCase(), finalGender);
+            return { name, voice, gender: finalGender };
+          });
+
         const lines: AnalyzedLineResult[] = parsed.lines
           .filter((l) => l && typeof l.id === 'string')
-          .map((l) => ({
-            id: l.id!,
-            speaker: (l.speaker || 'Konuşmacı 1').trim(),
-            voice: validVoices.has(String(l.voice || '').toLowerCase())
+          .map((l) => {
+            const speaker = (l.speaker || 'Konuşmacı 1').trim();
+            const item = itemsById?.get(l.id!);
+            const rawGender = String(l.gender || '').toLowerCase();
+            const explicitGender: 'female' | 'male' | null =
+              rawGender === 'female' || rawGender === 'male'
+                ? rawGender
+                : charGenderMap.get(speaker.toLowerCase()) ??
+                  this.inferGenderFromSpeakerName(speaker) ??
+                  (item?.audioGenderHint && item.audioGenderHint !== 'uncertain'
+                    ? item.audioGenderHint
+                    : null);
+
+            const rawVoice = validVoices.has(String(l.voice || '').toLowerCase())
               ? String(l.voice).toLowerCase()
-              : 'nova',
-            speakingStyle: (l.speakingStyle || 'Speak naturally').trim()
-          }));
+              : explicitGender === 'male'
+                ? 'echo'
+                : 'nova';
+            const voice = this.normalizeVoiceForGender(rawVoice, explicitGender, item?.pitchHz);
+            return {
+              id: l.id!,
+              speaker,
+              voice,
+              speakingStyle: (l.speakingStyle || 'Speak naturally').trim()
+            };
+          });
         return { characters, lines };
       } catch {
         return null;
@@ -363,28 +481,40 @@ export class GptService {
   ): Promise<{ characters: CharacterProfile[]; lines: AnalyzedLineResult[] }> {
     if (items.length === 0) return { characters: knownCharacters, lines: [] };
 
+    const itemsById = new Map(items.map((i) => [i.id, i]));
     const cfg = this.getTranslationConfig();
     const body: Record<string, unknown> = {
       model: cfg.model,
-      temperature: 0.25,
+      temperature: 0.2,
       messages: [
         {
           role: 'system',
           content:
             `You are an expert dubbing casting director and voice director. ` +
-            `Given sequential subtitle lines (and any already-identified characters), infer WHO is speaking each line based on dialogue turns, names, pronouns, and context. ` +
-            `Assign each distinct character a consistent name (e.g. actual character name if mentioned, or "Erkek 1", "Kadın 1", "Anlatıcı") and pick the best matching voice profile from ONLY these 6 IDs: ` +
-            `"nova" (natural female), "shimmer" (energetic/young female), "onyx" (deep/authoritative male), "echo" (warm/standard male), "alloy" (neutral/calm), "fable" (narrator/expressive). ` +
-            `Reuse the exact same speaker name and voice for recurring characters from knownCharacters. ` +
-            `Also write a concise English TTS delivery instruction ("speakingStyle", 2-6 words, e.g. "Speak calmly and warmly", "Speak urgently and tensely", "Whisper nervously", "Speak angrily with intensity", "Speak sarcastically") describing HOW that line should be acted. ` +
+            `Given sequential subtitle lines (with optional real acoustic pitch hints measured directly from the original video audio) and already-identified characters, infer WHO is speaking each line and their exact gender. ` +
+            `CRITICAL GENDER & VOICE RULES: ` +
+            `- FEMALE voices ONLY: "nova" (natural adult female), "shimmer" (young/energetic/higher-pitched female), "alloy" (calm/soft female). ` +
+            `- MALE voices ONLY: "echo" (warm/standard adult male), "onyx" (deep/authoritative male), "fable" (expressive/younger male). ` +
+            `- NEVER assign a male voice ("onyx", "echo", "fable") to a female character, and NEVER assign a female voice ("nova", "shimmer", "alloy") to a male character! ` +
+            `- When a line includes "audioHint" (e.g. "female (~215Hz)" or "male (~118Hz)"), TRUST that acoustic measurement for the speaker's gender unless dialogue context proves a clear exception. ` +
+            `Assign each distinct character a consistent name (actual character name if mentioned, or "Kadın 1", "Erkek 1", "Doktor", etc.) and reuse the exact same speaker name and voice from knownCharacters. ` +
+            `Also write a concise English TTS delivery instruction ("speakingStyle", 2-6 words, e.g. "Speak calmly and warmly", "Speak urgently and tensely", "Whisper nervously"). ` +
             `Return ONLY raw valid JSON (no markdown fences) in this exact shape: ` +
-            `{"characters":[{"name":"...","voice":"onyx"}],"lines":[{"id":"...","speaker":"...","voice":"onyx","speakingStyle":"..."}]}.`
+            `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova","speakingStyle":"Speak urgently"}]}.`
         },
         {
           role: 'user',
           content: JSON.stringify({
             knownCharacters,
-            lines: items.map((i) => ({ id: i.id, start: i.start, end: i.end, text: i.text }))
+            lines: items.map((i) => ({
+              id: i.id,
+              start: i.start,
+              end: i.end,
+              text: i.text,
+              ...(i.audioGenderHint && i.audioGenderHint !== 'uncertain' && i.pitchHz
+                ? { audioHint: `${i.audioGenderHint} (~${Math.round(i.pitchHz)}Hz)` }
+                : {})
+            }))
           })
         }
       ]
@@ -425,7 +555,7 @@ export class GptService {
       throw new Error('Karakter analizi yanıtı boş döndü.');
     }
 
-    const parsed = this.parseAnalysisJson(rawContent);
+    const parsed = this.parseAnalysisJson(rawContent, itemsById);
     if (parsed) {
       return parsed;
     }

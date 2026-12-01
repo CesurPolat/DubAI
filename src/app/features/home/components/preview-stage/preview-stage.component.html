@@ -11,7 +11,8 @@
             (loadedmetadata)="onVideoMetadataLoaded($event)"
             (timeupdate)="onVideoTimeUpdate($event)"
             (ended)="store.onMediaEnded()"
-            class="w-full h-full object-contain bg-black"
+            class="w-full h-full object-contain bg-black transition-opacity"
+            [class.opacity-0]="store.isTrackEffectivelyMuted('video')"
           ></video>
         } @else if (media.thumbnailUrl) {
           <img [src]="media.thumbnailUrl" [alt]="media.title" class="w-full h-full object-cover opacity-85" />
@@ -64,7 +65,7 @@
         </div>
 
         <!-- Live Synced Subtitle Overlay -->
-        @if (store.subtitleOverlayMode() !== 'off' && store.activeSegmentAtPlayhead(); as seg) {
+        @if (store.subtitleOverlayMode() !== 'off' && !store.isTrackEffectivelyMuted('subtitles') && store.activeSegmentAtPlayhead(); as seg) {
           <div class="absolute bottom-4 inset-x-6 z-20 flex flex-col items-center pointer-events-none">
             <div class="max-w-xl px-4 py-2 rounded-lg bg-black/78 backdrop-blur-md border border-white/[0.12] text-center shadow-lg">
               @if (store.subtitleOverlayMode() === 'both' || store.subtitleOverlayMode() === 'translated') {

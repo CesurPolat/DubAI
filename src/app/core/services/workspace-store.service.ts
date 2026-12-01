@@ -53,12 +53,12 @@ export class WorkspaceStoreService {
   readonly audioMixMode = signal<AudioMixMode>('original');
   readonly subtitleOverlayMode = signal<SubtitleOverlayMode>('both');
 
-  // Timeline State
+  // Timeline State (zoom = 1 shows ~12s in viewport)
   readonly timelineZoom = signal<number>(1);
   readonly tracks = signal<TrackState[]>([
     { id: 'video', label: 'Video', code: 'V1', muted: false, solo: false, locked: false },
     { id: 'originalAudio', label: 'Orijinal Ses', code: 'A1', muted: false, solo: false, locked: false },
-    { id: 'dubAudio', label: 'Dublaj Sesi', code: 'A2', muted: false, solo: false, locked: false },
+    { id: 'dubAudio', label: 'Türkçe Dublaj', code: 'A2', muted: false, solo: false, locked: false },
     { id: 'subtitles', label: 'Altyazı', code: 'T1', muted: false, solo: false, locked: false }
   ]);
 
@@ -686,12 +686,53 @@ export class WorkspaceStoreService {
   // --- Track controls ---
   toggleTrackFlag(trackId: TrackState['id'], flag: 'muted' | 'solo' | 'locked'): void {
     this.tracks.update((list) =>
-      list.map((t) => (t.id === trackId ? { ...t, [flag]: !t[flag] } : t))
+      list.map((t) => {
+        if (t.id !== trackId) return t;
+        const nextVal = !t[flag];
+        if (flag === 'solo' && nextVal) {
+          return { ...t, solo: true, muted: false };
+        }
+        if (flag === 'muted' && nextVal) {
+          return { ...t, muted: true, solo: false };
+        }
+        return { ...t, [flag]: nextVal };
+      })
     );
   }
 
+  isTrackEffectivelyMuted(trackId: TrackState['id']): boolean {
+    const list = this.tracks();
+    const target = list.find((t) => t.id === trackId);
+    if (!target) return false;
+
+    if (trackId === 'originalAudio' || trackId === 'dubAudio') {
+      const anyAudioSolo = list.some(
+        (t) => (t.id === 'originalAudio' || t.id === 'dubAudio') && t.solo
+      );
+      if (anyAudioSolo) {
+        return !target.solo;
+      }
+      return target.muted;
+    }
+
+    return target.muted;
+  }
+
   adjustZoom(delta: number): void {
-    this.timelineZoom.update((z) => Math.max(0.5, Math.min(3, Math.round((z + delta) * 10) / 10)));
+    this.timelineZoom.update((z) => {
+      const factor = delta > 0 ? 1.35 : 1 / 1.35;
+      const next = Math.round(z * factor * 1000) / 1000;
+      return Math.max(0.01, Math.min(8, next));
+    });
+  }
+
+  setTimelineZoom(zoom: number): void {
+    this.timelineZoom.set(Math.max(0.01, Math.min(8, Math.round(zoom * 1000) / 1000)));
+  }
+
+  fitTimelineToDuration(): void {
+    const dur = Math.max(12, this.duration());
+    this.setTimelineZoom(12 / dur);
   }
 
   // --- Segment actions ---
@@ -846,7 +887,10 @@ export class WorkspaceStoreService {
         paused: false
       });
       try {
-        const results = await this.bridge.analyzeCharacters({ segments: targets });
+        const results = await this.bridge.analyzeCharacters({
+          sourceFilePath: this.activeMedia()?.localFilePath,
+          segments: targets
+        });
         this.applyAnalysisBatch(results);
         const uniqueSpeakers = new Set(results.map((r) => r.speaker)).size;
         this.statusMessage.set(
@@ -881,7 +925,8 @@ export class WorkspaceStoreService {
             id: s.id,
             originalText: s.originalText,
             start: s.start,
-            end: s.end
+            end: s.end,
+            speaker: s.speaker || ''
           })),
           sourceLang: project.sourceLang,
           targetLang: project.targetLang
@@ -907,6 +952,7 @@ export class WorkspaceStoreService {
           id: s.id,
           start: s.start,
           end: s.end,
+          speaker: s.speaker || '',
           translatedText: (s.translatedText || s.originalText).trim(),
           voice: s.voice,
           speakingStyle: s.speakingStyle || ''
@@ -923,13 +969,15 @@ export class WorkspaceStoreService {
 
       this.jobState.set({
         running: true,
-        label: isTest ? `Test Modu: İlk ${dubTargets.length} segment dublajlanıyor...` : 'Dublaj sesleri sentezleniyor...',
+        label: isTest ? `Test Modu: İlk ${dubTargets.length} segment dublajlanıyor...` : 'Dalga formu analiz ediliyor ve dublaj sentezleniyor...',
         progress: 5,
         paused: false
       });
       try {
+        const media = this.activeMedia();
         const res = await this.bridge.synthesizeDub({
           projectId: project.id,
+          sourceFilePath: media?.localFilePath,
           duration: this.duration(),
           segments: dubTargets
         });
@@ -949,7 +997,6 @@ export class WorkspaceStoreService {
           })
         );
 
-        const media = this.activeMedia();
         if (media) {
           const dubTrackUrl = `${this.bridge.getMediaUrl(res.dubTrackPath)}&v=${Date.now()}`;
           this.patchMediaAsset(media.id, {
@@ -961,7 +1008,11 @@ export class WorkspaceStoreService {
         if (this.audioMixMode() === 'original') {
           this.audioMixMode.set('mix');
         }
-        this.statusMessage.set(`Dublaj kanalı hazır (${res.synthesizedIds.length} segment sentezlendi).`);
+        const groupInfo =
+          res.groupCount && res.groupCount < res.synthesizedIds.length
+            ? ` (${res.synthesizedIds.length} satır → ${res.groupCount} akıcı konuşma)`
+            : ` (${res.synthesizedIds.length} segment)`;
+        this.statusMessage.set(`Dublaj kanalı hazır${groupInfo}.`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Dublaj üretimi sırasında hata oluştu.';
         this.errorMessage.set(msg);

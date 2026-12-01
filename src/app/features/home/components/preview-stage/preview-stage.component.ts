@@ -1,4 +1,4 @@
-import { Component, ElementRef, ViewChild, effect, inject } from '@angular/core';
+import { Component, ElementRef, effect, inject, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
@@ -57,9 +57,9 @@ export class PreviewStageComponent {
 
   readonly rates = [0.75, 1, 1.25, 1.5];
 
-  @ViewChild('videoPlayer') videoPlayer?: ElementRef<HTMLVideoElement>;
-  @ViewChild('dubPlayer') dubPlayer?: ElementRef<HTMLAudioElement>;
-  @ViewChild('instPlayer') instPlayer?: ElementRef<HTMLAudioElement>;
+  readonly videoPlayer = viewChild<ElementRef<HTMLVideoElement>>('videoPlayer');
+  readonly dubPlayer = viewChild<ElementRef<HTMLAudioElement>>('dubPlayer');
+  readonly instPlayer = viewChild<ElementRef<HTMLAudioElement>>('instPlayer');
 
   constructor() {
     effect(() => {
@@ -68,12 +68,78 @@ export class PreviewStageComponent {
       const time = this.store.currentTime();
       const mixMode = this.store.audioMixMode();
       const media = this.store.activeMedia();
+      const tracks = this.store.tracks();
       const hasDub = Boolean(media?.dubTrackUrl);
       const hasInst = Boolean(media?.instrumentalUrl);
 
-      const videoEl = this.videoPlayer?.nativeElement;
-      const dubEl = this.dubPlayer?.nativeElement;
-      const instEl = this.instPlayer?.nativeElement;
+      const videoEl = this.videoPlayer()?.nativeElement;
+      const dubEl = this.dubPlayer()?.nativeElement;
+      const instEl = this.instPlayer()?.nativeElement;
+
+      const a1Track = tracks.find((t) => t.id === 'originalAudio');
+      const a2Track = tracks.find((t) => t.id === 'dubAudio');
+      const a1Solo = Boolean(a1Track?.solo);
+      const a2Solo = Boolean(a2Track?.solo);
+      const anyAudioSolo = a1Solo || a2Solo;
+
+      let videoVol = 0;
+      let instVol = 0;
+      let dubVol = 0;
+
+      if (anyAudioSolo) {
+        if (a1Solo && !a2Solo) {
+          videoVol = 1;
+          instVol = 0;
+          dubVol = 0;
+        } else if (a2Solo && !a1Solo) {
+          videoVol = 0;
+          instVol = 0;
+          dubVol = hasDub ? 1 : 0;
+        } else {
+          if (hasDub && hasInst) {
+            videoVol = 0;
+            instVol = 0.9;
+            dubVol = 1;
+          } else if (hasDub) {
+            videoVol = 0.22;
+            instVol = 0;
+            dubVol = 1;
+          } else {
+            videoVol = 1;
+            instVol = 0;
+            dubVol = 0;
+          }
+        }
+      } else {
+        if (mixMode === 'original' || (!hasDub && !hasInst)) {
+          videoVol = 1;
+          instVol = 0;
+          dubVol = 0;
+        } else if (mixMode === 'mix') {
+          if (hasInst) {
+            // UVR instrumental replaces raw original audio so original vocals are 100% muted
+            videoVol = 0;
+            instVol = 0.9;
+            dubVol = hasDub ? 1 : 0;
+          } else {
+            videoVol = 0.22;
+            instVol = 0;
+            dubVol = hasDub ? 1 : 0;
+          }
+        } else {
+          videoVol = 0;
+          instVol = 0;
+          dubVol = hasDub ? 1 : 0;
+        }
+
+        if (a1Track?.muted) {
+          videoVol = 0;
+          instVol = 0;
+        }
+        if (a2Track?.muted) {
+          dubVol = 0;
+        }
+      }
 
       if (videoEl) {
         videoEl.playbackRate = rate;
@@ -81,22 +147,8 @@ export class PreviewStageComponent {
           videoEl.currentTime = time;
         }
 
-        if (mixMode === 'original' || (!hasDub && !hasInst)) {
-          videoEl.muted = false;
-          videoEl.volume = 1;
-        } else if (mixMode === 'mix') {
-          if (hasInst) {
-            // UVR instrumental replaces raw original audio so original vocals are 100% muted
-            videoEl.muted = true;
-            videoEl.volume = 0;
-          } else {
-            videoEl.muted = false;
-            videoEl.volume = 0.22;
-          }
-        } else {
-          videoEl.muted = true;
-          videoEl.volume = 0;
-        }
+        videoEl.muted = videoVol === 0;
+        videoEl.volume = videoVol;
 
         if (playing && videoEl.paused) {
           videoEl.play().catch(() => {});
@@ -111,13 +163,8 @@ export class PreviewStageComponent {
           instEl.currentTime = time;
         }
 
-        if (mixMode === 'mix') {
-          instEl.muted = false;
-          instEl.volume = 0.9;
-        } else {
-          instEl.muted = true;
-          instEl.volume = 0;
-        }
+        instEl.muted = instVol === 0;
+        instEl.volume = instVol;
 
         if (playing && instEl.paused && time < (instEl.duration || Infinity)) {
           instEl.play().catch(() => {});
@@ -132,13 +179,8 @@ export class PreviewStageComponent {
           dubEl.currentTime = time;
         }
 
-        if (mixMode === 'original') {
-          dubEl.muted = true;
-          dubEl.volume = 0;
-        } else {
-          dubEl.muted = false;
-          dubEl.volume = 1;
-        }
+        dubEl.muted = dubVol === 0;
+        dubEl.volume = dubVol;
 
         if (playing && dubEl.paused && time < (dubEl.duration || Infinity)) {
           dubEl.play().catch(() => {});

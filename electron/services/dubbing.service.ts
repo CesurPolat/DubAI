@@ -48,11 +48,18 @@ export interface SubtitleSegmentDTO {
 }
 
 export interface AnalyzeCharactersRequest {
+  sourceFilePath?: string;
   segments: Array<{ id: string; text: string; start: number; end: number }>;
 }
 
 export interface TranslateRequest {
-  segments: Array<{ id: string; originalText: string; start: number; end: number }>;
+  segments: Array<{
+    id: string;
+    originalText: string;
+    start: number;
+    end: number;
+    speaker?: string;
+  }>;
   sourceLang: string;
   targetLang: string;
 }
@@ -64,10 +71,12 @@ export interface TranslatedSegmentDTO {
 
 export interface SynthesizeDubRequest {
   projectId: string;
+  sourceFilePath?: string;
   segments: Array<{
     id: string;
     start: number;
     end: number;
+    speaker?: string;
     translatedText: string;
     voice: string;
     speakingStyle?: string;
@@ -78,6 +87,7 @@ export interface SynthesizeDubRequest {
 export interface SynthesizeDubResult {
   dubTrackPath: string;
   synthesizedIds: string[];
+  groupCount?: number;
 }
 
 export interface SeparateVocalsRequest {
@@ -159,6 +169,9 @@ export class DubbingService {
     ipcMain.handle('resumePipeline', () => this.resumePipeline());
     ipcMain.handle('saveWorkspaceState', (_e, json: string) => this.saveWorkspaceState(json));
     ipcMain.handle('loadWorkspaceState', () => this.loadWorkspaceState());
+    ipcMain.handle('extractWaveform', (_e, filePath: string, maxSamples?: number) =>
+      this.extractWaveform(filePath, maxSamples)
+    );
   }
 
   saveWorkspaceState(json: string): boolean {
@@ -414,6 +427,134 @@ export class DubbingService {
     return dir;
   }
 
+  private getWaveformCacheDir(): string {
+    const dir = path.join(this.getBaseWorkRoot(), '_waveforms');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  async extractWaveform(filePath: string, maxSamples = 24000): Promise<number[]> {
+    if (!filePath || !fs.existsSync(filePath)) {
+      return [];
+    }
+
+    const stat = fs.statSync(filePath);
+    const clampedMax = Math.max(400, Math.min(48000, Math.round(maxSamples)));
+    const cacheKey = crypto
+      .createHash('sha1')
+      .update(`${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}|${clampedMax}`)
+      .digest('hex');
+    const cachePath = path.join(this.getWaveformCacheDir(), `${cacheKey}.json`);
+
+    if (fs.existsSync(cachePath)) {
+      try {
+        const cached = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as number[];
+        if (Array.isArray(cached) && cached.length > 0) {
+          return cached;
+        }
+      } catch {
+        // Recompute if cache file is corrupted
+      }
+    }
+
+    // Stream mono 8kHz signed 16-bit PCM from FFmpeg and compute 25ms peak buckets on the fly
+    const sampleRate = 8000;
+    const samplesPerChunk = 200; // 25ms per raw peak bucket
+    const rawPeaks: number[] = [];
+
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-i',
+          filePath,
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          String(sampleRate),
+          '-f',
+          's16le',
+          'pipe:1'
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] }
+      );
+
+      let leftover: Buffer | null = null;
+      let bucketMax = 0;
+      let bucketCount = 0;
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        const buf = leftover ? Buffer.concat([leftover, chunk]) : chunk;
+        const evenLen = buf.length - (buf.length % 2);
+        leftover = evenLen < buf.length ? buf.subarray(evenLen) : null;
+
+        for (let i = 0; i < evenLen; i += 2) {
+          const sample = Math.abs(buf.readInt16LE(i));
+          if (sample > bucketMax) bucketMax = sample;
+          bucketCount++;
+          if (bucketCount >= samplesPerChunk) {
+            rawPeaks.push(bucketMax / 32768);
+            bucketMax = 0;
+            bucketCount = 0;
+          }
+        }
+      });
+
+      child.on('error', (err) => reject(err));
+      child.on('close', (code) => {
+        if (bucketCount > 0) {
+          rawPeaks.push(bucketMax / 32768);
+        }
+        if (code === 0 || rawPeaks.length > 0) {
+          resolve();
+        } else {
+          reject(new Error(`FFmpeg waveform extraction exited with code ${code}`));
+        }
+      });
+    });
+
+    if (rawPeaks.length === 0) {
+      return [];
+    }
+
+    // Downsample to clampedMax while preserving local maxima (speech bursts stay sharp)
+    let result: number[];
+    if (rawPeaks.length <= clampedMax) {
+      result = rawPeaks;
+    } else {
+      result = new Array<number>(clampedMax);
+      const step = rawPeaks.length / clampedMax;
+      for (let i = 0; i < clampedMax; i++) {
+        const start = Math.floor(i * step);
+        const end = Math.min(rawPeaks.length, Math.max(start + 1, Math.floor((i + 1) * step)));
+        let peak = 0;
+        for (let j = start; j < end; j++) {
+          if (rawPeaks[j] > peak) peak = rawPeaks[j];
+        }
+        result[i] = peak;
+      }
+    }
+
+    // Normalize relative to 98th-percentile-ish max so quiet videos are still readable
+    let maxPeak = 0;
+    for (let i = 0; i < result.length; i++) {
+      if (result[i] > maxPeak) maxPeak = result[i];
+    }
+    const norm = maxPeak > 0.01 ? 1 / maxPeak : 1;
+    const normalized = result.map((v) => Math.min(1, Math.round(v * norm * 1000) / 1000));
+
+    try {
+      fs.writeFileSync(cachePath, JSON.stringify(normalized), 'utf-8');
+    } catch {
+      // Ignore cache write errors
+    }
+
+    return normalized;
+  }
+
   async inspectMedia(filePath: string): Promise<MediaProbeResult> {
     if (!filePath || !fs.existsSync(filePath)) {
       throw new Error('Medya dosyası diskte bulunamadı.');
@@ -577,6 +718,146 @@ export class DubbingService {
     return this.parseSrt(raw);
   }
 
+  private async extractPitchFrames(filePath: string, signal?: AbortSignal): Promise<number[]> {
+    // Stream mono 8kHz PCM band-limited to human vocal fundamental range (75-400Hz)
+    // and compute normalized autocorrelation F0 every 50ms (400 samples)
+    const sampleRate = 8000;
+    const frameSize = 400; // 50ms
+    const minLag = 22; // ~363 Hz
+    const maxLag = 95; // ~84 Hz
+    const pitchFrames: number[] = [];
+
+    await new Promise<void>((resolve) => {
+      const child = spawn(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-i',
+          filePath,
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          String(sampleRate),
+          '-af',
+          'highpass=f=75,lowpass=f=400',
+          '-f',
+          's16le',
+          'pipe:1'
+        ],
+        { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+      );
+
+      const onAbort = () => {
+        if (!child.killed) child.kill('SIGTERM');
+        resolve();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      const frameBuf = new Float32Array(frameSize);
+      let framePos = 0;
+      let leftover: Buffer | null = null;
+
+      const processFrame = () => {
+        let energy = 0;
+        for (let i = 0; i < frameSize; i++) {
+          energy += frameBuf[i] * frameBuf[i];
+        }
+        const rms = Math.sqrt(energy / frameSize);
+        if (rms < 0.015) {
+          pitchFrames.push(0);
+          return;
+        }
+
+        let bestLag = 0;
+        let bestCorr = 0;
+        for (let lag = minLag; lag <= maxLag; lag++) {
+          let sum = 0;
+          let e1 = 0;
+          let e2 = 0;
+          const len = frameSize - lag;
+          for (let i = 0; i < len; i++) {
+            const a = frameBuf[i];
+            const b = frameBuf[i + lag];
+            sum += a * b;
+            e1 += a * a;
+            e2 += b * b;
+          }
+          const denom = Math.sqrt(e1 * e2);
+          if (denom > 0) {
+            const corr = sum / denom;
+            if (corr > bestCorr) {
+              bestCorr = corr;
+              bestLag = lag;
+            }
+          }
+        }
+
+        if (bestCorr >= 0.56 && bestLag > 0) {
+          pitchFrames.push(Math.round(sampleRate / bestLag));
+        } else {
+          pitchFrames.push(0);
+        }
+      };
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        const buf = leftover ? Buffer.concat([leftover, chunk]) : chunk;
+        const evenLen = buf.length - (buf.length % 2);
+        leftover = evenLen < buf.length ? buf.subarray(evenLen) : null;
+
+        for (let i = 0; i < evenLen; i += 2) {
+          frameBuf[framePos++] = buf.readInt16LE(i) / 32768;
+          if (framePos >= frameSize) {
+            processFrame();
+            framePos = 0;
+          }
+        }
+      });
+
+      child.on('error', () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      });
+      child.on('close', () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      });
+    });
+
+    return pitchFrames;
+  }
+
+  private estimateSegmentPitch(
+    pitchFrames: number[],
+    startSec: number,
+    endSec: number
+  ): { pitchHz?: number; audioGenderHint: 'female' | 'male' | 'uncertain' } {
+    if (pitchFrames.length === 0) return { audioGenderHint: 'uncertain' };
+    const frameDur = 0.05; // 50ms per frame
+    const sIdx = Math.max(0, Math.floor(startSec / frameDur));
+    const eIdx = Math.min(pitchFrames.length - 1, Math.ceil(endSec / frameDur));
+
+    const voiced: number[] = [];
+    for (let i = sIdx; i <= eIdx; i++) {
+      if (pitchFrames[i] > 0) voiced.push(pitchFrames[i]);
+    }
+
+    if (voiced.length < 3) {
+      return { audioGenderHint: 'uncertain' };
+    }
+
+    voiced.sort((a, b) => a - b);
+    const median = voiced[Math.floor(voiced.length / 2)];
+    if (median >= 175) {
+      return { pitchHz: median, audioGenderHint: 'female' };
+    }
+    if (median <= 145) {
+      return { pitchHz: median, audioGenderHint: 'male' };
+    }
+    return { pitchHz: median, audioGenderHint: 'uncertain' };
+  }
+
   async analyzeCharacters(req: AnalyzeCharactersRequest): Promise<AnalyzedLineResult[]> {
     const valid = req.segments.filter((s) => s.text.trim().length > 0);
     if (valid.length === 0) {
@@ -588,20 +869,40 @@ export class DubbingService {
     const batchSize = 30;
     const totalBatches = Math.ceil(valid.length / batchSize);
     const knownCharacters: CharacterProfile[] = [];
+    const canonicalBySpeaker = new Map<string, CharacterProfile>();
     const allResults: AnalyzedLineResult[] = [];
+    const femaleVoices = new Set(['nova', 'shimmer', 'alloy']);
+    const maleVoices = new Set(['onyx', 'echo', 'fable']);
 
     try {
+      // 1. Acoustic pitch analysis from the original video audio so LLM knows real voice gender
+      let pitchFrames: number[] = [];
+      if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
+        this.emitProgress('analyze', 'Orijinal sesten konuşmacı ses tonu (kadın/erkek) analiz ediliyor...', 4);
+        pitchFrames = await this.extractPitchFrames(req.sourceFilePath, signal);
+      }
+
+      const enriched = valid.map((seg) => {
+        const pitch = this.estimateSegmentPitch(pitchFrames, seg.start, seg.end);
+        return {
+          ...seg,
+          pitchHz: pitch.pitchHz,
+          audioGenderHint: pitch.audioGenderHint
+        };
+      });
+      const enrichedById = new Map(enriched.map((e) => [e.id, e]));
+
       for (let i = 0; i < totalBatches; i++) {
         await this.waitIfPaused(signal);
         if (signal.aborted) {
           throw new Error('İşlem kullanıcı tarafından iptal edildi.');
         }
 
-        const slice = valid.slice(i * batchSize, (i + 1) * batchSize);
-        const pct = Math.round((i / totalBatches) * 90) + 5;
+        const slice = enriched.slice(i * batchSize, (i + 1) * batchSize);
+        const pct = Math.round((i / totalBatches) * 86) + 8;
         this.emitProgress(
           'analyze',
-          `Karakterler & konuşma tonları analiz ediliyor (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, valid.length)} / ${valid.length})...`,
+          `Karakterler & konuşma tonları analiz ediliyor (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`,
           pct
         );
 
@@ -612,13 +913,44 @@ export class DubbingService {
           signal
         );
 
+        // Enforce acoustic gender + cross-batch canonical voice per speaker
         for (const c of res.characters) {
-          if (!knownCharacters.some((k) => k.name.toLowerCase() === c.name.toLowerCase())) {
+          const key = c.name.toLowerCase();
+          if (!canonicalBySpeaker.has(key)) {
+            canonicalBySpeaker.set(key, c);
             knownCharacters.push(c);
           }
         }
-        allResults.push(...res.lines);
-        this.emitAnalysisBatch(res.lines);
+
+        const normalizedLines = res.lines.map((line) => {
+          const key = line.speaker.toLowerCase();
+          const segPitch = enrichedById.get(line.id);
+          let voice = line.voice;
+
+          const canonical = canonicalBySpeaker.get(key);
+          if (canonical) {
+            voice = canonical.voice;
+          } else {
+            // Double-check against strong acoustic pitch hint if speaker is newly seen
+            if (segPitch?.pitchHz && segPitch.pitchHz >= 182 && !femaleVoices.has(voice)) {
+              voice = segPitch.pitchHz >= 225 ? 'shimmer' : 'nova';
+            } else if (segPitch?.pitchHz && segPitch.pitchHz <= 138 && !maleVoices.has(voice)) {
+              voice = segPitch.pitchHz <= 112 ? 'onyx' : 'echo';
+            }
+            const prof: CharacterProfile = {
+              name: line.speaker,
+              voice,
+              gender: femaleVoices.has(voice) ? 'female' : 'male'
+            };
+            canonicalBySpeaker.set(key, prof);
+            knownCharacters.push(prof);
+          }
+
+          return { ...line, voice };
+        });
+
+        allResults.push(...normalizedLines);
+        this.emitAnalysisBatch(normalizedLines);
       }
 
       this.emitProgress(
@@ -640,9 +972,10 @@ export class DubbingService {
 
     const controller = this.beginJob();
     const { signal } = controller;
-    const batchSize = 20;
+    const batchSize = 28;
     const totalBatches = Math.ceil(validSegments.length / batchSize);
     const translated: TranslatedSegmentDTO[] = [];
+    const translatedById = new Map<string, string>();
 
     try {
       for (let i = 0; i < totalBatches; i++) {
@@ -651,26 +984,50 @@ export class DubbingService {
           throw new Error('İşlem kullanıcı tarafından iptal edildi.');
         }
 
-        const slice = validSegments.slice(i * batchSize, (i + 1) * batchSize);
+        const startIdx = i * batchSize;
+        const endIdx = Math.min(startIdx + batchSize, validSegments.length);
+        const slice = validSegments.slice(startIdx, endIdx);
         const pct = Math.round((i / totalBatches) * 90) + 5;
         this.emitProgress(
           'translate',
-          `Altyazılar çevriliyor (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, validSegments.length)} / ${validSegments.length})...`,
+          `Bağlamsal dublaj çevirisi (${startIdx + 1}–${endIdx} / ${validSegments.length})...`,
           pct
         );
+
+        // Sliding context window: last 6 translated lines + next 4 upcoming lines
+        const prevSlice = validSegments.slice(Math.max(0, startIdx - 6), startIdx);
+        const previous = prevSlice
+          .filter((s) => translatedById.has(s.id))
+          .map((s) => ({
+            ...(s.speaker ? { speaker: s.speaker } : {}),
+            original: s.originalText,
+            translated: translatedById.get(s.id)!
+          }));
+
+        const next = validSegments.slice(endIdx, Math.min(validSegments.length, endIdx + 4)).map((s) => ({
+          ...(s.speaker ? { speaker: s.speaker } : {}),
+          original: s.originalText
+        }));
 
         const map = await this.runWithRateLimitRetry(
           () =>
             this.gptService.translateBatch(
-              slice.map((s) => ({
-                id: s.id,
-                text: s.originalText,
-                start: s.start,
-                end: s.end
-              })),
+              slice.map((s, idx) => {
+                const nextSeg = validSegments[startIdx + idx + 1];
+                const gapAfterSec = nextSeg ? Math.max(0, nextSeg.start - s.end) : undefined;
+                return {
+                  id: s.id,
+                  text: s.originalText,
+                  start: s.start,
+                  end: s.end,
+                  speaker: s.speaker,
+                  gapAfterSec
+                };
+              }),
               req.sourceLang,
               req.targetLang,
-              signal
+              signal,
+              { previous, next }
             ),
           'translate',
           pct,
@@ -682,6 +1039,7 @@ export class DubbingService {
           if (map[seg.id]) {
             const dto = { id: seg.id, translatedText: map[seg.id] };
             translated.push(dto);
+            translatedById.set(seg.id, map[seg.id]);
             batchResult.push(dto);
           }
         }
@@ -696,8 +1054,10 @@ export class DubbingService {
   }
 
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
-    const targets = req.segments.filter((s) => s.translatedText.trim().length > 0);
-    if (targets.length === 0) {
+    const rawTargets = req.segments
+      .filter((s) => s.translatedText.trim().length > 0)
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    if (rawTargets.length === 0) {
       throw new Error('Dublaj üretmek için önce çevrilmiş altyazı segmentleri gerekir.');
     }
 
@@ -709,6 +1069,35 @@ export class DubbingService {
     const { isFreeModel, cacheSalt } = this.gptService.getActiveTtsSignature();
     const concurrency = isFreeModel ? 1 : 2;
     const paceDelayMs = isFreeModel ? 3200 : 0;
+
+    // 1. Extract/load original audio waveform to detect real speech pauses & silence room
+    let origPeaks: number[] = [];
+    let speechThreshold = 0.12;
+    const totalDuration = Math.max(
+      req.duration || 0,
+      rawTargets[rawTargets.length - 1]?.end || 0
+    );
+
+    if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
+      this.emitProgress('dub', 'Orijinal ses dalga formu analiz ediliyor...', 3);
+      try {
+        origPeaks = await this.extractWaveform(req.sourceFilePath, 24000);
+        if (origPeaks.length > 0) {
+          speechThreshold = this.computeSpeechThreshold(origPeaks);
+        }
+      } catch {
+        origPeaks = [];
+      }
+    }
+
+    // 2. Smart waveform-aware SRT merging: merge consecutive same-speaker lines ONLY when
+    // there is no real speech pause/silence gap in the original waveform between them.
+    const groups = this.buildWaveformAwareUtteranceGroups(
+      rawTargets,
+      origPeaks,
+      totalDuration,
+      speechThreshold
+    );
 
     // Load persistent text->clip index so previously synthesized lines are never wasted
     const indexPath = path.join(cacheDir, 'text_index.json');
@@ -728,7 +1117,13 @@ export class DubbingService {
       }
     };
 
-    const synthesized: Array<{ id: string; startMs: number; filePath: string }> = [];
+    const synthesizedGroups: Array<{
+      segmentIds: string[];
+      start: number;
+      end: number;
+      filePath: string;
+      rawDurationSec: number;
+    }> = [];
     let completed = 0;
     let cursor = 0;
 
@@ -741,25 +1136,25 @@ export class DubbingService {
           }
 
           const index = cursor++;
-          if (index >= targets.length) break;
-          const seg = targets[index];
-          if (!seg) break;
-          const text = seg.translatedText.trim();
-          const style = (seg.speakingStyle || '').trim();
+          if (index >= groups.length) break;
+          const grp = groups[index];
+          if (!grp) break;
+          const text = grp.text;
+          const style = grp.speakingStyle;
 
           const exactHash = crypto
             .createHash('md5')
-            .update(`${cacheSalt}|${seg.voice}|${style}|${text}`)
+            .update(`${cacheSalt}|${grp.voice}|${style}|${text}`)
             .digest('hex')
             .slice(0, 16);
           const legacyHash = crypto
             .createHash('md5')
-            .update(`${cacheSalt}|${seg.voice}|${text}`)
+            .update(`${cacheSalt}|${grp.voice}|${text}`)
             .digest('hex')
             .slice(0, 16);
           const textKey = crypto
             .createHash('md5')
-            .update(`${seg.voice}|${text}`)
+            .update(`${grp.voice}|${text}`)
             .digest('hex')
             .slice(0, 16);
 
@@ -782,13 +1177,13 @@ export class DubbingService {
             isCached = true;
           }
 
-          const pctBefore = 5 + Math.round((completed / targets.length) * 75);
+          const pctBefore = 6 + Math.round((completed / groups.length) * 72);
 
           if (!isCached) {
             let synthesizedOk = false;
             try {
               await this.runWithRateLimitRetry(
-                () => this.gptService.synthesizeSpeech(text, seg.voice, outFile, signal, style),
+                () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, style),
                 'dub',
                 pctBefore,
                 signal
@@ -796,11 +1191,10 @@ export class DubbingService {
               synthesizedOk = true;
             } catch (err) {
               if (this.isModerationError(err)) {
-                // Retry once without speakingStyle (e.g. "Speak angry" can trigger safety filter)
                 if (style) {
                   try {
                     await this.runWithRateLimitRetry(
-                      () => this.gptService.synthesizeSpeech(text, seg.voice, outFile, signal, ''),
+                      () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, ''),
                       'dub',
                       pctBefore,
                       signal
@@ -811,12 +1205,12 @@ export class DubbingService {
                   }
                 }
                 if (!synthesizedOk) {
-                  console.warn(`[DubAI] İçerik filtresi nedeniyle atlandı (${seg.id}): ${text}`);
+                  console.warn(`[DubAI] İçerik filtresi nedeniyle atlandı (${grp.segmentIds.join(',')}): ${text}`);
                   completed++;
-                  const pctSkip = 5 + Math.round((completed / targets.length) * 75);
+                  const pctSkip = 6 + Math.round((completed / groups.length) * 72);
                   this.emitProgress(
                     'dub',
-                    `Dublaj (${completed}/${targets.length}) — 1 satır filtre nedeniyle atlandı`,
+                    `Dublaj (${completed}/${groups.length}) — 1 konuşma filtre nedeniyle atlandı`,
                     pctSkip
                   );
                   continue;
@@ -827,7 +1221,7 @@ export class DubbingService {
             }
             textIndex[textKey] = path.basename(outFile);
             saveTextIndex();
-            if (paceDelayMs > 0 && cursor < targets.length) {
+            if (paceDelayMs > 0 && cursor < groups.length) {
               await this.sleepCancellable(paceDelayMs, signal);
             }
           } else if (!textIndex[textKey]) {
@@ -835,42 +1229,327 @@ export class DubbingService {
             saveTextIndex();
           }
 
-          synthesized.push({
-            id: seg.id,
-            startMs: Math.max(0, Math.round(seg.start * 1000)),
-            filePath: outFile
+          const rawDurationSec = await this.probeAudioDuration(outFile);
+
+          synthesizedGroups.push({
+            segmentIds: grp.segmentIds,
+            start: grp.start,
+            end: grp.end,
+            filePath: outFile,
+            rawDurationSec
           });
 
           completed++;
-          const pct = 5 + Math.round((completed / targets.length) * 75);
+          const pct = 6 + Math.round((completed / groups.length) * 72);
           this.emitProgress(
             'dub',
-            `Dublaj sesleri sentezleniyor (${completed}/${targets.length}${isCached ? ' • önbellek' : ''})...`,
+            `Dublaj sesleri sentezleniyor (${completed}/${groups.length}${isCached ? ' • önbellek' : ''})...`,
             pct
           );
         }
       };
 
-      await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()));
+      await Promise.all(Array.from({ length: Math.min(concurrency, groups.length) }, () => worker()));
 
       if (signal.aborted) {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
       }
 
-      synthesized.sort((a, b) => a.startMs - b.startMs);
+      synthesizedGroups.sort((a, b) => a.start - b.start);
 
-      this.emitProgress('dub', 'Dublaj kanalı zaman kodlarına miksleniyor...', 84);
+      // 3. Waveform-aware zero-overlap scheduling & natural tempo fitting
+      this.emitProgress('dub', 'Konuşmalar dalga formuna göre hizalanıyor (overlap önleme)...', 81);
+      const scheduledClips = this.scheduleClipsWithoutOverlap(
+        synthesizedGroups,
+        origPeaks,
+        totalDuration,
+        speechThreshold
+      );
+
+      this.emitProgress('dub', 'Dublaj kanalı zaman kodlarına miksleniyor...', 85);
       const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}.mp3`);
-      await this.mixSegmentsIntoTrack(synthesized, dubTrackPath, workDir, signal);
+      await this.mixSegmentsIntoTrack(scheduledClips, dubTrackPath, workDir, signal);
 
       this.emitProgress('dub', 'Dublaj kanalı hazır.', 100);
       return {
         dubTrackPath,
-        synthesizedIds: synthesized.map((s) => s.id)
+        synthesizedIds: synthesizedGroups.flatMap((g) => g.segmentIds),
+        groupCount: synthesizedGroups.length
       };
     } finally {
       this.endJob(controller);
     }
+  }
+
+  private computeSpeechThreshold(peaks: number[]): number {
+    if (peaks.length === 0) return 0.12;
+    const sampleStep = Math.max(1, Math.floor(peaks.length / 2000));
+    const sampled: number[] = [];
+    for (let i = 0; i < peaks.length; i += sampleStep) {
+      sampled.push(peaks[i]);
+    }
+    sampled.sort((a, b) => a - b);
+    const p25 = sampled[Math.floor(sampled.length * 0.25)] ?? 0.03;
+    return Math.max(0.07, Math.min(0.24, p25 * 2.2 + 0.045));
+  }
+
+  private hasSilenceGapInWaveform(
+    peaks: number[],
+    totalDuration: number,
+    fromSec: number,
+    toSec: number,
+    threshold: number,
+    minSilenceSec: number
+  ): boolean {
+    if (peaks.length === 0 || totalDuration <= 0 || toSec <= fromSec) return false;
+    const secPerBucket = totalDuration / peaks.length;
+    const startIdx = Math.max(0, Math.floor((fromSec / totalDuration) * peaks.length));
+    const endIdx = Math.min(peaks.length - 1, Math.ceil((toSec / totalDuration) * peaks.length));
+
+    let quietRun = 0;
+    let maxQuietRun = 0;
+    for (let i = startIdx; i <= endIdx; i++) {
+      if (peaks[i] < threshold) {
+        quietRun++;
+        if (quietRun > maxQuietRun) maxQuietRun = quietRun;
+      } else {
+        quietRun = 0;
+      }
+    }
+    return maxQuietRun * secPerBucket >= minSilenceSec;
+  }
+
+  private findSilenceAllowanceAfter(
+    peaks: number[],
+    totalDuration: number,
+    afterSec: number,
+    hardLimitSec: number,
+    threshold: number
+  ): number {
+    if (hardLimitSec <= afterSec) return afterSec;
+    if (peaks.length === 0 || totalDuration <= 0) {
+      return Math.min(hardLimitSec, afterSec + 0.75);
+    }
+
+    const secPerBucket = totalDuration / peaks.length;
+    const startIdx = Math.max(0, Math.floor((afterSec / totalDuration) * peaks.length));
+    const limitIdx = Math.min(peaks.length - 1, Math.floor((hardLimitSec / totalDuration) * peaks.length));
+
+    // Allow extending into trailing silence until a sustained new speech burst (~150ms) appears
+    let speechRun = 0;
+    const speechBurstBuckets = Math.max(2, Math.round(0.15 / secPerBucket));
+
+    for (let i = startIdx; i <= limitIdx; i++) {
+      if (peaks[i] >= threshold) {
+        speechRun++;
+        if (speechRun >= speechBurstBuckets) {
+          const burstStartSec = (i - speechRun) * secPerBucket;
+          return Math.max(afterSec, burstStartSec - 0.04);
+        }
+      } else {
+        speechRun = 0;
+      }
+    }
+    return hardLimitSec;
+  }
+
+  private buildWaveformAwareUtteranceGroups(
+    segments: SynthesizeDubRequest['segments'],
+    peaks: number[],
+    totalDuration: number,
+    threshold: number
+  ): Array<{
+    segmentIds: string[];
+    start: number;
+    end: number;
+    voice: string;
+    speakingStyle: string;
+    text: string;
+  }> {
+    const groups: Array<{
+      segmentIds: string[];
+      start: number;
+      end: number;
+      speakerKey: string;
+      voice: string;
+      speakingStyle: string;
+      text: string;
+    }> = [];
+
+    for (const seg of segments) {
+      const text = seg.translatedText.trim();
+      if (!text) continue;
+
+      const speakerKey = (seg.speaker || '').trim().toLowerCase();
+      const style = (seg.speakingStyle || '').trim();
+      const prev = groups[groups.length - 1];
+
+      let canMerge = false;
+      if (prev) {
+        const sameVoice = prev.voice === seg.voice;
+        const sameSpeaker = prev.speakerKey === speakerKey;
+        const gap = seg.start - prev.end;
+        const combinedDuration = Math.max(prev.end, seg.end) - prev.start;
+        const combinedLength = prev.text.length + 1 + text.length;
+        const prevEndsSentence = /[.!?…]$/.test(prev.text);
+
+        // Merge if same speaker & voice, short gap, reasonable length, and not a hard pause
+        const maxGap = prevEndsSentence ? 0.32 : 0.65;
+        if (
+          sameVoice &&
+          sameSpeaker &&
+          gap >= -0.25 &&
+          gap <= maxGap &&
+          combinedDuration <= 14 &&
+          combinedLength <= 280
+        ) {
+          // Waveform check: never merge across a real speech silence gap (>= 300ms)
+          const hasPauseInWave = this.hasSilenceGapInWaveform(
+            peaks,
+            totalDuration,
+            Math.max(0, prev.end - 0.08),
+            seg.start + 0.08,
+            threshold,
+            0.3
+          );
+          if (!hasPauseInWave) {
+            canMerge = true;
+          }
+        }
+      }
+
+      if (canMerge && prev) {
+        prev.segmentIds.push(seg.id);
+        prev.end = Math.max(prev.end, seg.end);
+        prev.text = `${prev.text} ${text}`.replace(/\s+/g, ' ').trim();
+        if (!prev.speakingStyle && style) {
+          prev.speakingStyle = style;
+        }
+      } else {
+        groups.push({
+          segmentIds: [seg.id],
+          start: seg.start,
+          end: Math.max(seg.start + 0.25, seg.end),
+          speakerKey,
+          voice: seg.voice,
+          speakingStyle: style,
+          text
+        });
+      }
+    }
+
+    return groups.map(({ speakerKey: _s, ...rest }) => rest);
+  }
+
+  private async probeAudioDuration(filePath: string): Promise<number> {
+    try {
+      const { stdout } = await execFilePromise(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-show_entries',
+          'format=duration',
+          '-of',
+          'default=noprint_wrappers=1:nokey=1',
+          filePath
+        ],
+        { encoding: 'utf-8' }
+      );
+      const val = parseFloat(stdout.trim());
+      return Number.isFinite(val) && val > 0 ? val : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  private scheduleClipsWithoutOverlap(
+    groups: Array<{
+      segmentIds: string[];
+      start: number;
+      end: number;
+      filePath: string;
+      rawDurationSec: number;
+    }>,
+    peaks: number[],
+    totalDuration: number,
+    threshold: number
+  ): Array<{
+    startMs: number;
+    filePath: string;
+    tempo: number;
+    maxDurationSec?: number;
+  }> {
+    const scheduled: Array<{
+      startMs: number;
+      filePath: string;
+      tempo: number;
+      maxDurationSec?: number;
+    }> = [];
+
+    let prevActualEndSec = 0;
+
+    for (let i = 0; i < groups.length; i++) {
+      const grp = groups[i];
+      const nextGrp = groups[i + 1];
+
+      // Never start before the previous dubbed clip has finished (+ 50ms breathing room)
+      const startSec = Math.max(grp.start, prevActualEndSec > 0 ? prevActualEndSec + 0.05 : 0);
+
+      // Estimate effective TTS duration after leading silence trim (~60ms typical)
+      const effectiveTtsDur =
+        grp.rawDurationSec > 0 ? Math.max(0.2, grp.rawDurationSec - 0.06) : Math.max(0.3, grp.end - grp.start);
+
+      // Hard ceiling before the next group starts (leave 70ms clean separation)
+      const hardCeilingSec = nextGrp
+        ? Math.max(startSec + 0.3, nextGrp.start - 0.07)
+        : Math.max(totalDuration + 2, startSec + effectiveTtsDur);
+
+      // Check waveform for trailing silence after grp.end so we don't needlessly speed up or cut off
+      const silenceEndSec = this.findSilenceAllowanceAfter(
+        peaks,
+        totalDuration,
+        grp.end,
+        Math.min(hardCeilingSec, grp.end + 1.4),
+        threshold
+      );
+      const preferredEndSec = Math.max(grp.end, silenceEndSec);
+      const preferredSlotDur = Math.max(0.3, preferredEndSec - startSec);
+      const hardSlotDur = Math.max(0.3, hardCeilingSec - startSec);
+
+      let tempo = 1;
+      let maxDurationSec: number | undefined;
+      let finalDur = effectiveTtsDur;
+
+      if (effectiveTtsDur <= preferredSlotDur) {
+        // Fits naturally into SRT + trailing waveform silence at 1.0x speed
+        tempo = 1;
+        finalDur = effectiveTtsDur;
+      } else if (effectiveTtsDur <= hardSlotDur * 1.35) {
+        // Gently speed up (up to 1.35x, pitch-preserved) so it never overlaps & never gets cut off
+        const targetDur = Math.min(hardSlotDur, Math.max(preferredSlotDur, effectiveTtsDur / 1.18));
+        tempo = Math.min(1.38, Math.max(1.02, effectiveTtsDur / targetDur));
+        finalDur = effectiveTtsDur / tempo;
+      } else {
+        // Extreme case: cap tempo at 1.42x so voice stays intelligible, and fade cleanly at hard ceiling
+        tempo = 1.42;
+        finalDur = Math.min(hardSlotDur, effectiveTtsDur / tempo);
+        if (effectiveTtsDur / tempo > hardSlotDur + 0.04) {
+          maxDurationSec = hardSlotDur;
+        }
+      }
+
+      scheduled.push({
+        startMs: Math.max(0, Math.round(startSec * 1000)),
+        filePath: grp.filePath,
+        tempo: Math.round(tempo * 1000) / 1000,
+        maxDurationSec
+      });
+
+      prevActualEndSec = startSec + finalDur;
+    }
+
+    return scheduled;
   }
 
   async exportSrtFile(req: ExportSrtRequest): Promise<string | null> {
@@ -1191,7 +1870,7 @@ export class DubbingService {
   }
 
   private async mixSegmentsIntoTrack(
-    clips: Array<{ startMs: number; filePath: string }>,
+    clips: Array<{ startMs: number; filePath: string; tempo?: number; maxDurationSec?: number }>,
     outputPath: string,
     workDir: string,
     signal?: AbortSignal
@@ -1208,14 +1887,14 @@ export class DubbingService {
     }
 
     const totalChunks = Math.ceil(clips.length / chunkSize);
-    const chunkFiles: Array<{ startMs: number; filePath: string }> = [];
+    const chunkFiles: Array<{ startMs: number; filePath: string; tempo?: number; maxDurationSec?: number }> = [];
 
     for (let i = 0; i < clips.length; i += chunkSize) {
       if (signal?.aborted) {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
       }
       const chunkIdx = Math.floor(i / chunkSize) + 1;
-      const pct = 84 + Math.round((chunkIdx / (totalChunks + 1)) * 12);
+      const pct = 85 + Math.round((chunkIdx / (totalChunks + 1)) * 11);
       this.emitProgress('dub', `Dublaj miksleniyor (parça ${chunkIdx}/${totalChunks})...`, pct);
 
       const slice = clips.slice(i, i + chunkSize);
@@ -1223,7 +1902,9 @@ export class DubbingService {
       // Use relative offsets inside each chunk so FFmpeg doesn't encode minutes of leading silence
       const relativeSlice = slice.map((c) => ({
         startMs: Math.max(0, c.startMs - chunkBaseMs),
-        filePath: c.filePath
+        filePath: c.filePath,
+        tempo: c.tempo,
+        maxDurationSec: c.maxDurationSec
       }));
       const chunkOut = path.join(workDir, `chunk_${i}.wav`);
       await this.runAmixChunk(relativeSlice, chunkOut, workDir, `chunk_${i}`, true, signal);
@@ -1244,7 +1925,7 @@ export class DubbingService {
   }
 
   private async runAmixChunk(
-    clips: Array<{ startMs: number; filePath: string }>,
+    clips: Array<{ startMs: number; filePath: string; tempo?: number; maxDurationSec?: number }>,
     outputPath: string,
     workDir: string,
     tag: string,
@@ -1254,11 +1935,35 @@ export class DubbingService {
     const args: string[] = ['-y'];
     const filterLines: string[] = [];
     const labels: string[] = [];
+    const isFinalMerge = tag === 'final_merge';
 
     clips.forEach((clip, idx) => {
       args.push('-i', clip.filePath);
+      const chain: string[] = [];
+
+      // Trim dead leading silence from individual TTS clips (not merged WAV chunks)
+      if (!isFinalMerge) {
+        chain.push('silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB');
+      }
+
+      if (clip.tempo && clip.tempo > 1.01) {
+        const clampedTempo = Math.min(2.0, Math.max(0.5, clip.tempo));
+        chain.push(`atempo=${clampedTempo.toFixed(3)}`);
+      }
+
+      if (clip.maxDurationSec && clip.maxDurationSec > 0.15) {
+        const dur = clip.maxDurationSec;
+        const fadeStart = Math.max(0, dur - 0.05);
+        chain.push(`atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS`);
+        chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=0.05`);
+      }
+
       if (clip.startMs > 0) {
-        filterLines.push(`[${idx}:a]adelay=${clip.startMs}|${clip.startMs}[a${idx}]`);
+        chain.push(`adelay=${clip.startMs}|${clip.startMs}`);
+      }
+
+      if (chain.length > 0) {
+        filterLines.push(`[${idx}:a]${chain.join(',')}[a${idx}]`);
         labels.push(`[a${idx}]`);
       } else {
         labels.push(`[${idx}:a]`);

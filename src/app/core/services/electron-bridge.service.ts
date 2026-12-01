@@ -269,6 +269,13 @@ export class ElectronBridgeService {
     }
   }
 
+  async extractWaveform(filePath: string, maxSamples = 3200): Promise<number[]> {
+    if (this.isElectron && typeof window.API.ExtractWaveform === 'function') {
+      return window.API.ExtractWaveform(filePath, maxSamples);
+    }
+    return [];
+  }
+
   onPipelineProgress(cb: (event: PipelineProgressEvent) => void): () => void {
     if (this.isElectron && typeof window.API.OnPipelineProgress === 'function') {
       return window.API.OnPipelineProgress(cb);

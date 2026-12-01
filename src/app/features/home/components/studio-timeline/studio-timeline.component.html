@@ -4,12 +4,70 @@
   (window:mousemove)="onPointerMove($event)"
 >
   <!-- Timeline Toolbar -->
-  <div class="h-8 px-3 bg-[#0f1524] border-b border-white/[0.06] flex items-center justify-between text-xs shrink-0">
-    <div class="flex items-center gap-3">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Zaman Çizelgesi</span>
+  <div class="h-8 px-3 bg-[#0f1524] border-b border-white/[0.06] flex items-center justify-between gap-2 text-xs shrink-0">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">Dalga Formu</span>
+
+      <!-- Synced Audio & Waveform Mode Switcher (Orijinal / Miks / Dublaj) -->
+      <div class="flex items-center bg-white/[0.04] border border-white/[0.08] rounded-md p-0.5 text-[10px] shrink-0">
+        @for (mode of mixModes; track mode.id) {
+          <button
+            (click)="store.audioMixMode.set(mode.id)"
+            class="px-2 py-0.5 rounded transition cursor-pointer"
+            [ngClass]="store.audioMixMode() === mode.id
+              ? (mode.id === 'original'
+                ? 'bg-lime-400/20 text-lime-300 font-semibold'
+                : mode.id === 'dubbed'
+                  ? 'bg-emerald-400/20 text-emerald-300 font-semibold'
+                  : 'bg-sky-500/20 text-sky-300 font-semibold')
+              : 'text-slate-400 hover:text-slate-200'"
+          >
+            {{ mode.label }}
+          </button>
+        }
+      </div>
+
+      <!-- Compact Audio Mute / Solo Controls -->
+      <div class="hidden md:flex items-center gap-1.5 text-[10px] shrink-0">
+        @if (originalTrack(); as a1) {
+          <div class="flex items-center gap-0.5 bg-white/[0.03] border border-white/[0.07] rounded px-1.5 py-0.5">
+            <span class="text-slate-400 mr-0.5">A1</span>
+            <button
+              (click)="store.toggleTrackFlag('originalAudio', 'muted')"
+              class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
+              [ngClass]="a1.muted ? 'bg-rose-500/30 text-rose-300' : 'text-slate-500 hover:text-slate-200'"
+              title="Orijinal Sesi Sustur (Mute)"
+            >M</button>
+            <button
+              (click)="store.toggleTrackFlag('originalAudio', 'solo')"
+              class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
+              [ngClass]="a1.solo ? 'bg-amber-500/30 text-amber-300' : 'text-slate-500 hover:text-slate-200'"
+              title="Sadece Orijinal Ses (Solo)"
+            >S</button>
+          </div>
+        }
+        @if (dubTrack(); as a2) {
+          <div class="flex items-center gap-0.5 bg-white/[0.03] border border-white/[0.07] rounded px-1.5 py-0.5">
+            <span class="text-emerald-400/80 mr-0.5">A2</span>
+            <button
+              (click)="store.toggleTrackFlag('dubAudio', 'muted')"
+              class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
+              [ngClass]="a2.muted ? 'bg-rose-500/30 text-rose-300' : 'text-slate-500 hover:text-slate-200'"
+              title="Dublaj Sesini Sustur (Mute)"
+            >M</button>
+            <button
+              (click)="store.toggleTrackFlag('dubAudio', 'solo')"
+              class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
+              [ngClass]="a2.solo ? 'bg-amber-500/30 text-amber-300' : 'text-slate-500 hover:text-slate-200'"
+              title="Sadece Dublaj Sesi (Solo)"
+            >S</button>
+          </div>
+        }
+      </div>
+
       <button
         (click)="store.addSegment()"
-        class="flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] text-slate-200 transition cursor-pointer"
+        class="flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] text-slate-200 transition cursor-pointer shrink-0"
         title="Playhead konumuna yeni altyazı/dublaj segmenti ekle"
       >
         <ng-icon name="matAdd" class="text-sm text-sky-400"></ng-icon>
@@ -17,170 +75,119 @@
       </button>
     </div>
 
-    <div class="flex items-center gap-3">
-      <span class="text-[11px] text-slate-500 hidden sm:inline">{{ store.statusMessage() }}</span>
+    <div class="flex items-center gap-2.5 shrink-0">
+      <span class="text-[11px] text-slate-500 hidden xl:inline max-w-[260px] truncate">{{ store.statusMessage() }}</span>
       <div class="flex items-center gap-1 bg-white/[0.04] border border-white/[0.08] rounded-md px-1.5 py-0.5">
         <button
-          (click)="store.adjustZoom(-0.25)"
+          (click)="store.adjustZoom(-1)"
           class="text-slate-400 hover:text-white cursor-pointer"
-          title="Uzaklaştır"
+          title="Uzaklaştır (Ctrl + Tekerlek)"
         >
           <ng-icon name="matZoomOut" class="text-sm"></ng-icon>
         </button>
-        <span class="font-mono-code text-[10px] text-slate-300 w-9 text-center">
-          {{ zoomPercent() }}%
-        </span>
         <button
-          (click)="store.adjustZoom(0.25)"
+          (click)="store.setTimelineZoom(1)"
+          class="font-mono-code text-[10px] text-slate-300 hover:text-sky-300 min-w-[2.75rem] text-center cursor-pointer"
+          title="12 saniyelik görünüme dön (%100)"
+        >
+          {{ zoomPercent() }}%
+        </button>
+        <button
+          (click)="store.adjustZoom(1)"
           class="text-slate-400 hover:text-white cursor-pointer"
-          title="Yakınlaştır"
+          title="Yakınlaştır (Ctrl + Tekerlek)"
         >
           <ng-icon name="matZoomIn" class="text-sm"></ng-icon>
+        </button>
+        <span class="w-px h-3 bg-white/[0.1] mx-0.5"></span>
+        <button
+          (click)="store.fitTimelineToDuration()"
+          class="text-[10px] text-slate-400 hover:text-sky-300 px-1 cursor-pointer"
+          title="Tüm videoyu ekrana sığdır"
+        >
+          Tümü
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Timeline Body: Left Track Headers + Right Scrollable Tracks -->
-  <div class="flex-1 min-h-0 flex overflow-hidden">
-    <!-- Track Headers -->
-    <div class="w-40 shrink-0 bg-[#0f1524] border-r border-white/[0.08] flex flex-col">
-      <!-- Ruler corner -->
-      <div class="h-6 border-b border-white/[0.06] px-2.5 flex items-center text-[10px] font-mono-code text-slate-500">
-        KANALLAR
+  <!-- Unified Subtitle-Edit Style Waveform + Overlaid Subtitles + Bottom Ruler -->
+  <div
+    #tracksScroll
+    (wheel)="onTimelineWheel($event)"
+    (scroll)="onTimelineScroll()"
+    class="flex-1 min-h-0 overflow-x-auto overflow-y-hidden relative bg-[#12161f]"
+  >
+    <div
+      #tracksCanvas
+      class="h-full flex flex-col relative"
+      [style.width.%]="canvasWidthPercent()"
+      [style.min-width.%]="100"
+      (mousedown)="onPointerDown($event)"
+    >
+      <!-- Main Tall Waveform Area with Overlaid Subtitle Regions -->
+      <div class="flex-1 min-h-0 relative cursor-ew-resize">
+        <!-- High-DPI Sticky Viewport Waveform + Grid Canvas -->
+        <canvas #mainWaveCanvas class="sticky left-0 block h-full pointer-events-none"></canvas>
+
+        <!-- Empty / Loading Hint -->
+        @if (waveformEmptyHint(); as hint) {
+          <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <span class="sticky left-1/2 -translate-x-1/2 text-[11px] text-slate-300/80 bg-[#0b0f19]/85 border border-white/[0.1] px-3 py-1 rounded-md">
+              {{ hint }}
+            </span>
+          </div>
+        }
+
+        <!-- Subtitle Regions Directly Overlaid on the Waveform -->
+        @for (item of visibleLayoutSegments(); track item.seg.id) {
+          <div
+            (mousedown)="$event.stopPropagation()"
+            (click)="store.selectSegment(item.seg.id)"
+            class="absolute flex flex-col justify-between px-1.5 py-1 overflow-hidden cursor-pointer transition-colors border-l border-r"
+            [style.left.%]="item.leftPct"
+            [style.width]="'max(2px, calc(' + item.widthPct + '% - 1px))'"
+            [style.top]="item.laneCount === 1 ? '0px' : (item.lane / item.laneCount) * 100 + '%'"
+            [style.height]="item.laneCount === 1 ? '100%' : (100 / item.laneCount) + '%'"
+            [ngClass]="{
+              'bg-sky-400/[0.15] border-l-sky-300 border-r-rose-400/90 z-20': item.seg.id === store.selectedSegmentId(),
+              'bg-emerald-400/[0.13] border-l-emerald-300 border-r-rose-400/80 z-10': item.seg.id === store.activeSegmentAtPlayhead()?.id && item.seg.id !== store.selectedSegmentId(),
+              'bg-white/[0.045] hover:bg-white/[0.08] border-l-emerald-500/65 border-r-rose-500/55': item.seg.id !== store.selectedSegmentId() && item.seg.id !== store.activeSegmentAtPlayhead()?.id
+            }"
+            [title]="'#' + item.index + ' (' + formatShortTime(item.seg.start) + '–' + formatShortTime(item.seg.end) + ') ' + (item.seg.translatedText || item.seg.originalText)"
+          >
+            <!-- Top: Subtitle Text -->
+            <span class="text-[11px] font-medium text-slate-100/95 truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] leading-tight">
+              {{ item.seg.translatedText || item.seg.originalText || 'Boş segment' }}
+            </span>
+
+            <!-- Bottom: Index & Duration (Subtitle Edit style) -->
+            <div class="flex items-center gap-1.5 text-[10px] font-mono-code text-slate-300/85 truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+              <span>#{{ item.index }}</span>
+              <span class="text-slate-400">{{ item.durationLabel }}</span>
+            </div>
+          </div>
+        }
       </div>
 
-      @for (track of store.tracks(); track track.id) {
-        <div class="flex-1 px-2.5 border-b border-white/[0.05] flex items-center justify-between gap-1">
-          <div class="flex items-center gap-1.5 min-w-0">
-            <span
-              class="font-mono-code text-[10px] font-semibold px-1 py-0.5 rounded"
-              [ngClass]="{
-                'bg-blue-500/20 text-blue-300': track.id === 'video',
-                'bg-slate-500/20 text-slate-300': track.id === 'originalAudio',
-                'bg-emerald-500/20 text-emerald-300': track.id === 'dubAudio',
-                'bg-sky-500/20 text-sky-300': track.id === 'subtitles'
-              }"
-            >{{ track.code }}</span>
-            <span class="text-[11px] text-slate-300 truncate">{{ track.label }}</span>
+      <!-- Bottom Time Ruler -->
+      <div class="h-6 shrink-0 border-t border-white/[0.1] bg-[#0c1018] relative cursor-ew-resize">
+        @for (tick of rulerTicks(); track tick.sec) {
+          <div
+            class="absolute top-0 bottom-0 border-l border-white/[0.18] pl-1 flex items-center"
+            [style.left.%]="tick.leftPct"
+          >
+            <span class="font-mono-code text-[10px] text-slate-400 whitespace-nowrap">{{ tick.label }}</span>
           </div>
+        }
+      </div>
 
-          <div class="flex items-center gap-0.5 shrink-0">
-            <button
-              (click)="store.toggleTrackFlag(track.id, 'muted')"
-              class="w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center transition cursor-pointer"
-              [ngClass]="track.muted ? 'bg-rose-500/25 text-rose-300' : 'text-slate-500 hover:bg-white/[0.06] hover:text-slate-200'"
-              title="Sustur (Mute)"
-            >M</button>
-            <button
-              (click)="store.toggleTrackFlag(track.id, 'solo')"
-              class="w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center transition cursor-pointer"
-              [ngClass]="track.solo ? 'bg-amber-500/25 text-amber-300' : 'text-slate-500 hover:bg-white/[0.06] hover:text-slate-200'"
-              title="Yalnız (Solo)"
-            >S</button>
-          </div>
-        </div>
-      }
-    </div>
-
-    <!-- Scrollable Tracks Area -->
-    <div class="flex-1 overflow-x-auto overflow-y-hidden relative bg-[#080c16]">
+      <!-- Playhead Line -->
       <div
-        #tracksCanvas
-        class="h-full flex flex-col relative"
-        [style.width.%]="store.timelineZoom() * 100"
-        [style.min-width.%]="100"
-        (mousedown)="onPointerDown($event)"
+        class="absolute top-0 bottom-0 w-[1.5px] bg-sky-400 pointer-events-none z-30 shadow-[0_0_8px_rgba(56,189,248,0.9)]"
+        [style.left.%]="playheadPercent()"
       >
-        <!-- Time Ruler -->
-        <div class="h-6 border-b border-white/[0.06] bg-[#0c1220] relative cursor-ew-resize">
-          @for (tick of rulerTicks(); track tick.sec) {
-            <div
-              class="absolute top-0 bottom-0 border-l border-white/[0.1] pl-1 flex items-center"
-              [style.left.%]="tick.leftPct"
-            >
-              <span class="font-mono-code text-[10px] text-slate-500">{{ tick.label }}</span>
-            </div>
-          }
-        </div>
-
-        <!-- V1: Video Track -->
-        <div class="flex-1 border-b border-white/[0.05] relative px-0.5 py-1">
-          @if (store.activeMedia(); as media) {
-            <div
-              class="h-full w-full rounded-md bg-blue-500/18 border border-blue-400/30 px-2.5 flex items-center justify-between overflow-hidden"
-              [class.opacity-35]="store.tracks()[0].muted"
-            >
-              <span class="text-[11px] font-medium text-blue-200 truncate">{{ media.title }}</span>
-              <span class="font-mono-code text-[10px] text-blue-300/70 shrink-0 ml-2">{{ media.resolution }}</span>
-            </div>
-          }
-        </div>
-
-        <!-- A1: Original Audio Waveform Track -->
-        <div class="flex-1 border-b border-white/[0.05] relative px-0.5 py-1">
-          @if (store.activeMedia()) {
-            <div
-              class="h-full w-full rounded-md bg-slate-700/25 border border-slate-500/25 px-1 flex items-center gap-[2px] overflow-hidden"
-              [class.opacity-30]="store.tracks()[1].muted"
-            >
-              @for (h of waveformBars; track $index) {
-                <span class="flex-1 rounded-full bg-slate-400/55" [style.height.%]="h"></span>
-              }
-            </div>
-          }
-        </div>
-
-        <!-- A2: Dubbed Voice Track -->
-        <div class="flex-1 border-b border-white/[0.05] relative py-1">
-          @for (seg of store.activeProject().segments; track seg.id) {
-            <button
-              (mousedown)="$event.stopPropagation()"
-              (click)="store.selectSegment(seg.id)"
-              class="absolute top-1 bottom-1 rounded-md border px-1.5 text-left overflow-hidden transition cursor-pointer flex items-center gap-1"
-              [style.left.%]="leftPercent(seg.start)"
-              [style.width.%]="widthPercent(seg.start, seg.end)"
-              [class.opacity-30]="store.tracks()[2].muted"
-              [ngClass]="{
-                'bg-emerald-500/25 border-emerald-400/50 text-emerald-100': seg.status === 'dubbed',
-                'bg-violet-500/20 border-violet-400/40 text-violet-200': seg.status === 'translated',
-                'bg-slate-600/20 border-slate-500/30 text-slate-400': seg.status === 'draft',
-                'ring-1 ring-white': seg.id === store.selectedSegmentId()
-              }"
-              [title]="seg.speaker + ' (' + seg.voice + ')'"
-            >
-              <span class="text-[10px] font-medium truncate">{{ seg.voice }}</span>
-            </button>
-          }
-        </div>
-
-        <!-- T1: Subtitle Blocks Track -->
-        <div class="flex-1 relative py-1">
-          @for (seg of store.activeProject().segments; track seg.id) {
-            <button
-              (mousedown)="$event.stopPropagation()"
-              (click)="store.selectSegment(seg.id)"
-              class="absolute top-1 bottom-1 rounded-md border px-1.5 text-left overflow-hidden transition cursor-pointer flex items-center"
-              [style.left.%]="leftPercent(seg.start)"
-              [style.width.%]="widthPercent(seg.start, seg.end)"
-              [class.opacity-30]="store.tracks()[3].muted"
-              [ngClass]="seg.id === store.selectedSegmentId()
-                ? 'bg-sky-500/30 border-sky-300 text-white shadow-sm shadow-sky-500/20'
-                : 'bg-sky-500/12 border-sky-400/30 text-sky-100/85 hover:bg-sky-500/20'"
-              [title]="seg.translatedText || seg.originalText"
-            >
-              <span class="text-[10px] truncate">{{ seg.translatedText || seg.originalText || 'Boş segment' }}</span>
-            </button>
-          }
-        </div>
-
-        <!-- Playhead Line -->
-        <div
-          class="absolute top-0 bottom-0 w-px bg-sky-400 pointer-events-none z-30 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
-          [style.left.%]="playheadPercent()"
-        >
-          <div class="w-2.5 h-2.5 -ml-[4.5px] bg-sky-400 rotate-45 -mt-1 rounded-[1px]"></div>
-        </div>
+        <div class="w-2.5 h-2.5 -ml-[4px] bg-sky-400 rotate-45 -mt-1 rounded-[1px]"></div>
       </div>
     </div>
   </div>

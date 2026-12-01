@@ -155,12 +155,12 @@ export interface SelectedMediaFile {
 }
 
 export const AI_VOICES = [
-  { id: 'alloy', label: 'Alloy / Zephyr (Nötr)' },
   { id: 'nova', label: 'Nova / Kore (Doğal Kadın)' },
-  { id: 'shimmer', label: 'Shimmer / Aoede (Enerjik Kadın)' },
+  { id: 'shimmer', label: 'Shimmer / Aoede (Genç / Enerjik Kadın)' },
+  { id: 'alloy', label: 'Alloy / Zephyr (Sakin Kadın / Nötr)' },
   { id: 'onyx', label: 'Onyx / Charon (Derin Erkek)' },
   { id: 'echo', label: 'Echo / Fenrir (Sıcak Erkek)' },
-  { id: 'fable', label: 'Fable / Puck (Anlatıcı)' }
+  { id: 'fable', label: 'Fable / Puck (Anlatıcı Erkek)' }
 ];
 
 export const LANGUAGE_OPTIONS = [

@@ -53,22 +53,36 @@
     <!-- Tab 1: Segments & Dubbing Editor -->
     @if (store.inspectorTab() === 'segments') {
       <div class="flex-1 min-h-0 flex flex-col">
-        <!-- Quick Add Bar -->
-        <div class="px-3 py-2 border-b border-white/[0.05] flex items-center justify-between shrink-0">
-          <span class="text-[11px] text-slate-400">
+        <!-- Quick Add & Follow Bar -->
+        <div class="px-3 py-2 border-b border-white/[0.05] flex items-center justify-between gap-2 shrink-0">
+          <span class="text-[11px] text-slate-400 truncate">
             {{ store.completionStats().translated }}/{{ store.completionStats().total }} çevrildi
           </span>
-          <button
-            (click)="store.addSegment()"
-            class="flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
-          >
-            <ng-icon name="matAdd" class="text-sm"></ng-icon>
-            <span>Yeni Segment</span>
-          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              (click)="toggleFollowPlayhead()"
+              class="flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium transition cursor-pointer"
+              [ngClass]="followPlayhead()
+                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
+              title="Video oynarken aktif altyazıyı otomatik takip et"
+            >
+              <ng-icon name="matMyLocation" class="text-xs"></ng-icon>
+              <span>{{ followPlayhead() ? 'Takip Açık' : 'Takip' }}</span>
+            </button>
+
+            <button
+              (click)="store.addSegment()"
+              class="flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
+            >
+              <ng-icon name="matAdd" class="text-sm"></ng-icon>
+              <span>Ekle</span>
+            </button>
+          </div>
         </div>
 
         <!-- Segments List -->
-        <div class="flex-1 overflow-y-auto p-2.5 space-y-2">
+        <div #segmentsScroll class="flex-1 overflow-y-auto p-2.5 space-y-2">
           @if (store.activeProject().segments.length === 0) {
             <div class="p-6 text-center rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02]">
               <p class="text-xs text-slate-400">Henüz altyazı segmenti yok. Gömülü altyazılı bir MKV sürükleyin veya harici SRT yükleyin.</p>
@@ -80,19 +94,34 @@
           } @else {
             @for (seg of store.activeProject().segments; track seg.id; let idx = $index) {
               <div
+                [attr.data-segment-id]="seg.id"
                 (click)="store.selectSegment(seg.id)"
                 class="rounded-xl border p-2.5 transition cursor-pointer"
-                [ngClass]="seg.id === store.selectedSegmentId()
-                  ? 'bg-[#141c2f] border-sky-400/45 shadow-md shadow-black/25'
-                  : 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.04]'"
+                [ngClass]="{
+                  'bg-[#141c2f] border-sky-400/50 shadow-md shadow-black/25': seg.id === store.selectedSegmentId() && seg.id !== activePlayheadId(),
+                  'bg-emerald-950/30 border-emerald-400/60 shadow-md shadow-emerald-950/30': seg.id === activePlayheadId() && seg.id !== store.selectedSegmentId(),
+                  'bg-[#14232c] border-emerald-400/75 ring-1 ring-sky-400/40 shadow-md shadow-black/30': seg.id === activePlayheadId() && seg.id === store.selectedSegmentId(),
+                  'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.04]': seg.id !== store.selectedSegmentId() && seg.id !== activePlayheadId()
+                }"
               >
-                <!-- Top Row: Index, Timecode, Status, Delete -->
+                <!-- Top Row: Index, Timecode, Live Indicator, Status, Delete -->
                 <div class="flex items-center justify-between gap-2 mb-2">
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-1.5 min-w-0">
                     <span class="font-mono-code text-[10px] text-slate-500">#{{ idx + 1 }}</span>
-                    <span class="font-mono-code text-[11px] text-sky-300 bg-sky-500/10 px-1.5 py-0.5 rounded">
+                    <span
+                      class="font-mono-code text-[11px] px-1.5 py-0.5 rounded shrink-0"
+                      [ngClass]="seg.id === activePlayheadId()
+                        ? 'text-emerald-200 bg-emerald-500/20'
+                        : 'text-sky-300 bg-sky-500/10'"
+                    >
                       {{ formatShortTime(seg.start) }} – {{ formatShortTime(seg.end) }}
                     </span>
+                    @if (seg.id === activePlayheadId()) {
+                      <span class="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300 shrink-0">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                        <span>Şimdi</span>
+                      </span>
+                    }
                   </div>
 
                   <div class="flex items-center gap-1.5">
@@ -222,7 +251,14 @@
                     </div>
                   </div>
                 } @else {
-                  <!-- Compact Preview -->
+                  <!-- Compact Dialogue Preview -->
+                  @if (seg.speaker) {
+                    <div class="mb-1 flex items-center gap-1.5">
+                      <span
+                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 truncate max-w-[160px]"
+                      >{{ seg.speaker }}</span>
+                    </div>
+                  }
                   <p class="text-xs text-slate-100 line-clamp-2 leading-snug">
                     {{ seg.translatedText || seg.originalText || 'Boş segment' }}
                   </p>

@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { NgIcon, provideIcons } from '@ng-icons/core';
@@ -8,6 +8,7 @@ import {
   matChevronRight,
   matDelete,
   matMovie,
+  matMyLocation,
   matRecordVoiceOver,
   matSubtitles
 } from '@ng-icons/material-icons/baseline';
@@ -29,6 +30,7 @@ import {
       matChevronRight,
       matDelete,
       matMovie,
+      matMyLocation,
       matRecordVoiceOver,
       matSubtitles
     })
@@ -39,6 +41,69 @@ export class DubbingInspectorComponent {
   readonly store = inject(WorkspaceStoreService);
   readonly voices = AI_VOICES;
   readonly formatShortTime = formatShortTime;
+
+  readonly followPlayhead = signal<boolean>(true);
+  readonly activePlayheadId = computed(() => this.store.activeSegmentAtPlayhead()?.id ?? null);
+  readonly segmentsScroll = viewChild<ElementRef<HTMLDivElement>>('segmentsScroll');
+
+  private lastScrolledId: string | null = null;
+
+  constructor() {
+    effect(() => {
+      const follow = this.followPlayhead();
+      const activeId = this.activePlayheadId();
+      const tab = this.store.inspectorTab();
+      const collapsed = this.store.rightPanelCollapsed();
+      const scrollEl = this.segmentsScroll()?.nativeElement;
+
+      if (!follow || !activeId || tab !== 'segments' || collapsed || !scrollEl) {
+        return;
+      }
+
+      if (activeId === this.lastScrolledId) {
+        return;
+      }
+
+      // Do not hijack scroll if user is actively typing inside the inspector
+      const focused = document.activeElement as HTMLElement | null;
+      if (
+        focused &&
+        scrollEl.contains(focused) &&
+        (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA' || focused.tagName === 'SELECT')
+      ) {
+        return;
+      }
+
+      this.lastScrolledId = activeId;
+      this.scrollSegmentIntoView(scrollEl, activeId);
+    });
+  }
+
+  toggleFollowPlayhead(): void {
+    const next = !this.followPlayhead();
+    this.followPlayhead.set(next);
+    if (next) {
+      this.lastScrolledId = null;
+      const activeId = this.activePlayheadId();
+      const scrollEl = this.segmentsScroll()?.nativeElement;
+      if (activeId && scrollEl) {
+        this.lastScrolledId = activeId;
+        this.scrollSegmentIntoView(scrollEl, activeId);
+      }
+    }
+  }
+
+  private scrollSegmentIntoView(scrollEl: HTMLDivElement, segmentId: string): void {
+    requestAnimationFrame(() => {
+      const card = scrollEl.querySelector<HTMLElement>(`[data-segment-id="${CSS.escape(segmentId)}"]`);
+      if (!card) return;
+      const containerRect = scrollEl.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      const offsetTop = cardRect.top - containerRect.top + scrollEl.scrollTop;
+      const targetTop = Math.max(0, offsetTop - containerRect.height / 2 + cardRect.height / 2);
+      scrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+    });
+  }
 
   statusLabel(status: SegmentStatus): string {
     switch (status) {

@@ -63,6 +63,7 @@ export interface IAPIs {
   ResumePipeline: () => Promise<boolean>;
   SaveWorkspaceState: (json: string) => Promise<boolean>;
   LoadWorkspaceState: () => Promise<string | null>;
+  ExtractWaveform: (filePath: string, maxSamples?: number) => Promise<number[]>;
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => () => void;
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
   OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => () => void;
@@ -111,6 +112,8 @@ const APIs: IAPIs = {
   ResumePipeline: () => ipcRenderer.invoke('resumePipeline'),
   SaveWorkspaceState: (json: string) => ipcRenderer.invoke('saveWorkspaceState', json),
   LoadWorkspaceState: () => ipcRenderer.invoke('loadWorkspaceState'),
+  ExtractWaveform: (filePath: string, maxSamples?: number) =>
+    ipcRenderer.invoke('extractWaveform', filePath, maxSamples),
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: PipelineProgressEvent) => cb(payload);
     ipcRenderer.on('pipeline:progress', listener);
