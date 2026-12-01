@@ -120,6 +120,7 @@ export interface AppConfigSummary {
   openRouterTtsInstructions: string;
   uvrModel: string;
   uvrInstalled: boolean;
+  uvrCudaReady: boolean;
   useGpu: boolean;
   gpuName: string;
   ffmpegInstalled: boolean;

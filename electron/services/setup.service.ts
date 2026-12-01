@@ -31,6 +31,7 @@ export interface AppConfigSummary {
   openRouterTtsInstructions: string;
   uvrModel: string;
   uvrInstalled: boolean;
+  uvrCudaReady: boolean;
   useGpu: boolean;
   gpuName: string;
   ffmpegInstalled: boolean;
@@ -191,27 +192,114 @@ export class SetupService {
     return false;
   }
 
-  async installUvrCli(gpu = false): Promise<{ ok: boolean; message: string }> {
-    const pkg = gpu ? '"audio-separator[gpu]" audioread' : '"audio-separator[cpu]" audioread';
-    const label = gpu ? 'UVR GPU (CUDA)' : 'UVR CLI (CPU)';
+  private async resolvePythonRunner(): Promise<string> {
+    const tryCmd = (cmd: string) =>
+      new Promise<boolean>((resolve) => {
+        exec(cmd, (err) => resolve(!err));
+      });
+    if (await tryCmd('py -m pip --version')) return 'py';
+    if (await tryCmd('python -m pip --version')) return 'python';
+    return '';
+  }
+
+  private execAsync(cmd: string): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
-      exec(`py -m pip install --upgrade ${pkg}`, { maxBuffer: 25 * 1024 * 1024 }, (err, _stdout, stderr) => {
-        if (!err) {
-          resolve({ ok: true, message: `${label} başarıyla kuruldu.` });
-          return;
-        }
-        exec(`pip install --upgrade ${pkg}`, { maxBuffer: 25 * 1024 * 1024 }, (err2, _s2, stderr2) => {
-          if (!err2) {
-            resolve({ ok: true, message: `${label} başarıyla kuruldu.` });
-          } else {
-            resolve({
-              ok: false,
-              message: `Kurulum başarısız: ${(stderr2 || stderr || err2.message).slice(-240)}`
-            });
-          }
+      exec(cmd, { maxBuffer: 50 * 1024 * 1024 }, (err, stdout, stderr) => {
+        resolve({
+          ok: !err,
+          stdout: String(stdout || ''),
+          stderr: String(stderr || (err ? err.message : ''))
         });
       });
     });
+  }
+
+  async checkUvrCudaReady(): Promise<boolean> {
+    const py = await this.resolvePythonRunner();
+    if (!py) return false;
+    const probe = await this.execAsync(
+      `${py} -c "import torch; print('CUDA_OK' if torch.cuda.is_available() else 'CUDA_NO')"`
+    );
+    return probe.ok && probe.stdout.includes('CUDA_OK');
+  }
+
+  async installUvrCli(gpu = false): Promise<{ ok: boolean; message: string }> {
+    const py = await this.resolvePythonRunner();
+    if (!py) {
+      return {
+        ok: false,
+        message: 'Python / pip bulunamadı. Lütfen Python 3.10+ kurun.'
+      };
+    }
+
+    if (!gpu) {
+      const res = await this.execAsync(`${py} -m pip install --upgrade "audio-separator[cpu]" audioread`);
+      if (res.ok) {
+        return { ok: true, message: 'UVR CLI (CPU) başarıyla kuruldu.' };
+      }
+      return {
+        ok: false,
+        message: `CPU kurulumu başarısız: ${res.stderr.slice(-260)}`
+      };
+    }
+
+    // GPU (CUDA) kurulumu:
+    // 1) Çakışan CPU-only torch ve onnxruntime paketlerini temizle
+    await this.execAsync(`${py} -m pip uninstall -y torch torchvision torchaudio onnxruntime`);
+
+    // 2) PyTorch CUDA tekerleklerini (cu126 -> cu128 -> cu124 sırasıyla) kur
+    const cudaIndexes = [
+      'https://download.pytorch.org/whl/cu126',
+      'https://download.pytorch.org/whl/cu128',
+      'https://download.pytorch.org/whl/cu124'
+    ];
+    let torchInstalled = false;
+    let lastTorchErr = '';
+
+    for (const indexUrl of cudaIndexes) {
+      const res = await this.execAsync(
+        `${py} -m pip install --no-cache-dir torch torchvision --index-url ${indexUrl}`
+      );
+      if (res.ok) {
+        torchInstalled = true;
+        break;
+      }
+      lastTorchErr = res.stderr;
+    }
+
+    if (!torchInstalled) {
+      return {
+        ok: false,
+        message: `PyTorch CUDA kurulumu başarısız: ${lastTorchErr.slice(-260)}`
+      };
+    }
+
+    // 3) audio-separator[gpu] ve onnxruntime-gpu paketlerini kur
+    const uvrRes = await this.execAsync(
+      `${py} -m pip install --upgrade "audio-separator[gpu]" onnxruntime-gpu audioread`
+    );
+    if (!uvrRes.ok) {
+      return {
+        ok: false,
+        message: `audio-separator[gpu] kurulumu başarısız: ${uvrRes.stderr.slice(-260)}`
+      };
+    }
+
+    // 4) Gerçekten CUDA aktif mi doğrula
+    const cudaReady = await this.checkUvrCudaReady();
+    if (cudaReady) {
+      ConfigService.set('useGpu', true);
+      return {
+        ok: true,
+        message: 'UVR GPU (PyTorch CUDA + ONNX GPU) başarıyla kuruldu ve doğrulandı!'
+      };
+    }
+
+    return {
+      ok: false,
+      message:
+        'Paketler kuruldu ancak PyTorch CUDA algılanmadı. NVIDIA sürücünüzün güncel olduğundan emin olun.'
+    };
   }
 
   async getOpenRouterTtsModels(): Promise<OpenRouterTtsModelInfo[]> {
@@ -273,9 +361,10 @@ export class SetupService {
     const uvrModel = ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx';
     const hasGptToken = gptToken.trim().length > 0;
     const hasOpenRouterToken = openRouterToken.trim().length > 0;
-    const [ffmpegInstalled, uvrInstalled, gpuName] = await Promise.all([
+    const [ffmpegInstalled, uvrInstalled, uvrCudaReady, gpuName] = await Promise.all([
       this.checkFFmpeg(),
       this.checkUvrInstalled(),
+      this.checkUvrCudaReady(),
       this.detectNvidiaGpu()
     ]);
     const storedUseGpu = ConfigService.get('useGpu');
@@ -295,6 +384,7 @@ export class SetupService {
       openRouterTtsInstructions,
       uvrModel,
       uvrInstalled,
+      uvrCudaReady,
       useGpu,
       gpuName,
       ffmpegInstalled

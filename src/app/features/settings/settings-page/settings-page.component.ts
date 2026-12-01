@@ -55,6 +55,8 @@ export class SettingsPageComponent implements OnInit {
   readonly liveTtsModels = signal<OpenRouterTtsModelInfo[]>([]);
   readonly isLoadingVoices = signal<boolean>(false);
   readonly isInstallingUvr = signal<boolean>(false);
+  readonly uvrInstallStatus = signal<string>('');
+  readonly uvrInstallError = signal<string>('');
 
   readonly activeModelVoices = computed<string[]>(() => {
     const activeId = (this.config()?.openRouterTtsModel || this.openRouterTtsModelInput).trim();
@@ -227,16 +229,28 @@ export class SettingsPageComponent implements OnInit {
   async installUvr(gpu = false): Promise<void> {
     if (this.isInstallingUvr()) return;
     this.isInstallingUvr.set(true);
+    this.uvrInstallError.set('');
+    this.uvrInstallStatus.set(
+      gpu
+        ? 'PyTorch CUDA (~2.5 GB) ve UVR GPU paketleri indiriliyor... Bu işlem birkaç dakika sürebilir.'
+        : 'UVR CPU paketleri kuruluyor...'
+    );
     try {
       const res = await this.bridge.installUvrCli(gpu);
       await this.loadConfig();
       if (res.ok) {
+        this.uvrInstallStatus.set(res.message);
         this.showFeedback(res.message);
       } else {
+        this.uvrInstallStatus.set('');
+        this.uvrInstallError.set(res.message);
         this.showError(res.message);
       }
     } catch (err) {
-      this.showError(err instanceof Error ? err.message : 'UVR kurulumu başarısız oldu.');
+      const msg = err instanceof Error ? err.message : 'UVR kurulumu başarısız oldu.';
+      this.uvrInstallStatus.set('');
+      this.uvrInstallError.set(msg);
+      this.showError(msg);
     } finally {
       this.isInstallingUvr.set(false);
     }

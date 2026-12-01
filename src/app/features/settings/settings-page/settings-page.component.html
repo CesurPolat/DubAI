@@ -435,19 +435,24 @@
                 <p class="text-[11px] text-slate-400">Orijinal konuşmayı kaldırıp arka plan müzik ve efekt kanalını korur</p>
               </div>
               <div class="flex items-center gap-2 shrink-0">
-                @if (config()?.uvrInstalled) {
+                @if (config()?.uvrInstalled && config()?.uvrCudaReady) {
                   <span class="flex items-center gap-1 text-xs text-emerald-400 font-medium">
                     <ng-icon name="matCheckCircle" class="text-base"></ng-icon>
-                    Hazır
+                    CUDA Hazır
+                  </span>
+                } @else if (config()?.uvrInstalled) {
+                  <span class="flex items-center gap-1 text-xs text-amber-300 font-medium">
+                    <ng-icon name="matError" class="text-base"></ng-icon>
+                    Sadece CPU (CUDA eksik)
                   </span>
                 }
                 <button
                   (click)="installUvr(true)"
                   [disabled]="isInstallingUvr()"
                   class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 disabled:opacity-50 text-[11px] font-medium text-emerald-200 transition cursor-pointer"
-                  title="NVIDIA CUDA destekli audio-separator[gpu] paketini kur/güncelle"
+                  title="PyTorch CUDA + audio-separator[gpu] kur/güncelle"
                 >
-                  {{ isInstallingUvr() ? 'Kuruluyor...' : 'GPU (CUDA) Kur' }}
+                  {{ isInstallingUvr() ? 'Kuruluyor...' : (config()?.uvrCudaReady ? 'CUDA Yeniden Kur' : 'GPU (CUDA) Kur') }}
                 </button>
                 @if (!config()?.uvrInstalled) {
                   <button
@@ -460,6 +465,17 @@
                 }
               </div>
             </div>
+
+            @if (uvrInstallStatus()) {
+              <div class="rounded-lg bg-emerald-500/10 border border-emerald-400/25 px-3 py-2 text-[11px] text-emerald-200">
+                {{ uvrInstallStatus() }}
+              </div>
+            }
+            @if (uvrInstallError()) {
+              <div class="rounded-lg bg-rose-500/10 border border-rose-400/25 px-3 py-2 text-[11px] text-rose-200 break-words">
+                {{ uvrInstallError() }}
+              </div>
+            }
 
             <div class="flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.06]">
               @for (m of uvrModels; track m.id) {

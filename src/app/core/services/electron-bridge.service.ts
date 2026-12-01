@@ -144,6 +144,7 @@ export class ElectronBridgeService {
       openRouterTtsInstructions: '',
       uvrModel: 'UVR-MDX-NET-Inst_HQ_3.onnx',
       uvrInstalled: false,
+      uvrCudaReady: false,
       useGpu: false,
       gpuName: '',
       ffmpegInstalled: false
