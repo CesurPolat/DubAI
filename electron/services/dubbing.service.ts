@@ -54,6 +54,7 @@ export interface AnalyzeCharactersRequest {
 }
 
 export interface TranslateRequest {
+  sourceFilePath?: string;
   segments: Array<{
     id: string;
     originalText: string;
@@ -95,10 +96,13 @@ export interface SynthesizeDubResult {
 export interface SeparateVocalsRequest {
   projectId: string;
   sourceFilePath: string;
+  speechRanges?: Array<{ start: number; end: number }>;
 }
 
 export interface SeparateVocalsResult {
   instrumentalPath: string;
+  selectiveMode?: boolean;
+  processedPct?: number;
 }
 
 export interface ExportVideoRequest {
@@ -408,19 +412,52 @@ export class DubbingService {
   deleteProjectFiles(projectId: string): boolean {
     try {
       const idx = this.readWorkspaceIndex();
-      const folderName =
-        idx.projectFolders?.[projectId] || this.resolveProjectFolderName(projectId);
-      const projectDir = path.join(this.getProjectsRoot(), folderName);
-      if (fs.existsSync(projectDir)) {
-        fs.rmSync(projectDir, { recursive: true, force: true });
+      const projectsRoot = this.getProjectsRoot();
+      const targetFolders = new Set<string>();
+
+      if (idx.projectFolders?.[projectId]) {
+        targetFolders.add(idx.projectFolders[projectId]);
       }
+
+      const safeId = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const shortId = safeId.replace(/^proj-/, '').slice(-8) || safeId;
+
+      if (fs.existsSync(projectsRoot)) {
+        for (const entry of fs.readdirSync(projectsRoot, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          if (entry.name.endsWith(`__${shortId}`)) {
+            targetFolders.add(entry.name);
+            continue;
+          }
+          const pjPath = path.join(projectsRoot, entry.name, 'project.json');
+          if (fs.existsSync(pjPath)) {
+            try {
+              const parsed = JSON.parse(fs.readFileSync(pjPath, 'utf-8')) as { id?: string };
+              if (parsed.id === projectId) targetFolders.add(entry.name);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+
+      for (const folderName of targetFolders) {
+        const projectDir = path.join(projectsRoot, folderName);
+        if (!fs.existsSync(projectDir)) continue;
+        // Remove project.json first so a deleted project can never reappear even if a video handle lags
+        const pjPath = path.join(projectDir, 'project.json');
+        try {
+          if (fs.existsSync(pjPath)) fs.unlinkSync(pjPath);
+        } catch {
+          // ignore
+        }
+        fs.rmSync(projectDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
+      }
+
       // Also clean up any legacy .dubai-work/<projectId> directory
-      const legacyDir = path.join(
-        this.getBaseWorkRoot(),
-        projectId.replace(/[^a-zA-Z0-9_-]/g, '_')
-      );
+      const legacyDir = path.join(this.getBaseWorkRoot(), safeId);
       if (fs.existsSync(legacyDir)) {
-        fs.rmSync(legacyDir, { recursive: true, force: true });
+        fs.rmSync(legacyDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
       }
       return true;
     } catch {
@@ -1502,6 +1539,40 @@ export class DubbingService {
     }
   }
 
+  private measureActiveSpeechDuration(
+    peaks: number[],
+    totalDuration: number,
+    startSec: number,
+    endSec: number,
+    threshold: number
+  ): number {
+    const rawDur = Math.max(0.4, endSec - startSec);
+    if (peaks.length === 0 || totalDuration <= 0 || rawDur <= 0.8) {
+      return rawDur;
+    }
+
+    const secPerBucket = totalDuration / peaks.length;
+    const sIdx = Math.max(0, Math.floor((startSec / totalDuration) * peaks.length));
+    const eIdx = Math.min(peaks.length - 1, Math.ceil((endSec / totalDuration) * peaks.length));
+
+    let firstActive = -1;
+    let lastActive = -1;
+    for (let i = sIdx; i <= eIdx; i++) {
+      if (peaks[i] >= threshold) {
+        if (firstActive === -1) firstActive = i;
+        lastActive = i;
+      }
+    }
+
+    if (firstActive === -1 || lastActive < firstActive) {
+      return rawDur;
+    }
+
+    // Add 0.18s natural breath margin, but strip away inflated SRT reader padding
+    const activeSpan = (lastActive - firstActive + 1) * secPerBucket + 0.18;
+    return Math.max(0.55, Math.min(rawDur, Math.round(activeSpan * 10) / 10));
+  }
+
   async translateSegments(req: TranslateRequest): Promise<TranslatedSegmentDTO[]> {
     const validSegments = req.segments.filter((s) => s.originalText.trim().length > 0);
     if (validSegments.length === 0) {
@@ -1510,6 +1581,28 @@ export class DubbingService {
 
     const controller = this.beginJob();
     const { signal } = controller;
+
+    // Load cached original audio waveform to measure real spoken duration (stripping SRT reader-padding)
+    let origPeaks: number[] = [];
+    let speechThreshold = 0.12;
+    let totalDuration = validSegments.reduce((acc, s) => Math.max(acc, s.end), 0);
+    if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
+      this.emitProgress('translate', 'Ses dalgasına göre gerçek konuşma süreleri ölçülüyor...', 3);
+      try {
+        const [peaks, probedDur] = await Promise.all([
+          this.extractWaveform(req.sourceFilePath, 24000),
+          this.probeAudioDuration(req.sourceFilePath)
+        ]);
+        origPeaks = peaks;
+        if (probedDur > 0) totalDuration = Math.max(totalDuration, probedDur);
+        if (origPeaks.length > 0) {
+          speechThreshold = this.computeSpeechThreshold(origPeaks);
+        }
+      } catch {
+        origPeaks = [];
+      }
+    }
+
     // Dynamic batch sizing: start large (80 lines) for full-scene coherence;
     // if model output truncates mid-JSON, salvage completed lines, adapt batch size, and resend ONLY missing ones!
     let batchSize = 80;
@@ -1569,11 +1662,19 @@ export class DubbingService {
                 const segPos = validSegments.indexOf(s);
                 const nextSeg = segPos >= 0 ? validSegments[segPos + 1] : undefined;
                 const gapAfterSec = nextSeg ? Math.max(0, nextSeg.start - s.end) : undefined;
+                const spokenDurationSec = this.measureActiveSpeechDuration(
+                  origPeaks,
+                  totalDuration,
+                  s.start,
+                  s.end,
+                  speechThreshold
+                );
                 return {
                   id: s.id,
                   text: s.originalText,
                   start: s.start,
                   end: s.end,
+                  spokenDurationSec,
                   speaker: s.speaker,
                   gapAfterSec
                 };
@@ -2303,6 +2404,72 @@ export class DubbingService {
     return null;
   }
 
+  private mergeSpeechZones(
+    ranges: Array<{ start: number; end: number }>,
+    totalDuration: number,
+    padSec = 0.5,
+    mergeGapSec = 1.6
+  ): Array<{ start: number; end: number }> {
+    const cleaned = ranges
+      .filter((r) => Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start)
+      .map((r) => ({
+        start: Math.max(0, r.start - padSec),
+        end: Math.min(totalDuration, r.end + padSec)
+      }))
+      .sort((a, b) => a.start - b.start);
+
+    if (cleaned.length === 0) return [];
+    const merged: Array<{ start: number; end: number }> = [cleaned[0]];
+    for (let i = 1; i < cleaned.length; i++) {
+      const cur = cleaned[i];
+      const prev = merged[merged.length - 1];
+      if (cur.start <= prev.end + mergeGapSec) {
+        prev.end = Math.max(prev.end, cur.end);
+      } else {
+        merged.push({ ...cur });
+      }
+    }
+    return merged;
+  }
+
+  private async runPythonInline(
+    code: string,
+    payload: unknown,
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    const execPy = (pyCmd: string) =>
+      new Promise<boolean>((resolve) => {
+        const child = spawn(pyCmd, ['-c', code], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true
+        });
+        this.activeChildProcess = child;
+        const onAbort = () => {
+          if (!child.killed) child.kill('SIGTERM');
+          resolve(false);
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        child.on('error', () => {
+          signal?.removeEventListener('abort', onAbort);
+          if (this.activeChildProcess === child) this.activeChildProcess = null;
+          resolve(false);
+        });
+        child.on('close', (exitCode) => {
+          signal?.removeEventListener('abort', onAbort);
+          if (this.activeChildProcess === child) this.activeChildProcess = null;
+          resolve(exitCode === 0);
+        });
+        try {
+          child.stdin.write(JSON.stringify(payload));
+          child.stdin.end();
+        } catch {
+          resolve(false);
+        }
+      });
+
+    return (await execPy('py')) || (await execPy('python'));
+  }
+
   async separateVocals(req: SeparateVocalsRequest): Promise<SeparateVocalsResult> {
     if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
       throw new Error('UVR için kaynak medya dosyası bulunamadı.');
@@ -2310,9 +2477,13 @@ export class DubbingService {
 
     const uvrModel = (ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx').trim();
     const stat = fs.statSync(req.sourceFilePath);
+    const rangesFingerprint =
+      req.speechRanges && req.speechRanges.length > 0
+        ? `sel:${req.speechRanges.length}:${Math.round(req.speechRanges[0].start)}:${Math.round(req.speechRanges[req.speechRanges.length - 1].end)}`
+        : 'full';
     const cacheKey = crypto
       .createHash('md5')
-      .update(`${req.sourceFilePath}:${stat.size}:${stat.mtimeMs}:${uvrModel}`)
+      .update(`${req.sourceFilePath}:${stat.size}:${stat.mtimeMs}:${uvrModel}:${rangesFingerprint}`)
       .digest('hex')
       .slice(0, 14);
 
@@ -2341,7 +2512,7 @@ export class DubbingService {
     const extractedWav = path.join(tmpDir, 'source_audio.wav');
 
     try {
-      this.emitProgress('uvr', 'UVR: Videodan ses çıkarılıyor...', 10);
+      this.emitProgress('uvr', 'UVR: Videodan ses çıkarılıyor...', 8);
       await this.runFfmpegSimple(
         ['-y', '-i', req.sourceFilePath, '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', extractedWav],
         signal
@@ -2351,20 +2522,84 @@ export class DubbingService {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
       }
 
+      const totalDur = await this.probeAudioDuration(extractedWav);
+      const zones =
+        req.speechRanges && req.speechRanges.length > 0 && totalDur > 0
+          ? this.mergeSpeechZones(req.speechRanges, totalDur, 0.5, 1.6)
+          : [];
+      const speechTotalSec = zones.reduce((acc, z) => acc + (z.end - z.start), 0);
+      const coverageRatio = totalDur > 0 ? speechTotalSec / totalDur : 1;
+
+      // Use selective speech-zone UVR when dialogue covers < 88% of the video
+      let useSelective = zones.length > 0 && coverageRatio < 0.88;
+      let uvrInputWav = extractedWav;
+      const speechOnlyWav = path.join(tmpDir, 'speech_only.wav');
+      const manifestPath = path.join(tmpDir, 'zones_manifest.json');
+      const processedPct = Math.max(1, Math.min(100, Math.round(coverageRatio * 100)));
+
+      if (useSelective) {
+        this.emitProgress(
+          'uvr',
+          `UVR: Sadece konuşma bölgeleri seçiliyor (%${processedPct} • ${zones.length} bölge)...`,
+          16
+        );
+        const packPy = `
+import sys, json, numpy as np, soundfile as sf
+req = json.loads(sys.stdin.read())
+data, sr = sf.read(req['src'], dtype='float32', always_2d=True)
+total = data.shape[0]
+guard = int(0.15 * sr)
+silence = np.zeros((guard, data.shape[1]), dtype=np.float32)
+parts = []
+manifest = []
+cursor = 0
+for z in req['zones']:
+    s = max(0, min(total, int(round(z['start'] * sr))))
+    e = max(s, min(total, int(round(z['end'] * sr))))
+    if e - s < int(0.1 * sr):
+        continue
+    parts.append(data[s:e])
+    manifest.append({'origStart': s, 'origEnd': e, 'packedStart': cursor, 'packedEnd': cursor + (e - s)})
+    cursor += (e - s)
+    parts.append(silence)
+    cursor += guard
+if not parts:
+    sys.exit(2)
+packed = np.concatenate(parts, axis=0)
+sf.write(req['out'], packed, sr, subtype='PCM_16')
+with open(req['manifest'], 'w', encoding='utf-8') as f:
+    json.dump({'sr': sr, 'zones': manifest}, f)
+`;
+        const packedOk = await this.runPythonInline(
+          packPy,
+          { src: extractedWav, out: speechOnlyWav, manifest: manifestPath, zones },
+          signal
+        );
+        if (packedOk && fs.existsSync(speechOnlyWav) && fs.existsSync(manifestPath)) {
+          uvrInputWav = speechOnlyWav;
+        } else {
+          useSelective = false;
+        }
+      }
+
       const useGpu = Boolean(ConfigService.get('useGpu'));
       this.emitProgress(
         'uvr',
-        `UVR: Arka plan ayrıştırılıyor (${uvrModel}${useGpu ? ' • GPU' : ' • CPU'})...`,
-        28
+        useSelective
+          ? `UVR: Konuşma bölgeleri ayrıştırılıyor (%${processedPct} • ${uvrModel}${useGpu ? ' • GPU' : ' • CPU'})...`
+          : `UVR: Arka plan ayrıştırılıyor (${uvrModel}${useGpu ? ' • GPU' : ' • CPU'})...`,
+        24
       );
 
+      const uvrOutDir = path.join(tmpDir, 'uvr_out');
+      fs.mkdirSync(uvrOutDir, { recursive: true });
       const uvrArgs = [
         ...uvrCmd.prefixArgs,
-        extractedWav,
+        uvrInputWav,
         '--output_dir',
-        tmpDir,
+        uvrOutDir,
         '--output_format',
-        'mp3',
+        useSelective ? 'wav' : 'mp3',
         '--model_file_dir',
         modelsDir,
         '--model_filename',
@@ -2378,7 +2613,7 @@ export class DubbingService {
         const child = spawn(uvrCmd.cmd, uvrArgs, { windowsHide: true });
         this.activeChildProcess = child;
         let outputTail = '';
-        let fakePct = 28;
+        let fakePct = 24;
 
         const onAbort = () => {
           if (!child.killed) child.kill('SIGTERM');
@@ -2391,10 +2626,10 @@ export class DubbingService {
           const pctMatch = text.match(/(\d{1,3})%/);
           if (pctMatch) {
             const rawPct = Math.min(100, Number(pctMatch[1]));
-            const mapped = 28 + Math.round(rawPct * 0.68);
+            const mapped = 24 + Math.round(rawPct * 0.64);
             this.emitProgress('uvr', `UVR: Arka plan ayrıştırılıyor (${rawPct}%)...`, mapped);
-          } else if (fakePct < 88) {
-            fakePct = Math.min(88, fakePct + 1);
+          } else if (fakePct < 86) {
+            fakePct = Math.min(86, fakePct + 1);
             this.emitProgress('uvr', `UVR: Model çalışıyor (${uvrModel})...`, fakePct);
           }
         };
@@ -2421,10 +2656,10 @@ export class DubbingService {
         });
       });
 
-      // Find generated Instrumental mp3 in tmpDir
+      const targetExt = useSelective ? '.wav' : '.mp3';
       const generated = fs
-        .readdirSync(tmpDir)
-        .filter((f) => f.toLowerCase().endsWith('.mp3'))
+        .readdirSync(uvrOutDir)
+        .filter((f) => f.toLowerCase().endsWith(targetExt))
         .sort((a, b) => {
           const aInst = a.toLowerCase().includes('instrumental') ? 0 : 1;
           const bInst = b.toLowerCase().includes('instrumental') ? 0 : 1;
@@ -2435,9 +2670,66 @@ export class DubbingService {
         throw new Error('UVR çıktı dosyası üretilemedi.');
       }
 
-      fs.copyFileSync(path.join(tmpDir, generated[0]), finalInstPath);
+      const generatedPath = path.join(uvrOutDir, generated[0]);
+
+      if (useSelective) {
+        this.emitProgress(
+          'uvr',
+          'UVR: Konuşma bölgeleri orijinal ses efektleriyle yumuşak geçişle birleştiriliyor...',
+          91
+        );
+        const splicedWav = path.join(tmpDir, 'spliced_inst.wav');
+        const splicePy = `
+import sys, json, numpy as np, soundfile as sf
+req = json.loads(sys.stdin.read())
+orig, sr = sf.read(req['orig'], dtype='float32', always_2d=True)
+sep, sr2 = sf.read(req['sep'], dtype='float32', always_2d=True)
+with open(req['manifest'], 'r', encoding='utf-8') as f:
+    manifest = json.load(f)['zones']
+out = orig.copy()
+fade_len = int(0.08 * sr)
+for z in manifest:
+    os_i, oe_i = z['origStart'], z['origEnd']
+    ps_i, pe_i = z['packedStart'], z['packedEnd']
+    length = min(oe_i - os_i, pe_i - ps_i, sep.shape[0] - ps_i, out.shape[0] - os_i)
+    if length <= 0:
+        continue
+    seg_orig = orig[os_i:os_i + length]
+    seg_sep = sep[ps_i:ps_i + length]
+    w = np.ones((length, 1), dtype=np.float32)
+    fl = min(fade_len, length // 3)
+    if fl > 1:
+        t = np.linspace(0.0, np.pi, fl, dtype=np.float32)[:, None]
+        ramp = 0.5 - 0.5 * np.cos(t)
+        w[:fl] = ramp
+        w[-fl:] = ramp[::-1]
+    out[os_i:os_i + length] = seg_orig * (1.0 - w) + seg_sep * w
+sf.write(req['out'], out, sr, subtype='PCM_16')
+`;
+        const splicedOk = await this.runPythonInline(
+          splicePy,
+          { orig: extractedWav, sep: generatedPath, manifest: manifestPath, out: splicedWav },
+          signal
+        );
+        if (!splicedOk || !fs.existsSync(splicedWav)) {
+          throw new Error('UVR seçici ses birleştirme başarısız oldu.');
+        }
+
+        this.emitProgress('uvr', 'UVR arka plan kanalı MP3 olarak kaydediliyor...', 96);
+        await this.runFfmpegSimple(
+          ['-y', '-i', splicedWav, '-c:a', 'libmp3lame', '-b:a', '192k', finalInstPath],
+          signal
+        );
+      } else {
+        fs.copyFileSync(generatedPath, finalInstPath);
+      }
+
       this.emitProgress('uvr', 'UVR arka plan kanalı hazır.', 100);
-      return { instrumentalPath: finalInstPath };
+      return {
+        instrumentalPath: finalInstPath,
+        selectiveMode: useSelective,
+        processedPct: useSelective ? processedPct : 100
+      };
     } finally {
       this.endJob(controller);
       try {

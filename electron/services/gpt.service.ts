@@ -10,6 +10,7 @@ export interface TranslationInputItem {
   text: string;
   start: number;
   end: number;
+  spokenDurationSec?: number;
   speaker?: string;
   gapAfterSec?: number;
 }
@@ -247,15 +248,21 @@ export class GptService {
     const srcName = LANG_NAMES[sourceLang] || sourceLang;
     const dstName = LANG_NAMES[targetLang] || targetLang;
 
-    const payload = items.map((item) => ({
-      id: item.id,
-      ...(item.speaker ? { speaker: item.speaker } : {}),
-      durationSec: Math.max(0.5, Math.round((item.end - item.start) * 10) / 10),
-      ...(item.gapAfterSec !== undefined && item.gapAfterSec <= 0.65
-        ? { continuesNext: true }
-        : {}),
-      text: item.text
-    }));
+    const payload = items.map((item) => {
+      const effectiveDur =
+        item.spokenDurationSec && item.spokenDurationSec > 0
+          ? item.spokenDurationSec
+          : item.end - item.start;
+      return {
+        id: item.id,
+        ...(item.speaker ? { speaker: item.speaker } : {}),
+        durationSec: Math.max(0.5, Math.round(effectiveDur * 10) / 10),
+        ...(item.gapAfterSec !== undefined && item.gapAfterSec <= 0.65
+          ? { continuesNext: true }
+          : {}),
+        text: item.text
+      };
+    });
 
     const turkishStyleGuidance =
       targetLang === 'tr'

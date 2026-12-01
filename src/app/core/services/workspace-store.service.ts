@@ -329,8 +329,6 @@ export class WorkspaceStoreService {
     const target = existing.find((p) => p.id === projectId);
     if (!target) return;
 
-    this.bridge.deleteProjectFiles(projectId).catch(() => {});
-
     const remaining = existing.filter((p) => p.id !== projectId);
     if (remaining.length === 0) {
       const fresh: StudioProject = {
@@ -349,11 +347,17 @@ export class WorkspaceStoreService {
       this.selectedSegmentId.set(null);
       this.currentTime.set(0);
     } else {
+      this.pause();
       this.projects.set(remaining);
       if (this.activeProjectId() === projectId) {
         this.selectProject(remaining[0].id);
       }
     }
+
+    // Delete project folder AFTER switching away so <video>/<audio> release Windows file locks first
+    setTimeout(() => {
+      this.bridge.deleteProjectFiles(projectId).catch(() => {});
+    }, 300);
 
     this.statusMessage.set(`Proje silindi: ${target.name}`);
   }
@@ -842,9 +846,11 @@ export class WorkspaceStoreService {
         paused: false
       });
       try {
+        const speechRanges = project.segments.map((s) => ({ start: s.start, end: s.end }));
         const res = await this.bridge.separateVocals({
           projectId: project.id,
-          sourceFilePath: media.localFilePath
+          sourceFilePath: media.localFilePath,
+          speechRanges: speechRanges.length > 0 ? speechRanges : undefined
         });
         const instrumentalUrl = `${this.bridge.getMediaUrl(res.instrumentalPath)}&v=${Date.now()}`;
         this.patchMediaAsset(media.id, {
@@ -854,7 +860,11 @@ export class WorkspaceStoreService {
         if (media.dubTrackUrl) {
           this.audioMixMode.set('mix');
         }
-        this.statusMessage.set('UVR tamamlandı: Arka plan müzik/efekt kanalı hazır (Miks modunda aktif).');
+        const modeNote =
+          res.selectiveMode && res.processedPct
+            ? ` (sadece konuşma bölgeleri %${res.processedPct} işlendi — efektler korundu)`
+            : '';
+        this.statusMessage.set(`UVR tamamlandı: Arka plan müzik/efekt kanalı hazır${modeNote}.`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'UVR ayrıştırma başarısız oldu.';
         this.errorMessage.set(msg);
@@ -936,6 +946,7 @@ export class WorkspaceStoreService {
       });
       try {
         const results = await this.bridge.translateSegments({
+          sourceFilePath: this.activeMedia()?.localFilePath,
           segments: targets.map((s) => ({
             id: s.id,
             originalText: s.originalText,
