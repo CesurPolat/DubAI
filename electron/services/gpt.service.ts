@@ -26,6 +26,8 @@ export interface CharacterAnalysisItem {
   end: number;
   pitchHz?: number;
   audioGenderHint?: 'female' | 'male' | 'uncertain';
+  clusterId?: string;
+  matchedSpeaker?: string;
 }
 
 export interface CharacterProfile {
@@ -207,6 +209,26 @@ export class GptService {
         .replace(/,\s*([}\]])/g, '$1');
       const repaired = tryParse(sliced);
       if (repaired) return repaired;
+    }
+
+    // 3. Salvage completed {"id":"...","translatedText":"..."} entries from truncated JSON output
+    const salvaged: Record<string, string> = {};
+    const entryRegex =
+      /\{\s*"id"\s*:\s*"((?:\\.|[^"\\])*)"\s*,\s*"translatedText"\s*:\s*"((?:\\.|[^"\\])*)"\s*\}/g;
+    let match: RegExpExecArray | null;
+    while ((match = entryRegex.exec(cleaned)) !== null) {
+      try {
+        const id = JSON.parse(`"${match[1]}"`) as string;
+        const text = JSON.parse(`"${match[2]}"`) as string;
+        if (id && text.trim()) {
+          salvaged[id] = text.trim();
+        }
+      } catch {
+        // skip malformed entry
+      }
+    }
+    if (Object.keys(salvaged).length > 0) {
+      return salvaged;
     }
 
     return null;
@@ -491,12 +513,14 @@ export class GptService {
           role: 'system',
           content:
             `You are an expert dubbing casting director and voice director. ` +
-            `Given sequential subtitle lines (with optional real acoustic pitch hints measured directly from the original video audio) and already-identified characters, infer WHO is speaking each line and their exact gender. ` +
-            `CRITICAL GENDER & VOICE RULES: ` +
+            `Given sequential subtitle lines (with real neural voice-embedding speaker clusters "voiceCluster" and acoustic pitch hints "audioHint" measured directly from the original video audio) and already-identified characters, infer WHO is speaking each line and their exact gender. ` +
+            `CRITICAL SPEAKER & GENDER RULES: ` +
+            `- VOICE CLUSTER RULE: Lines sharing the same "voiceCluster" (e.g. "SPK_1") were acoustically verified by a 512-dim CAM++ speaker embedding model to be the EXACT SAME PERSON. Always assign the exact same speaker name, gender, and voice to all lines with the same "voiceCluster"! ` +
+            `- If a line includes "matchedVoiceprint" (matched from a previous episode's saved voiceprint), strongly prefer reusing that exact character name. ` +
             `- FEMALE voices ONLY: "nova" (natural adult female), "shimmer" (young/energetic/higher-pitched female), "alloy" (calm/soft female). ` +
             `- MALE voices ONLY: "echo" (warm/standard adult male), "onyx" (deep/authoritative male), "fable" (expressive/younger male). ` +
             `- NEVER assign a male voice ("onyx", "echo", "fable") to a female character, and NEVER assign a female voice ("nova", "shimmer", "alloy") to a male character! ` +
-            `- When a line includes "audioHint" (e.g. "female (~215Hz)" or "male (~118Hz)"), TRUST that acoustic measurement for the speaker's gender unless dialogue context proves a clear exception. ` +
+            `- When a line includes "audioHint" (e.g. "female (~215Hz)" or "male (~118Hz)"), TRUST that acoustic measurement for gender unless dialogue context proves a clear exception. ` +
             `Assign each distinct character a consistent name (actual character name if mentioned, or "Kadın 1", "Erkek 1", "Doktor", etc.) and reuse the exact same speaker name and voice from knownCharacters. ` +
             `Also write a concise English TTS delivery instruction ("speakingStyle", 2-6 words, e.g. "Speak calmly and warmly", "Speak urgently and tensely", "Whisper nervously"). ` +
             `Return ONLY raw valid JSON (no markdown fences) in this exact shape: ` +
@@ -511,6 +535,8 @@ export class GptService {
               start: i.start,
               end: i.end,
               text: i.text,
+              ...(i.clusterId ? { voiceCluster: i.clusterId } : {}),
+              ...(i.matchedSpeaker ? { matchedVoiceprint: i.matchedSpeaker } : {}),
               ...(i.audioGenderHint && i.audioGenderHint !== 'uncertain' && i.pitchHz
                 ? { audioHint: `${i.audioGenderHint} (~${Math.round(i.pitchHz)}Hz)` }
                 : {})

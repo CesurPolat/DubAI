@@ -11,6 +11,7 @@ import {
   GptService,
   RateLimitError
 } from './gpt.service';
+import { SPEAKER_EMBED_PY } from './speaker-embed-script';
 
 const execFilePromise = promisify(execFile);
 
@@ -1114,6 +1115,187 @@ export class DubbingService {
     return { pitchHz: median, audioGenderHint: 'uncertain' };
   }
 
+  private getSpeakerModelsDir(): string {
+    const dir = path.join(this.getBaseWorkRoot(), '_speaker_models');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  private getVoiceprintsPath(): string {
+    return path.join(this.getVideosRoot(), 'voiceprints.json');
+  }
+
+  private async runSpeakerEmbeddingDiarization(
+    audioPath: string,
+    segments: Array<{ id: string; start: number; end: number }>,
+    signal?: AbortSignal
+  ): Promise<{
+    segments: Record<
+      string,
+      {
+        clusterId: string | null;
+        pitchHz: number | null;
+        genderHint: 'female' | 'male' | 'uncertain';
+        matchedSpeaker: string | null;
+        matchedVoice: string | null;
+      }
+    >;
+    clusters: Array<{
+      clusterId: string;
+      count: number;
+      medianPitchHz: number | null;
+      genderHint: 'female' | 'male' | 'uncertain';
+      centroid: number[];
+      matchedSpeaker: string | null;
+      matchedVoice: string | null;
+      matchedGender: 'female' | 'male' | null;
+      matchScore: number | null;
+    }>;
+  } | null> {
+    const modelsDir = this.getSpeakerModelsDir();
+    const scriptPath = path.join(modelsDir, 'speaker_embed.py');
+    const modelPath = path.join(modelsDir, 'voxceleb_CAM++.onnx');
+    const voiceprintsPath = this.getVoiceprintsPath();
+    fs.writeFileSync(scriptPath, SPEAKER_EMBED_PY, 'utf-8');
+
+    const runWithPython = (pyCmd: string) =>
+      new Promise<string | null>((resolve) => {
+        const child = spawn(pyCmd, [scriptPath], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true
+        });
+        this.activeChildProcess = child;
+
+        const onAbort = () => {
+          if (!child.killed) child.kill('SIGTERM');
+          resolve(null);
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        let stdout = '';
+        child.stdout.on('data', (d: Buffer) => {
+          stdout += d.toString('utf-8');
+        });
+        child.on('error', () => {
+          signal?.removeEventListener('abort', onAbort);
+          if (this.activeChildProcess === child) this.activeChildProcess = null;
+          resolve(null);
+        });
+        child.on('close', (code) => {
+          signal?.removeEventListener('abort', onAbort);
+          if (this.activeChildProcess === child) this.activeChildProcess = null;
+          resolve(code === 0 && stdout.trim() ? stdout.trim() : null);
+        });
+
+        try {
+          child.stdin.write(
+            JSON.stringify({
+              audioPath,
+              modelPath,
+              voiceprintsPath,
+              segments: segments.map((s) => ({ id: s.id, start: s.start, end: s.end }))
+            })
+          );
+          child.stdin.end();
+        } catch {
+          resolve(null);
+        }
+      });
+
+    const raw = (await runWithPython('py')) || (await runWithPython('python'));
+    if (!raw) return null;
+
+    try {
+      const parsed = JSON.parse(raw) as {
+        segments?: Record<
+          string,
+          {
+            clusterId: string | null;
+            pitchHz: number | null;
+            genderHint: 'female' | 'male' | 'uncertain';
+            matchedSpeaker: string | null;
+            matchedVoice: string | null;
+          }
+        >;
+        clusters?: Array<{
+          clusterId: string;
+          count: number;
+          medianPitchHz: number | null;
+          genderHint: 'female' | 'male' | 'uncertain';
+          centroid: number[];
+          matchedSpeaker: string | null;
+          matchedVoice: string | null;
+          matchedGender: 'female' | 'male' | null;
+          matchScore: number | null;
+        }>;
+      };
+      if (parsed && parsed.segments && Array.isArray(parsed.clusters)) {
+        return { segments: parsed.segments, clusters: parsed.clusters };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveClusterVoiceprints(
+    clusters: Array<{ clusterId: string; count: number; centroid: number[] }>,
+    clusterIdentity: Map<string, { name: string; voice: string; gender: 'female' | 'male' }>
+  ): void {
+    try {
+      const vpPath = this.getVoiceprintsPath();
+      let existing: Array<{
+        name: string;
+        voice: string;
+        gender: 'female' | 'male';
+        embedding: number[];
+        samples: number;
+      }> = [];
+      if (fs.existsSync(vpPath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(vpPath, 'utf-8'));
+          if (Array.isArray(parsed)) existing = parsed;
+        } catch {
+          existing = [];
+        }
+      }
+
+      const byName = new Map(existing.map((v) => [v.name.toLowerCase(), v]));
+      for (const c of clusters) {
+        if (!c.centroid?.length || c.count < 2) continue;
+        const id = clusterIdentity.get(c.clusterId);
+        if (!id || !id.name || /^konuşmacı\s*\d+$/i.test(id.name)) continue;
+
+        const key = id.name.toLowerCase();
+        const prev = byName.get(key);
+        if (prev && prev.embedding.length === c.centroid.length) {
+          // Weighted moving average of normalized embeddings
+          const total = prev.samples + c.count;
+          const blended = prev.embedding.map(
+            (v, idx) => (v * prev.samples + c.centroid[idx] * c.count) / total
+          );
+          const norm = Math.sqrt(blended.reduce((acc, x) => acc + x * x, 0)) || 1;
+          prev.embedding = blended.map((x) => Math.round((x / norm) * 100000) / 100000);
+          prev.samples = Math.min(total, 500);
+          prev.voice = id.voice;
+          prev.gender = id.gender;
+        } else {
+          byName.set(key, {
+            name: id.name,
+            voice: id.voice,
+            gender: id.gender,
+            embedding: c.centroid,
+            samples: c.count
+          });
+        }
+      }
+
+      fs.writeFileSync(vpPath, JSON.stringify(Array.from(byName.values()), null, 2), 'utf-8');
+    } catch {
+      // Ignore voiceprint persistence errors
+    }
+  }
+
   async analyzeCharacters(req: AnalyzeCharactersRequest): Promise<AnalyzedLineResult[]> {
     const valid = req.segments.filter((s) => s.text.trim().length > 0);
     if (valid.length === 0) {
@@ -1131,22 +1313,71 @@ export class DubbingService {
     const maleVoices = new Set(['onyx', 'echo', 'fable']);
 
     try {
-      // 1. Acoustic pitch analysis from the original video audio so LLM knows real voice gender
-      let pitchFrames: number[] = [];
+      // 1. Neural 512-dim CAM++ voice embedding diarization + F0 pitch (falls back to F0-only if Python unavailable)
+      let diarization: Awaited<ReturnType<DubbingService['runSpeakerEmbeddingDiarization']>> = null;
+      let fallbackPitchFrames: number[] = [];
+
       if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
-        this.emitProgress('analyze', 'Orijinal sesten konuşmacı ses tonu (kadın/erkek) analiz ediliyor...', 4);
-        pitchFrames = await this.extractPitchFrames(req.sourceFilePath, signal);
+        this.emitProgress(
+          'analyze',
+          'Ses parmak izi (CAM++ Voice Embedding) ile konuşmacılar kümeleniyor...',
+          4
+        );
+        diarization = await this.runSpeakerEmbeddingDiarization(req.sourceFilePath, valid, signal);
+
+        if (!diarization && !signal.aborted) {
+          this.emitProgress(
+            'analyze',
+            'Orijinal sesten konuşmacı ses tonu (kadın/erkek) analiz ediliyor...',
+            6
+          );
+          fallbackPitchFrames = await this.extractPitchFrames(req.sourceFilePath, signal);
+        }
+      }
+
+      // Seed knownCharacters with any clusters already recognized from saved cross-episode voiceprints
+      if (diarization) {
+        for (const c of diarization.clusters) {
+          if (c.matchedSpeaker && c.matchedVoice) {
+            const key = c.matchedSpeaker.toLowerCase();
+            if (!canonicalBySpeaker.has(key)) {
+              const prof: CharacterProfile = {
+                name: c.matchedSpeaker,
+                voice: c.matchedVoice,
+                gender: c.matchedGender ?? (femaleVoices.has(c.matchedVoice) ? 'female' : 'male')
+              };
+              canonicalBySpeaker.set(key, prof);
+              knownCharacters.push(prof);
+            }
+          }
+        }
       }
 
       const enriched = valid.map((seg) => {
-        const pitch = this.estimateSegmentPitch(pitchFrames, seg.start, seg.end);
+        const dSeg = diarization?.segments[seg.id];
+        if (dSeg) {
+          return {
+            ...seg,
+            pitchHz: dSeg.pitchHz ?? undefined,
+            audioGenderHint: dSeg.genderHint,
+            clusterId: dSeg.clusterId ?? undefined,
+            matchedSpeaker: dSeg.matchedSpeaker ?? undefined
+          };
+        }
+        const pitch = this.estimateSegmentPitch(fallbackPitchFrames, seg.start, seg.end);
         return {
           ...seg,
           pitchHz: pitch.pitchHz,
-          audioGenderHint: pitch.audioGenderHint
+          audioGenderHint: pitch.audioGenderHint,
+          clusterId: undefined,
+          matchedSpeaker: undefined
         };
       });
       const enrichedById = new Map(enriched.map((e) => [e.id, e]));
+
+      const clusterCountLabel = diarization?.clusters.length
+        ? ` (${diarization.clusters.length} akustik ses kümesi)`
+        : '';
 
       for (let i = 0; i < totalBatches; i++) {
         await this.waitIfPaused(signal);
@@ -1155,10 +1386,10 @@ export class DubbingService {
         }
 
         const slice = enriched.slice(i * batchSize, (i + 1) * batchSize);
-        const pct = Math.round((i / totalBatches) * 86) + 8;
+        const pct = Math.round((i / totalBatches) * 82) + 10;
         this.emitProgress(
           'analyze',
-          `Karakterler & konuşma tonları analiz ediliyor (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`,
+          `Karakterler & konuşma tonları analiz ediliyor${clusterCountLabel} (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`,
           pct
         );
 
@@ -1169,7 +1400,6 @@ export class DubbingService {
           signal
         );
 
-        // Enforce acoustic gender + cross-batch canonical voice per speaker
         for (const c of res.characters) {
           const key = c.name.toLowerCase();
           if (!canonicalBySpeaker.has(key)) {
@@ -1180,18 +1410,17 @@ export class DubbingService {
 
         const normalizedLines = res.lines.map((line) => {
           const key = line.speaker.toLowerCase();
-          const segPitch = enrichedById.get(line.id);
+          const segInfo = enrichedById.get(line.id);
           let voice = line.voice;
 
           const canonical = canonicalBySpeaker.get(key);
           if (canonical) {
             voice = canonical.voice;
           } else {
-            // Double-check against strong acoustic pitch hint if speaker is newly seen
-            if (segPitch?.pitchHz && segPitch.pitchHz >= 182 && !femaleVoices.has(voice)) {
-              voice = segPitch.pitchHz >= 225 ? 'shimmer' : 'nova';
-            } else if (segPitch?.pitchHz && segPitch.pitchHz <= 138 && !maleVoices.has(voice)) {
-              voice = segPitch.pitchHz <= 112 ? 'onyx' : 'echo';
+            if (segInfo?.pitchHz && segInfo.pitchHz >= 182 && !femaleVoices.has(voice)) {
+              voice = segInfo.pitchHz >= 225 ? 'shimmer' : 'nova';
+            } else if (segInfo?.pitchHz && segInfo.pitchHz <= 138 && !maleVoices.has(voice)) {
+              voice = segInfo.pitchHz <= 112 ? 'onyx' : 'echo';
             }
             const prof: CharacterProfile = {
               name: line.speaker,
@@ -1207,6 +1436,59 @@ export class DubbingService {
 
         allResults.push(...normalizedLines);
         this.emitAnalysisBatch(normalizedLines);
+      }
+
+      // 2. Harmonize every acoustic voice cluster so all lines in SPK_k share the exact same speaker & voice,
+      // and save their voiceprints for automatic cross-episode recognition!
+      if (diarization && diarization.clusters.length > 0) {
+        const votesByCluster = new Map<string, Map<string, { name: string; voice: string; count: number }>>();
+        for (const line of allResults) {
+          const cid = enrichedById.get(line.id)?.clusterId;
+          if (!cid) continue;
+          const map = votesByCluster.get(cid) ?? new Map();
+          const key = line.speaker.toLowerCase();
+          const cur = map.get(key) ?? { name: line.speaker, voice: line.voice, count: 0 };
+          cur.count++;
+          map.set(key, cur);
+          votesByCluster.set(cid, map);
+        }
+
+        const clusterIdentity = new Map<string, { name: string; voice: string; gender: 'female' | 'male' }>();
+        for (const cluster of diarization.clusters) {
+          const votes = votesByCluster.get(cluster.clusterId);
+          if (!votes || votes.size === 0) continue;
+          const winner = Array.from(votes.values()).sort((a, b) => b.count - a.count)[0];
+          let finalVoice = winner.voice;
+          // Guard cluster-level voice against cluster median F0 pitch
+          if (cluster.medianPitchHz && cluster.medianPitchHz >= 182 && !femaleVoices.has(finalVoice)) {
+            finalVoice = cluster.medianPitchHz >= 225 ? 'shimmer' : 'nova';
+          } else if (cluster.medianPitchHz && cluster.medianPitchHz <= 138 && !maleVoices.has(finalVoice)) {
+            finalVoice = cluster.medianPitchHz <= 112 ? 'onyx' : 'echo';
+          }
+          clusterIdentity.set(cluster.clusterId, {
+            name: winner.name,
+            voice: finalVoice,
+            gender: femaleVoices.has(finalVoice) ? 'female' : 'male'
+          });
+        }
+
+        const harmonized: AnalyzedLineResult[] = allResults.map((line) => {
+          const cid = enrichedById.get(line.id)?.clusterId;
+          const id = cid ? clusterIdentity.get(cid) : undefined;
+          if (!id) return line;
+          return { ...line, speaker: id.name, voice: id.voice };
+        });
+
+        this.saveClusterVoiceprints(diarization.clusters, clusterIdentity);
+        this.emitAnalysisBatch(harmonized);
+
+        const uniqueSpeakers = new Set(harmonized.map((h) => h.speaker)).size;
+        this.emitProgress(
+          'analyze',
+          `${uniqueSpeakers} karakter (${diarization.clusters.length} ses kümesi) ve ${harmonized.length} satır tonu belirlendi.`,
+          100
+        );
+        return harmonized;
       }
 
       this.emitProgress(
@@ -1228,25 +1510,40 @@ export class DubbingService {
 
     const controller = this.beginJob();
     const { signal } = controller;
-    const batchSize = 28;
-    const totalBatches = Math.ceil(validSegments.length / batchSize);
+    // Dynamic batch sizing: start large (80 lines) for full-scene coherence;
+    // if model output truncates mid-JSON, salvage completed lines, adapt batch size, and resend ONLY missing ones!
+    let batchSize = 80;
     const translated: TranslatedSegmentDTO[] = [];
     const translatedById = new Map<string, string>();
+    const retryCountById = new Map<string, number>();
 
     try {
-      for (let i = 0; i < totalBatches; i++) {
+      let cursor = 0;
+      while (cursor < validSegments.length) {
         await this.waitIfPaused(signal);
         if (signal.aborted) {
           throw new Error('İşlem kullanıcı tarafından iptal edildi.');
         }
 
-        const startIdx = i * batchSize;
+        // Skip any lines already translated
+        while (cursor < validSegments.length && translatedById.has(validSegments[cursor].id)) {
+          cursor++;
+        }
+        if (cursor >= validSegments.length) break;
+
+        const startIdx = cursor;
         const endIdx = Math.min(startIdx + batchSize, validSegments.length);
-        const slice = validSegments.slice(startIdx, endIdx);
-        const pct = Math.round((i / totalBatches) * 90) + 5;
+        const slice = validSegments.slice(startIdx, endIdx).filter((s) => !translatedById.has(s.id));
+        if (slice.length === 0) {
+          cursor = endIdx;
+          continue;
+        }
+
+        const doneCount = translatedById.size;
+        const pct = Math.min(95, Math.round((doneCount / validSegments.length) * 90) + 5);
         this.emitProgress(
           'translate',
-          `Bağlamsal dublaj çevirisi (${startIdx + 1}–${endIdx} / ${validSegments.length})...`,
+          `Dinamik dublaj çevirisi (${doneCount + 1}–${Math.min(doneCount + slice.length, validSegments.length)} / ${validSegments.length} • paket: ${slice.length})...`,
           pct
         );
 
@@ -1268,8 +1565,9 @@ export class DubbingService {
         const map = await this.runWithRateLimitRetry(
           () =>
             this.gptService.translateBatch(
-              slice.map((s, idx) => {
-                const nextSeg = validSegments[startIdx + idx + 1];
+              slice.map((s) => {
+                const segPos = validSegments.indexOf(s);
+                const nextSeg = segPos >= 0 ? validSegments[segPos + 1] : undefined;
                 const gapAfterSec = nextSeg ? Math.max(0, nextSeg.start - s.end) : undefined;
                 return {
                   id: s.id,
@@ -1291,15 +1589,46 @@ export class DubbingService {
         );
 
         const batchResult: TranslatedSegmentDTO[] = [];
+        let matchedInSlice = 0;
         for (const seg of slice) {
           if (map[seg.id]) {
             const dto = { id: seg.id, translatedText: map[seg.id] };
             translated.push(dto);
             translatedById.set(seg.id, map[seg.id]);
             batchResult.push(dto);
+            matchedInSlice++;
           }
         }
-        this.emitTranslationBatch(batchResult);
+        if (batchResult.length > 0) {
+          this.emitTranslationBatch(batchResult);
+        }
+
+        const missing = slice.filter((s) => !translatedById.has(s.id));
+        if (missing.length === 0) {
+          cursor = endIdx;
+        } else {
+          // Output was truncated or skipped some lines: adapt batchSize down and resend ONLY the missing part
+          if (matchedInSlice > 0) {
+            batchSize = Math.max(20, Math.min(batchSize, Math.max(20, matchedInSlice - 4)));
+          } else {
+            batchSize = Math.max(12, Math.floor(batchSize / 2));
+          }
+
+          // Prevent infinite loop if a single line persistently fails to return
+          let progressed = matchedInSlice > 0;
+          for (const m of missing) {
+            const attempts = (retryCountById.get(m.id) || 0) + 1;
+            retryCountById.set(m.id, attempts);
+            if (attempts >= 3 && !progressed) {
+              // Fallback to original text after 3 failed attempts on the exact same line
+              const dto = { id: m.id, translatedText: m.originalText };
+              translated.push(dto);
+              translatedById.set(m.id, m.originalText);
+              this.emitTranslationBatch([dto]);
+            }
+          }
+          // Cursor stays at the first still-untranslated segment in the next loop iteration
+        }
       }
 
       this.emitProgress('translate', 'Çeviri tamamlandı.', 100);
@@ -1653,18 +1982,26 @@ export class DubbingService {
       let canMerge = false;
       if (prev) {
         const sameVoice = prev.voice === seg.voice;
-        const sameSpeaker = prev.speakerKey === speakerKey;
+        const isGenericSpeaker = !speakerKey || /^konuşmacı\s*1?$/i.test(speakerKey);
+        const sameIdentifiedSpeaker = !isGenericSpeaker && prev.speakerKey === speakerKey;
+        const startsWithDialogueDash = /^[-–—]\s*/.test(text);
         const gap = seg.start - prev.end;
         const combinedDuration = Math.max(prev.end, seg.end) - prev.start;
         const combinedLength = prev.text.length + 1 + text.length;
         const prevEndsSentence = /[.!?…]$/.test(prev.text);
 
-        // Merge if same speaker & voice, short gap, reasonable length, and not a hard pause
-        const maxGap = prevEndsSentence ? 0.32 : 0.65;
+        // STRICT speaker guard:
+        // - Never merge different identified speakers
+        // - Never merge across a dialogue dash ("- ...")
+        // - If character analysis wasn't run (generic speaker), only merge clear mid-sentence continuations
+        const speakerAllowsMerge = sameIdentifiedSpeaker || (isGenericSpeaker && !prevEndsSentence);
+
+        const maxGap = prevEndsSentence ? 0.3 : 0.65;
         if (
           sameVoice &&
-          sameSpeaker &&
-          gap >= -0.25 &&
+          speakerAllowsMerge &&
+          !startsWithDialogueDash &&
+          gap >= -0.05 &&
           gap <= maxGap &&
           combinedDuration <= 14 &&
           combinedLength <= 280
