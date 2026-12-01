@@ -13,6 +13,8 @@ interface ConfigSchema {
     openRouterTtsModel?: string;
     openRouterTtsVoice?: string;
     openRouterTtsInstructions?: string;
+    uvrModel?: string;
+    useGpu?: boolean;
 }
 
 // Default configuration values

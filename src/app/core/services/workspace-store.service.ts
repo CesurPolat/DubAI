@@ -764,12 +764,51 @@ export class WorkspaceStoreService {
     }
   }
 
-  // --- Real Studio Workflow Actions (Translate, Character Analysis & Dub) ---
-  async runStudioAction(mode: 'translate' | 'analyze' | 'dub'): Promise<void> {
+  // --- Real Studio Workflow Actions (Translate, Character Analysis, UVR & Dub) ---
+  async runStudioAction(mode: 'translate' | 'analyze' | 'uvr' | 'dub'): Promise<void> {
     if (this.jobState().running) return;
     this.errorMessage.set('');
 
     const project = this.activeProject();
+    if (mode === 'uvr') {
+      const media = this.activeMedia();
+      if (!media?.localFilePath) {
+        const msg = 'UVR arka plan ayrıştırma için önce yerel bir video (MKV/MP4) yükleyin.';
+        this.errorMessage.set(msg);
+        this.statusMessage.set(msg);
+        return;
+      }
+
+      this.jobState.set({
+        running: true,
+        label: 'UVR: Arka plan (müzik & efekt) ayrıştırılıyor...',
+        progress: 5,
+        paused: false
+      });
+      try {
+        const res = await this.bridge.separateVocals({
+          projectId: project.id,
+          sourceFilePath: media.localFilePath
+        });
+        const instrumentalUrl = `${this.bridge.getMediaUrl(res.instrumentalPath)}&v=${Date.now()}`;
+        this.patchMediaAsset(media.id, {
+          instrumentalPath: res.instrumentalPath,
+          instrumentalUrl
+        });
+        if (media.dubTrackUrl) {
+          this.audioMixMode.set('mix');
+        }
+        this.statusMessage.set('UVR tamamlandı: Arka plan müzik/efekt kanalı hazır (Miks modunda aktif).');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'UVR ayrıştırma başarısız oldu.';
+        this.errorMessage.set(msg);
+        this.statusMessage.set(msg);
+      } finally {
+        this.jobState.set({ running: false, label: '', progress: 0, paused: false });
+      }
+      return;
+    }
+
     if (project.segments.length === 0) {
       const msg = 'Önce altyazı içeren bir MKV dosyası veya harici .srt dosyası ekleyin.';
       this.errorMessage.set(msg);
@@ -958,6 +997,7 @@ export class WorkspaceStoreService {
         projectId: this.activeProject().id,
         sourceFilePath: media.localFilePath,
         dubTrackPath: media.dubTrackPath || '',
+        instrumentalPath: media.instrumentalPath,
         mixMode: this.audioMixMode(),
         defaultFileName: this.activeProject().name
       });

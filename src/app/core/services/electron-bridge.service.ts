@@ -4,6 +4,8 @@ import type {
   AnalyzeCharactersRequest,
   ExportSrtRequest,
   ExportVideoRequest,
+  SeparateVocalsRequest,
+  SeparateVocalsResult,
   SynthesizeDubRequest,
   SynthesizeDubResult,
   TranslatedSegmentDTO,
@@ -98,6 +100,25 @@ export class ElectronBridgeService {
     return true;
   }
 
+  async setUvrModel(model: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SetUvrModel === 'function') {
+      return window.API.SetUvrModel(model);
+    }
+    return true;
+  }
+
+  async setUseGpu(enabled: boolean): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SetUseGpu === 'function') {
+      return window.API.SetUseGpu(enabled);
+    }
+    return true;
+  }
+
+  async installUvrCli(gpu = false): Promise<{ ok: boolean; message: string }> {
+    this.requireElectron('UVR CLI kurulumu');
+    return window.API.InstallUvrCli(gpu);
+  }
+
   async getOpenRouterTtsModels(): Promise<OpenRouterTtsModelInfo[]> {
     if (this.isElectron && typeof window.API.GetOpenRouterTtsModels === 'function') {
       return window.API.GetOpenRouterTtsModels();
@@ -121,6 +142,10 @@ export class ElectronBridgeService {
       openRouterTtsModel: 'openai/gpt-4o-mini-tts-2025-12-15',
       openRouterTtsVoice: '',
       openRouterTtsInstructions: '',
+      uvrModel: 'UVR-MDX-NET-Inst_HQ_3.onnx',
+      uvrInstalled: false,
+      useGpu: false,
+      gpuName: '',
       ffmpegInstalled: false
     };
   }
@@ -183,6 +208,11 @@ export class ElectronBridgeService {
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
     this.requireElectron('AI Dublaj sentezi');
     return window.API.SynthesizeDub(req);
+  }
+
+  async separateVocals(req: SeparateVocalsRequest): Promise<SeparateVocalsResult> {
+    this.requireElectron('UVR ses ayrıştırma');
+    return window.API.SeparateVocals(req);
   }
 
   async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {

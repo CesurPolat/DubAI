@@ -56,6 +56,8 @@ export interface MediaAsset {
   objectUrl?: string;
   dubTrackPath?: string;
   dubTrackUrl?: string;
+  instrumentalPath?: string;
+  instrumentalUrl?: string;
   thumbnailUrl?: string;
   duration: number; // seconds
   resolution?: string;
@@ -116,8 +118,18 @@ export interface AppConfigSummary {
   openRouterTtsModel: string;
   openRouterTtsVoice: string;
   openRouterTtsInstructions: string;
+  uvrModel: string;
+  uvrInstalled: boolean;
+  useGpu: boolean;
+  gpuName: string;
   ffmpegInstalled: boolean;
 }
+
+export const UVR_MODELS = [
+  { id: 'UVR-MDX-NET-Inst_HQ_3.onnx', label: 'MDX-Net Inst HQ 3 (Hızlı & Dengeli)' },
+  { id: 'UVR_MDXNET_KARA_2.onnx', label: 'MDX-Net Karaoke 2 (Temiz Arka Plan)' },
+  { id: 'model_bs_roformer_ep_317_sdr_12.9755.ckpt', label: 'BS-Roformer (Stüdyo Kalitesi)' }
+];
 
 export const OPENROUTER_MODELS = [
   { id: 'openai/gpt-4o-mini', label: 'OpenAI GPT-4o Mini (Hızlı & Ekonomik)' },

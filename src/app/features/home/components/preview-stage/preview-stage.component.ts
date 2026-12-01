@@ -59,6 +59,7 @@ export class PreviewStageComponent {
 
   @ViewChild('videoPlayer') videoPlayer?: ElementRef<HTMLVideoElement>;
   @ViewChild('dubPlayer') dubPlayer?: ElementRef<HTMLAudioElement>;
+  @ViewChild('instPlayer') instPlayer?: ElementRef<HTMLAudioElement>;
 
   constructor() {
     effect(() => {
@@ -66,10 +67,13 @@ export class PreviewStageComponent {
       const rate = this.store.playbackRate();
       const time = this.store.currentTime();
       const mixMode = this.store.audioMixMode();
-      const hasDub = Boolean(this.store.activeMedia()?.dubTrackUrl);
+      const media = this.store.activeMedia();
+      const hasDub = Boolean(media?.dubTrackUrl);
+      const hasInst = Boolean(media?.instrumentalUrl);
 
       const videoEl = this.videoPlayer?.nativeElement;
       const dubEl = this.dubPlayer?.nativeElement;
+      const instEl = this.instPlayer?.nativeElement;
 
       if (videoEl) {
         videoEl.playbackRate = rate;
@@ -77,12 +81,18 @@ export class PreviewStageComponent {
           videoEl.currentTime = time;
         }
 
-        if (!hasDub || mixMode === 'original') {
+        if (mixMode === 'original' || (!hasDub && !hasInst)) {
           videoEl.muted = false;
           videoEl.volume = 1;
         } else if (mixMode === 'mix') {
-          videoEl.muted = false;
-          videoEl.volume = 0.22;
+          if (hasInst) {
+            // UVR instrumental replaces raw original audio so original vocals are 100% muted
+            videoEl.muted = true;
+            videoEl.volume = 0;
+          } else {
+            videoEl.muted = false;
+            videoEl.volume = 0.22;
+          }
         } else {
           videoEl.muted = true;
           videoEl.volume = 0;
@@ -92,6 +102,27 @@ export class PreviewStageComponent {
           videoEl.play().catch(() => {});
         } else if (!playing && !videoEl.paused) {
           videoEl.pause();
+        }
+      }
+
+      if (instEl) {
+        instEl.playbackRate = rate;
+        if (Math.abs(instEl.currentTime - time) > 0.35) {
+          instEl.currentTime = time;
+        }
+
+        if (mixMode === 'mix') {
+          instEl.muted = false;
+          instEl.volume = 0.9;
+        } else {
+          instEl.muted = true;
+          instEl.volume = 0;
+        }
+
+        if (playing && instEl.paused && time < (instEl.duration || Infinity)) {
+          instEl.play().catch(() => {});
+        } else if (!playing && !instEl.paused) {
+          instEl.pause();
         }
       }
 

@@ -29,6 +29,10 @@ export interface AppConfigSummary {
   openRouterTtsModel: string;
   openRouterTtsVoice: string;
   openRouterTtsInstructions: string;
+  uvrModel: string;
+  uvrInstalled: boolean;
+  useGpu: boolean;
+  gpuName: string;
   ffmpegInstalled: boolean;
 }
 
@@ -57,6 +61,9 @@ export class SetupService {
     ipcMain.handle('setOpenRouterTtsInstructions', (event, instructions: string) =>
       this.setOpenRouterTtsInstructions(instructions)
     );
+    ipcMain.handle('setUvrModel', (event, model: string) => this.setUvrModel(model));
+    ipcMain.handle('setUseGpu', (event, enabled: boolean) => this.setUseGpu(enabled));
+    ipcMain.handle('installUvrCli', async (_event, gpu?: boolean) => this.installUvrCli(gpu));
     ipcMain.handle('getOpenRouterTtsModels', async () => this.getOpenRouterTtsModels());
     ipcMain.handle('setupChecker', async () => this.setupChecker());
     ipcMain.handle('getConfig', async () => this.getConfig());
@@ -149,6 +156,64 @@ export class SetupService {
     return true;
   }
 
+  setUvrModel(model: string): boolean {
+    const trimmed = model.trim() || 'UVR-MDX-NET-Inst_HQ_3.onnx';
+    ConfigService.set('uvrModel', trimmed);
+    return true;
+  }
+
+  setUseGpu(enabled: boolean): boolean {
+    ConfigService.set('useGpu', Boolean(enabled));
+    return true;
+  }
+
+  async detectNvidiaGpu(): Promise<string> {
+    return new Promise((resolve) => {
+      exec('nvidia-smi --query-gpu=name --format=csv,noheader', (err, stdout) => {
+        if (err || !stdout) {
+          resolve('');
+        } else {
+          resolve(stdout.split('\n')[0].trim());
+        }
+      });
+    });
+  }
+
+  async checkUvrInstalled(): Promise<boolean> {
+    const tryCmd = (cmd: string) =>
+      new Promise<boolean>((resolve) => {
+        exec(cmd, (err) => resolve(!err));
+      });
+
+    if (await tryCmd('audio-separator --version')) return true;
+    if (await tryCmd('py -c "from audio_separator.utils.cli import main; main()" --version')) return true;
+    if (await tryCmd('python -c "from audio_separator.utils.cli import main; main()" --version')) return true;
+    return false;
+  }
+
+  async installUvrCli(gpu = false): Promise<{ ok: boolean; message: string }> {
+    const pkg = gpu ? '"audio-separator[gpu]" audioread' : '"audio-separator[cpu]" audioread';
+    const label = gpu ? 'UVR GPU (CUDA)' : 'UVR CLI (CPU)';
+    return new Promise((resolve) => {
+      exec(`py -m pip install --upgrade ${pkg}`, { maxBuffer: 25 * 1024 * 1024 }, (err, _stdout, stderr) => {
+        if (!err) {
+          resolve({ ok: true, message: `${label} başarıyla kuruldu.` });
+          return;
+        }
+        exec(`pip install --upgrade ${pkg}`, { maxBuffer: 25 * 1024 * 1024 }, (err2, _s2, stderr2) => {
+          if (!err2) {
+            resolve({ ok: true, message: `${label} başarıyla kuruldu.` });
+          } else {
+            resolve({
+              ok: false,
+              message: `Kurulum başarısız: ${(stderr2 || stderr || err2.message).slice(-240)}`
+            });
+          }
+        });
+      });
+    });
+  }
+
   async getOpenRouterTtsModels(): Promise<OpenRouterTtsModelInfo[]> {
     const response = await fetch('https://openrouter.ai/api/v1/models?output_modalities=speech', {
       headers: {
@@ -205,9 +270,16 @@ export class SetupService {
       ConfigService.get('openRouterTtsModel') || 'openai/gpt-4o-mini-tts-2025-12-15';
     const openRouterTtsVoice = ConfigService.get('openRouterTtsVoice') || '';
     const openRouterTtsInstructions = ConfigService.get('openRouterTtsInstructions') || '';
+    const uvrModel = ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx';
     const hasGptToken = gptToken.trim().length > 0;
     const hasOpenRouterToken = openRouterToken.trim().length > 0;
-    const ffmpegInstalled = await this.checkFFmpeg();
+    const [ffmpegInstalled, uvrInstalled, gpuName] = await Promise.all([
+      this.checkFFmpeg(),
+      this.checkUvrInstalled(),
+      this.detectNvidiaGpu()
+    ]);
+    const storedUseGpu = ConfigService.get('useGpu');
+    const useGpu = storedUseGpu !== undefined ? storedUseGpu : Boolean(gpuName);
 
     return {
       videosDirectory,
@@ -221,6 +293,10 @@ export class SetupService {
       openRouterTtsModel,
       openRouterTtsVoice,
       openRouterTtsInstructions,
+      uvrModel,
+      uvrInstalled,
+      useGpu,
+      gpuName,
       ffmpegInstalled
     };
   }

@@ -407,6 +407,74 @@
               execFile aktif
             </span>
           </div>
+
+          <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 sm:col-span-2 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <p class="text-xs font-medium text-white">GPU Hızlandırma (CUDA & NVENC)</p>
+                <p class="text-[11px] text-slate-400">
+                  {{ config()?.gpuName ? ('Algılanan GPU: ' + config()?.gpuName) : 'NVIDIA GPU algılanmadı (CPU modu önerilir)' }}
+                </p>
+              </div>
+              <button
+                (click)="toggleGpu()"
+                class="px-3 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0"
+                [ngClass]="config()?.useGpu
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                  : 'bg-white/[0.05] border-white/[0.1] text-slate-400 hover:text-slate-200'"
+              >
+                {{ config()?.useGpu ? 'GPU Aktif' : 'Kapalı (CPU)' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 sm:col-span-2 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <p class="text-xs font-medium text-white">UVR Ses Ayrıştırıcı (`audio-separator`)</p>
+                <p class="text-[11px] text-slate-400">Orijinal konuşmayı kaldırıp arka plan müzik ve efekt kanalını korur</p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                @if (config()?.uvrInstalled) {
+                  <span class="flex items-center gap-1 text-xs text-emerald-400 font-medium">
+                    <ng-icon name="matCheckCircle" class="text-base"></ng-icon>
+                    Hazır
+                  </span>
+                }
+                <button
+                  (click)="installUvr(true)"
+                  [disabled]="isInstallingUvr()"
+                  class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 disabled:opacity-50 text-[11px] font-medium text-emerald-200 transition cursor-pointer"
+                  title="NVIDIA CUDA destekli audio-separator[gpu] paketini kur/güncelle"
+                >
+                  {{ isInstallingUvr() ? 'Kuruluyor...' : 'GPU (CUDA) Kur' }}
+                </button>
+                @if (!config()?.uvrInstalled) {
+                  <button
+                    (click)="installUvr(false)"
+                    [disabled]="isInstallingUvr()"
+                    class="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 disabled:opacity-50 text-[11px] font-medium text-cyan-200 transition cursor-pointer"
+                  >
+                    CPU Kur
+                  </button>
+                }
+              </div>
+            </div>
+
+            <div class="flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.06]">
+              @for (m of uvrModels; track m.id) {
+                <button
+                  (click)="saveUvrModel(m.id)"
+                  class="px-2.5 py-1 rounded-lg text-[11px] border transition cursor-pointer"
+                  [ngClass]="config()?.uvrModel === m.id
+                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 font-medium'
+                    : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                >
+                  {{ m.label }}
+                </button>
+              }
+            </div>
+          </div>
         </div>
       </section>
     </div>

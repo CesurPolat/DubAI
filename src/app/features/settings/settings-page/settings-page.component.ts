@@ -18,7 +18,8 @@ import {
   AppConfigSummary,
   OPENROUTER_MODELS,
   OPENROUTER_TTS_MODELS,
-  OpenRouterTtsModelInfo
+  OpenRouterTtsModelInfo,
+  UVR_MODELS
 } from '../../../core/models/workspace.models';
 
 @Component({
@@ -50,8 +51,10 @@ export class SettingsPageComponent implements OnInit {
   readonly errorFeedback = signal<string>('');
   readonly openRouterModels = OPENROUTER_MODELS;
   readonly openRouterTtsModels = OPENROUTER_TTS_MODELS;
+  readonly uvrModels = UVR_MODELS;
   readonly liveTtsModels = signal<OpenRouterTtsModelInfo[]>([]);
   readonly isLoadingVoices = signal<boolean>(false);
+  readonly isInstallingUvr = signal<boolean>(false);
 
   readonly activeModelVoices = computed<string[]>(() => {
     const activeId = (this.config()?.openRouterTtsModel || this.openRouterTtsModelInput).trim();
@@ -202,6 +205,41 @@ export class SettingsPageComponent implements OnInit {
     this.showFeedback(
       target ? 'TTS konuşma stili (instructions) kaydedildi.' : 'TTS konuşma stili temizlendi.'
     );
+  }
+
+  async saveUvrModel(model: string): Promise<void> {
+    await this.bridge.setUvrModel(model);
+    await this.loadConfig();
+    this.showFeedback(`UVR modeli güncellendi: ${model}`);
+  }
+
+  async toggleGpu(): Promise<void> {
+    const next = !this.config()?.useGpu;
+    await this.bridge.setUseGpu(next);
+    await this.loadConfig();
+    this.showFeedback(
+      next
+        ? 'GPU hızlandırma (CUDA & NVENC) etkinleştirildi.'
+        : 'GPU hızlandırma kapatıldı (CPU modu).'
+    );
+  }
+
+  async installUvr(gpu = false): Promise<void> {
+    if (this.isInstallingUvr()) return;
+    this.isInstallingUvr.set(true);
+    try {
+      const res = await this.bridge.installUvrCli(gpu);
+      await this.loadConfig();
+      if (res.ok) {
+        this.showFeedback(res.message);
+      } else {
+        this.showError(res.message);
+      }
+    } catch (err) {
+      this.showError(err instanceof Error ? err.message : 'UVR kurulumu başarısız oldu.');
+    } finally {
+      this.isInstallingUvr.set(false);
+    }
   }
 
   private showFeedback(msg: string): void {

@@ -80,10 +80,20 @@ export interface SynthesizeDubResult {
   synthesizedIds: string[];
 }
 
+export interface SeparateVocalsRequest {
+  projectId: string;
+  sourceFilePath: string;
+}
+
+export interface SeparateVocalsResult {
+  instrumentalPath: string;
+}
+
 export interface ExportVideoRequest {
   projectId: string;
   sourceFilePath: string;
   dubTrackPath: string;
+  instrumentalPath?: string;
   mixMode: 'original' | 'mix' | 'dubbed';
   defaultFileName: string;
 }
@@ -141,6 +151,7 @@ export class DubbingService {
     );
     ipcMain.handle('translateSegments', (_e, req: TranslateRequest) => this.translateSegments(req));
     ipcMain.handle('synthesizeDub', (_e, req: SynthesizeDubRequest) => this.synthesizeDub(req));
+    ipcMain.handle('separateVocals', (_e, req: SeparateVocalsRequest) => this.separateVocals(req));
     ipcMain.handle('exportDubbedVideo', (_e, req: ExportVideoRequest) => this.exportDubbedVideo(req));
     ipcMain.handle('exportSrtFile', (_e, req: ExportSrtRequest) => this.exportSrtFile(req));
     ipcMain.handle('cancelPipeline', () => this.cancelPipeline());
@@ -276,6 +287,17 @@ export class DubbingService {
       }, ms);
       signal.addEventListener('abort', onAbort, { once: true });
     });
+  }
+
+  private isModerationError(err: unknown): boolean {
+    if (!(err instanceof Error)) return false;
+    const msg = err.message.toLowerCase();
+    return (
+      msg.includes('prohibited_content') ||
+      msg.includes('content moderation') ||
+      msg.includes('safety') ||
+      msg.includes('blocked this request')
+    );
   }
 
   private isTransientNetworkError(err: unknown): boolean {
@@ -482,22 +504,48 @@ export class DubbingService {
       return previewPath;
     }
 
-    const args: string[] = ['-y', '-i', filePath];
-    if (probe.hasVideo) {
-      args.push('-map', '0:v:0');
-      if (probe.videoCodec === 'h264') {
-        args.push('-c:v', 'copy');
-      } else {
-        args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p');
+    const useGpu = Boolean(ConfigService.get('useGpu'));
+    const buildPreviewArgs = (useNvenc: boolean): string[] => {
+      const a: string[] = ['-y', '-i', filePath];
+      if (probe.hasVideo) {
+        a.push('-map', '0:v:0');
+        if (probe.videoCodec === 'h264') {
+          a.push('-c:v', 'copy');
+        } else if (useNvenc) {
+          a.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '26', '-pix_fmt', 'yuv420p');
+        } else {
+          a.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p');
+        }
       }
-    }
-    if (probe.hasAudio) {
-      args.push('-map', '0:a:0', '-c:a', 'aac', '-b:a', '128k', '-ac', '2');
-    }
-    args.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', previewPath);
+      if (probe.hasAudio) {
+        a.push('-map', '0:a:0', '-c:a', 'aac', '-b:a', '128k', '-ac', '2');
+      }
+      a.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', previewPath);
+      return a;
+    };
 
     this.emitProgress('preview', 'MKV önizleme için hazırlanıyor...', 5);
-    await this.runFfmpegWithProgress(args, probe.duration, 'preview', 'MKV önizleme hazırlanıyor...');
+    try {
+      await this.runFfmpegWithProgress(
+        buildPreviewArgs(useGpu && probe.videoCodec !== 'h264'),
+        probe.duration,
+        'preview',
+        useGpu && probe.videoCodec !== 'h264'
+          ? 'MKV önizleme hazırlanıyor (GPU NVENC)...'
+          : 'MKV önizleme hazırlanıyor...'
+      );
+    } catch (err) {
+      if (useGpu && probe.videoCodec !== 'h264') {
+        await this.runFfmpegWithProgress(
+          buildPreviewArgs(false),
+          probe.duration,
+          'preview',
+          'MKV önizleme hazırlanıyor (CPU fallback)...'
+        );
+      } else {
+        throw err;
+      }
+    }
     this.emitProgress('preview', 'Önizleme hazır.', 100);
     return previewPath;
   }
@@ -686,14 +734,16 @@ export class DubbingService {
 
     try {
       const worker = async () => {
-        while (cursor < targets.length) {
+        while (true) {
           await this.waitIfPaused(signal);
           if (signal.aborted) {
             throw new Error('İşlem kullanıcı tarafından iptal edildi.');
           }
 
           const index = cursor++;
+          if (index >= targets.length) break;
           const seg = targets[index];
+          if (!seg) break;
           const text = seg.translatedText.trim();
           const style = (seg.speakingStyle || '').trim();
 
@@ -735,12 +785,46 @@ export class DubbingService {
           const pctBefore = 5 + Math.round((completed / targets.length) * 75);
 
           if (!isCached) {
-            await this.runWithRateLimitRetry(
-              () => this.gptService.synthesizeSpeech(text, seg.voice, outFile, signal, style),
-              'dub',
-              pctBefore,
-              signal
-            );
+            let synthesizedOk = false;
+            try {
+              await this.runWithRateLimitRetry(
+                () => this.gptService.synthesizeSpeech(text, seg.voice, outFile, signal, style),
+                'dub',
+                pctBefore,
+                signal
+              );
+              synthesizedOk = true;
+            } catch (err) {
+              if (this.isModerationError(err)) {
+                // Retry once without speakingStyle (e.g. "Speak angry" can trigger safety filter)
+                if (style) {
+                  try {
+                    await this.runWithRateLimitRetry(
+                      () => this.gptService.synthesizeSpeech(text, seg.voice, outFile, signal, ''),
+                      'dub',
+                      pctBefore,
+                      signal
+                    );
+                    synthesizedOk = true;
+                  } catch (retryErr) {
+                    if (!this.isModerationError(retryErr)) throw retryErr;
+                  }
+                }
+                if (!synthesizedOk) {
+                  console.warn(`[DubAI] İçerik filtresi nedeniyle atlandı (${seg.id}): ${text}`);
+                  completed++;
+                  const pctSkip = 5 + Math.round((completed / targets.length) * 75);
+                  this.emitProgress(
+                    'dub',
+                    `Dublaj (${completed}/${targets.length}) — 1 satır filtre nedeniyle atlandı`,
+                    pctSkip
+                  );
+                  continue;
+                }
+              } else {
+                throw err;
+              }
+            }
             textIndex[textKey] = path.basename(outFile);
             saveTextIndex();
             if (paceDelayMs > 0 && cursor < targets.length) {
@@ -806,6 +890,170 @@ export class DubbingService {
     return saveResult.filePath;
   }
 
+  private async resolveUvrCommand(): Promise<{ cmd: string; prefixArgs: string[] } | null> {
+    const check = (cmd: string, args: string[]) =>
+      new Promise<boolean>((resolve) => {
+        execFile(cmd, args, (err) => resolve(!err));
+      });
+
+    if (await check('audio-separator', ['--version'])) {
+      return { cmd: 'audio-separator', prefixArgs: [] };
+    }
+    const pyEntry = 'from audio_separator.utils.cli import main; main()';
+    if (await check('py', ['-c', pyEntry, '--version'])) {
+      return { cmd: 'py', prefixArgs: ['-c', pyEntry] };
+    }
+    if (await check('python', ['-c', pyEntry, '--version'])) {
+      return { cmd: 'python', prefixArgs: ['-c', pyEntry] };
+    }
+    return null;
+  }
+
+  async separateVocals(req: SeparateVocalsRequest): Promise<SeparateVocalsResult> {
+    if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
+      throw new Error('UVR için kaynak medya dosyası bulunamadı.');
+    }
+
+    const uvrModel = (ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx').trim();
+    const stat = fs.statSync(req.sourceFilePath);
+    const cacheKey = crypto
+      .createHash('md5')
+      .update(`${req.sourceFilePath}:${stat.size}:${stat.mtimeMs}:${uvrModel}`)
+      .digest('hex')
+      .slice(0, 14);
+
+    const workDir = this.getWorkDir(req.projectId);
+    const finalInstPath = path.join(workDir, `uvr_${cacheKey}_instrumental.mp3`);
+
+    if (fs.existsSync(finalInstPath) && fs.statSync(finalInstPath).size > 0) {
+      this.emitProgress('uvr', 'UVR arka plan kanalı önbellekten yüklendi.', 100);
+      return { instrumentalPath: finalInstPath };
+    }
+
+    const uvrCmd = await this.resolveUvrCommand();
+    if (!uvrCmd) {
+      throw new Error(
+        'UVR CLI (audio-separator) kurulu değil. Ayarlar > Sistem Bağımlılıkları bölümünden "Kur" butonuna basarak kurabilirsiniz.'
+      );
+    }
+
+    const controller = this.beginJob();
+    const { signal } = controller;
+    const tmpDir = path.join(workDir, `uvr_tmp_${cacheKey}`);
+    const modelsDir = path.join(this.getBaseWorkRoot(), '_uvr_models');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.mkdirSync(modelsDir, { recursive: true });
+
+    const extractedWav = path.join(tmpDir, 'source_audio.wav');
+
+    try {
+      this.emitProgress('uvr', 'UVR: Videodan ses çıkarılıyor...', 10);
+      await this.runFfmpegSimple(
+        ['-y', '-i', req.sourceFilePath, '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', extractedWav],
+        signal
+      );
+
+      if (signal.aborted) {
+        throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+      }
+
+      const useGpu = Boolean(ConfigService.get('useGpu'));
+      this.emitProgress(
+        'uvr',
+        `UVR: Arka plan ayrıştırılıyor (${uvrModel}${useGpu ? ' • GPU' : ' • CPU'})...`,
+        28
+      );
+
+      const uvrArgs = [
+        ...uvrCmd.prefixArgs,
+        extractedWav,
+        '--output_dir',
+        tmpDir,
+        '--output_format',
+        'mp3',
+        '--model_file_dir',
+        modelsDir,
+        '--model_filename',
+        uvrModel,
+        '--single_stem',
+        'Instrumental',
+        ...(useGpu ? ['--use_autocast'] : [])
+      ];
+
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(uvrCmd.cmd, uvrArgs, { windowsHide: true });
+        this.activeChildProcess = child;
+        let outputTail = '';
+        let fakePct = 28;
+
+        const onAbort = () => {
+          if (!child.killed) child.kill('SIGTERM');
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+
+        const handleOutput = (chunk: Buffer) => {
+          const text = chunk.toString('utf-8');
+          outputTail = (outputTail + text).slice(-1500);
+          const pctMatch = text.match(/(\d{1,3})%/);
+          if (pctMatch) {
+            const rawPct = Math.min(100, Number(pctMatch[1]));
+            const mapped = 28 + Math.round(rawPct * 0.68);
+            this.emitProgress('uvr', `UVR: Arka plan ayrıştırılıyor (${rawPct}%)...`, mapped);
+          } else if (fakePct < 88) {
+            fakePct = Math.min(88, fakePct + 1);
+            this.emitProgress('uvr', `UVR: Model çalışıyor (${uvrModel})...`, fakePct);
+          }
+        };
+
+        child.stdout.on('data', handleOutput);
+        child.stderr.on('data', handleOutput);
+
+        child.on('error', (err) => {
+          signal.removeEventListener('abort', onAbort);
+          if (this.activeChildProcess === child) this.activeChildProcess = null;
+          reject(err);
+        });
+
+        child.on('close', (code) => {
+          signal.removeEventListener('abort', onAbort);
+          if (this.activeChildProcess === child) this.activeChildProcess = null;
+          if (code === 0) {
+            resolve();
+          } else if (signal.aborted || child.killed) {
+            reject(new Error('İşlem kullanıcı tarafından iptal edildi.'));
+          } else {
+            reject(new Error(`UVR ayrıştırma başarısız (kod ${code}): ${outputTail.slice(-260)}`));
+          }
+        });
+      });
+
+      // Find generated Instrumental mp3 in tmpDir
+      const generated = fs
+        .readdirSync(tmpDir)
+        .filter((f) => f.toLowerCase().endsWith('.mp3'))
+        .sort((a, b) => {
+          const aInst = a.toLowerCase().includes('instrumental') ? 0 : 1;
+          const bInst = b.toLowerCase().includes('instrumental') ? 0 : 1;
+          return aInst - bInst;
+        });
+
+      if (generated.length === 0) {
+        throw new Error('UVR çıktı dosyası üretilemedi.');
+      }
+
+      fs.copyFileSync(path.join(tmpDir, generated[0]), finalInstPath);
+      this.emitProgress('uvr', 'UVR arka plan kanalı hazır.', 100);
+      return { instrumentalPath: finalInstPath };
+    } finally {
+      this.endJob(controller);
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore temp cleanup errors
+      }
+    }
+  }
+
   async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {
     if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
       throw new Error('Kaynak video dosyası bulunamadı.');
@@ -828,10 +1076,13 @@ export class DubbingService {
 
     const probe = await this.inspectMedia(req.sourceFilePath);
     const outPath = saveResult.filePath;
+    const useGpu = Boolean(ConfigService.get('useGpu'));
     const videoArgs =
       probe.videoCodec === 'h264'
         ? ['-c:v', 'copy']
-        : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p'];
+        : useGpu
+          ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '22', '-pix_fmt', 'yuv420p']
+          : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p'];
 
     let args: string[];
     if (req.mixMode === 'original') {
@@ -871,6 +1122,34 @@ export class DubbingService {
         '-b:a',
         '192k',
         '-shortest',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        outPath
+      ];
+    } else if (req.instrumentalPath && fs.existsSync(req.instrumentalPath)) {
+      // Studio-grade mix: UVR Instrumental (music + SFX, zero original vocals) + Dubbed track
+      args = [
+        '-y',
+        '-i',
+        req.sourceFilePath,
+        '-i',
+        req.instrumentalPath,
+        '-i',
+        req.dubTrackPath,
+        '-filter_complex',
+        '[1:a]volume=0.9[inst];[2:a]volume=1.0[dub];[inst][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]',
+        '-map',
+        '0:v:0',
+        '-map',
+        '[aout]',
+        ...videoArgs,
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
         '-movflags',
         '+faststart',
         '-progress',

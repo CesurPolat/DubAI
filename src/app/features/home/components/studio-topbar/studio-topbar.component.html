@@ -96,6 +96,17 @@
           <span class="hidden md:inline">Karakter & Ton</span>
         </button>
         <button
+          (click)="store.runStudioAction('uvr')"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+          title="UVR ile orijinal konuşmayı kaldırıp arka plan müzik ve efekt kanalını ayır"
+        >
+          <ng-icon name="matGraphicEq" class="text-sm text-cyan-400"></ng-icon>
+          <span class="hidden md:inline">UVR Ayır</span>
+          @if (store.activeMedia()?.instrumentalUrl) {
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" title="UVR Arka Plan Hazır"></span>
+          }
+        </button>
+        <button
           (click)="store.runStudioAction('dub')"
           class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
           title="Çevrilen segmentlerden dublaj kanalı üret (TTS + FFmpeg)"

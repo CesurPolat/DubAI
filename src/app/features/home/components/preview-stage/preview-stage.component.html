@@ -42,9 +42,12 @@
           </div>
         }
 
-        <!-- Synced Dubbed Audio Track -->
+        <!-- Synced Dubbed & UVR Instrumental Audio Tracks -->
         @if (media.dubTrackUrl) {
           <audio #dubPlayer [src]="media.dubTrackUrl" preload="auto" class="hidden"></audio>
+        }
+        @if (media.instrumentalUrl) {
+          <audio #instPlayer [src]="media.instrumentalUrl" preload="auto" class="hidden"></audio>
         }
 
         <!-- Top-left Monitor Telemetry Pill -->

@@ -13,6 +13,8 @@ import {
   ExportVideoRequest,
   MediaProbeResult,
   PipelineProgressEvent,
+  SeparateVocalsRequest,
+  SeparateVocalsResult,
   SubtitleSegmentDTO,
   SynthesizeDubRequest,
   SynthesizeDubResult,
@@ -32,6 +34,9 @@ export interface IAPIs {
   SetOpenRouterTtsModel: (model: string) => Promise<boolean>;
   SetOpenRouterTtsVoice: (voice: string) => Promise<boolean>;
   SetOpenRouterTtsInstructions: (instructions: string) => Promise<boolean>;
+  SetUvrModel: (model: string) => Promise<boolean>;
+  SetUseGpu: (enabled: boolean) => Promise<boolean>;
+  InstallUvrCli: (gpu?: boolean) => Promise<{ ok: boolean; message: string }>;
   GetOpenRouterTtsModels: () => Promise<OpenRouterTtsModelInfo[]>;
   SetupChecker: () => Promise<SetupStatus>;
   GetConfig: () => Promise<AppConfigSummary>;
@@ -50,6 +55,7 @@ export interface IAPIs {
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => Promise<AnalyzedLineResult[]>;
   TranslateSegments: (req: TranslateRequest) => Promise<TranslatedSegmentDTO[]>;
   SynthesizeDub: (req: SynthesizeDubRequest) => Promise<SynthesizeDubResult>;
+  SeparateVocals: (req: SeparateVocalsRequest) => Promise<SeparateVocalsResult>;
   ExportDubbedVideo: (req: ExportVideoRequest) => Promise<string | null>;
   ExportSrtFile: (req: ExportSrtRequest) => Promise<string | null>;
   CancelPipeline: () => Promise<boolean>;
@@ -74,6 +80,9 @@ const APIs: IAPIs = {
   SetOpenRouterTtsVoice: (voice: string) => ipcRenderer.invoke('setOpenRouterTtsVoice', voice),
   SetOpenRouterTtsInstructions: (instructions: string) =>
     ipcRenderer.invoke('setOpenRouterTtsInstructions', instructions),
+  SetUvrModel: (model: string) => ipcRenderer.invoke('setUvrModel', model),
+  SetUseGpu: (enabled: boolean) => ipcRenderer.invoke('setUseGpu', enabled),
+  InstallUvrCli: (gpu?: boolean) => ipcRenderer.invoke('installUvrCli', gpu),
   GetOpenRouterTtsModels: () => ipcRenderer.invoke('getOpenRouterTtsModels'),
   SetupChecker: () => ipcRenderer.invoke('setupChecker'),
   GetConfig: () => ipcRenderer.invoke('getConfig'),
@@ -94,6 +103,7 @@ const APIs: IAPIs = {
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => ipcRenderer.invoke('analyzeCharacters', req),
   TranslateSegments: (req: TranslateRequest) => ipcRenderer.invoke('translateSegments', req),
   SynthesizeDub: (req: SynthesizeDubRequest) => ipcRenderer.invoke('synthesizeDub', req),
+  SeparateVocals: (req: SeparateVocalsRequest) => ipcRenderer.invoke('separateVocals', req),
   ExportDubbedVideo: (req: ExportVideoRequest) => ipcRenderer.invoke('exportDubbedVideo', req),
   ExportSrtFile: (req: ExportSrtRequest) => ipcRenderer.invoke('exportSrtFile', req),
   CancelPipeline: () => ipcRenderer.invoke('cancelPipeline'),
