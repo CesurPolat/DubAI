@@ -39,13 +39,22 @@
       <section>
         <div class="flex items-center justify-between px-1 mb-2">
           <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Projeler</span>
-          <button
-            (click)="startNewProject()"
-            class="flex items-center gap-0.5 text-[11px] text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
-          >
-            <ng-icon name="matAdd" class="text-sm"></ng-icon>
-            <span>Yeni</span>
-          </button>
+          <div class="flex items-center gap-1.5">
+            <button
+              (click)="onOpenProjectFolder($event)"
+              class="p-0.5 rounded text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] transition cursor-pointer"
+              title="Projeler Klasörünü Explorer'da Aç"
+            >
+              <ng-icon name="matFolderOpen" class="text-sm"></ng-icon>
+            </button>
+            <button
+              (click)="startNewProject()"
+              class="flex items-center gap-0.5 text-[11px] text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
+            >
+              <ng-icon name="matAdd" class="text-sm"></ng-icon>
+              <span>Yeni</span>
+            </button>
+          </div>
         </div>
 
         @if (creatingProject()) {
@@ -76,26 +85,57 @@
                 : 'bg-transparent border-transparent hover:bg-white/[0.04] text-slate-300'"
             >
               <div class="flex items-center justify-between gap-1.5">
-                <div class="flex items-center gap-2 min-w-0">
-                  <ng-icon
-                    name="matFolder"
-                    class="text-sm shrink-0"
-                    [ngClass]="project.id === store.activeProjectId() ? 'text-sky-400' : 'text-slate-500'"
-                  ></ng-icon>
-                  <span class="text-xs font-medium truncate">{{ project.name }}</span>
-                </div>
-                <div class="flex items-center gap-1 shrink-0">
-                  <span class="font-mono-code text-[10px] uppercase px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-400">
-                    {{ project.sourceLang }}→{{ project.targetLang }}
-                  </span>
-                  <button
-                    (click)="onDeleteProject($event, project.id)"
-                    class="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                    title="Projeyi Sil"
-                  >
-                    <ng-icon name="matDelete" class="text-sm"></ng-icon>
-                  </button>
-                </div>
+                @if (renamingProjectId() === project.id) {
+                  <div class="flex items-center gap-1 flex-1 min-w-0" (click)="$event.stopPropagation()">
+                    <input
+                      type="text"
+                      [(ngModel)]="renameProjectValue"
+                      (keydown.enter)="confirmRenameProject(project.id)"
+                      (keydown.escape)="cancelRenameProject()"
+                      class="w-full bg-black/40 border border-sky-400/60 rounded px-1.5 py-0.5 text-xs text-white outline-none"
+                      autofocus
+                    />
+                    <button
+                      (click)="confirmRenameProject(project.id)"
+                      class="px-1.5 py-0.5 rounded bg-sky-500 text-slate-950 text-[10px] font-semibold cursor-pointer"
+                    >OK</button>
+                  </div>
+                } @else {
+                  <div class="flex items-center gap-2 min-w-0">
+                    <ng-icon
+                      name="matFolder"
+                      class="text-sm shrink-0"
+                      [ngClass]="project.id === store.activeProjectId() ? 'text-sky-400' : 'text-slate-500'"
+                    ></ng-icon>
+                    <span class="text-xs font-medium truncate">{{ project.name }}</span>
+                  </div>
+                  <div class="flex items-center gap-0.5 shrink-0">
+                    <span class="font-mono-code text-[10px] uppercase px-1 py-0.5 rounded bg-white/[0.06] text-slate-400 mr-0.5">
+                      {{ project.sourceLang }}→{{ project.targetLang }}
+                    </span>
+                    <button
+                      (click)="onOpenProjectFolder($event, project.id)"
+                      class="p-0.5 rounded text-slate-500 hover:text-sky-300 hover:bg-sky-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                      title="Proje Klasörünü Aç"
+                    >
+                      <ng-icon name="matFolderOpen" class="text-xs"></ng-icon>
+                    </button>
+                    <button
+                      (click)="startRenameProject($event, project.id, project.name)"
+                      class="p-0.5 rounded text-slate-500 hover:text-amber-300 hover:bg-amber-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                      title="Yeniden Adlandır"
+                    >
+                      <ng-icon name="matEdit" class="text-xs"></ng-icon>
+                    </button>
+                    <button
+                      (click)="onDeleteProject($event, project.id)"
+                      class="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                      title="Projeyi ve Klasörünü Sil"
+                    >
+                      <ng-icon name="matDelete" class="text-xs"></ng-icon>
+                    </button>
+                  </div>
+                }
               </div>
               <div class="mt-1 pl-6 flex items-center justify-between text-[10px] text-slate-500">
                 <span>{{ project.segments.length }} segment</span>
@@ -124,9 +164,9 @@
         } @else {
           <div class="space-y-1.5">
             @for (media of store.activeProject().mediaAssets; track media.id) {
-              <button
+              <div
                 (click)="store.selectMediaAsset(media.id)"
-                class="w-full text-left p-2 rounded-lg border transition cursor-pointer flex items-start gap-2.5"
+                class="w-full text-left p-2 rounded-lg border transition cursor-pointer flex items-start gap-2.5 group"
                 [ngClass]="media.id === store.activeMedia()?.id
                   ? 'bg-white/[0.07] border-sky-400/35'
                   : 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.05]'"
@@ -142,14 +182,23 @@
                   }
                 </div>
                 <div class="min-w-0 flex-1">
-                  <p class="text-xs font-medium text-slate-100 truncate">{{ media.title }}</p>
+                  <div class="flex items-center justify-between gap-1">
+                    <p class="text-xs font-medium text-slate-100 truncate">{{ media.title }}</p>
+                    <button
+                      (click)="onDeleteMedia($event, media.id)"
+                      class="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer shrink-0"
+                      title="Medyayı Kaldır"
+                    >
+                      <ng-icon name="matDelete" class="text-xs"></ng-icon>
+                    </button>
+                  </div>
                   <div class="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
                     <span class="font-mono-code">{{ formatShortTime(media.duration) }}</span>
                     <span>•</span>
                     <span class="truncate">{{ media.formatLabel || 'MEDIA' }}</span>
                   </div>
                 </div>
-              </button>
+              </div>
             }
           </div>
         }

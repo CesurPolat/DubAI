@@ -1,4 +1,4 @@
-import { app, dialog, ipcMain, WebContents } from 'electron';
+import { app, dialog, ipcMain, shell, WebContents } from 'electron';
 import { ChildProcess, execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';
@@ -88,6 +88,7 @@ export interface SynthesizeDubResult {
   dubTrackPath: string;
   synthesizedIds: string[];
   groupCount?: number;
+  backgroundDuckCount?: number;
 }
 
 export interface SeparateVocalsRequest {
@@ -109,6 +110,7 @@ export interface ExportVideoRequest {
 }
 
 export interface ExportSrtRequest {
+  projectId?: string;
   content: string;
   defaultFileName: string;
 }
@@ -169,15 +171,177 @@ export class DubbingService {
     ipcMain.handle('resumePipeline', () => this.resumePipeline());
     ipcMain.handle('saveWorkspaceState', (_e, json: string) => this.saveWorkspaceState(json));
     ipcMain.handle('loadWorkspaceState', () => this.loadWorkspaceState());
+    ipcMain.handle('deleteProjectFiles', (_e, projectId: string) => this.deleteProjectFiles(projectId));
+    ipcMain.handle('openProjectFolder', (_e, projectId?: string) => this.openProjectFolder(projectId));
     ipcMain.handle('extractWaveform', (_e, filePath: string, maxSamples?: number) =>
       this.extractWaveform(filePath, maxSamples)
     );
   }
 
+  private getVideosRoot(): string {
+    const base =
+      (ConfigService.getVideosDirectory() || '').trim() ||
+      path.join(app.getPath('videos'), 'DubAI');
+    fs.mkdirSync(base, { recursive: true });
+    return base;
+  }
+
+  private getProjectsRoot(): string {
+    const dir = path.join(this.getVideosRoot(), 'projects');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  private getWorkspaceIndexPath(): string {
+    return path.join(this.getVideosRoot(), 'workspace.json');
+  }
+
+  private readWorkspaceIndex(): {
+    activeProjectId?: string;
+    projectOrder?: string[];
+    projectFolders?: Record<string, string>;
+  } {
+    try {
+      const idxPath = this.getWorkspaceIndexPath();
+      if (!fs.existsSync(idxPath)) return {};
+      return JSON.parse(fs.readFileSync(idxPath, 'utf-8')) as {
+        activeProjectId?: string;
+        projectOrder?: string[];
+        projectFolders?: Record<string, string>;
+      };
+    } catch {
+      return {};
+    }
+  }
+
+  private sanitizeProjectSlug(name: string): string {
+    const trMap: Record<string, string> = {
+      ç: 'c',
+      ğ: 'g',
+      ı: 'i',
+      ö: 'o',
+      ş: 's',
+      ü: 'u',
+      Ç: 'c',
+      Ğ: 'g',
+      İ: 'i',
+      Ö: 'o',
+      Ş: 's',
+      Ü: 'u'
+    };
+    const ascii = (name || 'proje')
+      .replace(/[çğıöşüÇĞİÖŞÜ]/g, (ch) => trMap[ch] || ch)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36);
+    return ascii || 'proje';
+  }
+
+  private resolveProjectFolderName(projectId: string, projectName?: string): string {
+    const idx = this.readWorkspaceIndex();
+    const mapped = idx.projectFolders?.[projectId];
+    if (mapped) {
+      return mapped;
+    }
+
+    const projectsRoot = this.getProjectsRoot();
+    // Check if an existing folder ends with this projectId suffix
+    const safeId = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const shortId = safeId.replace(/^proj-/, '').slice(-8) || safeId;
+    try {
+      const entries = fs.readdirSync(projectsRoot, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const pjPath = path.join(projectsRoot, entry.name, 'project.json');
+        if (fs.existsSync(pjPath)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(pjPath, 'utf-8')) as { id?: string };
+            if (parsed.id === projectId) return entry.name;
+          } catch {
+            // ignore unreadable project.json
+          }
+        }
+      }
+    } catch {
+      // ignore scan error
+    }
+
+    const slug = this.sanitizeProjectSlug(projectName || projectId);
+    return `${slug}__${shortId}`;
+  }
+
+  private ensureProjectStructure(projectId: string, projectName?: string): string {
+    const folderName = this.resolveProjectFolderName(projectId, projectName);
+    const projectDir = path.join(this.getProjectsRoot(), folderName);
+    fs.mkdirSync(projectDir, { recursive: true });
+    for (const sub of ['preview', 'dubs', 'uvr', 'exports']) {
+      fs.mkdirSync(path.join(projectDir, sub), { recursive: true });
+    }
+    return projectDir;
+  }
+
+  private getProjectSubDir(
+    projectId: string,
+    sub: 'preview' | 'dubs' | 'uvr' | 'exports'
+  ): string {
+    const projectDir = this.ensureProjectStructure(projectId);
+    const dir = path.join(projectDir, sub);
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
   saveWorkspaceState(json: string): boolean {
     try {
-      const statePath = path.join(this.getBaseWorkRoot(), 'workspace_state.json');
-      fs.writeFileSync(statePath, json, 'utf-8');
+      const parsed = JSON.parse(json) as {
+        activeProjectId?: string;
+        projects?: Array<{ id: string; name?: string; [key: string]: unknown }>;
+      };
+      const projects = Array.isArray(parsed.projects) ? parsed.projects : [];
+      const prevIdx = this.readWorkspaceIndex();
+      const projectFolders: Record<string, string> = { ...(prevIdx.projectFolders || {}) };
+      const projectOrder: string[] = [];
+
+      for (const proj of projects) {
+        if (!proj?.id) continue;
+        const folderName =
+          projectFolders[proj.id] || this.resolveProjectFolderName(proj.id, proj.name);
+        projectFolders[proj.id] = folderName;
+        projectOrder.push(proj.id);
+
+        const projectDir = path.join(this.getProjectsRoot(), folderName);
+        fs.mkdirSync(projectDir, { recursive: true });
+        for (const sub of ['preview', 'dubs', 'uvr', 'exports']) {
+          fs.mkdirSync(path.join(projectDir, sub), { recursive: true });
+        }
+        fs.writeFileSync(
+          path.join(projectDir, 'project.json'),
+          JSON.stringify(proj, null, 2),
+          'utf-8'
+        );
+      }
+
+      // Prune stale folder mappings for deleted projects
+      const activeIds = new Set(projectOrder);
+      for (const key of Object.keys(projectFolders)) {
+        if (!activeIds.has(key)) {
+          delete projectFolders[key];
+        }
+      }
+
+      fs.writeFileSync(
+        this.getWorkspaceIndexPath(),
+        JSON.stringify(
+          {
+            activeProjectId: parsed.activeProjectId || projectOrder[0] || null,
+            projectOrder,
+            projectFolders
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
       return true;
     } catch {
       return false;
@@ -186,11 +350,92 @@ export class DubbingService {
 
   loadWorkspaceState(): string | null {
     try {
-      const statePath = path.join(this.getBaseWorkRoot(), 'workspace_state.json');
-      if (!fs.existsSync(statePath)) return null;
-      return fs.readFileSync(statePath, 'utf-8');
+      const projectsRoot = this.getProjectsRoot();
+      const idx = this.readWorkspaceIndex();
+      const loadedById = new Map<string, { id: string; [key: string]: unknown }>();
+
+      const entries = fs.readdirSync(projectsRoot, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const pjPath = path.join(projectsRoot, entry.name, 'project.json');
+        if (!fs.existsSync(pjPath)) continue;
+        try {
+          const proj = JSON.parse(fs.readFileSync(pjPath, 'utf-8')) as {
+            id?: string;
+            [key: string]: unknown;
+          };
+          if (proj?.id) {
+            loadedById.set(proj.id, proj as { id: string; [key: string]: unknown });
+          }
+        } catch {
+          // Skip corrupted project.json
+        }
+      }
+
+      if (loadedById.size > 0) {
+        const ordered: Array<{ id: string; [key: string]: unknown }> = [];
+        for (const id of idx.projectOrder || []) {
+          const found = loadedById.get(id);
+          if (found) {
+            ordered.push(found);
+            loadedById.delete(id);
+          }
+        }
+        for (const leftover of loadedById.values()) {
+          ordered.push(leftover);
+        }
+        return JSON.stringify({
+          activeProjectId: idx.activeProjectId || ordered[0]?.id,
+          projects: ordered
+        });
+      }
+
+      // Backward-compatible migration from legacy .dubai-work/workspace_state.json
+      const legacyPath = path.join(this.getBaseWorkRoot(), 'workspace_state.json');
+      if (fs.existsSync(legacyPath)) {
+        const raw = fs.readFileSync(legacyPath, 'utf-8');
+        this.saveWorkspaceState(raw);
+        return raw;
+      }
+
+      return null;
     } catch {
       return null;
+    }
+  }
+
+  deleteProjectFiles(projectId: string): boolean {
+    try {
+      const idx = this.readWorkspaceIndex();
+      const folderName =
+        idx.projectFolders?.[projectId] || this.resolveProjectFolderName(projectId);
+      const projectDir = path.join(this.getProjectsRoot(), folderName);
+      if (fs.existsSync(projectDir)) {
+        fs.rmSync(projectDir, { recursive: true, force: true });
+      }
+      // Also clean up any legacy .dubai-work/<projectId> directory
+      const legacyDir = path.join(
+        this.getBaseWorkRoot(),
+        projectId.replace(/[^a-zA-Z0-9_-]/g, '_')
+      );
+      if (fs.existsSync(legacyDir)) {
+        fs.rmSync(legacyDir, { recursive: true, force: true });
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async openProjectFolder(projectId?: string): Promise<boolean> {
+    try {
+      const targetDir = projectId
+        ? this.ensureProjectStructure(projectId)
+        : this.getProjectsRoot();
+      const errMsg = await shell.openPath(targetDir);
+      return errMsg === '';
+    } catch {
+      return false;
     }
   }
 
@@ -406,19 +651,13 @@ export class DubbingService {
   }
 
   private getBaseWorkRoot(): string {
-    const base =
-      (ConfigService.getVideosDirectory() || '').trim() ||
-      path.join(app.getPath('videos'), 'DubAI');
-    const root = path.join(base, '.dubai-work');
+    const root = path.join(this.getVideosRoot(), '.dubai-work');
     fs.mkdirSync(root, { recursive: true });
     return root;
   }
 
   private getWorkDir(projectId: string): string {
-    const safeProject = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const dir = path.join(this.getBaseWorkRoot(), safeProject);
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
+    return this.ensureProjectStructure(projectId);
   }
 
   private getSharedTtsCacheDir(): string {
@@ -561,11 +800,28 @@ export class DubbingService {
     }
 
     const stat = fs.statSync(filePath);
-    const { stdout } = await execFilePromise(
-      'ffprobe',
-      ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', filePath],
-      { encoding: 'utf-8', maxBuffer: 15 * 1024 * 1024 }
-    );
+    let stdout = '';
+    try {
+      const res = await execFilePromise(
+        'ffprobe',
+        ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
+        { encoding: 'utf-8', maxBuffer: 15 * 1024 * 1024 }
+      );
+      stdout = res.stdout;
+    } catch (err) {
+      const stderr = String((err as { stderr?: string })?.stderr || '').trim();
+      if (
+        stderr.includes('EBML header parsing failed') ||
+        stderr.includes('Invalid data found')
+      ) {
+        throw new Error(
+          `Bu video dosyası bozuk veya henüz tam indirilmemiş (ör. tamamlanmamış torrent/indirme): ${path.basename(filePath)}`
+        );
+      }
+      throw new Error(
+        `Medya analiz edilemedi (${path.basename(filePath)}): ${stderr || (err instanceof Error ? err.message : 'Bilinmeyen ffprobe hatası')}`
+      );
+    }
 
     const parsed = JSON.parse(stdout) as {
       format?: { duration?: string };
@@ -638,8 +894,8 @@ export class DubbingService {
       .digest('hex')
       .slice(0, 12);
 
-    const workDir = this.getWorkDir(projectId);
-    const previewPath = path.join(workDir, `preview_${hash}.mp4`);
+    const previewDir = this.getProjectSubDir(projectId, 'preview');
+    const previewPath = path.join(previewDir, `preview_${hash}.mp4`);
 
     if (fs.existsSync(previewPath) && fs.statSync(previewPath).size > 0) {
       return previewPath;
@@ -1063,7 +1319,7 @@ export class DubbingService {
 
     const controller = this.beginJob();
     const { signal } = controller;
-    const workDir = this.getWorkDir(req.projectId);
+    const workDir = this.getProjectSubDir(req.projectId, 'dubs');
     const cacheDir = this.getSharedTtsCacheDir();
 
     const { isFreeModel, cacheSalt } = this.gptService.getActiveTtsSignature();
@@ -1121,6 +1377,9 @@ export class DubbingService {
       segmentIds: string[];
       start: number;
       end: number;
+      speaker: string;
+      speakingStyle: string;
+      text: string;
       filePath: string;
       rawDurationSec: number;
     }> = [];
@@ -1235,6 +1494,9 @@ export class DubbingService {
             segmentIds: grp.segmentIds,
             start: grp.start,
             end: grp.end,
+            speaker: grp.speaker,
+            speakingStyle: grp.speakingStyle,
+            text: grp.text,
             filePath: outFile,
             rawDurationSec
           });
@@ -1257,14 +1519,15 @@ export class DubbingService {
 
       synthesizedGroups.sort((a, b) => a.start - b.start);
 
-      // 3. Waveform-aware zero-overlap scheduling & natural tempo fitting
-      this.emitProgress('dub', 'Konuşmalar dalga formuna göre hizalanıyor (overlap önleme)...', 81);
+      // 3. Waveform-aware zero-overlap scheduling, natural tempo fitting & background speech ducking
+      this.emitProgress('dub', 'Konuşmalar hizalanıyor ve arka plan konuşmaları dengeleniyor...', 81);
       const scheduledClips = this.scheduleClipsWithoutOverlap(
         synthesizedGroups,
         origPeaks,
         totalDuration,
         speechThreshold
       );
+      const backgroundDuckCount = scheduledClips.filter((c) => c.isBackground).length;
 
       this.emitProgress('dub', 'Dublaj kanalı zaman kodlarına miksleniyor...', 85);
       const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}.mp3`);
@@ -1274,7 +1537,8 @@ export class DubbingService {
       return {
         dubTrackPath,
         synthesizedIds: synthesizedGroups.flatMap((g) => g.segmentIds),
-        groupCount: synthesizedGroups.length
+        groupCount: synthesizedGroups.length,
+        backgroundDuckCount
       };
     } finally {
       this.endJob(controller);
@@ -1362,6 +1626,7 @@ export class DubbingService {
     segmentIds: string[];
     start: number;
     end: number;
+    speaker: string;
     voice: string;
     speakingStyle: string;
     text: string;
@@ -1370,6 +1635,7 @@ export class DubbingService {
       segmentIds: string[];
       start: number;
       end: number;
+      speaker: string;
       speakerKey: string;
       voice: string;
       speakingStyle: string;
@@ -1430,6 +1696,7 @@ export class DubbingService {
           segmentIds: [seg.id],
           start: seg.start,
           end: Math.max(seg.start + 0.25, seg.end),
+          speaker: (seg.speaker || '').trim(),
           speakerKey,
           voice: seg.voice,
           speakingStyle: style,
@@ -1463,11 +1730,34 @@ export class DubbingService {
     }
   }
 
+  private isLikelyBackgroundCue(speaker: string, style: string, text: string): boolean {
+    const sp = (speaker || '').toLowerCase();
+    const st = (style || '').toLowerCase();
+    const tx = (text || '').trim();
+    if (
+      /\b(kalabalık|kalabalik|arka plan|arkaplan|radyo|spiker|anons|dış ses|dis ses|fısıltı|fisilti|köylü|koylu|kalabalık|crowd|background|radio|tv|announcer|whisper|chatter|murmur|distant|pa system|passerby)\b/i.test(
+        sp
+      )
+    ) {
+      return true;
+    }
+    if (/\b(whisper|quietly|softly|distant|background|mutter|murmur|faintly)\b/i.test(st)) {
+      return true;
+    }
+    if (/^[\[(].*[\])]$/.test(tx)) {
+      return true;
+    }
+    return false;
+  }
+
   private scheduleClipsWithoutOverlap(
     groups: Array<{
       segmentIds: string[];
       start: number;
       end: number;
+      speaker: string;
+      speakingStyle: string;
+      text: string;
       filePath: string;
       rawDurationSec: number;
     }>,
@@ -1479,30 +1769,117 @@ export class DubbingService {
     filePath: string;
     tempo: number;
     maxDurationSec?: number;
+    volume: number;
+    isBackground: boolean;
   }> {
+    // 1. Count speaker prominence across the project so main characters are prioritized over one-off background voices
+    const speakerCounts = new Map<string, number>();
+    for (const g of groups) {
+      const key = g.speaker.trim().toLowerCase();
+      if (key) {
+        speakerCounts.set(key, (speakerCounts.get(key) || 0) + 1);
+      }
+    }
+
+    // 2. Detect genuinely overlapping speech pairs and classify the secondary voice as background
+    const isOverlappingBg = new Array<boolean>(groups.length).fill(false);
+    const isCueBg = groups.map((g) => this.isLikelyBackgroundCue(g.speaker, g.speakingStyle, g.text));
+
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = i + 1; j < groups.length; j++) {
+        const a = groups[i];
+        const b = groups[j];
+        if (b.start >= a.end - 0.1) break; // sorted by start
+
+        const overlapSec = Math.min(a.end, b.end) - Math.max(a.start, b.start);
+        const sameSpeaker =
+          a.speaker.trim().toLowerCase() !== '' &&
+          a.speaker.trim().toLowerCase() === b.speaker.trim().toLowerCase();
+
+        if (overlapSec >= 0.35 && !sameSpeaker) {
+          // Decide which of the two overlapping lines is the background speech
+          if (isCueBg[i] && !isCueBg[j]) {
+            isOverlappingBg[i] = true;
+          } else if (isCueBg[j] && !isCueBg[i]) {
+            isOverlappingBg[j] = true;
+          } else {
+            const countA = speakerCounts.get(a.speaker.trim().toLowerCase()) || 1;
+            const countB = speakerCounts.get(b.speaker.trim().toLowerCase()) || 1;
+            const durA = a.end - a.start;
+            const durB = b.end - b.start;
+
+            // Score foreground priority: speaker prominence + duration + started-earlier lead
+            const scoreA = countA * 2 + durA + 0.5;
+            const scoreB = countB * 2 + durB;
+            if (scoreA >= scoreB) {
+              isOverlappingBg[j] = true;
+            } else {
+              isOverlappingBg[i] = true;
+            }
+          }
+        }
+      }
+    }
+
     const scheduled: Array<{
       startMs: number;
       filePath: string;
       tempo: number;
       maxDurationSec?: number;
+      volume: number;
+      isBackground: boolean;
     }> = [];
 
-    let prevActualEndSec = 0;
+    let prevForegroundEndSec = 0;
 
     for (let i = 0; i < groups.length; i++) {
       const grp = groups[i];
-      const nextGrp = groups[i + 1];
+      const overlappingBackground = isOverlappingBg[i];
+      const cueBackground = isCueBg[i];
 
-      // Never start before the previous dubbed clip has finished (+ 50ms breathing room)
-      const startSec = Math.max(grp.start, prevActualEndSec > 0 ? prevActualEndSec + 0.05 : 0);
-
-      // Estimate effective TTS duration after leading silence trim (~60ms typical)
       const effectiveTtsDur =
-        grp.rawDurationSec > 0 ? Math.max(0.2, grp.rawDurationSec - 0.06) : Math.max(0.3, grp.end - grp.start);
+        grp.rawDurationSec > 0
+          ? Math.max(0.2, grp.rawDurationSec - 0.06)
+          : Math.max(0.3, grp.end - grp.start);
 
-      // Hard ceiling before the next group starts (leave 70ms clean separation)
-      const hardCeilingSec = nextGrp
-        ? Math.max(startSec + 0.3, nextGrp.start - 0.07)
+      if (overlappingBackground) {
+        // Overlapping background speech: play at its true simultaneous timestamp with ducked volume (0.42)
+        // and cinema background EQ so it never drowns out the foreground speaker or shifts main dialogue
+        const slotDur = Math.max(0.35, grp.end - grp.start + 0.35);
+        let tempo = 1;
+        let maxDurationSec: number | undefined;
+        if (effectiveTtsDur > slotDur * 1.05) {
+          tempo = Math.min(1.35, Math.max(1.02, effectiveTtsDur / slotDur));
+          if (effectiveTtsDur / tempo > slotDur + 0.15) {
+            maxDurationSec = slotDur + 0.1;
+          }
+        }
+        scheduled.push({
+          startMs: Math.max(0, Math.round(grp.start * 1000)),
+          filePath: grp.filePath,
+          tempo: Math.round(tempo * 1000) / 1000,
+          maxDurationSec,
+          volume: 0.42,
+          isBackground: true
+        });
+        continue;
+      }
+
+      // Find next foreground group so background murmurs don't artificially constrain the main speaker
+      let nextFgGrp: (typeof groups)[number] | undefined;
+      for (let k = i + 1; k < groups.length; k++) {
+        if (!isOverlappingBg[k]) {
+          nextFgGrp = groups[k];
+          break;
+        }
+      }
+
+      // Never start before the previous foreground dubbed clip has finished (+ 50ms breathing room)
+      const startSec = Math.max(grp.start, prevForegroundEndSec > 0 ? prevForegroundEndSec + 0.05 : 0);
+
+      // Hard ceiling before the next foreground group starts (leave 70ms clean separation)
+      const hardCeilingSec = nextFgGrp
+        ? Math.max(startSec + 0.3, nextFgGrp.start - 0.07)
         : Math.max(totalDuration + 2, startSec + effectiveTtsDur);
 
       // Check waveform for trailing silence after grp.end so we don't needlessly speed up or cut off
@@ -1522,16 +1899,13 @@ export class DubbingService {
       let finalDur = effectiveTtsDur;
 
       if (effectiveTtsDur <= preferredSlotDur) {
-        // Fits naturally into SRT + trailing waveform silence at 1.0x speed
         tempo = 1;
         finalDur = effectiveTtsDur;
       } else if (effectiveTtsDur <= hardSlotDur * 1.35) {
-        // Gently speed up (up to 1.35x, pitch-preserved) so it never overlaps & never gets cut off
         const targetDur = Math.min(hardSlotDur, Math.max(preferredSlotDur, effectiveTtsDur / 1.18));
         tempo = Math.min(1.38, Math.max(1.02, effectiveTtsDur / targetDur));
         finalDur = effectiveTtsDur / tempo;
       } else {
-        // Extreme case: cap tempo at 1.42x so voice stays intelligible, and fade cleanly at hard ceiling
         tempo = 1.42;
         finalDur = Math.min(hardSlotDur, effectiveTtsDur / tempo);
         if (effectiveTtsDur / tempo > hardSlotDur + 0.04) {
@@ -1543,17 +1917,21 @@ export class DubbingService {
         startMs: Math.max(0, Math.round(startSec * 1000)),
         filePath: grp.filePath,
         tempo: Math.round(tempo * 1000) / 1000,
-        maxDurationSec
+        maxDurationSec,
+        volume: cueBackground ? 0.68 : 1.0,
+        isBackground: cueBackground
       });
 
-      prevActualEndSec = startSec + finalDur;
+      prevForegroundEndSec = startSec + finalDur;
     }
 
-    return scheduled;
+    return scheduled.sort((a, b) => a.startMs - b.startMs);
   }
 
   async exportSrtFile(req: ExportSrtRequest): Promise<string | null> {
-    const baseDir = ConfigService.getVideosDirectory() || app.getPath('videos');
+    const baseDir = req.projectId
+      ? this.getProjectSubDir(req.projectId, 'exports')
+      : this.getVideosRoot();
     const safeName = (req.defaultFileName || 'subtitles').replace(/[^a-zA-Z0-9._-]/g, '_');
     const saveResult = await dialog.showSaveDialog({
       title: 'SRT Altyazı Dosyasını Kaydet',
@@ -1601,7 +1979,7 @@ export class DubbingService {
       .digest('hex')
       .slice(0, 14);
 
-    const workDir = this.getWorkDir(req.projectId);
+    const workDir = this.getProjectSubDir(req.projectId, 'uvr');
     const finalInstPath = path.join(workDir, `uvr_${cacheKey}_instrumental.mp3`);
 
     if (fs.existsSync(finalInstPath) && fs.statSync(finalInstPath).size > 0) {
@@ -1741,7 +2119,7 @@ export class DubbingService {
       throw new Error('Dışa aktarmak için önce dublaj kanalını üretmelisiniz.');
     }
 
-    const baseDir = ConfigService.getVideosDirectory() || app.getPath('videos');
+    const baseDir = this.getProjectSubDir(req.projectId, 'exports');
     const safeName = (req.defaultFileName || 'dubai_export').replace(/[^a-zA-Z0-9._-]/g, '_');
     const saveResult = await dialog.showSaveDialog({
       title: 'Dublajlı Videoyu Kaydet',
@@ -1870,7 +2248,14 @@ export class DubbingService {
   }
 
   private async mixSegmentsIntoTrack(
-    clips: Array<{ startMs: number; filePath: string; tempo?: number; maxDurationSec?: number }>,
+    clips: Array<{
+      startMs: number;
+      filePath: string;
+      tempo?: number;
+      maxDurationSec?: number;
+      volume?: number;
+      isBackground?: boolean;
+    }>,
     outputPath: string,
     workDir: string,
     signal?: AbortSignal
@@ -1887,7 +2272,14 @@ export class DubbingService {
     }
 
     const totalChunks = Math.ceil(clips.length / chunkSize);
-    const chunkFiles: Array<{ startMs: number; filePath: string; tempo?: number; maxDurationSec?: number }> = [];
+    const chunkFiles: Array<{
+      startMs: number;
+      filePath: string;
+      tempo?: number;
+      maxDurationSec?: number;
+      volume?: number;
+      isBackground?: boolean;
+    }> = [];
 
     for (let i = 0; i < clips.length; i += chunkSize) {
       if (signal?.aborted) {
@@ -1904,7 +2296,9 @@ export class DubbingService {
         startMs: Math.max(0, c.startMs - chunkBaseMs),
         filePath: c.filePath,
         tempo: c.tempo,
-        maxDurationSec: c.maxDurationSec
+        maxDurationSec: c.maxDurationSec,
+        volume: c.volume,
+        isBackground: c.isBackground
       }));
       const chunkOut = path.join(workDir, `chunk_${i}.wav`);
       await this.runAmixChunk(relativeSlice, chunkOut, workDir, `chunk_${i}`, true, signal);
@@ -1925,7 +2319,14 @@ export class DubbingService {
   }
 
   private async runAmixChunk(
-    clips: Array<{ startMs: number; filePath: string; tempo?: number; maxDurationSec?: number }>,
+    clips: Array<{
+      startMs: number;
+      filePath: string;
+      tempo?: number;
+      maxDurationSec?: number;
+      volume?: number;
+      isBackground?: boolean;
+    }>,
     outputPath: string,
     workDir: string,
     tag: string,
@@ -1956,6 +2357,15 @@ export class DubbingService {
         const fadeStart = Math.max(0, dur - 0.05);
         chain.push(`atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS`);
         chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=0.05`);
+      }
+
+      if (clip.isBackground && !isFinalMerge) {
+        // Subtle cinema background depth EQ so overlapping background voices sit behind the lead voice
+        chain.push('highpass=f=180,lowpass=f=4800');
+      }
+
+      if (clip.volume !== undefined && Math.abs(clip.volume - 1) > 0.02) {
+        chain.push(`volume=${clip.volume.toFixed(2)}`);
       }
 
       if (clip.startMs > 0) {

@@ -244,8 +244,8 @@ export class SetupService {
     }
 
     // GPU (CUDA) kurulumu:
-    // 1) Çakışan CPU-only torch ve onnxruntime paketlerini temizle
-    await this.execAsync(`${py} -m pip uninstall -y torch torchvision torchaudio onnxruntime`);
+    // 1) Çakışan CPU-only torch ve onnxruntime paketlerini temizle (ortak onnxruntime klasörünün bozulmaması için onnxruntime-gpu da kaldırılır)
+    await this.execAsync(`${py} -m pip uninstall -y torch torchvision torchaudio onnxruntime onnxruntime-gpu`);
 
     // 2) PyTorch CUDA tekerleklerini (cu126 -> cu128 -> cu124 sırasıyla) kur
     const cudaIndexes = [

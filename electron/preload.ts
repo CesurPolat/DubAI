@@ -63,6 +63,8 @@ export interface IAPIs {
   ResumePipeline: () => Promise<boolean>;
   SaveWorkspaceState: (json: string) => Promise<boolean>;
   LoadWorkspaceState: () => Promise<string | null>;
+  DeleteProjectFiles: (projectId: string) => Promise<boolean>;
+  OpenProjectFolder: (projectId?: string) => Promise<boolean>;
   ExtractWaveform: (filePath: string, maxSamples?: number) => Promise<number[]>;
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => () => void;
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
@@ -112,6 +114,8 @@ const APIs: IAPIs = {
   ResumePipeline: () => ipcRenderer.invoke('resumePipeline'),
   SaveWorkspaceState: (json: string) => ipcRenderer.invoke('saveWorkspaceState', json),
   LoadWorkspaceState: () => ipcRenderer.invoke('loadWorkspaceState'),
+  DeleteProjectFiles: (projectId: string) => ipcRenderer.invoke('deleteProjectFiles', projectId),
+  OpenProjectFolder: (projectId?: string) => ipcRenderer.invoke('openProjectFolder', projectId),
   ExtractWaveform: (filePath: string, maxSamples?: number) =>
     ipcRenderer.invoke('extractWaveform', filePath, maxSamples),
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => {

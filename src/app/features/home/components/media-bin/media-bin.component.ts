@@ -8,7 +8,9 @@ import {
   matChevronLeft,
   matChevronRight,
   matDelete,
+  matEdit,
   matFolder,
+  matFolderOpen,
   matLink,
   matMovie,
   matUploadFile
@@ -27,7 +29,9 @@ import { formatShortTime } from '../../../../core/models/workspace.models';
       matChevronLeft,
       matChevronRight,
       matDelete,
+      matEdit,
       matFolder,
+      matFolderOpen,
       matLink,
       matMovie,
       matUploadFile
@@ -39,11 +43,14 @@ export class MediaBinComponent {
   readonly store = inject(WorkspaceStoreService);
   readonly isDragOver = signal<boolean>(false);
   readonly creatingProject = signal<boolean>(false);
+  readonly renamingProjectId = signal<string | null>(null);
   newProjectName = '';
+  renameProjectValue = '';
 
   readonly formatShortTime = formatShortTime;
 
   startNewProject(): void {
+    this.renamingProjectId.set(null);
     this.creatingProject.set(true);
     this.newProjectName = '';
   }
@@ -56,6 +63,32 @@ export class MediaBinComponent {
     this.store.createProject(this.newProjectName);
     this.creatingProject.set(false);
     this.newProjectName = '';
+  }
+
+  startRenameProject(event: Event, projectId: string, currentName: string): void {
+    event.stopPropagation();
+    this.creatingProject.set(false);
+    this.renamingProjectId.set(projectId);
+    this.renameProjectValue = currentName;
+  }
+
+  confirmRenameProject(projectId: string): void {
+    const trimmed = this.renameProjectValue.trim();
+    if (trimmed) {
+      this.store.renameProject(projectId, trimmed);
+    }
+    this.renamingProjectId.set(null);
+    this.renameProjectValue = '';
+  }
+
+  cancelRenameProject(): void {
+    this.renamingProjectId.set(null);
+    this.renameProjectValue = '';
+  }
+
+  onOpenProjectFolder(event: Event, projectId?: string): void {
+    event.stopPropagation();
+    this.store.openProjectFolder(projectId);
   }
 
   onDeleteProject(event: Event, projectId: string): void {

@@ -311,10 +311,25 @@ export class WorkspaceStoreService {
     this.selectProject(id);
   }
 
+  renameProject(projectId: string, name: string): void {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    this.projects.update((list) =>
+      list.map((p) => (p.id === projectId ? { ...p, name: trimmed, updatedAt: 'Az önce' } : p))
+    );
+    this.statusMessage.set(`Proje yeniden adlandırıldı: ${trimmed}`);
+  }
+
+  async openProjectFolder(projectId?: string): Promise<void> {
+    await this.bridge.openProjectFolder(projectId);
+  }
+
   deleteProject(projectId: string): void {
     const existing = this.projects();
     const target = existing.find((p) => p.id === projectId);
     if (!target) return;
+
+    this.bridge.deleteProjectFiles(projectId).catch(() => {});
 
     const remaining = existing.filter((p) => p.id !== projectId);
     if (remaining.length === 0) {
@@ -1010,9 +1025,13 @@ export class WorkspaceStoreService {
         }
         const groupInfo =
           res.groupCount && res.groupCount < res.synthesizedIds.length
-            ? ` (${res.synthesizedIds.length} satır → ${res.groupCount} akıcı konuşma)`
-            : ` (${res.synthesizedIds.length} segment)`;
-        this.statusMessage.set(`Dublaj kanalı hazır${groupInfo}.`);
+            ? `${res.synthesizedIds.length} satır → ${res.groupCount} akıcı konuşma`
+            : `${res.synthesizedIds.length} segment`;
+        const bgInfo =
+          res.backgroundDuckCount && res.backgroundDuckCount > 0
+            ? `, ${res.backgroundDuckCount} arka plan sesi kısıldı`
+            : '';
+        this.statusMessage.set(`Dublaj kanalı hazır (${groupInfo}${bgInfo}).`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Dublaj üretimi sırasında hata oluştu.';
         this.errorMessage.set(msg);
@@ -1084,6 +1103,7 @@ export class WorkspaceStoreService {
     if (this.bridge.isElectron) {
       try {
         const savedPath = await this.bridge.exportSrtFile({
+          projectId: project.id,
           content,
           defaultFileName: baseName
         });

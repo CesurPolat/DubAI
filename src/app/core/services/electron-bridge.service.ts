@@ -270,6 +270,20 @@ export class ElectronBridgeService {
     }
   }
 
+  async deleteProjectFiles(projectId: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.DeleteProjectFiles === 'function') {
+      return window.API.DeleteProjectFiles(projectId);
+    }
+    return true;
+  }
+
+  async openProjectFolder(projectId?: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.OpenProjectFolder === 'function') {
+      return window.API.OpenProjectFolder(projectId);
+    }
+    return false;
+  }
+
   async extractWaveform(filePath: string, maxSamples = 3200): Promise<number[]> {
     if (this.isElectron && typeof window.API.ExtractWaveform === 'function') {
       return window.API.ExtractWaveform(filePath, maxSamples);
