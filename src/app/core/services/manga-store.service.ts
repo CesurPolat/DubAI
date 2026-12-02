@@ -1,0 +1,848 @@
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { ElectronBridgeService } from './electron-bridge.service';
+import {
+  MANGA_STYLE_PRESETS,
+  MangaBatchState,
+  MangaChapterProject,
+  MangaCharacterPalette,
+  MangaColorizeSettings,
+  MangaInspectorTab,
+  MangaPageItem,
+  MangaViewMode,
+  RETIRED_MANGA_MODEL_MAP,
+  createDefaultMangaSettings
+} from '../models/manga.models';
+import type { MangaLocalCheckResult, SelectedMangaImage } from '../../../../electron/services/manga.service';
+
+const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|bmp)$/i;
+const PDF_EXT_REGEX = /\.pdf$/i;
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function createEmptyChapter(name = 'Bölüm 1'): MangaChapterProject {
+  return {
+    id: makeId('ch'),
+    name,
+    updatedAt: new Date().toISOString(),
+    pages: [],
+    activePageId: null,
+    characters: [],
+    settings: createDefaultMangaSettings()
+  };
+}
+
+@Injectable({
+  providedIn: 'root'
+})
+export class MangaStoreService {
+  private bridge = inject(ElectronBridgeService);
+
+  readonly chapters = signal<MangaChapterProject[]>([createEmptyChapter()]);
+  readonly activeChapterId = signal<string>(this.chapters()[0].id);
+
+  readonly viewMode = signal<MangaViewMode>('split');
+  readonly splitPosition = signal<number>(50);
+  readonly zoom = signal<number>(100);
+  readonly inspectorTab = signal<MangaInspectorTab>('style');
+
+  readonly errorMessage = signal<string>('');
+  readonly infoMessage = signal<string>('');
+  readonly pdfImportStatus = signal<string>('');
+  readonly localCheckResult = signal<MangaLocalCheckResult | null>(null);
+  readonly isCheckingLocal = signal<boolean>(false);
+
+  readonly batchState = signal<MangaBatchState>({
+    running: false,
+    paused: false,
+    currentIndex: 0,
+    total: 0,
+    currentPageName: '',
+    label: '',
+    progress: 0
+  });
+
+  readonly activeChapter = computed<MangaChapterProject>(() => {
+    const list = this.chapters();
+    const id = this.activeChapterId();
+    return list.find((c) => c.id === id) || list[0];
+  });
+
+  readonly pages = computed<MangaPageItem[]>(() => this.activeChapter().pages);
+
+  readonly activePage = computed<MangaPageItem | null>(() => {
+    const ch = this.activeChapter();
+    if (!ch.pages.length) return null;
+    return ch.pages.find((p) => p.id === ch.activePageId) || ch.pages[0];
+  });
+
+  readonly activePageIndex = computed<number>(() => {
+    const page = this.activePage();
+    if (!page) return -1;
+    return this.pages().findIndex((p) => p.id === page.id);
+  });
+
+  readonly colorizedCount = computed<number>(
+    () => this.pages().filter((p) => p.status === 'done' && !!p.colorizedUrl).length
+  );
+
+  readonly pendingCount = computed<number>(
+    () => this.pages().filter((p) => p.status !== 'done').length
+  );
+
+  readonly activeStylePreset = computed(() => {
+    const styleId = this.activeChapter().settings.styleId;
+    return MANGA_STYLE_PRESETS.find((s) => s.id === styleId) || MANGA_STYLE_PRESETS[0];
+  });
+
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private cancelRequested = false;
+  private pauseRequested = false;
+  private initialized = false;
+
+  constructor() {
+    this.bridge.onMangaProgress((ev) => {
+      const current = this.batchState();
+      if (!current.running) return;
+      const baseFraction = current.total > 0 ? current.currentIndex / current.total : 0;
+      const pageWeight = current.total > 0 ? 1 / current.total : 1;
+      const totalProgress = Math.min(99, Math.round((baseFraction + (ev.progress / 100) * pageWeight) * 100));
+      this.batchState.set({
+        ...current,
+        label: ev.label,
+        progress: totalProgress
+      });
+    });
+
+    void this.loadPersistedState();
+  }
+
+  async loadPersistedState(): Promise<void> {
+    if (this.initialized) return;
+    this.initialized = true;
+    try {
+      const raw = await this.bridge.mangaLoadState();
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        chapters?: MangaChapterProject[];
+        activeChapterId?: string;
+      };
+      if (Array.isArray(parsed.chapters) && parsed.chapters.length > 0) {
+        const hydrated = parsed.chapters.map((ch) => {
+          const mergedSettings = {
+            ...createDefaultMangaSettings(),
+            ...(ch.settings || {})
+          };
+          if (mergedSettings.openRouterModel && RETIRED_MANGA_MODEL_MAP[mergedSettings.openRouterModel]) {
+            mergedSettings.openRouterModel = RETIRED_MANGA_MODEL_MAP[mergedSettings.openRouterModel];
+          }
+          return {
+            ...createEmptyChapter(ch.name),
+            ...ch,
+            settings: mergedSettings,
+            pages: (ch.pages || []).map((p) => ({
+              ...p,
+              status: p.status === 'processing' ? 'pending' : p.status,
+              originalUrl: p.sourcePath ? this.bridge.getMediaUrl(p.sourcePath) : p.originalUrl,
+              colorizedUrl: p.colorizedPath ? this.bridge.getMediaUrl(p.colorizedPath) : p.colorizedUrl
+            })),
+            characters: (ch.characters || []).map((c) => ({
+              ...c,
+              referenceImageUrl: c.referenceImagePath
+                ? this.bridge.getMediaUrl(c.referenceImagePath)
+                : c.referenceImageUrl
+            }))
+          };
+        });
+        this.chapters.set(hydrated);
+        const targetId =
+          parsed.activeChapterId && hydrated.some((c) => c.id === parsed.activeChapterId)
+            ? parsed.activeChapterId
+            : hydrated[0].id;
+        this.activeChapterId.set(targetId);
+      }
+    } catch {
+      // Ignore corrupt persisted state
+    }
+  }
+
+  private scheduleSave(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      const payload = JSON.stringify({
+        chapters: this.chapters(),
+        activeChapterId: this.activeChapterId()
+      });
+      void this.bridge.mangaSaveState(payload);
+    }, 450);
+  }
+
+  private updateActiveChapter(updater: (ch: MangaChapterProject) => MangaChapterProject): void {
+    const id = this.activeChapterId();
+    this.chapters.update((list) =>
+      list.map((ch) =>
+        ch.id === id
+          ? {
+              ...updater(ch),
+              updatedAt: new Date().toISOString()
+            }
+          : ch
+      )
+    );
+    this.scheduleSave();
+  }
+
+  clearError(): void {
+    this.errorMessage.set('');
+  }
+
+  showInfo(msg: string): void {
+    this.infoMessage.set(msg);
+    setTimeout(() => {
+      if (this.infoMessage() === msg) {
+        this.infoMessage.set('');
+      }
+    }, 3500);
+  }
+
+  // Chapter Management
+  createChapter(): void {
+    const nextNum = this.chapters().length + 1;
+    const ch = createEmptyChapter(`Bölüm ${nextNum}`);
+    // Inherit characters and engine settings from current chapter for convenience
+    const prev = this.activeChapter();
+    ch.characters = prev.characters.map((c) => ({ ...c, id: makeId('char') }));
+    ch.settings = { ...prev.settings };
+    this.chapters.update((list) => [...list, ch]);
+    this.activeChapterId.set(ch.id);
+    this.scheduleSave();
+  }
+
+  selectChapter(id: string): void {
+    if (this.chapters().some((c) => c.id === id)) {
+      this.activeChapterId.set(id);
+      this.scheduleSave();
+    }
+  }
+
+  renameActiveChapter(name: string): void {
+    this.updateActiveChapter((ch) => ({ ...ch, name }));
+  }
+
+  deleteChapter(id: string): void {
+    const list = this.chapters();
+    if (list.length <= 1) {
+      // Reset the single remaining chapter instead of deleting it
+      const fresh = createEmptyChapter('Bölüm 1');
+      this.chapters.set([fresh]);
+      this.activeChapterId.set(fresh.id);
+      this.scheduleSave();
+      return;
+    }
+    const filtered = list.filter((c) => c.id !== id);
+    this.chapters.set(filtered);
+    if (this.activeChapterId() === id) {
+      this.activeChapterId.set(filtered[0].id);
+    }
+    this.scheduleSave();
+  }
+
+  // Page Import & Management
+  async importImagesDialog(): Promise<void> {
+    const selected = await this.bridge.mangaSelectImages();
+    if (!selected.length) return;
+    const pdfs = selected.filter((f) => f.ext === 'pdf' || PDF_EXT_REGEX.test(f.name));
+    const images = selected.filter((f) => f.ext !== 'pdf' && !PDF_EXT_REGEX.test(f.name));
+    if (images.length > 0) {
+      this.addSelectedImages(images);
+    }
+    for (const pdf of pdfs) {
+      await this.importPdfFromPath(pdf.path, pdf.name);
+    }
+  }
+
+  async importPdfDialog(): Promise<void> {
+    const selected = await this.bridge.mangaSelectPdf();
+    if (!selected) return;
+    await this.importPdfFromPath(selected.path, selected.name);
+  }
+
+  async importFolderDialog(): Promise<void> {
+    const selected = await this.bridge.mangaSelectFolder();
+    if (selected.length > 0) {
+      this.addSelectedImages(selected);
+      this.showInfo(`${selected.length} manga sayfası klasörden eklendi.`);
+    }
+  }
+
+  async importDroppedFiles(files: File[]): Promise<void> {
+    const pdfFiles = files.filter((f) => PDF_EXT_REGEX.test(f.name) || f.type === 'application/pdf');
+    const imageFiles = files
+      .filter((f) => IMAGE_EXT_REGEX.test(f.name) || f.type.startsWith('image/'))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+
+    if (imageFiles.length === 0 && pdfFiles.length === 0) {
+      this.errorMessage.set('Lütfen PNG, JPG, WEBP, BMP veya PDF formatında manga dosyası bırakın.');
+      return;
+    }
+
+    if (imageFiles.length > 0) {
+      const newPages: MangaPageItem[] = imageFiles.map((file) => {
+        const localPath = this.bridge.getPathForFile(file);
+        const url = localPath ? this.bridge.getMediaUrl(localPath) : URL.createObjectURL(file);
+        return {
+          id: makeId('pg'),
+          fileName: file.name,
+          sourcePath: localPath,
+          originalUrl: url,
+          status: 'pending',
+          updatedAt: new Date().toISOString()
+        };
+      });
+
+      this.appendPages(newPages);
+      this.showInfo(`${newPages.length} sayfa çalışma alanına eklendi.`);
+    }
+
+    for (const pdfFile of pdfFiles) {
+      const localPath = this.bridge.getPathForFile(pdfFile);
+      if (localPath) {
+        await this.importPdfFromPath(localPath, pdfFile.name);
+      } else {
+        const buf = new Uint8Array(await pdfFile.arrayBuffer());
+        await this.extractPdfBytes(buf, pdfFile.name);
+      }
+    }
+  }
+
+  private async importPdfFromPath(filePath: string, fileName: string): Promise<void> {
+    try {
+      this.pdfImportStatus.set(`PDF yükleniyor: ${fileName}...`);
+      const url = this.bridge.getMediaUrl(filePath);
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`PDF dosyası okunamadı (HTTP ${res.status}).`);
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      await this.extractPdfBytes(bytes, fileName);
+    } catch (err) {
+      this.pdfImportStatus.set('');
+      this.errorMessage.set(
+        `PDF içe aktarma hatası: ${err instanceof Error ? err.message : 'Bilinmeyen hata'}`
+      );
+    }
+  }
+
+  private async extractPdfBytes(bytes: Uint8Array, pdfFileName: string): Promise<void> {
+    try {
+      const pdfjs = await import('pdfjs-dist');
+      pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+        './pdf.worker.min.mjs',
+        document.baseURI
+      ).toString();
+
+      const loadingTask = pdfjs.getDocument({ data: bytes });
+      const pdfDoc = await loadingTask.promise;
+      const totalPages = pdfDoc.numPages;
+
+      if (totalPages === 0) {
+        throw new Error('PDF dosyasında sayfa bulunamadı.');
+      }
+
+      const baseName = pdfFileName.replace(/\.pdf$/i, '').replace(/[^\w\-.]+/g, '_') || 'manga';
+      const chapterId = this.activeChapterId();
+      const extractedPages: MangaPageItem[] = [];
+
+      for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+        this.pdfImportStatus.set(`PDF sayfaları çıkarılıyor: ${pageNum} / ${totalPages}`);
+        const page = await pdfDoc.getPage(pageNum);
+        const baseViewport = page.getViewport({ scale: 1 });
+        // Target crisp ~1500px width for clean manga line art, clamped to [1.5, 2.5]
+        const targetScale = Math.max(1.5, Math.min(2.5, 1500 / Math.max(1, baseViewport.width)));
+        const viewport = page.getViewport({ scale: targetScale });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) continue;
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        await page.render({
+          canvasContext: ctx,
+          viewport,
+          canvas
+        }).promise;
+
+        const dataUrl = canvas.toDataURL('image/png');
+        const pageLabel = `${baseName}_p${String(pageNum).padStart(3, '0')}.png`;
+
+        const saved = await this.bridge.mangaSaveExtractedPage(chapterId, pageLabel, dataUrl);
+        if (saved) {
+          extractedPages.push({
+            id: makeId('pg'),
+            fileName: saved.name,
+            sourcePath: saved.path,
+            originalUrl: this.bridge.getMediaUrl(saved.path),
+            status: 'pending',
+            updatedAt: new Date().toISOString()
+          });
+        } else {
+          // Browser preview fallback
+          extractedPages.push({
+            id: makeId('pg'),
+            fileName: pageLabel,
+            sourcePath: '',
+            originalUrl: dataUrl,
+            status: 'pending',
+            updatedAt: new Date().toISOString()
+          });
+        }
+
+        // Release canvas memory promptly
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+
+      this.appendPages(extractedPages);
+      this.showInfo(`"${pdfFileName}" içinden ${extractedPages.length} sayfa başarıyla eklendi.`);
+    } catch (err) {
+      this.errorMessage.set(
+        `PDF işleme hatası: ${err instanceof Error ? err.message : 'PDF açılamadı'}`
+      );
+    } finally {
+      this.pdfImportStatus.set('');
+    }
+  }
+
+  private addSelectedImages(items: SelectedMangaImage[]): void {
+    const newPages: MangaPageItem[] = items.map((item) => ({
+      id: makeId('pg'),
+      fileName: item.name,
+      sourcePath: item.path,
+      originalUrl: this.bridge.getMediaUrl(item.path),
+      status: 'pending',
+      updatedAt: new Date().toISOString()
+    }));
+    this.appendPages(newPages);
+  }
+
+  private appendPages(newPages: MangaPageItem[]): void {
+    if (!newPages.length) return;
+    this.updateActiveChapter((ch) => {
+      const pages = [...ch.pages, ...newPages];
+      return {
+        ...ch,
+        pages,
+        activePageId: ch.activePageId || newPages[0].id
+      };
+    });
+  }
+
+  selectPage(pageId: string): void {
+    this.updateActiveChapter((ch) => ({
+      ...ch,
+      activePageId: pageId
+    }));
+  }
+
+  stepPage(delta: number): void {
+    const list = this.pages();
+    if (!list.length) return;
+    const idx = this.activePageIndex();
+    const nextIdx = Math.max(0, Math.min(list.length - 1, idx + delta));
+    this.selectPage(list[nextIdx].id);
+  }
+
+  movePage(pageId: string, direction: -1 | 1): void {
+    this.updateActiveChapter((ch) => {
+      const idx = ch.pages.findIndex((p) => p.id === pageId);
+      if (idx === -1) return ch;
+      const target = idx + direction;
+      if (target < 0 || target >= ch.pages.length) return ch;
+      const copy = [...ch.pages];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(target, 0, moved);
+      return { ...ch, pages: copy };
+    });
+  }
+
+  removePage(pageId: string): void {
+    this.updateActiveChapter((ch) => {
+      const pages = ch.pages.filter((p) => p.id !== pageId);
+      const activePageId =
+        ch.activePageId === pageId ? (pages[0]?.id ?? null) : ch.activePageId;
+      return { ...ch, pages, activePageId };
+    });
+  }
+
+  // Settings
+  updateSettings(patch: Partial<MangaColorizeSettings>): void {
+    this.updateActiveChapter((ch) => ({
+      ...ch,
+      settings: {
+        ...ch.settings,
+        ...patch
+      }
+    }));
+  }
+
+  // Character Palettes & References
+  addCharacter(): void {
+    const nextIdx = this.activeChapter().characters.length + 1;
+    const char: MangaCharacterPalette = {
+      id: makeId('char'),
+      name: `Karakter ${nextIdx}`,
+      hairColor: 'Siyah',
+      hairHex: '#1e293b',
+      eyeColor: 'Mavi',
+      eyeHex: '#38bdf8',
+      outfitColor: 'Koyu ceket',
+      outfitHex: '#334155',
+      skinTone: 'Açık doğal ten',
+      notes: '',
+      enabled: true
+    };
+    this.updateActiveChapter((ch) => ({
+      ...ch,
+      characters: [...ch.characters, char]
+    }));
+  }
+
+  updateCharacter(id: string, patch: Partial<MangaCharacterPalette>): void {
+    this.updateActiveChapter((ch) => ({
+      ...ch,
+      characters: ch.characters.map((c) => (c.id === id ? { ...c, ...patch } : c))
+    }));
+  }
+
+  removeCharacter(id: string): void {
+    this.updateActiveChapter((ch) => ({
+      ...ch,
+      characters: ch.characters.filter((c) => c.id !== id)
+    }));
+  }
+
+  async pickCharacterReference(charId: string): Promise<void> {
+    const selected = await this.bridge.mangaSelectReferenceImage();
+    if (!selected) return;
+    this.updateCharacter(charId, {
+      referenceImagePath: selected.path,
+      referenceImageUrl: this.bridge.getMediaUrl(selected.path)
+    });
+  }
+
+  clearCharacterReference(charId: string): void {
+    this.updateCharacter(charId, {
+      referenceImagePath: undefined,
+      referenceImageUrl: undefined
+    });
+  }
+
+  async pickLocalScript(): Promise<void> {
+    const scriptPath = await this.bridge.mangaSelectLocalScript();
+    if (scriptPath) {
+      this.updateSettings({ localScriptPath: scriptPath });
+    }
+  }
+
+  async testLocalBackend(): Promise<void> {
+    this.isCheckingLocal.set(true);
+    try {
+      const settings = this.activeChapter().settings;
+      const res = await this.bridge.mangaCheckLocalBackend(
+        settings.localEndpoint,
+        settings.localScriptPath
+      );
+      this.localCheckResult.set(res);
+    } finally {
+      this.isCheckingLocal.set(false);
+    }
+  }
+
+  // Colorization Engine (Single & Batch Queue)
+  async colorizeActivePage(): Promise<void> {
+    const page = this.activePage();
+    if (!page) {
+      this.errorMessage.set('Önce en az bir manga sayfası ekleyin.');
+      return;
+    }
+    await this.runColorizeQueue([page.id]);
+  }
+
+  async colorizeBatch(mode: 'pending' | 'all'): Promise<void> {
+    const list = this.pages();
+    if (!list.length) {
+      this.errorMessage.set('Önce manga sayfaları ekleyin.');
+      return;
+    }
+    const targets =
+      mode === 'pending'
+        ? list.filter((p) => p.status !== 'done').map((p) => p.id)
+        : list.map((p) => p.id);
+
+    if (!targets.length) {
+      this.showInfo('Tüm sayfalar zaten renklendirilmiş.');
+      return;
+    }
+    await this.runColorizeQueue(targets);
+  }
+
+  togglePauseBatch(): void {
+    if (!this.batchState().running) return;
+    this.pauseRequested = !this.pauseRequested;
+    this.batchState.update((b) => ({
+      ...b,
+      paused: this.pauseRequested,
+      label: this.pauseRequested ? 'Duraklatıldı (mevcut sayfa sonrası bekler)' : 'Devam ediliyor...'
+    }));
+  }
+
+  async cancelBatch(): Promise<void> {
+    this.cancelRequested = true;
+    this.pauseRequested = false;
+    await this.bridge.mangaCancelColorize();
+    this.batchState.set({
+      running: false,
+      paused: false,
+      currentIndex: 0,
+      total: 0,
+      currentPageName: '',
+      label: '',
+      progress: 0
+    });
+  }
+
+  private async waitWhilePaused(): Promise<void> {
+    while (this.pauseRequested && !this.cancelRequested) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
+  private async runColorizeQueue(pageIds: string[]): Promise<void> {
+    if (this.batchState().running) return;
+
+    this.errorMessage.set('');
+    this.cancelRequested = false;
+    this.pauseRequested = false;
+
+    const total = pageIds.length;
+    let completedCount = 0;
+
+    this.batchState.set({
+      running: true,
+      paused: false,
+      currentIndex: 0,
+      total,
+      currentPageName: '',
+      label: 'Renklendirme başlatılıyor...',
+      progress: 0
+    });
+
+    try {
+      for (let i = 0; i < pageIds.length; i++) {
+        await this.waitWhilePaused();
+        if (this.cancelRequested) break;
+
+        const pageId = pageIds[i];
+        const ch = this.activeChapter();
+        const pageIdx = ch.pages.findIndex((p) => p.id === pageId);
+        const page = ch.pages[pageIdx];
+        if (!page) continue;
+
+        if (!page.sourcePath) {
+          this.setPageState(pageId, {
+            status: 'error',
+            errorMessage: 'Dosya yolu bulunamadı (Electron masaüstü uygulaması gerekir).'
+          });
+          continue;
+        }
+
+        this.selectPage(pageId);
+        this.setPageState(pageId, { status: 'processing', errorMessage: undefined });
+
+        this.batchState.set({
+          running: true,
+          paused: this.pauseRequested,
+          currentIndex: i,
+          total,
+          currentPageName: page.fileName,
+          label: `Sayfa ${i + 1}/${total}: ${page.fileName}`,
+          progress: Math.round((i / total) * 100)
+        });
+
+        const settings = ch.settings;
+        const preset =
+          MANGA_STYLE_PRESETS.find((s) => s.id === settings.styleId) || MANGA_STYLE_PRESETS[0];
+
+        // Find previous colorized page for continuity if enabled
+        let previousColorizedPath: string | undefined;
+        if (settings.usePreviousPageAsRef && pageIdx > 0) {
+          for (let j = pageIdx - 1; j >= 0; j--) {
+            if (ch.pages[j].colorizedPath) {
+              previousColorizedPath = ch.pages[j].colorizedPath;
+              break;
+            }
+          }
+        }
+
+        const enabledChars = ch.characters
+          .filter((c) => c.enabled && c.name.trim())
+          .map((c) => ({
+            name: c.name.trim(),
+            hairColor: `${c.hairColor} (${c.hairHex})`.trim(),
+            eyeColor: `${c.eyeColor} (${c.eyeHex})`.trim(),
+            outfitColor: `${c.outfitColor} (${c.outfitHex})`.trim(),
+            skinTone: c.skinTone.trim(),
+            notes: c.notes.trim(),
+            referenceImagePath: c.referenceImagePath
+          }));
+
+        try {
+          const result = await this.bridge.mangaColorizePage({
+            chapterId: ch.id,
+            pageId: page.id,
+            sourcePath: page.sourcePath,
+            provider: settings.provider,
+            openRouterModel: settings.openRouterModel,
+            localEndpoint: settings.localEndpoint,
+            localScriptPath: settings.localScriptPath,
+            styleName: preset.name,
+            stylePrompt: preset.prompt,
+            customPrompt: settings.customPrompt,
+            preserveSpeechBubbles: settings.preserveSpeechBubbles,
+            preserveLineArt: settings.preserveLineArt,
+            characters: enabledChars,
+            previousColorizedPath
+          });
+
+          this.setPageState(pageId, {
+            status: 'done',
+            colorizedPath: result.outputPath,
+            colorizedUrl: this.bridge.getMediaUrl(result.outputPath),
+            lastStyleName: preset.name,
+            lastModelUsed: result.modelUsed,
+            errorMessage: undefined
+          });
+          completedCount++;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Renklendirme başarısız oldu.';
+          this.setPageState(pageId, {
+            status: 'error',
+            errorMessage: msg
+          });
+          this.errorMessage.set(`${page.fileName}: ${msg}`);
+          if (this.cancelRequested) break;
+        }
+      }
+
+      if (!this.cancelRequested && completedCount > 0) {
+        this.showInfo(
+          total === 1
+            ? 'Sayfa başarıyla renklendirildi.'
+            : `${completedCount}/${total} sayfa başarıyla renklendirildi.`
+        );
+      }
+    } finally {
+      this.batchState.set({
+        running: false,
+        paused: false,
+        currentIndex: 0,
+        total: 0,
+        currentPageName: '',
+        label: '',
+        progress: 0
+      });
+    }
+  }
+
+  private setPageState(pageId: string, patch: Partial<MangaPageItem>): void {
+    this.updateActiveChapter((ch) => ({
+      ...ch,
+      pages: ch.pages.map((p) =>
+        p.id === pageId
+          ? {
+              ...p,
+              ...patch,
+              updatedAt: new Date().toISOString()
+            }
+          : p
+      )
+    }));
+  }
+
+  // Export & Folders
+  async exportActivePage(): Promise<void> {
+    const page = this.activePage();
+    if (!page?.colorizedPath) {
+      this.errorMessage.set('Dışa aktarmak için önce aktif sayfayı renklendirin.');
+      return;
+    }
+    try {
+      const saved = await this.bridge.mangaExportPages(
+        [{ fileName: page.fileName, sourcePath: page.colorizedPath }],
+        this.activeChapter().name
+      );
+      if (saved) {
+        this.showInfo(`Sayfa kaydedildi: ${saved}`);
+      }
+    } catch (err) {
+      this.errorMessage.set(err instanceof Error ? err.message : 'Dışa aktarma başarısız.');
+    }
+  }
+
+  async exportAllColorized(): Promise<void> {
+    const ready = this.pages().filter((p) => !!p.colorizedPath);
+    if (!ready.length) {
+      this.errorMessage.set('Henüz renklendirilmiş sayfa yok.');
+      return;
+    }
+    try {
+      const saved = await this.bridge.mangaExportPages(
+        ready.map((p) => ({ fileName: p.fileName, sourcePath: p.colorizedPath! })),
+        this.activeChapter().name
+      );
+      if (saved) {
+        this.showInfo(`${ready.length} renklendirilmiş sayfa dışa aktarıldı.`);
+      }
+    } catch (err) {
+      this.errorMessage.set(err instanceof Error ? err.message : 'Toplu dışa aktarma başarısız.');
+    }
+  }
+
+  async exportChapterPdf(): Promise<void> {
+    const list = this.pages();
+    if (!list.length) {
+      this.errorMessage.set('PDF oluşturmak için önce manga sayfaları ekleyin.');
+      return;
+    }
+    // Use colorized version if ready, otherwise fall back to original page so full chapter PDF is never missing pages
+    const items = list
+      .map((p) => ({
+        fileName: p.fileName,
+        sourcePath: p.colorizedPath || p.sourcePath
+      }))
+      .filter((p) => !!p.sourcePath);
+
+    if (!items.length) {
+      this.errorMessage.set('PDF dışa aktarma için geçerli sayfa dosyası bulunamadı.');
+      return;
+    }
+
+    try {
+      const saved = await this.bridge.mangaExportPdf(items, `${this.activeChapter().name}_colorized`);
+      if (saved) {
+        this.showInfo(`PDF başarıyla kaydedildi (${items.length} sayfa): ${saved}`);
+      }
+    } catch (err) {
+      this.errorMessage.set(err instanceof Error ? err.message : 'PDF dışa aktarma başarısız.');
+    }
+  }
+
+  async openOutputFolder(): Promise<void> {
+    await this.bridge.mangaOpenFolder(this.activeChapterId());
+  }
+}

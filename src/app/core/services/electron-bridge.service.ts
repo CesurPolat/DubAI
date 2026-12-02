@@ -13,6 +13,14 @@ import type {
 } from '../../../../electron/services/dubbing.service';
 import type { AnalyzedLineResult } from '../../../../electron/services/gpt.service';
 import type {
+  MangaColorizeRequest,
+  MangaColorizeResult,
+  MangaExportPageItem,
+  MangaLocalCheckResult,
+  MangaProgressEvent,
+  SelectedMangaImage
+} from '../../../../electron/services/manga.service';
+import type {
   AiProvider,
   AppConfigSummary,
   MediaProbeResult,
@@ -317,6 +325,132 @@ export class ElectronBridgeService {
       return window.API.GetContent(url);
     }
     throw new Error('URL içe aktarma yalnızca Electron masaüstü uygulamasında çalışır.');
+  }
+
+  // Manga Colorization Studio
+  async mangaSelectImages(): Promise<SelectedMangaImage[]> {
+    if (this.isElectron && typeof window.API.MangaSelectImages === 'function') {
+      return window.API.MangaSelectImages();
+    }
+    return [];
+  }
+
+  async mangaSelectFolder(): Promise<SelectedMangaImage[]> {
+    if (this.isElectron && typeof window.API.MangaSelectFolder === 'function') {
+      return window.API.MangaSelectFolder();
+    }
+    return [];
+  }
+
+  async mangaSelectPdf(): Promise<SelectedMangaImage | null> {
+    if (this.isElectron && typeof window.API.MangaSelectPdf === 'function') {
+      return window.API.MangaSelectPdf();
+    }
+    return null;
+  }
+
+  async mangaSaveExtractedPage(
+    chapterId: string,
+    fileName: string,
+    base64Png: string
+  ): Promise<SelectedMangaImage | null> {
+    if (this.isElectron && typeof window.API.MangaSaveExtractedPage === 'function') {
+      return window.API.MangaSaveExtractedPage(chapterId, fileName, base64Png);
+    }
+    return null;
+  }
+
+  async mangaSelectReferenceImage(): Promise<SelectedMangaImage | null> {
+    if (this.isElectron && typeof window.API.MangaSelectReferenceImage === 'function') {
+      return window.API.MangaSelectReferenceImage();
+    }
+    return null;
+  }
+
+  async mangaSelectLocalScript(): Promise<string | null> {
+    if (this.isElectron && typeof window.API.MangaSelectLocalScript === 'function') {
+      return window.API.MangaSelectLocalScript();
+    }
+    return null;
+  }
+
+  async mangaColorizePage(req: MangaColorizeRequest): Promise<MangaColorizeResult> {
+    this.requireElectron('Manga renklendirme');
+    return window.API.MangaColorizePage(req);
+  }
+
+  async mangaCancelColorize(): Promise<boolean> {
+    if (this.isElectron && typeof window.API.MangaCancelColorize === 'function') {
+      return window.API.MangaCancelColorize();
+    }
+    return true;
+  }
+
+  async mangaCheckLocalBackend(
+    endpoint?: string,
+    scriptPath?: string
+  ): Promise<MangaLocalCheckResult> {
+    if (this.isElectron && typeof window.API.MangaCheckLocalBackend === 'function') {
+      return window.API.MangaCheckLocalBackend(endpoint, scriptPath);
+    }
+    return {
+      ok: false,
+      mode: 'none',
+      message: 'Lokal motor testi yalnızca Electron masaüstü uygulamasında çalışır.'
+    };
+  }
+
+  async mangaExportPages(
+    pages: MangaExportPageItem[],
+    defaultName?: string
+  ): Promise<string | null> {
+    this.requireElectron('Manga dışa aktarma');
+    return window.API.MangaExportPages(pages, defaultName);
+  }
+
+  async mangaExportPdf(
+    pages: MangaExportPageItem[],
+    defaultName?: string
+  ): Promise<string | null> {
+    this.requireElectron('Manga PDF dışa aktarma');
+    return window.API.MangaExportPdf(pages, defaultName);
+  }
+
+  async mangaSaveState(json: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.MangaSaveState === 'function') {
+      return window.API.MangaSaveState(json);
+    }
+    try {
+      localStorage.setItem('dubai_manga_workspace', json);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async mangaLoadState(): Promise<string | null> {
+    if (this.isElectron && typeof window.API.MangaLoadState === 'function') {
+      return window.API.MangaLoadState();
+    }
+    try {
+      return localStorage.getItem('dubai_manga_workspace');
+    } catch {
+      return null;
+    }
+  }
+
+  async mangaOpenFolder(chapterId?: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.MangaOpenFolder === 'function') {
+      return window.API.MangaOpenFolder(chapterId);
+    }
+    return false;
+  }
+
+  onMangaProgress(cb: (event: MangaProgressEvent) => void): () => void {
+    if (this.isElectron && typeof window.API.OnMangaProgress === 'function') {
+      return window.API.OnMangaProgress(cb);
+    }
+    return () => {};
   }
 
   private requireElectron(featureName: string): void {

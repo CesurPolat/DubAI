@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import { SetupService } from './services/setup.service';
 import { WebInstallationService } from './services/webInstallation.service';
 import { DubbingService } from './services/dubbing.service';
+import { MangaService } from './services/manga.service';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -29,7 +30,14 @@ const MIME_BY_EXT: Record<string, string> = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.m4a': 'audio/mp4',
-  '.ogg': 'audio/ogg'
+  '.ogg': 'audio/ogg',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.pdf': 'application/pdf'
 };
 
 function registerMediaProtocol(): void {
@@ -107,6 +115,7 @@ function createWindow() {
   new SetupService();
   const webInstallationService = new WebInstallationService(win.webContents);
   new DubbingService(win.webContents);
+  new MangaService(win.webContents);
 
   win.setMenuBarVisibility(false);
 

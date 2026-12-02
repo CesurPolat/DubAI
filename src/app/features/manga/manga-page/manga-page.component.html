@@ -1,0 +1,56 @@
+<div class="relative h-screen w-screen overflow-hidden bg-[#0b0f19] text-slate-100 flex flex-col">
+  <!-- Top Command Bar -->
+  <app-manga-topbar></app-manga-topbar>
+
+  <!-- Error Banner -->
+  @if (store.errorMessage(); as err) {
+    <div class="shrink-0 bg-rose-500/15 border-b border-rose-400/30 px-4 py-2 flex items-center justify-between gap-3 text-xs text-rose-200">
+      <span class="truncate">{{ err }}</span>
+      <button
+        (click)="store.clearError()"
+        class="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-100 font-medium cursor-pointer shrink-0"
+      >
+        Kapat
+      </button>
+    </div>
+  }
+
+  <!-- PDF Import Progress Banner -->
+  @if (store.pdfImportStatus(); as pdfStatus) {
+    <div class="shrink-0 bg-fuchsia-500/15 border-b border-fuchsia-400/30 px-4 py-1.5 flex items-center gap-2 text-xs text-fuchsia-200">
+      <span class="w-2 h-2 rounded-full bg-fuchsia-400 animate-pulse shrink-0"></span>
+      <span class="truncate">{{ pdfStatus }}</span>
+    </div>
+  }
+
+  <!-- Info Banner -->
+  @if (store.infoMessage(); as info) {
+    <div class="shrink-0 bg-emerald-500/15 border-b border-emerald-400/30 px-4 py-1.5 flex items-center justify-between gap-3 text-xs text-emerald-200">
+      <span class="truncate">{{ info }}</span>
+    </div>
+  }
+
+  <!-- 3-Column Manga Colorization Workspace -->
+  <div class="flex-1 min-h-0 flex overflow-hidden">
+    <!-- Left: Chapters & Page Thumbnails -->
+    <app-manga-pages-sidebar></app-manga-pages-sidebar>
+
+    <!-- Center: Interactive Split-Slider Canvas -->
+    <app-manga-canvas-stage class="flex-1 min-w-0"></app-manga-canvas-stage>
+
+    <!-- Right: Style, Characters & Engine Inspector -->
+    <app-manga-inspector></app-manga-inspector>
+  </div>
+
+  <!-- Global Drag & Drop Overlay -->
+  @if (isDraggingFile()) {
+    <div class="fixed inset-0 z-50 bg-[#070b14]/85 backdrop-blur-sm flex items-center justify-center pointer-events-none p-8">
+      <div class="w-full max-w-lg rounded-2xl border-2 border-dashed border-fuchsia-400/80 bg-fuchsia-500/10 px-8 py-12 text-center shadow-2xl">
+        <p class="font-display font-bold text-xl text-white">Manga PDF veya Sayfaları Buraya Bırakın</p>
+        <p class="text-sm text-fuchsia-200/80 mt-2">
+          PDF dosyaları otomatik olarak sayfalara ayrılır; PNG, JPG ve WEBP görselleri sırayla eklenir.
+        </p>
+      </div>
+    </div>
+  }
+</div>

@@ -2,6 +2,7 @@ import Store from 'electron-store';
 
 // Configuration keys interface for type safety
 export type AiProvider = 'openai' | 'openrouter';
+export type MangaProvider = 'openrouter' | 'openai' | 'local';
 
 interface ConfigSchema {
     videosDirectory?: string;
@@ -15,6 +16,10 @@ interface ConfigSchema {
     openRouterTtsInstructions?: string;
     uvrModel?: string;
     useGpu?: boolean;
+    mangaProvider?: MangaProvider;
+    mangaOpenRouterModel?: string;
+    mangaLocalEndpoint?: string;
+    mangaLocalScriptPath?: string;
 }
 
 // Default configuration values

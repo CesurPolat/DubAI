@@ -1,0 +1,154 @@
+<aside class="w-64 shrink-0 bg-[#0f1524] border-r border-white/[0.08] flex flex-col select-none">
+  <!-- Chapter Switcher Header -->
+  <div class="p-3 border-b border-white/[0.08] space-y-2">
+    <div class="flex items-center justify-between">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Bölümler</span>
+      <div class="flex items-center gap-1">
+        <button
+          (click)="store.openOutputFolder()"
+          class="p-1 rounded hover:bg-white/[0.07] text-slate-400 hover:text-slate-200 transition cursor-pointer"
+          title="Renklendirme çıktı klasörünü aç"
+        >
+          <ng-icon name="matFolderOpen" class="text-sm"></ng-icon>
+        </button>
+        <button
+          (click)="store.createChapter()"
+          class="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-slate-200 transition cursor-pointer"
+          title="Yeni bölüm oluştur"
+        >
+          <ng-icon name="matAdd" class="text-xs"></ng-icon>
+          <span>Yeni</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5">
+      <select
+        [ngModel]="store.activeChapterId()"
+        (ngModelChange)="store.selectChapter($event)"
+        class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-fuchsia-400/50 cursor-pointer"
+        aria-label="Aktif Bölüm"
+      >
+        @for (ch of store.chapters(); track ch.id) {
+          <option [value]="ch.id" class="bg-[#0f1524] text-slate-100">
+            {{ ch.name }} ({{ ch.pages.length }})
+          </option>
+        }
+      </select>
+      <button
+        (click)="store.deleteChapter(store.activeChapterId())"
+        class="p-1.5 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/[0.08] transition cursor-pointer"
+        title="Aktif bölümü sil / sıfırla"
+      >
+        <ng-icon name="matDeleteOutline" class="text-sm"></ng-icon>
+      </button>
+    </div>
+  </div>
+
+  <!-- Pages Header -->
+  <div class="px-3 py-2 flex items-center justify-between border-b border-white/[0.06]">
+    <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+      Sayfalar ({{ store.pages().length }})
+    </span>
+    <span class="font-mono-code text-[11px] text-emerald-400">
+      {{ store.colorizedCount() }}/{{ store.pages().length }} hazır
+    </span>
+  </div>
+
+  <!-- Scrollable Page Thumbnails -->
+  <div class="flex-1 overflow-y-auto p-2 space-y-1.5">
+    @if (store.pages().length === 0) {
+      <div class="h-full flex flex-col items-center justify-center text-center px-4 py-8 text-slate-500">
+        <p class="text-xs font-medium text-slate-400">Henüz sayfa yok</p>
+        <p class="text-[11px] mt-1 leading-relaxed">
+          Manga sayfalarını buraya sürükleyip bırakın veya üstten ekleyin.
+        </p>
+      </div>
+    } @else {
+      @for (page of store.pages(); track page.id; let i = $index) {
+        <div
+          (click)="store.selectPage(page.id)"
+          class="group relative flex items-center gap-2.5 p-1.5 rounded-xl border transition cursor-pointer"
+          [ngClass]="store.activePage()?.id === page.id
+            ? 'bg-fuchsia-500/12 border-fuchsia-400/45 shadow-sm'
+            : 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.05] hover:border-white/[0.12]'"
+        >
+          <!-- Thumbnail -->
+          <div class="relative w-12 h-16 rounded-lg overflow-hidden bg-slate-900 border border-white/[0.08] shrink-0">
+            <img
+              [src]="page.colorizedUrl || page.originalUrl"
+              [alt]="page.fileName"
+              class="w-full h-full object-cover"
+              loading="lazy"
+            />
+            <span class="absolute top-0.5 left-0.5 px-1 rounded bg-black/75 font-mono-code text-[9px] text-slate-200">
+              {{ i + 1 }}
+            </span>
+          </div>
+
+          <!-- Info & Status -->
+          <div class="flex-1 min-w-0">
+            <p class="text-xs font-medium text-slate-100 truncate" [title]="page.fileName">
+              {{ page.fileName }}
+            </p>
+            <div class="mt-1 flex items-center gap-1">
+              @if (page.status === 'done') {
+                <span class="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300 bg-emerald-500/15 border border-emerald-400/25 px-1.5 py-0.5 rounded-md">
+                  <ng-icon name="matCheckCircle" class="text-[11px]"></ng-icon>
+                  Hazır
+                </span>
+              } @else if (page.status === 'processing') {
+                <span class="inline-flex items-center gap-1 text-[10px] font-medium text-fuchsia-300 bg-fuchsia-500/15 border border-fuchsia-400/25 px-1.5 py-0.5 rounded-md animate-pulse">
+                  <ng-icon name="matHourglassTop" class="text-[11px]"></ng-icon>
+                  İşleniyor
+                </span>
+              } @else if (page.status === 'error') {
+                <span
+                  class="inline-flex items-center gap-1 text-[10px] font-medium text-rose-300 bg-rose-500/15 border border-rose-400/25 px-1.5 py-0.5 rounded-md"
+                  [title]="page.errorMessage || 'Hata'"
+                >
+                  <ng-icon name="matErrorOutline" class="text-[11px]"></ng-icon>
+                  Hata
+                </span>
+              } @else {
+                <span class="inline-flex items-center text-[10px] text-slate-400 bg-white/[0.04] border border-white/[0.08] px-1.5 py-0.5 rounded-md">
+                  Bekliyor
+                </span>
+              }
+            </div>
+          </div>
+
+          <!-- Hover Reorder & Delete Actions -->
+          <div
+            class="opacity-0 group-hover:opacity-100 flex flex-col gap-0.5 transition shrink-0"
+            (click)="$event.stopPropagation()"
+          >
+            <button
+              (click)="store.movePage(page.id, -1)"
+              [disabled]="i === 0"
+              class="p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white disabled:opacity-25 cursor-pointer"
+              title="Yukarı taşı"
+            >
+              <ng-icon name="matArrowUpward" class="text-xs"></ng-icon>
+            </button>
+            <button
+              (click)="store.movePage(page.id, 1)"
+              [disabled]="i === store.pages().length - 1"
+              class="p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white disabled:opacity-25 cursor-pointer"
+              title="Aşağı taşı"
+            >
+              <ng-icon name="matArrowDownward" class="text-xs"></ng-icon>
+            </button>
+            <button
+              (click)="store.removePage(page.id)"
+              class="p-0.5 rounded hover:bg-rose-500/25 text-slate-400 hover:text-rose-300 cursor-pointer"
+              title="Sayfayı kaldır"
+            >
+              <ng-icon name="matDeleteOutline" class="text-xs"></ng-icon>
+            </button>
+          </div>
+        </div>
+      }
+    }
+  </div>
+</aside>

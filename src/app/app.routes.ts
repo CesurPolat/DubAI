@@ -3,11 +3,13 @@ import { WelcomePageComponent } from './features/welcome/welcome-page/welcome-pa
 import { HomePageComponent } from './features/home/home-page/home-page.component';
 import { SettingsPageComponent } from './features/settings/settings-page/settings-page.component';
 import { SubtitleEditorPageComponent } from './features/subtitle-editor/subtitle-editor-page/subtitle-editor-page.component';
+import { MangaPageComponent } from './features/manga/manga-page/manga-page.component';
 
 export const routes: Routes = [
     { path: '', redirectTo: 'home', pathMatch: 'full' },
     { path: 'welcome', component: WelcomePageComponent },
     { path: 'home', component: HomePageComponent },
+    { path: 'manga', component: MangaPageComponent },
     { path: 'settings', component: SettingsPageComponent },
     { path: 'subtitle-editor', component: SubtitleEditorPageComponent }
 ];

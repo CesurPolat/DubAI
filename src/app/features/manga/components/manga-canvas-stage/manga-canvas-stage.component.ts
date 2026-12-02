@@ -1,0 +1,144 @@
+import { Component, ElementRef, HostListener, ViewChild, inject, signal } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { NgIcon, provideIcons } from '@ng-icons/core';
+import {
+  matAddPhotoAlternate,
+  matAutoFixHigh,
+  matChevronLeft,
+  matChevronRight,
+  matCompare,
+  matDownload,
+  matFitScreen,
+  matFolderOpen,
+  matPictureAsPdf,
+  matZoomIn,
+  matZoomOut
+} from '@ng-icons/material-icons/baseline';
+import { MangaStoreService } from '../../../../core/services/manga-store.service';
+import { MangaViewMode } from '../../../../core/models/manga.models';
+
+@Component({
+  selector: 'app-manga-canvas-stage',
+  standalone: true,
+  imports: [CommonModule, NgIcon],
+  providers: [
+    provideIcons({
+      matAddPhotoAlternate,
+      matAutoFixHigh,
+      matChevronLeft,
+      matChevronRight,
+      matCompare,
+      matDownload,
+      matFitScreen,
+      matFolderOpen,
+      matPictureAsPdf,
+      matZoomIn,
+      matZoomOut
+    })
+  ],
+  templateUrl: './manga-canvas-stage.component.html'
+})
+export class MangaCanvasStageComponent {
+  readonly store = inject(MangaStoreService);
+
+  @ViewChild('splitContainer') splitContainer?: ElementRef<HTMLDivElement>;
+
+  readonly isDraggingSplit = signal<boolean>(false);
+  readonly panX = signal<number>(0);
+  readonly panY = signal<number>(0);
+  readonly isPanning = signal<boolean>(false);
+  readonly originalDims = signal<string>('');
+  readonly colorizedDims = signal<string>('');
+
+  onOriginalImageLoad(event: Event): void {
+    const img = event.target as HTMLImageElement | null;
+    if (img?.naturalWidth && img?.naturalHeight) {
+      this.originalDims.set(`${img.naturalWidth}×${img.naturalHeight}`);
+    }
+  }
+
+  onColorizedImageLoad(event: Event): void {
+    const img = event.target as HTMLImageElement | null;
+    if (img?.naturalWidth && img?.naturalHeight) {
+      this.colorizedDims.set(`${img.naturalWidth}×${img.naturalHeight}`);
+    }
+  }
+
+  private panStartX = 0;
+  private panStartY = 0;
+  private panOriginX = 0;
+  private panOriginY = 0;
+
+  setViewMode(mode: MangaViewMode): void {
+    this.store.viewMode.set(mode);
+  }
+
+  zoomIn(): void {
+    this.store.zoom.update((z) => Math.min(300, z + 20));
+  }
+
+  zoomOut(): void {
+    this.store.zoom.update((z) => Math.max(40, z - 20));
+  }
+
+  resetZoom(): void {
+    this.store.zoom.set(100);
+    this.panX.set(0);
+    this.panY.set(0);
+  }
+
+  onWheel(event: WheelEvent): void {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const delta = event.deltaY < 0 ? 15 : -15;
+    this.store.zoom.update((z) => Math.max(40, Math.min(300, z + delta)));
+  }
+
+  onSplitPointerDown(event: PointerEvent): void {
+    event.stopPropagation();
+    event.preventDefault();
+    this.isDraggingSplit.set(true);
+    this.updateSplitFromClientX(event.clientX);
+  }
+
+  onStagePointerDown(event: PointerEvent): void {
+    if (this.store.zoom() <= 100) return;
+    if (event.button !== 0) return;
+    this.isPanning.set(true);
+    this.panStartX = event.clientX;
+    this.panStartY = event.clientY;
+    this.panOriginX = this.panX();
+    this.panOriginY = this.panY();
+  }
+
+  @HostListener('window:pointermove', ['$event'])
+  onWindowPointerMove(event: PointerEvent): void {
+    if (this.isDraggingSplit()) {
+      this.updateSplitFromClientX(event.clientX);
+      return;
+    }
+    if (this.isPanning()) {
+      this.panX.set(this.panOriginX + (event.clientX - this.panStartX));
+      this.panY.set(this.panOriginY + (event.clientY - this.panStartY));
+    }
+  }
+
+  @HostListener('window:pointerup')
+  onWindowPointerUp(): void {
+    if (this.isDraggingSplit()) {
+      this.isDraggingSplit.set(false);
+    }
+    if (this.isPanning()) {
+      this.isPanning.set(false);
+    }
+  }
+
+  private updateSplitFromClientX(clientX: number): void {
+    const el = this.splitContainer?.nativeElement;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = ((clientX - rect.left) / rect.width) * 100;
+    this.store.splitPosition.set(Math.max(2, Math.min(98, Math.round(pct * 10) / 10)));
+  }
+}

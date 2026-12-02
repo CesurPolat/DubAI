@@ -22,6 +22,14 @@ import {
   TranslateRequest
 } from './services/dubbing.service';
 import { AnalyzedLineResult } from './services/gpt.service';
+import {
+  MangaColorizeRequest,
+  MangaColorizeResult,
+  MangaExportPageItem,
+  MangaLocalCheckResult,
+  MangaProgressEvent,
+  SelectedMangaImage
+} from './services/manga.service';
 
 export interface IAPIs {
   // Setup Service
@@ -69,6 +77,23 @@ export interface IAPIs {
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => () => void;
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
   OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => () => void;
+
+  // Manga Colorization Studio Service
+  MangaSelectImages: () => Promise<SelectedMangaImage[]>;
+  MangaSelectFolder: () => Promise<SelectedMangaImage[]>;
+  MangaSelectPdf: () => Promise<SelectedMangaImage | null>;
+  MangaSaveExtractedPage: (chapterId: string, fileName: string, base64Png: string) => Promise<SelectedMangaImage>;
+  MangaSelectReferenceImage: () => Promise<SelectedMangaImage | null>;
+  MangaSelectLocalScript: () => Promise<string | null>;
+  MangaColorizePage: (req: MangaColorizeRequest) => Promise<MangaColorizeResult>;
+  MangaCancelColorize: () => Promise<boolean>;
+  MangaCheckLocalBackend: (endpoint?: string, scriptPath?: string) => Promise<MangaLocalCheckResult>;
+  MangaExportPages: (pages: MangaExportPageItem[], defaultName?: string) => Promise<string | null>;
+  MangaExportPdf: (pages: MangaExportPageItem[], defaultName?: string) => Promise<string | null>;
+  MangaSaveState: (json: string) => Promise<boolean>;
+  MangaLoadState: () => Promise<string | null>;
+  MangaOpenFolder: (chapterId?: string) => Promise<boolean>;
+  OnMangaProgress: (cb: (event: MangaProgressEvent) => void) => () => void;
 }
 
 const APIs: IAPIs = {
@@ -132,6 +157,31 @@ const APIs: IAPIs = {
     const listener = (_event: Electron.IpcRendererEvent, payload: AnalyzedLineResult[]) => cb(payload);
     ipcRenderer.on('pipeline:analysisBatch', listener);
     return () => ipcRenderer.removeListener('pipeline:analysisBatch', listener);
+  },
+
+  // Manga Colorization Studio Service
+  MangaSelectImages: () => ipcRenderer.invoke('manga:selectImages'),
+  MangaSelectFolder: () => ipcRenderer.invoke('manga:selectFolder'),
+  MangaSelectPdf: () => ipcRenderer.invoke('manga:selectPdf'),
+  MangaSaveExtractedPage: (chapterId: string, fileName: string, base64Png: string) =>
+    ipcRenderer.invoke('manga:saveExtractedPage', chapterId, fileName, base64Png),
+  MangaSelectReferenceImage: () => ipcRenderer.invoke('manga:selectReferenceImage'),
+  MangaSelectLocalScript: () => ipcRenderer.invoke('manga:selectLocalScript'),
+  MangaColorizePage: (req: MangaColorizeRequest) => ipcRenderer.invoke('manga:colorizePage', req),
+  MangaCancelColorize: () => ipcRenderer.invoke('manga:cancelColorize'),
+  MangaCheckLocalBackend: (endpoint?: string, scriptPath?: string) =>
+    ipcRenderer.invoke('manga:checkLocalBackend', endpoint, scriptPath),
+  MangaExportPages: (pages: MangaExportPageItem[], defaultName?: string) =>
+    ipcRenderer.invoke('manga:exportPages', pages, defaultName),
+  MangaExportPdf: (pages: MangaExportPageItem[], defaultName?: string) =>
+    ipcRenderer.invoke('manga:exportPdf', pages, defaultName),
+  MangaSaveState: (json: string) => ipcRenderer.invoke('manga:saveState', json),
+  MangaLoadState: () => ipcRenderer.invoke('manga:loadState'),
+  MangaOpenFolder: (chapterId?: string) => ipcRenderer.invoke('manga:openFolder', chapterId),
+  OnMangaProgress: (cb: (event: MangaProgressEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: MangaProgressEvent) => cb(payload);
+    ipcRenderer.on('manga:progress', listener);
+    return () => ipcRenderer.removeListener('manga:progress', listener);
   }
 };
 

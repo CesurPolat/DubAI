@@ -1,0 +1,50 @@
+import { Component, inject } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { NgIcon, provideIcons } from '@ng-icons/core';
+import {
+  matAddPhotoAlternate,
+  matAutoFixHigh,
+  matClose,
+  matCollections,
+  matDownload,
+  matFolderOpen,
+  matGraphicEq,
+  matPalette,
+  matPause,
+  matPictureAsPdf,
+  matPlayArrow,
+  matSettings
+} from '@ng-icons/material-icons/baseline';
+import { MangaStoreService } from '../../../../core/services/manga-store.service';
+
+@Component({
+  selector: 'app-manga-topbar',
+  standalone: true,
+  imports: [CommonModule, FormsModule, RouterLink, NgIcon],
+  providers: [
+    provideIcons({
+      matAddPhotoAlternate,
+      matAutoFixHigh,
+      matClose,
+      matCollections,
+      matDownload,
+      matFolderOpen,
+      matGraphicEq,
+      matPalette,
+      matPause,
+      matPictureAsPdf,
+      matPlayArrow,
+      matSettings
+    })
+  ],
+  templateUrl: './manga-topbar.component.html'
+})
+export class MangaTopbarComponent {
+  readonly store = inject(MangaStoreService);
+
+  onChapterNameChange(name: string): void {
+    this.store.renameActiveChapter(name);
+  }
+}
