@@ -14,6 +14,7 @@ import {
   matImage,
   matPalette,
   matPeople,
+  matPushPin,
   matRefresh,
   matSettings,
   matTune
@@ -41,6 +42,7 @@ import {
       matImage,
       matPalette,
       matPeople,
+      matPushPin,
       matRefresh,
       matSettings,
       matTune

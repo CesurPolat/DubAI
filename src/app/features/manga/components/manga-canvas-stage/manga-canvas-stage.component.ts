@@ -6,11 +6,13 @@ import {
   matAutoFixHigh,
   matChevronLeft,
   matChevronRight,
+  matColorLens,
   matCompare,
   matDownload,
   matFitScreen,
   matFolderOpen,
   matPictureAsPdf,
+  matPushPin,
   matZoomIn,
   matZoomOut
 } from '@ng-icons/material-icons/baseline';
@@ -27,11 +29,13 @@ import { MangaViewMode } from '../../../../core/models/manga.models';
       matAutoFixHigh,
       matChevronLeft,
       matChevronRight,
+      matColorLens,
       matCompare,
       matDownload,
       matFitScreen,
       matFolderOpen,
       matPictureAsPdf,
+      matPushPin,
       matZoomIn,
       matZoomOut
     })
@@ -62,6 +66,22 @@ export class MangaCanvasStageComponent {
     if (img?.naturalWidth && img?.naturalHeight) {
       this.colorizedDims.set(`${img.naturalWidth}×${img.naturalHeight}`);
     }
+  }
+
+  togglePinMode(): void {
+    this.store.pinMode.update((v) => !v);
+  }
+
+  onImageOverlayClick(event: MouseEvent, container: HTMLElement): void {
+    if (!this.store.pinMode()) return;
+    const page = this.store.activePage();
+    if (!page) return;
+    event.stopPropagation();
+    const rect = container.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const xPct = ((event.clientX - rect.left) / rect.width) * 100;
+    const yPct = ((event.clientY - rect.top) / rect.height) * 100;
+    this.store.addRevisionPin(page.id, xPct, yPct);
   }
 
   private panStartX = 0;

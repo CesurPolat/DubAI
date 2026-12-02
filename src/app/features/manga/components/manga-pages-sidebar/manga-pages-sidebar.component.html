@@ -1,4 +1,4 @@
-<aside class="w-64 shrink-0 bg-[#0f1524] border-r border-white/[0.08] flex flex-col select-none">
+<aside class="w-64 h-full min-h-0 shrink-0 bg-[#0f1524] border-r border-white/[0.08] flex flex-col select-none overflow-hidden">
   <!-- Chapter Switcher Header -->
   <div class="p-3 border-b border-white/[0.08] space-y-2">
     <div class="flex items-center justify-between">
@@ -46,13 +46,26 @@
   </div>
 
   <!-- Pages Header -->
-  <div class="px-3 py-2 flex items-center justify-between border-b border-white/[0.06]">
-    <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-      Sayfalar ({{ store.pages().length }})
-    </span>
-    <span class="font-mono-code text-[11px] text-emerald-400">
-      {{ store.colorizedCount() }}/{{ store.pages().length }} hazır
-    </span>
+  <div class="px-3 py-2 flex items-center justify-between gap-2 border-b border-white/[0.06]">
+    <div class="flex items-center gap-1.5 min-w-0">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        Sayfalar ({{ store.pages().length }})
+      </span>
+      <span class="font-mono-code text-[10px] text-emerald-400">
+        {{ store.colorizedCount() }}/{{ store.pages().length }}
+      </span>
+    </div>
+    @if (store.pages().length > 0) {
+      <button
+        (click)="store.detectColoredPages()"
+        [disabled]="store.isDetectingColors()"
+        class="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-[10px] font-medium text-sky-200 transition cursor-pointer shrink-0"
+        title="Halihazırda renkli olan kapak/bölüm sayfalarını otomatik bul ve işaretle"
+      >
+        <ng-icon name="matAutoAwesome" class="text-[11px]" [class.animate-spin]="store.isDetectingColors()"></ng-icon>
+        <span>Renk Tara</span>
+      </button>
+    }
   </div>
 
   <!-- Scrollable Page Thumbnails -->
@@ -91,29 +104,47 @@
             <p class="text-xs font-medium text-slate-100 truncate" [title]="page.fileName">
               {{ page.fileName }}
             </p>
-            <div class="mt-1 flex items-center gap-1">
+            <div class="mt-1 flex items-center gap-1" (click)="$event.stopPropagation()">
               @if (page.status === 'done') {
-                <span class="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300 bg-emerald-500/15 border border-emerald-400/25 px-1.5 py-0.5 rounded-md">
+                <button
+                  (click)="store.togglePageAlreadyColored(page.id)"
+                  class="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 px-1.5 py-0.5 rounded-md transition cursor-pointer"
+                  title="Tıklayarak 'Zaten Renkli' durumuna geçir"
+                >
                   <ng-icon name="matCheckCircle" class="text-[11px]"></ng-icon>
                   Hazır
-                </span>
+                </button>
+              } @else if (page.status === 'already-colored') {
+                <button
+                  (click)="store.togglePageAlreadyColored(page.id)"
+                  class="inline-flex items-center gap-1 text-[10px] font-medium text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 px-1.5 py-0.5 rounded-md transition cursor-pointer"
+                  title="Zaten Renkli (toplu işlemde atlanır). Tekrar 'Bekliyor' yapmak için tıklayın"
+                >
+                  <ng-icon name="matColorLens" class="text-[11px]"></ng-icon>
+                  Zaten Renkli
+                </button>
               } @else if (page.status === 'processing') {
                 <span class="inline-flex items-center gap-1 text-[10px] font-medium text-fuchsia-300 bg-fuchsia-500/15 border border-fuchsia-400/25 px-1.5 py-0.5 rounded-md animate-pulse">
                   <ng-icon name="matHourglassTop" class="text-[11px]"></ng-icon>
                   İşleniyor
                 </span>
               } @else if (page.status === 'error') {
-                <span
-                  class="inline-flex items-center gap-1 text-[10px] font-medium text-rose-300 bg-rose-500/15 border border-rose-400/25 px-1.5 py-0.5 rounded-md"
-                  [title]="page.errorMessage || 'Hata'"
+                <button
+                  (click)="store.togglePageAlreadyColored(page.id)"
+                  class="inline-flex items-center gap-1 text-[10px] font-medium text-rose-300 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 px-1.5 py-0.5 rounded-md transition cursor-pointer"
+                  [title]="(page.errorMessage || 'Hata') + ' — Zaten Renkli işaretlemek için tıklayın'"
                 >
                   <ng-icon name="matErrorOutline" class="text-[11px]"></ng-icon>
                   Hata
-                </span>
+                </button>
               } @else {
-                <span class="inline-flex items-center text-[10px] text-slate-400 bg-white/[0.04] border border-white/[0.08] px-1.5 py-0.5 rounded-md">
+                <button
+                  (click)="store.togglePageAlreadyColored(page.id)"
+                  class="inline-flex items-center text-[10px] text-slate-400 hover:text-sky-200 bg-white/[0.04] hover:bg-sky-500/15 border border-white/[0.08] hover:border-sky-400/30 px-1.5 py-0.5 rounded-md transition cursor-pointer"
+                  title="'Zaten Renkli' olarak işaretlemek için tıklayın (toplu renklendirmede atlanır)"
+                >
                   Bekliyor
-                </span>
+                </button>
               }
             </div>
           </div>

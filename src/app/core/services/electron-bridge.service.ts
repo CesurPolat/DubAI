@@ -18,6 +18,7 @@ import type {
   MangaExportPageItem,
   MangaLocalCheckResult,
   MangaProgressEvent,
+  OpenRouterCreditsSummary,
   SelectedMangaImage
 } from '../../../../electron/services/manga.service';
 import type {
@@ -444,6 +445,23 @@ export class ElectronBridgeService {
       return window.API.MangaOpenFolder(chapterId);
     }
     return false;
+  }
+
+  async mangaGetOpenRouterCredits(): Promise<OpenRouterCreditsSummary> {
+    if (this.isElectron && typeof window.API.MangaGetOpenRouterCredits === 'function') {
+      return window.API.MangaGetOpenRouterCredits();
+    }
+    return {
+      ok: false,
+      totalCredits: 0,
+      totalUsage: 0,
+      remainingCredits: 0,
+      keyLimit: null,
+      keyLimitRemaining: null,
+      keyUsageDaily: 0,
+      keyUsageMonthly: 0,
+      error: 'Tarayıcı önizleme modunda kredi sorgulanamaz.'
+    };
   }
 
   onMangaProgress(cb: (event: MangaProgressEvent) => void): () => void {

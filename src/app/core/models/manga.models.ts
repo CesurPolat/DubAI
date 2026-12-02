@@ -1,6 +1,6 @@
 export type MangaProvider = 'openrouter' | 'openai' | 'local';
 
-export type MangaPageStatus = 'pending' | 'processing' | 'done' | 'error';
+export type MangaPageStatus = 'pending' | 'processing' | 'done' | 'already-colored' | 'error';
 
 export type MangaViewMode = 'split' | 'colorized' | 'original' | 'side-by-side';
 
@@ -30,6 +30,29 @@ export interface MangaCharacterPalette {
   enabled: boolean;
 }
 
+export interface MangaUsageMetrics {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  isEstimated?: boolean;
+}
+
+export interface MangaChapterUsageStats {
+  requestCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface MangaRevisionPin {
+  id: string;
+  xPct: number; // 0 - 100
+  yPct: number; // 0 - 100
+  note: string;
+}
+
 export interface MangaPageItem {
   id: string;
   fileName: string;
@@ -41,6 +64,9 @@ export interface MangaPageItem {
   errorMessage?: string;
   lastStyleName?: string;
   lastModelUsed?: string;
+  lastUsage?: MangaUsageMetrics;
+  revisionPins?: MangaRevisionPin[];
+  useCurrentColorizedAsFixRef?: boolean;
   updatedAt: string;
 }
 
@@ -64,6 +90,7 @@ export interface MangaChapterProject {
   activePageId: string | null;
   characters: MangaCharacterPalette[];
   settings: MangaColorizeSettings;
+  usageStats: MangaChapterUsageStats;
 }
 
 export interface MangaBatchState {

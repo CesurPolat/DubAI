@@ -35,6 +35,14 @@ export interface MangaCharacterPromptRef {
   referenceImagePath?: string;
 }
 
+export interface MangaRevisionPinRef {
+  index: number;
+  xPct: number;
+  yPct: number;
+  region: string;
+  note: string;
+}
+
 export interface MangaColorizeRequest {
   chapterId: string;
   pageId: string;
@@ -50,12 +58,35 @@ export interface MangaColorizeRequest {
   preserveLineArt: boolean;
   characters?: MangaCharacterPromptRef[];
   previousColorizedPath?: string;
+  currentColorizedRefPath?: string;
+  revisionPins?: MangaRevisionPinRef[];
+}
+
+export interface MangaUsageMetrics {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  isEstimated?: boolean;
+}
+
+export interface OpenRouterCreditsSummary {
+  ok: boolean;
+  totalCredits: number;
+  totalUsage: number;
+  remainingCredits: number;
+  keyLimit: number | null;
+  keyLimitRemaining: number | null;
+  keyUsageDaily: number;
+  keyUsageMonthly: number;
+  error?: string;
 }
 
 export interface MangaColorizeResult {
   outputPath: string;
   providerUsed: MangaProvider;
   modelUsed: string;
+  usage: MangaUsageMetrics;
 }
 
 export interface MangaExportPageItem {
@@ -113,6 +144,7 @@ export class MangaService {
     ipcMain.handle('manga:saveState', (_e, json: string) => this.saveState(json));
     ipcMain.handle('manga:loadState', () => this.loadState());
     ipcMain.handle('manga:openFolder', (_e, chapterId?: string) => this.openFolder(chapterId));
+    ipcMain.handle('manga:getOpenRouterCredits', () => this.getOpenRouterCredits());
   }
 
   private emitProgress(event: MangaProgressEvent): void {
@@ -487,6 +519,23 @@ export class MangaService {
       );
     }
 
+    if (req.currentColorizedRefPath && fs.existsSync(req.currentColorizedRefPath)) {
+      parts.push(
+        'REVISION MODE: An existing colorized attempt of this EXACT page is also provided as a reference image. Keep the good parts of that colorized version (overall palette, lighting, background colors, and already-correct areas) consistent, while strictly preserving the original black-and-white line art, and apply ONLY the requested fixes below.'
+      );
+    }
+
+    const activePins = (req.revisionPins || []).filter((p) => p.note.trim());
+    if (activePins.length > 0) {
+      const pinLines = activePins.map(
+        (p) =>
+          `- Pin #${p.index} at (${Math.round(p.xPct)}% from left, ${Math.round(p.yPct)}% from top — ${p.region}): ${p.note.trim()}`
+      );
+      parts.push(
+        `Targeted region fixes requested by the artist (fix these exact locations accurately, do NOT draw any pin markers or numbers on the output):\n${pinLines.join('\n')}`
+      );
+    }
+
     if (req.customPrompt?.trim()) {
       parts.push(`Additional artist direction: ${req.customPrompt.trim()}`);
     }
@@ -563,10 +612,19 @@ export class MangaService {
 
     const sourceDataUrl = this.fileToDataUrl(req.sourcePath);
 
-    // Collect reference images (source page first, then character refs, then previous colorized page)
+    // Collect reference images (source B&W page first, then faulty colorized ref if in revision mode, then character refs, then previous page)
     const inputReferences: Array<{ type: 'image_url'; image_url: { url: string } }> = [
       { type: 'image_url', image_url: { url: sourceDataUrl } }
     ];
+
+    const hasCurrentFixRef =
+      !!req.currentColorizedRefPath && fs.existsSync(req.currentColorizedRefPath);
+    if (hasCurrentFixRef) {
+      inputReferences.push({
+        type: 'image_url',
+        image_url: { url: this.fileToDataUrl(req.currentColorizedRefPath!) }
+      });
+    }
 
     const charRefs = (req.characters || [])
       .filter((c) => c.referenceImagePath && fs.existsSync(c.referenceImagePath))
@@ -625,6 +683,12 @@ export class MangaService {
 
         const imgData = (await imagesResponse.json()) as {
           data?: Array<{ b64_json?: string; url?: string; media_type?: string }>;
+          usage?: {
+            prompt_tokens?: number;
+            completion_tokens?: number;
+            total_tokens?: number;
+            cost?: number;
+          };
         };
         const first = imgData?.data?.[0];
         const finalOutputPath = this.resolveOutputExt(outputPath, first?.media_type);
@@ -637,6 +701,11 @@ export class MangaService {
           throw new Error(`Model (${model}) boş görsel yanıtı döndürdü.`);
         }
 
+        const promptTokens = Number(imgData?.usage?.prompt_tokens || 0);
+        const completionTokens = Number(imgData?.usage?.completion_tokens || 0);
+        const totalTokens = Number(imgData?.usage?.total_tokens || promptTokens + completionTokens);
+        const costUsd = Number(imgData?.usage?.cost || 0);
+
         this.emitProgress({
           pageId: req.pageId,
           stage: 'done',
@@ -647,7 +716,14 @@ export class MangaService {
         return {
           outputPath: finalOutputPath,
           providerUsed: 'openrouter',
-          modelUsed: model
+          modelUsed: model,
+          usage: {
+            promptTokens,
+            completionTokens,
+            totalTokens,
+            costUsd,
+            isEstimated: false
+          }
         };
       }
 
@@ -667,6 +743,16 @@ export class MangaService {
         { type: 'text', text: prompt },
         { type: 'image_url', image_url: { url: sourceDataUrl } }
       ];
+      if (hasCurrentFixRef) {
+        contentParts.push({
+          type: 'text',
+          text: 'Current colorized attempt of this page (keep good areas, fix the marked error locations):'
+        });
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: this.fileToDataUrl(req.currentColorizedRefPath!) }
+        });
+      }
       for (const ref of charRefs) {
         contentParts.push({
           type: 'text',
@@ -718,6 +804,12 @@ export class MangaService {
             images?: Array<{ image_url?: { url?: string }; url?: string }>;
           };
         }>;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+          cost?: number;
+        };
       };
 
       const msg = data?.choices?.[0]?.message;
@@ -730,6 +822,11 @@ export class MangaService {
 
       await this.saveImageFromDataOrUrl(imageUrl, outputPath);
 
+      const promptTokens = Number(data?.usage?.prompt_tokens || 0);
+      const completionTokens = Number(data?.usage?.completion_tokens || 0);
+      const totalTokens = Number(data?.usage?.total_tokens || promptTokens + completionTokens);
+      const costUsd = Number(data?.usage?.cost || 0);
+
       this.emitProgress({
         pageId: req.pageId,
         stage: 'done',
@@ -740,7 +837,14 @@ export class MangaService {
       return {
         outputPath,
         providerUsed: 'openrouter',
-        modelUsed: model
+        modelUsed: model,
+        usage: {
+          promptTokens,
+          completionTokens,
+          totalTokens,
+          costUsd,
+          isEstimated: false
+        }
       };
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
@@ -872,6 +976,11 @@ export class MangaService {
 
       const data = (await response.json()) as {
         data?: Array<{ b64_json?: string; url?: string }>;
+        usage?: {
+          input_tokens?: number;
+          output_tokens?: number;
+          total_tokens?: number;
+        };
       };
       const first = data?.data?.[0];
       if (first?.b64_json) {
@@ -881,6 +990,15 @@ export class MangaService {
       } else {
         throw new Error('OpenAI görüntü yanıtı boş döndü.');
       }
+
+      const promptTokens = Number(data?.usage?.input_tokens || 0);
+      const completionTokens = Number(data?.usage?.output_tokens || 0);
+      const totalTokens = Number(data?.usage?.total_tokens || promptTokens + completionTokens);
+      // Approximate gpt-image-1 cost: $5/1M input + $40/1M output image tokens
+      const estimatedCost =
+        promptTokens > 0 || completionTokens > 0
+          ? (promptTokens * 5 + completionTokens * 40) / 1_000_000
+          : 0.04;
 
       this.emitProgress({
         pageId: req.pageId,
@@ -892,7 +1010,14 @@ export class MangaService {
       return {
         outputPath,
         providerUsed: 'openai',
-        modelUsed: 'gpt-image-1'
+        modelUsed: 'gpt-image-1',
+        usage: {
+          promptTokens,
+          completionTokens,
+          totalTokens,
+          costUsd: estimatedCost,
+          isEstimated: true
+        }
       };
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
@@ -997,7 +1122,8 @@ export class MangaService {
       return {
         outputPath,
         providerUsed: 'local',
-        modelUsed: targetUrl
+        modelUsed: targetUrl,
+        usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: 0 }
       };
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
@@ -1081,7 +1207,8 @@ export class MangaService {
         resolve({
           outputPath,
           providerUsed: 'local',
-          modelUsed: path.basename(scriptPath)
+          modelUsed: path.basename(scriptPath),
+          usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: 0 }
         });
       });
     });
@@ -1110,5 +1237,108 @@ export class MangaService {
 
     // Raw base64 fallback
     fs.writeFileSync(outputPath, Buffer.from(imageSource, 'base64'));
+  }
+
+  private async getOpenRouterCredits(): Promise<OpenRouterCreditsSummary> {
+    const rawKey = (ConfigService.get('openRouterToken') || '').trim();
+    if (!rawKey) {
+      return {
+        ok: false,
+        totalCredits: 0,
+        totalUsage: 0,
+        remainingCredits: 0,
+        keyLimit: null,
+        keyLimitRemaining: null,
+        keyUsageDaily: 0,
+        keyUsageMonthly: 0,
+        error: 'OpenRouter API anahtarı tanımlı değil.'
+      };
+    }
+
+    const headers = {
+      Authorization: `Bearer ${rawKey}`,
+      'HTTP-Referer': 'https://dubai.local',
+      'X-Title': 'DubAI Manga Studio'
+    };
+
+    try {
+      const [creditsRes, keyRes] = await Promise.all([
+        fetch('https://openrouter.ai/api/v1/credits', { headers }).catch(() => null),
+        fetch('https://openrouter.ai/api/v1/key', { headers }).catch(() => null)
+      ]);
+
+      let totalCredits = 0;
+      let totalUsage = 0;
+      let hasCreditsData = false;
+
+      if (creditsRes && creditsRes.ok) {
+        const cJson = (await creditsRes.json()) as {
+          data?: { total_credits?: number; total_usage?: number };
+        };
+        totalCredits = Number(cJson?.data?.total_credits || 0);
+        totalUsage = Number(cJson?.data?.total_usage || 0);
+        hasCreditsData = true;
+      }
+
+      let keyLimit: number | null = null;
+      let keyLimitRemaining: number | null = null;
+      let keyUsageDaily = 0;
+      let keyUsageMonthly = 0;
+      let hasKeyData = false;
+
+      if (keyRes && keyRes.ok) {
+        const kJson = (await keyRes.json()) as {
+          data?: {
+            limit?: number | null;
+            limit_remaining?: number | null;
+            usage_daily?: number;
+            usage_monthly?: number;
+          };
+        };
+        keyLimit = typeof kJson?.data?.limit === 'number' ? kJson.data.limit : null;
+        keyLimitRemaining =
+          typeof kJson?.data?.limit_remaining === 'number' ? kJson.data.limit_remaining : null;
+        keyUsageDaily = Number(kJson?.data?.usage_daily || 0);
+        keyUsageMonthly = Number(kJson?.data?.usage_monthly || 0);
+        hasKeyData = true;
+      }
+
+      if (!hasCreditsData && !hasKeyData) {
+        return {
+          ok: false,
+          totalCredits: 0,
+          totalUsage: 0,
+          remainingCredits: 0,
+          keyLimit: null,
+          keyLimitRemaining: null,
+          keyUsageDaily: 0,
+          keyUsageMonthly: 0,
+          error: 'OpenRouter kredi bilgisi alınamadı.'
+        };
+      }
+
+      return {
+        ok: true,
+        totalCredits,
+        totalUsage,
+        remainingCredits: Math.max(0, totalCredits - totalUsage),
+        keyLimit,
+        keyLimitRemaining,
+        keyUsageDaily,
+        keyUsageMonthly
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        totalCredits: 0,
+        totalUsage: 0,
+        remainingCredits: 0,
+        keyLimit: null,
+        keyLimitRemaining: null,
+        keyUsageDaily: 0,
+        keyUsageMonthly: 0,
+        error: err instanceof Error ? err.message : 'Bakiye sorgulanamadı.'
+      };
+    }
   }
 }

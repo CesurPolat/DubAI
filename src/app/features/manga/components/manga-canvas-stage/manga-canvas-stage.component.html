@@ -66,8 +66,42 @@
       </div>
     }
 
-    <!-- Zoom & Single Page Save -->
+    <!-- Zoom & Page Status / Save -->
     <div class="flex items-center gap-1">
+      @if (store.activePage(); as activePg) {
+        <button
+          (click)="togglePinMode()"
+          class="flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition cursor-pointer"
+          [ngClass]="store.pinMode()
+            ? 'bg-rose-500/25 border-rose-400/60 text-rose-100 shadow-sm shadow-rose-500/20'
+            : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-slate-300'"
+          title="Hata Pinle Modu: Görselin üzerine tıklayıp düzeltme konumu ve notu bırakın"
+        >
+          <ng-icon name="matPushPin" class="text-xs"></ng-icon>
+          <span class="hidden xl:inline">{{ store.pinMode() ? 'Pin Modu Açık' : 'Hata Pinle' }}</span>
+          @if ((activePg.revisionPins?.length || 0) > 0) {
+            <span class="px-1 rounded-full bg-rose-500/40 font-mono-code text-[10px]">
+              {{ activePg.revisionPins!.length }}
+            </span>
+          }
+        </button>
+
+        <button
+          (click)="store.togglePageAlreadyColored(activePg.id)"
+          [disabled]="activePg.status === 'processing'"
+          class="flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition cursor-pointer mr-1"
+          [ngClass]="activePg.status === 'already-colored'
+            ? 'bg-sky-500/20 border-sky-400/45 text-sky-200'
+            : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-slate-300'"
+          [title]="activePg.status === 'already-colored'
+            ? 'Bu sayfa Zaten Renkli işaretli (toplu işlemde atlanır ve sonraki sayfalara renk referansı olur). Kaldırmak için tıklayın.'
+            : 'Bu sayfayı Zaten Renkli olarak işaretle (toplu renklendirmede atlanır)'"
+        >
+          <ng-icon name="matColorLens" class="text-xs"></ng-icon>
+          <span class="hidden xl:inline">{{ activePg.status === 'already-colored' ? 'Zaten Renkli ✓' : 'Zaten Renkli' }}</span>
+        </button>
+      }
+
       <button
         (click)="zoomOut()"
         class="p-1 rounded-md hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
@@ -122,6 +156,8 @@
         @if (store.viewMode() === 'split' && page.colorizedUrl) {
           <div
             #splitContainer
+            (click)="onImageOverlayClick($event, splitContainer)"
+            [class.cursor-crosshair]="store.pinMode()"
             class="relative inline-block max-h-[calc(100vh-11rem)] rounded-xl overflow-hidden shadow-2xl shadow-black/60 border border-white/10"
           >
             <!-- Base Layer: Colorized -->
@@ -155,6 +191,21 @@
               Renkli
             </span>
 
+            <!-- Revision Pins Overlay -->
+            @for (pin of page.revisionPins || []; track pin.id; let pi = $index) {
+              <div
+                class="absolute -translate-x-1/2 -translate-y-1/2 z-30 group"
+                [style.left.%]="pin.xPct"
+                [style.top.%]="pin.yPct"
+                (click)="$event.stopPropagation()"
+                [title]="'#' + (pi + 1) + ' (' + store.describePinRegionTr(pin.xPct, pin.yPct) + '): ' + (pin.note || 'Not girilmedi')"
+              >
+                <div class="w-6 h-6 rounded-full bg-rose-500 border-2 border-white shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white">
+                  {{ pi + 1 }}
+                </div>
+              </div>
+            }
+
             <!-- Draggable Vertical Divider -->
             <div
               class="absolute top-0 bottom-0 w-8 -ml-4 cursor-ew-resize flex items-center justify-center z-20"
@@ -180,7 +231,12 @@
               />
               <span class="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-slate-200">Orijinal</span>
             </div>
-            <div class="relative rounded-xl overflow-hidden border border-fuchsia-400/30 shadow-xl">
+            <div
+              #sideColorContainer
+              (click)="onImageOverlayClick($event, sideColorContainer)"
+              [class.cursor-crosshair]="store.pinMode()"
+              class="relative rounded-xl overflow-hidden border border-fuchsia-400/30 shadow-xl"
+            >
               <img
                 [src]="page.colorizedUrl"
                 [alt]="page.fileName + ' (Renkli)'"
@@ -189,11 +245,29 @@
                 draggable="false"
               />
               <span class="absolute top-2 left-2 px-2 py-0.5 rounded bg-fuchsia-600/85 text-[10px] text-white">Renkli</span>
+              @for (pin of page.revisionPins || []; track pin.id; let pi = $index) {
+                <div
+                  class="absolute -translate-x-1/2 -translate-y-1/2 z-30"
+                  [style.left.%]="pin.xPct"
+                  [style.top.%]="pin.yPct"
+                  (click)="$event.stopPropagation()"
+                  [title]="'#' + (pi + 1) + ': ' + (pin.note || 'Not girilmedi')"
+                >
+                  <div class="w-6 h-6 rounded-full bg-rose-500 border-2 border-white shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white">
+                    {{ pi + 1 }}
+                  </div>
+                </div>
+              }
             </div>
           </div>
         } @else if (store.viewMode() === 'colorized' && page.colorizedUrl) {
           <!-- Colorized Only -->
-          <div class="relative rounded-xl overflow-hidden border border-fuchsia-400/25 shadow-2xl shadow-black/60">
+          <div
+            #colorOnlyContainer
+            (click)="onImageOverlayClick($event, colorOnlyContainer)"
+            [class.cursor-crosshair]="store.pinMode()"
+            class="relative rounded-xl overflow-hidden border border-fuchsia-400/25 shadow-2xl shadow-black/60"
+          >
             <img
               [src]="page.colorizedUrl"
               [alt]="page.fileName + ' (Renkli)'"
@@ -201,10 +275,28 @@
               class="block max-h-[calc(100vh-11rem)] max-w-[60vw] object-contain pointer-events-none"
               draggable="false"
             />
+            @for (pin of page.revisionPins || []; track pin.id; let pi = $index) {
+              <div
+                class="absolute -translate-x-1/2 -translate-y-1/2 z-30"
+                [style.left.%]="pin.xPct"
+                [style.top.%]="pin.yPct"
+                (click)="$event.stopPropagation()"
+                [title]="'#' + (pi + 1) + ': ' + (pin.note || 'Not girilmedi')"
+              >
+                <div class="w-6 h-6 rounded-full bg-rose-500 border-2 border-white shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white">
+                  {{ pi + 1 }}
+                </div>
+              </div>
+            }
           </div>
         } @else {
           <!-- Original Only (or page not yet colorized) -->
-          <div class="relative rounded-xl overflow-hidden border border-white/10 shadow-2xl shadow-black/60">
+          <div
+            #origOnlyContainer
+            (click)="onImageOverlayClick($event, origOnlyContainer)"
+            [class.cursor-crosshair]="store.pinMode()"
+            class="relative rounded-xl overflow-hidden border border-white/10 shadow-2xl shadow-black/60"
+          >
             <img
               [src]="page.originalUrl"
               [alt]="page.fileName"
@@ -212,7 +304,20 @@
               class="block max-h-[calc(100vh-11rem)] max-w-[60vw] object-contain pointer-events-none"
               draggable="false"
             />
-            @if (!page.colorizedUrl && page.status !== 'processing') {
+            @for (pin of page.revisionPins || []; track pin.id; let pi = $index) {
+              <div
+                class="absolute -translate-x-1/2 -translate-y-1/2 z-30"
+                [style.left.%]="pin.xPct"
+                [style.top.%]="pin.yPct"
+                (click)="$event.stopPropagation()"
+                [title]="'#' + (pi + 1) + ': ' + (pin.note || 'Not girilmedi')"
+              >
+                <div class="w-6 h-6 rounded-full bg-rose-500 border-2 border-white shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white">
+                  {{ pi + 1 }}
+                </div>
+              </div>
+            }
+            @if (!page.colorizedUrl && page.status !== 'processing' && page.status !== 'already-colored') {
               <div class="absolute bottom-3 inset-x-3 flex justify-center">
                 <button
                   (click)="store.colorizeActivePage()"
@@ -286,6 +391,14 @@
         @if (page.colorizedUrl && colorizedDims()) {
           <span class="font-mono-code text-[10px] text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 px-1.5 py-0.5 rounded shrink-0">
             Çıktı: {{ colorizedDims() }} px
+          </span>
+        }
+        @if (page.lastUsage; as u) {
+          <span
+            class="font-mono-code text-[10px] text-amber-200 bg-amber-500/10 border border-amber-400/25 px-1.5 py-0.5 rounded shrink-0"
+            [title]="'Girdi: ' + u.promptTokens + ' tok · Çıktı: ' + u.completionTokens + ' tok'"
+          >
+            {{ u.totalTokens | number }} tok · {{ u.isEstimated ? '~' : '' }}${{ u.costUsd | number: '1.4-4' }}
           </span>
         }
       </div>

@@ -12,7 +12,11 @@ import {
   RETIRED_MANGA_MODEL_MAP,
   createDefaultMangaSettings
 } from '../models/manga.models';
-import type { MangaLocalCheckResult, SelectedMangaImage } from '../../../../electron/services/manga.service';
+import type {
+  MangaLocalCheckResult,
+  OpenRouterCreditsSummary,
+  SelectedMangaImage
+} from '../../../../electron/services/manga.service';
 
 const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|bmp)$/i;
 const PDF_EXT_REGEX = /\.pdf$/i;
@@ -29,7 +33,14 @@ function createEmptyChapter(name = 'Bölüm 1'): MangaChapterProject {
     pages: [],
     activePageId: null,
     characters: [],
-    settings: createDefaultMangaSettings()
+    settings: createDefaultMangaSettings(),
+    usageStats: {
+      requestCount: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      costUsd: 0
+    }
   };
 }
 
@@ -46,12 +57,15 @@ export class MangaStoreService {
   readonly splitPosition = signal<number>(50);
   readonly zoom = signal<number>(100);
   readonly inspectorTab = signal<MangaInspectorTab>('style');
+  readonly pinMode = signal<boolean>(false);
 
   readonly errorMessage = signal<string>('');
   readonly infoMessage = signal<string>('');
   readonly pdfImportStatus = signal<string>('');
   readonly localCheckResult = signal<MangaLocalCheckResult | null>(null);
   readonly isCheckingLocal = signal<boolean>(false);
+  readonly credits = signal<OpenRouterCreditsSummary | null>(null);
+  readonly isLoadingCredits = signal<boolean>(false);
 
   readonly batchState = signal<MangaBatchState>({
     running: false,
@@ -84,16 +98,43 @@ export class MangaStoreService {
   });
 
   readonly colorizedCount = computed<number>(
-    () => this.pages().filter((p) => p.status === 'done' && !!p.colorizedUrl).length
+    () =>
+      this.pages().filter(
+        (p) => (p.status === 'done' && !!p.colorizedUrl) || p.status === 'already-colored'
+      ).length
   );
 
   readonly pendingCount = computed<number>(
-    () => this.pages().filter((p) => p.status !== 'done').length
+    () => this.pages().filter((p) => p.status !== 'done' && p.status !== 'already-colored').length
   );
+
+  readonly isDetectingColors = signal<boolean>(false);
 
   readonly activeStylePreset = computed(() => {
     const styleId = this.activeChapter().settings.styleId;
     return MANGA_STYLE_PRESETS.find((s) => s.id === styleId) || MANGA_STYLE_PRESETS[0];
+  });
+
+  readonly chapterUsage = computed(() => {
+    const u = this.activeChapter().usageStats;
+    return (
+      u || {
+        requestCount: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        costUsd: 0
+      }
+    );
+  });
+
+  readonly avgCostPerPage = computed<number>(() => {
+    const u = this.chapterUsage();
+    return u.requestCount > 0 ? u.costUsd / u.requestCount : 0;
+  });
+
+  readonly estimatedRemainingCost = computed<number>(() => {
+    return this.avgCostPerPage() * this.pendingCount();
   });
 
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -116,6 +157,31 @@ export class MangaStoreService {
     });
 
     void this.loadPersistedState();
+    void this.refreshCredits();
+  }
+
+  async refreshCredits(): Promise<void> {
+    if (this.isLoadingCredits()) return;
+    this.isLoadingCredits.set(true);
+    try {
+      const res = await this.bridge.mangaGetOpenRouterCredits();
+      this.credits.set(res);
+    } finally {
+      this.isLoadingCredits.set(false);
+    }
+  }
+
+  resetChapterUsage(): void {
+    this.updateActiveChapter((ch) => ({
+      ...ch,
+      usageStats: {
+        requestCount: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        costUsd: 0
+      }
+    }));
   }
 
   async loadPersistedState(): Promise<void> {
@@ -141,6 +207,13 @@ export class MangaStoreService {
             ...createEmptyChapter(ch.name),
             ...ch,
             settings: mergedSettings,
+            usageStats: {
+              requestCount: ch.usageStats?.requestCount ?? 0,
+              promptTokens: ch.usageStats?.promptTokens ?? 0,
+              completionTokens: ch.usageStats?.completionTokens ?? 0,
+              totalTokens: ch.usageStats?.totalTokens ?? 0,
+              costUsd: ch.usageStats?.costUsd ?? 0
+            },
             pages: (ch.pages || []).map((p) => ({
               ...p,
               status: p.status === 'processing' ? 'pending' : p.status,
@@ -440,6 +513,110 @@ export class MangaStoreService {
         activePageId: ch.activePageId || newPages[0].id
       };
     });
+    // Automatically scan newly added pages to mark already-colored cover/spread pages
+    void this.detectColoredPages(newPages.map((p) => p.id), true);
+  }
+
+  togglePageAlreadyColored(pageId: string): void {
+    const page = this.pages().find((p) => p.id === pageId);
+    if (!page || page.status === 'processing') return;
+
+    if (page.status === 'already-colored') {
+      this.setPageState(pageId, {
+        status: page.colorizedUrl ? 'done' : 'pending'
+      });
+    } else {
+      this.setPageState(pageId, {
+        status: 'already-colored',
+        errorMessage: undefined
+      });
+    }
+  }
+
+  async detectColoredPages(pageIds?: string[], silentIfNone = false): Promise<void> {
+    if (this.isDetectingColors()) return;
+    const targets = this.pages().filter((p) => {
+      if (pageIds && !pageIds.includes(p.id)) return false;
+      // Don't overwrite pages that were already AI-colorized or are currently processing
+      return p.status !== 'done' && p.status !== 'processing';
+    });
+    if (!targets.length) return;
+
+    this.isDetectingColors.set(true);
+    let detectedCount = 0;
+
+    try {
+      for (const page of targets) {
+        const isColored = await this.analyzeImageHasColor(page.originalUrl);
+        if (isColored && page.status !== 'already-colored') {
+          this.setPageState(page.id, { status: 'already-colored', errorMessage: undefined });
+          detectedCount++;
+        } else if (!isColored && page.status === 'already-colored' && !pageIds) {
+          this.setPageState(page.id, { status: 'pending' });
+        }
+      }
+
+      if (detectedCount > 0) {
+        this.showInfo(
+          `${detectedCount} sayfa otomatik olarak "Zaten Renkli" işaretlendi (toplu renklendirmede atlanır).`
+        );
+      } else if (!silentIfNone) {
+        this.showInfo('Renkli sayfa bulunamadı; tüm sayfalar siyah-beyaz görünüyor.');
+      }
+    } finally {
+      this.isDetectingColors.set(false);
+    }
+  }
+
+  private analyzeImageHasColor(imageUrl: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (!imageUrl || typeof document === 'undefined') {
+        resolve(false);
+        return;
+      }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const maxDim = 140;
+          const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+          const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+          const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) {
+            resolve(false);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          const data = ctx.getImageData(0, 0, w, h).data;
+          const totalPixels = w * h;
+          let coloredPixels = 0;
+
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const max = r > g ? (r > b ? r : b) : g > b ? g : b;
+            const min = r < g ? (r < b ? r : b) : g < b ? g : b;
+            const chroma = max - min;
+            if (chroma >= 28 && max >= 35 && chroma / max >= 0.22) {
+              coloredPixels++;
+            }
+          }
+
+          canvas.width = 0;
+          canvas.height = 0;
+          resolve(coloredPixels / Math.max(1, totalPixels) >= 0.045);
+        } catch {
+          resolve(false);
+        }
+      };
+      img.onerror = () => resolve(false);
+      img.src = imageUrl;
+    });
   }
 
   selectPage(pageId: string): void {
@@ -477,6 +654,63 @@ export class MangaStoreService {
         ch.activePageId === pageId ? (pages[0]?.id ?? null) : ch.activePageId;
       return { ...ch, pages, activePageId };
     });
+  }
+
+  // Revision Pins & Faulty-Output Reference
+  describePinRegionTr(xPct: number, yPct: number): string {
+    const v = yPct < 33 ? 'Üst' : yPct > 66 ? 'Alt' : 'Orta';
+    const h = xPct < 33 ? 'Sol' : xPct > 66 ? 'Sağ' : 'Merkez';
+    return h === 'Merkez' && v === 'Orta' ? 'Tam Orta' : `${h} ${v}`;
+  }
+
+  private describePinRegionEn(xPct: number, yPct: number): string {
+    const v = yPct < 33 ? 'top' : yPct > 66 ? 'bottom' : 'middle';
+    const h = xPct < 33 ? 'left' : xPct > 66 ? 'right' : 'center';
+    return v === 'middle' && h === 'center' ? 'center' : `${v}-${h}`;
+  }
+
+  addRevisionPin(pageId: string, xPct: number, yPct: number): void {
+    const page = this.pages().find((p) => p.id === pageId);
+    if (!page) return;
+    const clampedX = Math.max(0, Math.min(100, Math.round(xPct * 10) / 10));
+    const clampedY = Math.max(0, Math.min(100, Math.round(yPct * 10) / 10));
+    const existing = page.revisionPins || [];
+    const nextPin = {
+      id: makeId('pin'),
+      xPct: clampedX,
+      yPct: clampedY,
+      note: ''
+    };
+    this.setPageState(pageId, {
+      revisionPins: [...existing, nextPin],
+      // Auto-enable faulty colorized reference if page already has a colorized version
+      useCurrentColorizedAsFixRef:
+        page.useCurrentColorizedAsFixRef ?? !!page.colorizedPath
+    });
+    // Switch inspector to style/revision tab so user can type the note immediately
+    this.inspectorTab.set('style');
+  }
+
+  updateRevisionPin(pageId: string, pinId: string, note: string): void {
+    const page = this.pages().find((p) => p.id === pageId);
+    if (!page) return;
+    const updated = (page.revisionPins || []).map((p) => (p.id === pinId ? { ...p, note } : p));
+    this.setPageState(pageId, { revisionPins: updated });
+  }
+
+  removeRevisionPin(pageId: string, pinId: string): void {
+    const page = this.pages().find((p) => p.id === pageId);
+    if (!page) return;
+    const filtered = (page.revisionPins || []).filter((p) => p.id !== pinId);
+    this.setPageState(pageId, { revisionPins: filtered });
+  }
+
+  clearRevisionPins(pageId: string): void {
+    this.setPageState(pageId, { revisionPins: [] });
+  }
+
+  setPageFixRef(pageId: string, enabled: boolean): void {
+    this.setPageState(pageId, { useCurrentColorizedAsFixRef: enabled });
   }
 
   // Settings
@@ -581,11 +815,11 @@ export class MangaStoreService {
     }
     const targets =
       mode === 'pending'
-        ? list.filter((p) => p.status !== 'done').map((p) => p.id)
-        : list.map((p) => p.id);
+        ? list.filter((p) => p.status !== 'done' && p.status !== 'already-colored').map((p) => p.id)
+        : list.filter((p) => p.status !== 'already-colored').map((p) => p.id);
 
     if (!targets.length) {
-      this.showInfo('Tüm sayfalar zaten renklendirilmiş.');
+      this.showInfo('Renklendirilecek bekleyen sayfa yok (tüm sayfalar hazır veya zaten renkli).');
       return;
     }
     await this.runColorizeQueue(targets);
@@ -678,12 +912,17 @@ export class MangaStoreService {
         const preset =
           MANGA_STYLE_PRESETS.find((s) => s.id === settings.styleId) || MANGA_STYLE_PRESETS[0];
 
-        // Find previous colorized page for continuity if enabled
+        // Find previous colorized (or already-colored!) page for continuity if enabled
         let previousColorizedPath: string | undefined;
         if (settings.usePreviousPageAsRef && pageIdx > 0) {
           for (let j = pageIdx - 1; j >= 0; j--) {
-            if (ch.pages[j].colorizedPath) {
-              previousColorizedPath = ch.pages[j].colorizedPath;
+            const prevPage = ch.pages[j];
+            if (prevPage.colorizedPath) {
+              previousColorizedPath = prevPage.colorizedPath;
+              break;
+            }
+            if (prevPage.status === 'already-colored' && prevPage.sourcePath) {
+              previousColorizedPath = prevPage.sourcePath;
               break;
             }
           }
@@ -701,6 +940,21 @@ export class MangaStoreService {
             referenceImagePath: c.referenceImagePath
           }));
 
+        const revisionPinsPayload = (page.revisionPins || [])
+          .map((pin, idx) => ({
+            index: idx + 1,
+            xPct: pin.xPct,
+            yPct: pin.yPct,
+            region: this.describePinRegionEn(pin.xPct, pin.yPct),
+            note: pin.note.trim()
+          }))
+          .filter((p) => !!p.note);
+
+        const currentColorizedRefPath =
+          page.useCurrentColorizedAsFixRef && page.colorizedPath
+            ? page.colorizedPath
+            : undefined;
+
         try {
           const result = await this.bridge.mangaColorizePage({
             chapterId: ch.id,
@@ -716,7 +970,9 @@ export class MangaStoreService {
             preserveSpeechBubbles: settings.preserveSpeechBubbles,
             preserveLineArt: settings.preserveLineArt,
             characters: enabledChars,
-            previousColorizedPath
+            previousColorizedPath,
+            currentColorizedRefPath,
+            revisionPins: revisionPinsPayload.length > 0 ? revisionPinsPayload : undefined
           });
 
           this.setPageState(pageId, {
@@ -725,8 +981,33 @@ export class MangaStoreService {
             colorizedUrl: this.bridge.getMediaUrl(result.outputPath),
             lastStyleName: preset.name,
             lastModelUsed: result.modelUsed,
+            lastUsage: result.usage,
             errorMessage: undefined
           });
+          if (result.usage) {
+            this.updateActiveChapter((chapter) => {
+              const prev = chapter.usageStats || {
+                requestCount: 0,
+                promptTokens: 0,
+                completionTokens: 0,
+                totalTokens: 0,
+                costUsd: 0
+              };
+              return {
+                ...chapter,
+                usageStats: {
+                  requestCount: prev.requestCount + 1,
+                  promptTokens: prev.promptTokens + (result.usage.promptTokens || 0),
+                  completionTokens: prev.completionTokens + (result.usage.completionTokens || 0),
+                  totalTokens: prev.totalTokens + (result.usage.totalTokens || 0),
+                  costUsd: prev.costUsd + (result.usage.costUsd || 0)
+                }
+              };
+            });
+          }
+          if (result.providerUsed === 'openrouter') {
+            void this.refreshCredits();
+          }
           completedCount++;
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Renklendirme başarısız oldu.';
@@ -795,18 +1076,20 @@ export class MangaStoreService {
   }
 
   async exportAllColorized(): Promise<void> {
-    const ready = this.pages().filter((p) => !!p.colorizedPath);
+    const ready = this.pages()
+      .map((p) => ({
+        fileName: p.fileName,
+        sourcePath: p.colorizedPath || (p.status === 'already-colored' ? p.sourcePath : '')
+      }))
+      .filter((p) => !!p.sourcePath);
     if (!ready.length) {
-      this.errorMessage.set('Henüz renklendirilmiş sayfa yok.');
+      this.errorMessage.set('Henüz renklendirilmiş veya zaten renkli sayfa yok.');
       return;
     }
     try {
-      const saved = await this.bridge.mangaExportPages(
-        ready.map((p) => ({ fileName: p.fileName, sourcePath: p.colorizedPath! })),
-        this.activeChapter().name
-      );
+      const saved = await this.bridge.mangaExportPages(ready, this.activeChapter().name);
       if (saved) {
-        this.showInfo(`${ready.length} renklendirilmiş sayfa dışa aktarıldı.`);
+        this.showInfo(`${ready.length} renkli sayfa dışa aktarıldı.`);
       }
     } catch (err) {
       this.errorMessage.set(err instanceof Error ? err.message : 'Toplu dışa aktarma başarısız.');

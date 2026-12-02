@@ -1,4 +1,4 @@
-<aside class="w-80 xl:w-96 shrink-0 bg-[#0f1524] border-l border-white/[0.08] flex flex-col select-none">
+<aside class="w-80 xl:w-96 h-full min-h-0 shrink-0 bg-[#0f1524] border-l border-white/[0.08] flex flex-col select-none overflow-hidden">
   <!-- Inspector Tab Bar -->
   <div class="h-11 shrink-0 border-b border-white/[0.08] px-2 flex items-center gap-1">
     <button
@@ -119,13 +119,94 @@
           Özel Sanatçı Yönergesi (Prompt)
         </label>
         <textarea
-          rows="4"
+          rows="3"
           [ngModel]="store.activeChapter().settings.customPrompt"
           (ngModelChange)="store.updateSettings({ customPrompt: $event })"
-          placeholder="Örn: Gün batımı turuncu ışıklandırması kullan, gökyüzü mor-turuncu geçişli olsun, yağmur damlaları hafif parlasın..."
+          placeholder="Örn: Gün batımı turuncu ışıklandırması kullan, gökyüzü mor-turuncu geçişli olsun..."
           class="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-fuchsia-400/60 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none resize-y leading-relaxed"
         ></textarea>
       </section>
+
+      <!-- Page Revision Pins & Faulty Colorized Reference -->
+      @if (store.activePage(); as activePg) {
+        <section class="space-y-2.5 pt-2 border-t border-white/[0.06]">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-rose-300 flex items-center gap-1">
+                <ng-icon name="matPushPin" class="text-xs"></ng-icon>
+                <span>Konumlu Düzeltme Notları</span>
+              </h3>
+              <p class="text-[10px] text-slate-500">Görselde hatalı yere pin bırakıp not yaz</p>
+            </div>
+            <button
+              (click)="store.pinMode.set(!store.pinMode())"
+              class="px-2 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer shrink-0"
+              [ngClass]="store.pinMode()
+                ? 'bg-rose-500/25 border-rose-400/60 text-rose-100'
+                : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-slate-200'"
+            >
+              {{ store.pinMode() ? 'Pinlemeyi Bitir' : '+ Pin Bırak' }}
+            </button>
+          </div>
+
+          @if (activePg.colorizedPath) {
+            <label class="flex items-start gap-2.5 p-2 rounded-lg bg-rose-500/10 border border-rose-400/25 cursor-pointer">
+              <input
+                type="checkbox"
+                [ngModel]="!!activePg.useCurrentColorizedAsFixRef"
+                (ngModelChange)="store.setPageFixRef(activePg.id, $event)"
+                class="mt-0.5 accent-rose-500 cursor-pointer"
+              />
+              <div class="leading-snug">
+                <span class="block text-xs font-medium text-rose-100">Hatalı renkli çıktıyı referans gönder</span>
+                <span class="block text-[10px] text-rose-200/75">
+                  Doğru yerleri korur, yalnızca pinlediğiniz hatalı bölgeleri düzeltir.
+                </span>
+              </div>
+            </label>
+          }
+
+          @if ((activePg.revisionPins?.length || 0) > 0) {
+            <div class="space-y-2">
+              @for (pin of activePg.revisionPins!; track pin.id; let pi = $index) {
+                <div class="rounded-lg bg-white/[0.03] border border-white/[0.08] p-2 space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200">
+                      <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-mono-code text-[10px] font-bold inline-flex items-center justify-center">
+                        {{ pi + 1 }}
+                      </span>
+                      <span>{{ store.describePinRegionTr(pin.xPct, pin.yPct) }}</span>
+                      <span class="font-mono-code text-[10px] text-slate-500">
+                        ({{ pin.xPct | number: '1.0-0' }}%, {{ pin.yPct | number: '1.0-0' }}%)
+                      </span>
+                    </span>
+                    <button
+                      (click)="store.removeRevisionPin(activePg.id, pin.id)"
+                      class="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
+                      title="Pini kaldır"
+                    >
+                      <ng-icon name="matClose" class="text-xs"></ng-icon>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    [ngModel]="pin.note"
+                    (ngModelChange)="store.updateRevisionPin(activePg.id, pin.id, $event)"
+                    placeholder="Örn: Saçı kırmızı değil siyah yap, balonu beyaz bırak..."
+                    class="w-full bg-[#0b0f19] border border-white/[0.1] focus:border-rose-400/60 rounded-md px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 outline-none"
+                  />
+                </div>
+              }
+              <button
+                (click)="store.clearRevisionPins(activePg.id)"
+                class="text-[10px] text-slate-400 hover:text-rose-300 transition cursor-pointer"
+              >
+                Tüm pinleri temizle
+              </button>
+            </div>
+          }
+        </section>
+      }
     }
 
     <!-- TAB 2: CHARACTER PALETTES & REFERENCE IMAGES -->
@@ -419,6 +500,92 @@
           }
         </section>
       }
+
+      <!-- Token Usage & Credits / Limit Tracker -->
+      <section class="space-y-2.5 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
+        <div class="flex items-center justify-between">
+          <h4 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Token & Limit Takibi</h4>
+          <div class="flex items-center gap-1">
+            @if (store.chapterUsage().requestCount > 0) {
+              <button
+                (click)="store.resetChapterUsage()"
+                class="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[10px] text-slate-400 hover:text-slate-200 transition cursor-pointer"
+                title="Bu bölümün tüketim sayacını sıfırla"
+              >
+                Sıfırla
+              </button>
+            }
+            <button
+              (click)="store.refreshCredits()"
+              [disabled]="store.isLoadingCredits()"
+              class="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
+              title="OpenRouter bakiyesini yenile"
+            >
+              <ng-icon name="matRefresh" class="text-xs" [class.animate-spin]="store.isLoadingCredits()"></ng-icon>
+            </button>
+          </div>
+        </div>
+
+        <!-- Chapter Spend Grid -->
+        <div class="grid grid-cols-2 gap-2">
+          <div class="rounded-lg bg-[#0b0f19] border border-white/[0.07] p-2">
+            <span class="block text-[10px] text-slate-400">Bölüm Harcaması</span>
+            <span class="block font-mono-code text-sm font-semibold text-amber-300 mt-0.5">
+              ${{ store.chapterUsage().costUsd | number: '1.4-4' }}
+            </span>
+            <span class="block text-[10px] text-slate-500 mt-0.5">
+              {{ store.chapterUsage().requestCount }} işlem
+            </span>
+          </div>
+
+          <div class="rounded-lg bg-[#0b0f19] border border-white/[0.07] p-2">
+            <span class="block text-[10px] text-slate-400">Toplam Token</span>
+            <span class="block font-mono-code text-sm font-semibold text-sky-300 mt-0.5">
+              {{ store.chapterUsage().totalTokens | number }}
+            </span>
+            <span class="block font-mono-code text-[9px] text-slate-500 mt-0.5">
+              {{ store.chapterUsage().promptTokens | number }} in · {{ store.chapterUsage().completionTokens | number }} out
+            </span>
+          </div>
+        </div>
+
+        @if (store.chapterUsage().requestCount > 0) {
+          <div class="flex items-center justify-between text-[11px] text-slate-400 px-1">
+            <span>Sayfa başı ort.: <strong class="font-mono-code text-slate-200">${{ store.avgCostPerPage() | number: '1.4-4' }}</strong></span>
+            @if (store.pendingCount() > 0) {
+              <span>Kalan {{ store.pendingCount() }} sayfa: <strong class="font-mono-code text-amber-300">~${{ store.estimatedRemainingCost() | number: '1.3-3' }}</strong></span>
+            }
+          </div>
+        }
+
+        <!-- OpenRouter Live Credit & Key Limit -->
+        @if (store.credits(); as cr) {
+          <div class="pt-2 border-t border-white/[0.06] space-y-1.5 text-[11px]">
+            @if (cr.ok) {
+              <div class="flex items-center justify-between">
+                <span class="text-slate-400">OpenRouter Kalan Bakiye</span>
+                <span class="font-mono-code font-semibold text-emerald-300">
+                  ${{ cr.remainingCredits | number: '1.4-4' }}
+                </span>
+              </div>
+              @if (cr.keyLimit !== null && cr.keyLimitRemaining !== null) {
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-400">API Key Limiti</span>
+                  <span class="font-mono-code text-slate-200">
+                    ${{ cr.keyLimitRemaining | number: '1.4-4' }} / ${{ cr.keyLimit | number: '1.2-2' }}
+                  </span>
+                </div>
+              }
+              <div class="flex items-center justify-between text-[10px] text-slate-500">
+                <span>Bugün harcanan: <span class="font-mono-code text-slate-300">${{ cr.keyUsageDaily | number: '1.4-4' }}</span></span>
+                <span>Aylık: <span class="font-mono-code text-slate-300">${{ cr.keyUsageMonthly | number: '1.4-4' }}</span></span>
+              </div>
+            } @else {
+              <p class="text-[10px] text-slate-500">{{ cr.error }}</p>
+            }
+          </div>
+        }
+      </section>
 
       <!-- Settings Link -->
       <a

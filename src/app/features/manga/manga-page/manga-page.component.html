@@ -33,13 +33,13 @@
   <!-- 3-Column Manga Colorization Workspace -->
   <div class="flex-1 min-h-0 flex overflow-hidden">
     <!-- Left: Chapters & Page Thumbnails -->
-    <app-manga-pages-sidebar></app-manga-pages-sidebar>
+    <app-manga-pages-sidebar class="h-full min-h-0 flex shrink-0"></app-manga-pages-sidebar>
 
     <!-- Center: Interactive Split-Slider Canvas -->
-    <app-manga-canvas-stage class="flex-1 min-w-0"></app-manga-canvas-stage>
+    <app-manga-canvas-stage class="flex-1 min-w-0 h-full min-h-0 block"></app-manga-canvas-stage>
 
     <!-- Right: Style, Characters & Engine Inspector -->
-    <app-manga-inspector></app-manga-inspector>
+    <app-manga-inspector class="h-full min-h-0 flex shrink-0"></app-manga-inspector>
   </div>
 
   <!-- Global Drag & Drop Overlay -->

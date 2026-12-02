@@ -28,6 +28,7 @@ import {
   MangaExportPageItem,
   MangaLocalCheckResult,
   MangaProgressEvent,
+  OpenRouterCreditsSummary,
   SelectedMangaImage
 } from './services/manga.service';
 
@@ -93,6 +94,7 @@ export interface IAPIs {
   MangaSaveState: (json: string) => Promise<boolean>;
   MangaLoadState: () => Promise<string | null>;
   MangaOpenFolder: (chapterId?: string) => Promise<boolean>;
+  MangaGetOpenRouterCredits: () => Promise<OpenRouterCreditsSummary>;
   OnMangaProgress: (cb: (event: MangaProgressEvent) => void) => () => void;
 }
 
@@ -178,6 +180,7 @@ const APIs: IAPIs = {
   MangaSaveState: (json: string) => ipcRenderer.invoke('manga:saveState', json),
   MangaLoadState: () => ipcRenderer.invoke('manga:loadState'),
   MangaOpenFolder: (chapterId?: string) => ipcRenderer.invoke('manga:openFolder', chapterId),
+  MangaGetOpenRouterCredits: () => ipcRenderer.invoke('manga:getOpenRouterCredits'),
   OnMangaProgress: (cb: (event: MangaProgressEvent) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: MangaProgressEvent) => cb(payload);
     ipcRenderer.on('manga:progress', listener);
