@@ -53,10 +53,12 @@ export class MangaPageComponent {
 
   @HostListener('window:drop', ['$event'])
   onWindowDrop(event: DragEvent): void {
-    if (!event.dataTransfer?.files?.length) return;
-    event.preventDefault();
     this.dragCounter = 0;
     this.isDraggingFile.set(false);
+    this.store.isRefDropActive.set(false);
+    if (event.defaultPrevented) return;
+    if (!event.dataTransfer?.files?.length) return;
+    event.preventDefault();
     this.store.importDroppedFiles(Array.from(event.dataTransfer.files));
   }
 
@@ -69,7 +71,52 @@ export class MangaPageComponent {
       target?.tagName === 'SELECT' ||
       target?.isContentEditable;
 
-    if (isEditingField) return;
+    if (isEditingField) {
+      if (event.key === 'Escape') {
+        target?.blur();
+      }
+      return;
+    }
+
+    const activePage = this.store.activePage();
+
+    // P: Toggle Pin Mode
+    if (event.code === 'KeyP' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (activePage) {
+        event.preventDefault();
+        this.store.pinMode.update((v) => !v);
+      }
+      return;
+    }
+
+    // Escape: Exit Pin Mode & deselect pin
+    if (event.key === 'Escape') {
+      if (this.store.pinMode() || this.store.selectedPinId()) {
+        event.preventDefault();
+        this.store.pinMode.set(false);
+        this.store.selectedPinId.set(null);
+      }
+      return;
+    }
+
+    // Delete / Backspace: Remove currently selected pin
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      const selPinId = this.store.selectedPinId();
+      if (activePage && selPinId) {
+        event.preventDefault();
+        this.store.removeRevisionPin(activePage.id, selPinId);
+      }
+      return;
+    }
+
+    // Ctrl+Z / Cmd+Z: Undo (remove last dropped pin on active page)
+    if ((event.ctrlKey || event.metaKey) && event.code === 'KeyZ' && !event.shiftKey) {
+      if (activePage && (activePage.revisionPins?.length || 0) > 0) {
+        event.preventDefault();
+        this.store.removeLastRevisionPin(activePage.id);
+      }
+      return;
+    }
 
     if (event.code === 'ArrowLeft') {
       event.preventDefault();

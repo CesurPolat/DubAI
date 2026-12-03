@@ -2,24 +2,29 @@
   <!-- Inspector Tab Bar -->
   <div class="h-11 shrink-0 border-b border-white/[0.08] px-2 flex items-center gap-1">
     <button
+      (click)="store.inspectorTab.set('adjust')"
+      class="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer"
+      [ngClass]="store.inspectorTab() === 'adjust'
+        ? 'bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/30'
+        : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+    >
+      <ng-icon name="matAutoFixHigh" class="text-sm"></ng-icon>
+      <span>Düzenle</span>
+      @if ((store.activePage()?.revisionPins?.length || 0) > 0) {
+        <span class="px-1.5 rounded-full bg-rose-500/35 text-rose-100 text-[10px] font-mono-code">
+          {{ store.activePage()!.revisionPins!.length }}
+        </span>
+      }
+    </button>
+    <button
       (click)="store.inspectorTab.set('style')"
-      class="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer"
+      class="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer"
       [ngClass]="store.inspectorTab() === 'style'
         ? 'bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/30'
         : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
     >
       <ng-icon name="matPalette" class="text-sm"></ng-icon>
-      <span>Stil</span>
-    </button>
-    <button
-      (click)="store.inspectorTab.set('characters')"
-      class="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer"
-      [ngClass]="store.inspectorTab() === 'characters'
-        ? 'bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/30'
-        : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-    >
-      <ng-icon name="matPeople" class="text-sm"></ng-icon>
-      <span>Karakterler</span>
+      <span class="truncate">Stil & Karakter</span>
       @if (store.activeChapter().characters.length > 0) {
         <span class="px-1.5 rounded-full bg-white/10 text-[10px] font-mono-code">
           {{ store.activeChapter().characters.length }}
@@ -28,7 +33,7 @@
     </button>
     <button
       (click)="store.inspectorTab.set('engine')"
-      class="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer"
+      class="px-2.5 flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer shrink-0"
       [ngClass]="store.inspectorTab() === 'engine'
         ? 'bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/30'
         : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
@@ -40,30 +45,172 @@
 
   <!-- Tab Contents -->
   <div class="flex-1 overflow-y-auto p-3.5 space-y-4">
-    <!-- TAB 1: STYLE & PROMPT -->
-    @if (store.inspectorTab() === 'style') {
-      <section class="space-y-2">
-        <div class="flex items-center justify-between">
-          <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Renklendirme Stili</h3>
-          <span class="text-[11px] text-fuchsia-300 font-medium">{{ store.activeStylePreset().name }}</span>
-        </div>
-
-        <div class="grid grid-cols-2 gap-2">
-          @for (preset of stylePresets; track preset.id) {
+    <!-- TAB 1: ADJUSTMENT (PINS, REVISION, PROMPT, PRESERVATION) -->
+    @if (store.inspectorTab() === 'adjust') {
+      <!-- Page Revision Pins & Faulty Colorized Reference -->
+      @if (store.activePage(); as activePg) {
+        <section class="space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-rose-300 flex items-center gap-1">
+                <ng-icon name="matPushPin" class="text-xs"></ng-icon>
+                <span>Konumlu Düzeltme Pinleri</span>
+              </h3>
+              <p class="text-[10px] text-slate-500">Hatalı bölgeye pin bırakıp not yaz</p>
+            </div>
             <button
-              (click)="store.updateSettings({ styleId: preset.id })"
-              class="text-left p-2.5 rounded-xl border transition cursor-pointer"
-              [ngClass]="store.activeChapter().settings.styleId === preset.id
-                ? 'bg-fuchsia-500/15 border-fuchsia-400/50 shadow-sm'
-                : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06] hover:border-white/[0.14]'"
+              (click)="store.pinMode.set(!store.pinMode())"
+              class="flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer shrink-0"
+              [ngClass]="store.pinMode()
+                ? 'bg-rose-500/25 border-rose-400/60 text-rose-100'
+                : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-slate-200'"
             >
-              <div class="flex items-center gap-1 mb-1.5">
-                @for (hex of preset.swatches; track hex) {
-                  <span class="w-3.5 h-3.5 rounded-full border border-white/20" [style.background]="hex"></span>
-                }
+              <span>{{ store.pinMode() ? 'Pinlemeyi Bitir' : '+ Pin Bırak' }}</span>
+              <kbd class="px-1 rounded bg-black/35 border border-white/10 font-mono-code text-[9px] text-slate-300">P</kbd>
+            </button>
+          </div>
+
+          <!-- Quick Pin Shortcuts Strip -->
+          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2.5 py-1.5 rounded-lg bg-white/[0.025] border border-white/[0.06] text-[10px] text-slate-400">
+            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Alt+Tık</kbd> Hızlı pin</span>
+            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Sağ Tık</kbd> Sil</span>
+            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Ctrl+Z</kbd> Geri al</span>
+            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Del</kbd> Seçiliyi sil</span>
+          </div>
+
+          @if (activePg.colorizedPath) {
+            <label class="flex items-start gap-2.5 p-2 rounded-lg bg-rose-500/10 border border-rose-400/25 cursor-pointer">
+              <input
+                type="checkbox"
+                [ngModel]="!!activePg.useCurrentColorizedAsFixRef"
+                (ngModelChange)="store.setPageFixRef(activePg.id, $event)"
+                class="mt-0.5 accent-rose-500 cursor-pointer"
+              />
+              <div class="leading-snug">
+                <span class="block text-xs font-medium text-rose-100">Hatalı renkli çıktıyı referans gönder</span>
+                <span class="block text-[10px] text-rose-200/75">
+                  Doğru yerleri korur, yalnızca pinlediğiniz hatalı bölgeleri düzeltir.
+                </span>
               </div>
-              <p class="text-xs font-semibold text-slate-100 leading-tight">{{ preset.name }}</p>
-              <p class="text-[10px] text-slate-400 mt-0.5 line-clamp-2 leading-snug">{{ preset.subtitle }}</p>
+            </label>
+          }
+
+          @if ((activePg.revisionPins?.length || 0) > 0) {
+            <div class="space-y-2">
+              @for (pin of activePg.revisionPins!; track pin.id; let pi = $index) {
+                <div
+                  (click)="store.selectedPinId.set(pin.id)"
+                  class="rounded-lg border p-2 space-y-1.5 transition"
+                  [ngClass]="store.selectedPinId() === pin.id
+                    ? 'bg-rose-500/12 border-rose-400/50'
+                    : 'bg-white/[0.03] border-white/[0.08] hover:border-white/[0.15]'"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200">
+                      <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-mono-code text-[10px] font-bold inline-flex items-center justify-center">
+                        {{ pi + 1 }}
+                      </span>
+                      <span>{{ store.describePinRegionTr(pin.xPct, pin.yPct) }}</span>
+                      <span class="font-mono-code text-[10px] text-slate-500">
+                        ({{ pin.xPct | number: '1.0-0' }}%, {{ pin.yPct | number: '1.0-0' }}%)
+                      </span>
+                    </span>
+                    <button
+                      (click)="$event.stopPropagation(); store.removeRevisionPin(activePg.id, pin.id)"
+                      class="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
+                      title="Pini kaldır"
+                    >
+                      <ng-icon name="matClose" class="text-xs"></ng-icon>
+                    </button>
+                  </div>
+                  <input
+                    [id]="'pin-note-' + pin.id"
+                    type="text"
+                    [ngModel]="pin.note"
+                    (ngModelChange)="store.updateRevisionPin(activePg.id, pin.id, $event)"
+                    (focus)="store.selectedPinId.set(pin.id)"
+                    (keydown.enter)="$any($event.target).blur()"
+                    placeholder="Örn: Saçı kırmızı değil siyah yap, balonu beyaz bırak..."
+                    class="w-full bg-[#0b0f19] border border-white/[0.1] focus:border-rose-400/60 rounded-md px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 outline-none"
+                  />
+                </div>
+              }
+              <div class="flex items-center justify-between">
+                <span class="text-[10px] text-slate-500">{{ activePg.revisionPins!.length }} aktif pin</span>
+                <button
+                  (click)="store.clearRevisionPins(activePg.id)"
+                  class="text-[10px] text-slate-400 hover:text-rose-300 transition cursor-pointer"
+                >
+                  Tüm pinleri temizle
+                </button>
+              </div>
+            </div>
+          } @else {
+            <div class="rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02] px-3 py-3 text-center">
+              <p class="text-[11px] text-slate-400 leading-relaxed">
+                Görselde <strong class="text-slate-200">Alt + Tık</strong> ile doğrudan pin bırakabilir veya <strong class="text-slate-200">P</strong> tuşuyla pin modunu açabilirsin.
+              </p>
+            </div>
+          }
+        </section>
+      }
+
+      <!-- Custom Prompt & Reference Image -->
+      <section class="space-y-2 pt-2 border-t border-white/[0.06]">
+        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          Özel Sanatçı Yönergesi (Prompt)
+        </label>
+        <textarea
+          rows="3"
+          [ngModel]="store.activeChapter().settings.customPrompt"
+          (ngModelChange)="store.updateSettings({ customPrompt: $event })"
+          placeholder="Örn: Gün batımı turuncu ışıklandırması kullan, gökyüzü mor-turuncu geçişli olsun..."
+          class="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-fuchsia-400/60 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none resize-y leading-relaxed"
+        ></textarea>
+
+        <!-- Prompt Reference Image (Click or Drag & Drop) -->
+        <div
+          (dragover)="onPromptRefDragOver($event)"
+          (dragleave)="onPromptRefDragLeave($event)"
+          (drop)="onPromptRefDrop($event)"
+          class="rounded-lg transition"
+          [ngClass]="isDragOverPromptRef() ? 'ring-2 ring-fuchsia-400 bg-fuchsia-500/15' : ''"
+        >
+          @if (store.activeChapter().settings.customPromptRefUrl; as refUrl) {
+            <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-fuchsia-400/30">
+              <div class="flex items-center gap-2 min-w-0">
+                <img
+                  [src]="refUrl"
+                  alt="Sanatçı referans görseli"
+                  (click)="store.pickCustomPromptReference()"
+                  title="Değiştirmek için tıklayın veya yeni görsel sürükleyin"
+                  class="w-10 h-10 rounded-lg object-cover border border-fuchsia-400/40 shrink-0 cursor-pointer hover:opacity-85 transition"
+                />
+                <div class="min-w-0">
+                  <span class="block text-[11px] font-medium text-emerald-300 truncate">
+                    {{ isDragOverPromptRef() ? 'Değiştirmek için bırakın' : 'Prompt referans görseli aktif' }}
+                  </span>
+                  <span class="block text-[10px] text-slate-400 truncate">Işık, palet ve atmosfer referansı</span>
+                </div>
+              </div>
+              <button
+                (click)="store.clearCustomPromptReference()"
+                class="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer shrink-0"
+                title="Referans görseli kaldır"
+              >
+                <ng-icon name="matClose" class="text-xs"></ng-icon>
+              </button>
+            </div>
+          } @else {
+            <button
+              (click)="store.pickCustomPromptReference()"
+              class="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg border border-dashed text-[11px] transition cursor-pointer"
+              [ngClass]="isDragOverPromptRef()
+                ? 'bg-fuchsia-500/20 border-fuchsia-400 text-fuchsia-100'
+                : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.14] text-slate-300'"
+            >
+              <ng-icon name="matImage" class="text-sm text-fuchsia-400"></ng-icon>
+              <span>{{ isDragOverPromptRef() ? 'Referans görseli buraya bırakın' : 'Referans Görsel Seç veya Sürükle' }}</span>
             </button>
           }
         </div>
@@ -112,249 +259,197 @@
           </div>
         </label>
       </section>
+    }
 
-      <!-- Custom Prompt -->
-      <section class="space-y-1.5 pt-2 border-t border-white/[0.06]">
-        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          Özel Sanatçı Yönergesi (Prompt)
-        </label>
-        <textarea
-          rows="3"
-          [ngModel]="store.activeChapter().settings.customPrompt"
-          (ngModelChange)="store.updateSettings({ customPrompt: $event })"
-          placeholder="Örn: Gün batımı turuncu ışıklandırması kullan, gökyüzü mor-turuncu geçişli olsun..."
-          class="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-fuchsia-400/60 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none resize-y leading-relaxed"
-        ></textarea>
+    <!-- TAB 2: STYLE & CHARACTER PALETTES COMBINED -->
+    @if (store.inspectorTab() === 'style') {
+      <section class="space-y-2">
+        <div class="flex items-center justify-between">
+          <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Renklendirme Stili</h3>
+          <span class="text-[11px] text-fuchsia-300 font-medium">{{ store.activeStylePreset().name }}</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          @for (preset of stylePresets; track preset.id) {
+            <button
+              (click)="store.updateSettings({ styleId: preset.id })"
+              class="text-left p-2.5 rounded-xl border transition cursor-pointer"
+              [ngClass]="store.activeChapter().settings.styleId === preset.id
+                ? 'bg-fuchsia-500/15 border-fuchsia-400/50 shadow-sm'
+                : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06] hover:border-white/[0.14]'"
+            >
+              <div class="flex items-center gap-1 mb-1.5">
+                @for (hex of preset.swatches; track hex) {
+                  <span class="w-3.5 h-3.5 rounded-full border border-white/20" [style.background]="hex"></span>
+                }
+              </div>
+              <p class="text-xs font-semibold text-slate-100 leading-tight">{{ preset.name }}</p>
+              <p class="text-[10px] text-slate-400 mt-0.5 line-clamp-2 leading-snug">{{ preset.subtitle }}</p>
+            </button>
+          }
+        </div>
       </section>
 
-      <!-- Page Revision Pins & Faulty Colorized Reference -->
-      @if (store.activePage(); as activePg) {
-        <section class="space-y-2.5 pt-2 border-t border-white/[0.06]">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h3 class="text-[11px] font-semibold uppercase tracking-wider text-rose-300 flex items-center gap-1">
-                <ng-icon name="matPushPin" class="text-xs"></ng-icon>
-                <span>Konumlu Düzeltme Notları</span>
-              </h3>
-              <p class="text-[10px] text-slate-500">Görselde hatalı yere pin bırakıp not yaz</p>
-            </div>
-            <button
-              (click)="store.pinMode.set(!store.pinMode())"
-              class="px-2 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer shrink-0"
-              [ngClass]="store.pinMode()
-                ? 'bg-rose-500/25 border-rose-400/60 text-rose-100'
-                : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-slate-200'"
-            >
-              {{ store.pinMode() ? 'Pinlemeyi Bitir' : '+ Pin Bırak' }}
-            </button>
+      <!-- Character Palettes & Reference Images -->
+      <section class="space-y-3 pt-3 border-t border-white/[0.08]">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Karakter Renk Paleti</h3>
+            <p class="text-[10px] text-slate-500 mt-0.5">Sayfalar arası karakter renk tutarlılığı</p>
           </div>
+          <button
+            (click)="store.addCharacter()"
+            class="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/35 text-xs font-medium text-fuchsia-200 transition cursor-pointer"
+          >
+            <ng-icon name="matAdd" class="text-sm"></ng-icon>
+            <span>Karakter Ekle</span>
+          </button>
+        </div>
 
-          @if (activePg.colorizedPath) {
-            <label class="flex items-start gap-2.5 p-2 rounded-lg bg-rose-500/10 border border-rose-400/25 cursor-pointer">
-              <input
-                type="checkbox"
-                [ngModel]="!!activePg.useCurrentColorizedAsFixRef"
-                (ngModelChange)="store.setPageFixRef(activePg.id, $event)"
-                class="mt-0.5 accent-rose-500 cursor-pointer"
-              />
-              <div class="leading-snug">
-                <span class="block text-xs font-medium text-rose-100">Hatalı renkli çıktıyı referans gönder</span>
-                <span class="block text-[10px] text-rose-200/75">
-                  Doğru yerleri korur, yalnızca pinlediğiniz hatalı bölgeleri düzeltir.
-                </span>
-              </div>
-            </label>
-          }
+        @if (store.activeChapter().characters.length === 0) {
+          <div class="rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02] p-4 text-center">
+            <p class="text-xs font-medium text-slate-300">Henüz karakter paleti eklenmedi</p>
+            <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">
+              Ana karakterlerin saç, göz, kıyafet renklerini ve varsa referans görsellerini ekleyerek tüm bölümde tutarlı sonuçlar alın.
+            </p>
+          </div>
+        } @else {
+          <div class="space-y-3">
+            @for (char of store.activeChapter().characters; track char.id) {
+              <div class="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-2.5">
+                <div class="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    [ngModel]="char.enabled"
+                    (ngModelChange)="store.updateCharacter(char.id, { enabled: $event })"
+                    class="accent-fuchsia-500 cursor-pointer"
+                    title="Bu karakteri prompt'a dahil et"
+                  />
+                  <input
+                    type="text"
+                    [ngModel]="char.name"
+                    (ngModelChange)="store.updateCharacter(char.id, { name: $event })"
+                    placeholder="Karakter Adı"
+                    class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] focus:border-fuchsia-400/50 rounded-md px-2 py-1 text-xs font-semibold text-slate-100 outline-none"
+                  />
+                  <button
+                    (click)="store.removeCharacter(char.id)"
+                    class="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
+                    title="Karakteri sil"
+                  >
+                    <ng-icon name="matDeleteOutline" class="text-sm"></ng-icon>
+                  </button>
+                </div>
 
-          @if ((activePg.revisionPins?.length || 0) > 0) {
-            <div class="space-y-2">
-              @for (pin of activePg.revisionPins!; track pin.id; let pi = $index) {
-                <div class="rounded-lg bg-white/[0.03] border border-white/[0.08] p-2 space-y-1.5">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200">
-                      <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-mono-code text-[10px] font-bold inline-flex items-center justify-center">
-                        {{ pi + 1 }}
+                <!-- Hair / Eye / Outfit Color Pickers -->
+                <div class="grid grid-cols-1 gap-1.5 text-[11px]">
+                  <div class="flex items-center gap-2">
+                    <input
+                      type="color"
+                      [ngModel]="char.hairHex"
+                      (ngModelChange)="store.updateCharacter(char.id, { hairHex: $event })"
+                      class="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer shrink-0"
+                    />
+                    <span class="w-11 text-slate-400 shrink-0">Saç</span>
+                    <input
+                      type="text"
+                      [ngModel]="char.hairColor"
+                      (ngModelChange)="store.updateCharacter(char.id, { hairColor: $event })"
+                      placeholder="Örn: Gümüş beyaz"
+                      class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-slate-200 outline-none"
+                    />
+                  </div>
+
+                  <div class="flex items-center gap-2">
+                    <input
+                      type="color"
+                      [ngModel]="char.eyeHex"
+                      (ngModelChange)="store.updateCharacter(char.id, { eyeHex: $event })"
+                      class="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer shrink-0"
+                    />
+                    <span class="w-11 text-slate-400 shrink-0">Göz</span>
+                    <input
+                      type="text"
+                      [ngModel]="char.eyeColor"
+                      (ngModelChange)="store.updateCharacter(char.id, { eyeColor: $event })"
+                      placeholder="Örn: Parlak zümrüt"
+                      class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-slate-200 outline-none"
+                    />
+                  </div>
+
+                  <div class="flex items-center gap-2">
+                    <input
+                      type="color"
+                      [ngModel]="char.outfitHex"
+                      (ngModelChange)="store.updateCharacter(char.id, { outfitHex: $event })"
+                      class="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer shrink-0"
+                    />
+                    <span class="w-11 text-slate-400 shrink-0">Kıyafet</span>
+                    <input
+                      type="text"
+                      [ngModel]="char.outfitColor"
+                      (ngModelChange)="store.updateCharacter(char.id, { outfitColor: $event })"
+                      placeholder="Örn: Lacivert okul üniforması"
+                      class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-slate-200 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <!-- Notes -->
+                <input
+                  type="text"
+                  [ngModel]="char.notes"
+                  (ngModelChange)="store.updateCharacter(char.id, { notes: $event })"
+                  placeholder="Ek not (yara izi, kolye, aura rengi...)"
+                  class="w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-500 outline-none"
+                />
+
+                <!-- Reference Image (Click or Drag & Drop) -->
+                <div
+                  (dragover)="onCharRefDragOver($event, char.id)"
+                  (dragleave)="onCharRefDragLeave($event, char.id)"
+                  (drop)="onCharRefDrop($event, char.id)"
+                  class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] rounded-lg transition"
+                  [ngClass]="dragOverCharId() === char.id ? 'ring-2 ring-fuchsia-400 bg-fuchsia-500/15 p-1' : ''"
+                >
+                  @if (char.referenceImageUrl) {
+                    <div class="flex items-center gap-2 min-w-0">
+                      <img
+                        [src]="char.referenceImageUrl"
+                        [alt]="char.name"
+                        (click)="store.pickCharacterReference(char.id)"
+                        title="Değiştirmek için tıklayın veya görsel sürükleyin"
+                        class="w-9 h-9 rounded-lg object-cover border border-fuchsia-400/35 shrink-0 cursor-pointer hover:opacity-85 transition"
+                      />
+                      <span class="text-[10px] text-emerald-300 truncate">
+                        {{ dragOverCharId() === char.id ? 'Değiştirmek için bırakın' : 'Referans görsel bağlı' }}
                       </span>
-                      <span>{{ store.describePinRegionTr(pin.xPct, pin.yPct) }}</span>
-                      <span class="font-mono-code text-[10px] text-slate-500">
-                        ({{ pin.xPct | number: '1.0-0' }}%, {{ pin.yPct | number: '1.0-0' }}%)
-                      </span>
-                    </span>
+                    </div>
                     <button
-                      (click)="store.removeRevisionPin(activePg.id, pin.id)"
-                      class="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
-                      title="Pini kaldır"
+                      (click)="store.clearCharacterReference(char.id)"
+                      class="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
+                      title="Referans görseli kaldır"
                     >
                       <ng-icon name="matClose" class="text-xs"></ng-icon>
                     </button>
-                  </div>
-                  <input
-                    type="text"
-                    [ngModel]="pin.note"
-                    (ngModelChange)="store.updateRevisionPin(activePg.id, pin.id, $event)"
-                    placeholder="Örn: Saçı kırmızı değil siyah yap, balonu beyaz bırak..."
-                    class="w-full bg-[#0b0f19] border border-white/[0.1] focus:border-rose-400/60 rounded-md px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 outline-none"
-                  />
-                </div>
-              }
-              <button
-                (click)="store.clearRevisionPins(activePg.id)"
-                class="text-[10px] text-slate-400 hover:text-rose-300 transition cursor-pointer"
-              >
-                Tüm pinleri temizle
-              </button>
-            </div>
-          }
-        </section>
-      }
-    }
-
-    <!-- TAB 2: CHARACTER PALETTES & REFERENCE IMAGES -->
-    @if (store.inspectorTab() === 'characters') {
-      <div class="flex items-center justify-between">
-        <div>
-          <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Karakter Renk Paleti</h3>
-          <p class="text-[10px] text-slate-500 mt-0.5">Sayfalar arası karakter renk tutarlılığı</p>
-        </div>
-        <button
-          (click)="store.addCharacter()"
-          class="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/35 text-xs font-medium text-fuchsia-200 transition cursor-pointer"
-        >
-          <ng-icon name="matAdd" class="text-sm"></ng-icon>
-          <span>Karakter Ekle</span>
-        </button>
-      </div>
-
-      @if (store.activeChapter().characters.length === 0) {
-        <div class="rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02] p-5 text-center">
-          <p class="text-xs font-medium text-slate-300">Henüz karakter paleti eklenmedi</p>
-          <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">
-            Ana karakterlerin saç, göz, kıyafet renklerini ve varsa referans görsellerini ekleyerek tüm bölümde tutarlı sonuçlar alın.
-          </p>
-        </div>
-      } @else {
-        <div class="space-y-3">
-          @for (char of store.activeChapter().characters; track char.id) {
-            <div class="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-2.5">
-              <div class="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  [ngModel]="char.enabled"
-                  (ngModelChange)="store.updateCharacter(char.id, { enabled: $event })"
-                  class="accent-fuchsia-500 cursor-pointer"
-                  title="Bu karakteri prompt'a dahil et"
-                />
-                <input
-                  type="text"
-                  [ngModel]="char.name"
-                  (ngModelChange)="store.updateCharacter(char.id, { name: $event })"
-                  placeholder="Karakter Adı"
-                  class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] focus:border-fuchsia-400/50 rounded-md px-2 py-1 text-xs font-semibold text-slate-100 outline-none"
-                />
-                <button
-                  (click)="store.removeCharacter(char.id)"
-                  class="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
-                  title="Karakteri sil"
-                >
-                  <ng-icon name="matDeleteOutline" class="text-sm"></ng-icon>
-                </button>
-              </div>
-
-              <!-- Hair / Eye / Outfit Color Pickers -->
-              <div class="grid grid-cols-1 gap-1.5 text-[11px]">
-                <div class="flex items-center gap-2">
-                  <input
-                    type="color"
-                    [ngModel]="char.hairHex"
-                    (ngModelChange)="store.updateCharacter(char.id, { hairHex: $event })"
-                    class="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer shrink-0"
-                  />
-                  <span class="w-11 text-slate-400 shrink-0">Saç</span>
-                  <input
-                    type="text"
-                    [ngModel]="char.hairColor"
-                    (ngModelChange)="store.updateCharacter(char.id, { hairColor: $event })"
-                    placeholder="Örn: Gümüş beyaz"
-                    class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-slate-200 outline-none"
-                  />
-                </div>
-
-                <div class="flex items-center gap-2">
-                  <input
-                    type="color"
-                    [ngModel]="char.eyeHex"
-                    (ngModelChange)="store.updateCharacter(char.id, { eyeHex: $event })"
-                    class="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer shrink-0"
-                  />
-                  <span class="w-11 text-slate-400 shrink-0">Göz</span>
-                  <input
-                    type="text"
-                    [ngModel]="char.eyeColor"
-                    (ngModelChange)="store.updateCharacter(char.id, { eyeColor: $event })"
-                    placeholder="Örn: Parlak zümrüt"
-                    class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-slate-200 outline-none"
-                  />
-                </div>
-
-                <div class="flex items-center gap-2">
-                  <input
-                    type="color"
-                    [ngModel]="char.outfitHex"
-                    (ngModelChange)="store.updateCharacter(char.id, { outfitHex: $event })"
-                    class="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer shrink-0"
-                  />
-                  <span class="w-11 text-slate-400 shrink-0">Kıyafet</span>
-                  <input
-                    type="text"
-                    [ngModel]="char.outfitColor"
-                    (ngModelChange)="store.updateCharacter(char.id, { outfitColor: $event })"
-                    placeholder="Örn: Lacivert okul üniforması"
-                    class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-slate-200 outline-none"
-                  />
+                  } @else {
+                    <button
+                      (click)="store.pickCharacterReference(char.id)"
+                      class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-dashed text-[11px] transition cursor-pointer"
+                      [ngClass]="dragOverCharId() === char.id
+                        ? 'bg-fuchsia-500/20 border-fuchsia-400 text-fuchsia-100'
+                        : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.15] text-slate-300'"
+                    >
+                      <ng-icon name="matImage" class="text-sm text-fuchsia-400"></ng-icon>
+                      <span>{{ dragOverCharId() === char.id ? 'Buraya bırakın' : 'Referans Görsel Seç / Sürükle' }}</span>
+                    </button>
+                  }
                 </div>
               </div>
-
-              <!-- Notes -->
-              <input
-                type="text"
-                [ngModel]="char.notes"
-                (ngModelChange)="store.updateCharacter(char.id, { notes: $event })"
-                placeholder="Ek not (yara izi, kolye, aura rengi...)"
-                class="w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-500 outline-none"
-              />
-
-              <!-- Reference Image -->
-              <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                @if (char.referenceImageUrl) {
-                  <div class="flex items-center gap-2 min-w-0">
-                    <img
-                      [src]="char.referenceImageUrl"
-                      [alt]="char.name"
-                      class="w-9 h-9 rounded-lg object-cover border border-fuchsia-400/35 shrink-0"
-                    />
-                    <span class="text-[10px] text-emerald-300 truncate">Referans görsel bağlı</span>
-                  </div>
-                  <button
-                    (click)="store.clearCharacterReference(char.id)"
-                    class="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
-                    title="Referans görseli kaldır"
-                  >
-                    <ng-icon name="matClose" class="text-xs"></ng-icon>
-                  </button>
-                } @else {
-                  <button
-                    (click)="store.pickCharacterReference(char.id)"
-                    class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-dashed border-white/[0.15] text-[11px] text-slate-300 transition cursor-pointer"
-                  >
-                    <ng-icon name="matImage" class="text-sm text-fuchsia-400"></ng-icon>
-                    <span>Referans Görsel Ekle</span>
-                  </button>
-                }
-              </div>
-            </div>
-          }
-        </div>
-      }
+            }
+          </div>
+        }
+      </section>
     }
 
     <!-- TAB 3: AI ENGINE & LOCAL PYTHON -->

@@ -4,7 +4,7 @@ export type MangaPageStatus = 'pending' | 'processing' | 'done' | 'already-color
 
 export type MangaViewMode = 'split' | 'colorized' | 'original' | 'side-by-side';
 
-export type MangaInspectorTab = 'style' | 'characters' | 'engine';
+export type MangaInspectorTab = 'adjust' | 'style' | 'engine';
 
 export interface MangaStylePreset {
   id: string;
@@ -77,6 +77,8 @@ export interface MangaColorizeSettings {
   localScriptPath: string;
   styleId: string;
   customPrompt: string;
+  customPromptRefPath?: string;
+  customPromptRefUrl?: string;
   preserveSpeechBubbles: boolean;
   preserveLineArt: boolean;
   usePreviousPageAsRef: boolean;

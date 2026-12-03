@@ -54,6 +54,7 @@ export interface MangaColorizeRequest {
   styleName: string;
   stylePrompt: string;
   customPrompt?: string;
+  customPromptRefPath?: string;
   preserveSpeechBubbles: boolean;
   preserveLineArt: boolean;
   characters?: MangaCharacterPromptRef[];
@@ -541,6 +542,12 @@ export class MangaService {
       parts.push(`Additional artist direction: ${req.customPrompt.trim()}`);
     }
 
+    if (req.customPromptRefPath && fs.existsSync(req.customPromptRefPath)) {
+      parts.push(
+        'An artist direction reference image is also provided. Follow its lighting, color palette, mood, and visual atmosphere while strictly keeping the manga page composition.'
+      );
+    }
+
     parts.push('Output ONLY the fully colorized manga page image at matching aspect ratio.');
     return parts.join('\n\n');
   }
@@ -697,6 +704,17 @@ export class MangaService {
       });
     }
 
+    const customPromptRefDataUrl =
+      req.customPromptRefPath && fs.existsSync(req.customPromptRefPath)
+        ? this.fileToDataUrl(req.customPromptRefPath, maxEdge)
+        : null;
+    if (customPromptRefDataUrl) {
+      inputReferences.push({
+        type: 'image_url',
+        image_url: { url: customPromptRefDataUrl }
+      });
+    }
+
     this.emitProgress({
       pageId: req.pageId,
       stage: 'generating',
@@ -825,6 +843,16 @@ export class MangaService {
         contentParts.push({
           type: 'image_url',
           image_url: { url: previousColorizedDataUrl }
+        });
+      }
+      if (customPromptRefDataUrl) {
+        contentParts.push({
+          type: 'text',
+          text: 'Additional artist direction reference image (match its lighting, palette, and atmosphere):'
+        });
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: customPromptRefDataUrl }
         });
       }
 
@@ -995,6 +1023,18 @@ export class MangaService {
         'image[]',
         new Blob([new Uint8Array(refPrepared.buffer)], { type: refPrepared.mime }),
         refFileName
+      );
+    }
+
+    if (req.customPromptRefPath && fs.existsSync(req.customPromptRefPath)) {
+      const promptRefPrepared = this.prepareImageForApi(req.customPromptRefPath, req.inputMaxEdge);
+      const promptRefFileName = promptRefPrepared.resized
+        ? `${path.basename(req.customPromptRefPath, path.extname(req.customPromptRefPath))}.png`
+        : path.basename(req.customPromptRefPath);
+      formData.append(
+        'image[]',
+        new Blob([new Uint8Array(promptRefPrepared.buffer)], { type: promptRefPrepared.mime }),
+        promptRefFileName
       );
     }
 

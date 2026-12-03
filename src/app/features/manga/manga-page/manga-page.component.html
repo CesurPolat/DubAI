@@ -42,8 +42,8 @@
     <app-manga-inspector class="h-full min-h-0 flex shrink-0"></app-manga-inspector>
   </div>
 
-  <!-- Global Drag & Drop Overlay -->
-  @if (isDraggingFile()) {
+  <!-- Global Drag & Drop Overlay (hidden while hovering a reference drop zone) -->
+  @if (isDraggingFile() && !store.isRefDropActive()) {
     <div class="fixed inset-0 z-50 bg-[#070b14]/85 backdrop-blur-sm flex items-center justify-center pointer-events-none p-8">
       <div class="w-full max-w-lg rounded-2xl border-2 border-dashed border-fuchsia-400/80 bg-fuchsia-500/10 px-8 py-12 text-center shadow-2xl">
         <p class="font-display font-bold text-xl text-white">Manga PDF veya Sayfaları Buraya Bırakın</p>

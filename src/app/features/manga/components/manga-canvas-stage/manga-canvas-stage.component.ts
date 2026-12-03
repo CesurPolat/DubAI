@@ -51,6 +51,7 @@ export class MangaCanvasStageComponent {
   readonly panX = signal<number>(0);
   readonly panY = signal<number>(0);
   readonly isPanning = signal<boolean>(false);
+  readonly isAltHeld = signal<boolean>(false);
   readonly originalSize = signal<{ w: number; h: number } | null>(null);
   readonly originalDims = computed<string>(() => {
     const s = this.originalSize();
@@ -86,15 +87,52 @@ export class MangaCanvasStageComponent {
   }
 
   onImageOverlayClick(event: MouseEvent, container: HTMLElement): void {
-    if (!this.store.pinMode()) return;
+    // Allow pinning either when Pin Mode is active OR anytime with Alt+Click
+    if (!this.store.pinMode() && !event.altKey) return;
     const page = this.store.activePage();
     if (!page) return;
     event.stopPropagation();
+    event.preventDefault();
     const rect = container.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const xPct = ((event.clientX - rect.left) / rect.width) * 100;
     const yPct = ((event.clientY - rect.top) / rect.height) * 100;
     this.store.addRevisionPin(page.id, xPct, yPct);
+  }
+
+  onPinClick(event: MouseEvent, pinId: string): void {
+    event.stopPropagation();
+    this.store.focusRevisionPin(pinId);
+  }
+
+  onPinRightClick(event: MouseEvent, pageId: string, pinId: string): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.store.removeRevisionPin(pageId, pinId);
+  }
+
+  onPinRemoveClick(event: MouseEvent, pageId: string, pinId: string): void {
+    event.stopPropagation();
+    this.store.removeRevisionPin(pageId, pinId);
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  onWindowKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Alt') {
+      this.isAltHeld.set(true);
+    }
+  }
+
+  @HostListener('window:keyup', ['$event'])
+  onWindowKeyUp(event: KeyboardEvent): void {
+    if (event.key === 'Alt') {
+      this.isAltHeld.set(false);
+    }
+  }
+
+  @HostListener('window:blur')
+  onWindowBlur(): void {
+    this.isAltHeld.set(false);
   }
 
   private panStartX = 0;

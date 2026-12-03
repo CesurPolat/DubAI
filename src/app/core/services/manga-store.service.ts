@@ -56,8 +56,10 @@ export class MangaStoreService {
   readonly viewMode = signal<MangaViewMode>('split');
   readonly splitPosition = signal<number>(50);
   readonly zoom = signal<number>(100);
-  readonly inspectorTab = signal<MangaInspectorTab>('style');
+  readonly inspectorTab = signal<MangaInspectorTab>('adjust');
   readonly pinMode = signal<boolean>(false);
+  readonly selectedPinId = signal<string | null>(null);
+  readonly isRefDropActive = signal<boolean>(false);
 
   readonly errorMessage = signal<string>('');
   readonly infoMessage = signal<string>('');
@@ -202,6 +204,9 @@ export class MangaStoreService {
           };
           if (mergedSettings.openRouterModel && RETIRED_MANGA_MODEL_MAP[mergedSettings.openRouterModel]) {
             mergedSettings.openRouterModel = RETIRED_MANGA_MODEL_MAP[mergedSettings.openRouterModel];
+          }
+          if (mergedSettings.customPromptRefPath) {
+            mergedSettings.customPromptRefUrl = this.bridge.getMediaUrl(mergedSettings.customPromptRefPath);
           }
           return {
             ...createEmptyChapter(ch.name),
@@ -620,6 +625,7 @@ export class MangaStoreService {
   }
 
   selectPage(pageId: string): void {
+    this.selectedPinId.set(null);
     this.updateActiveChapter((ch) => ({
       ...ch,
       activePageId: pageId
@@ -687,8 +693,22 @@ export class MangaStoreService {
       useCurrentColorizedAsFixRef:
         page.useCurrentColorizedAsFixRef ?? !!page.colorizedPath
     });
-    // Switch inspector to style/revision tab so user can type the note immediately
-    this.inspectorTab.set('style');
+    // Switch inspector to adjustment tab and focus the new pin's note input immediately
+    this.focusRevisionPin(nextPin.id);
+  }
+
+  focusRevisionPin(pinId: string): void {
+    this.selectedPinId.set(pinId);
+    this.inspectorTab.set('adjust');
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        const el = document.getElementById(`pin-note-${pinId}`) as HTMLInputElement | null;
+        if (el) {
+          el.focus();
+          el.select();
+        }
+      }, 30);
+    }
   }
 
   updateRevisionPin(pageId: string, pinId: string, note: string): void {
@@ -703,10 +723,23 @@ export class MangaStoreService {
     if (!page) return;
     const filtered = (page.revisionPins || []).filter((p) => p.id !== pinId);
     this.setPageState(pageId, { revisionPins: filtered });
+    if (this.selectedPinId() === pinId) {
+      this.selectedPinId.set(null);
+    }
+  }
+
+  removeLastRevisionPin(pageId: string): boolean {
+    const page = this.pages().find((p) => p.id === pageId);
+    const list = page?.revisionPins || [];
+    if (!page || list.length === 0) return false;
+    const last = list[list.length - 1];
+    this.removeRevisionPin(pageId, last.id);
+    return true;
   }
 
   clearRevisionPins(pageId: string): void {
     this.setPageState(pageId, { revisionPins: [] });
+    this.selectedPinId.set(null);
   }
 
   setPageFixRef(pageId: string, enabled: boolean): void {
@@ -722,6 +755,50 @@ export class MangaStoreService {
         ...patch
       }
     }));
+  }
+
+  async pickCustomPromptReference(): Promise<void> {
+    const selected = await this.bridge.mangaSelectReferenceImage();
+    if (!selected) return;
+    this.updateSettings({
+      customPromptRefPath: selected.path,
+      customPromptRefUrl: this.bridge.getMediaUrl(selected.path)
+    });
+  }
+
+  clearCustomPromptReference(): void {
+    this.updateSettings({
+      customPromptRefPath: undefined,
+      customPromptRefUrl: undefined
+    });
+  }
+
+  setCustomPromptReferenceFromFile(file: File): void {
+    if (!IMAGE_EXT_REGEX.test(file.name) && !file.type.startsWith('image/')) {
+      this.errorMessage.set('Referans görsel olarak yalnızca PNG, JPG, WEBP veya BMP bırakabilirsiniz.');
+      return;
+    }
+    const localPath = this.bridge.getPathForFile(file);
+    const url = localPath ? this.bridge.getMediaUrl(localPath) : URL.createObjectURL(file);
+    this.updateSettings({
+      customPromptRefPath: localPath,
+      customPromptRefUrl: url
+    });
+    this.showInfo(`Prompt referans görseli eklendi: ${file.name}`);
+  }
+
+  setCharacterReferenceFromFile(charId: string, file: File): void {
+    if (!IMAGE_EXT_REGEX.test(file.name) && !file.type.startsWith('image/')) {
+      this.errorMessage.set('Karakter referans görseli olarak yalnızca PNG, JPG, WEBP veya BMP bırakabilirsiniz.');
+      return;
+    }
+    const localPath = this.bridge.getPathForFile(file);
+    const url = localPath ? this.bridge.getMediaUrl(localPath) : URL.createObjectURL(file);
+    this.updateCharacter(charId, {
+      referenceImagePath: localPath,
+      referenceImageUrl: url
+    });
+    this.showInfo(`Karakter referans görseli eklendi: ${file.name}`);
   }
 
   // Character Palettes & References
@@ -967,6 +1044,7 @@ export class MangaStoreService {
             styleName: preset.name,
             stylePrompt: preset.prompt,
             customPrompt: settings.customPrompt,
+            customPromptRefPath: settings.customPromptRefPath,
             preserveSpeechBubbles: settings.preserveSpeechBubbles,
             preserveLineArt: settings.preserveLineArt,
             characters: enabledChars,

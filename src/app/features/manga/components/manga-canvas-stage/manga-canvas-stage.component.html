@@ -75,10 +75,11 @@
           [ngClass]="store.pinMode()
             ? 'bg-rose-500/25 border-rose-400/60 text-rose-100 shadow-sm shadow-rose-500/20'
             : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-slate-300'"
-          title="Hata Pinle Modu: Görselin üzerine tıklayıp düzeltme konumu ve notu bırakın"
+          title="Hata Pinle Modu (P) · Mod kapalıyken Alt+Tık ile anında pin bırak, pin üstünde Sağ Tık ile sil"
         >
           <ng-icon name="matPushPin" class="text-xs"></ng-icon>
           <span class="hidden xl:inline">{{ store.pinMode() ? 'Pin Modu Açık' : 'Hata Pinle' }}</span>
+          <kbd class="hidden xl:inline px-1 py-0 rounded bg-black/30 border border-white/10 font-mono-code text-[9px] text-slate-300">P</kbd>
           @if ((activePg.revisionPins?.length || 0) > 0) {
             <span class="px-1 rounded-full bg-rose-500/40 font-mono-code text-[10px]">
               {{ activePg.revisionPins!.length }}
@@ -147,6 +148,19 @@
     [class.cursor-grab]="store.zoom() > 100 && !isPanning()"
     [class.cursor-grabbing]="isPanning()"
   >
+    <!-- Active Pin Mode Floating Hint -->
+    @if (store.pinMode() && store.activePage()) {
+      <div class="absolute top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/20 backdrop-blur-md border border-rose-400/45 text-[11px] text-rose-100 shadow-lg pointer-events-auto">
+        <span class="w-2 h-2 rounded-full bg-rose-400 animate-pulse"></span>
+        <span><strong>Pin Modu:</strong> Tıkla pin bırak · Pin üstünde <strong>Sağ Tık</strong> sil · <kbd class="px-1 rounded bg-black/40 font-mono-code text-[10px]">Esc</kbd> çık</span>
+        <button
+          (click)="store.pinMode.set(false)"
+          class="ml-1 px-1.5 py-0.5 rounded bg-rose-500/30 hover:bg-rose-500/50 text-[10px] font-medium transition cursor-pointer"
+        >
+          Bitir
+        </button>
+      </div>
+    }
     @if (store.activePage(); as page) {
       <div
         class="relative flex items-center justify-center max-h-full max-w-full transition-transform duration-75"
@@ -157,7 +171,7 @@
           <div
             #splitContainer
             (click)="onImageOverlayClick($event, splitContainer)"
-            [class.cursor-crosshair]="store.pinMode()"
+            [class.cursor-crosshair]="store.pinMode() || isAltHeld()"
             class="relative inline-block max-h-[calc(100vh-11rem)] rounded-xl overflow-hidden shadow-2xl shadow-black/60 border border-white/10"
           >
             <!-- Base Layer: Colorized -->
@@ -192,19 +206,7 @@
             </span>
 
             <!-- Revision Pins Overlay -->
-            @for (pin of page.revisionPins || []; track pin.id; let pi = $index) {
-              <div
-                class="absolute -translate-x-1/2 -translate-y-1/2 z-30 group"
-                [style.left.%]="pin.xPct"
-                [style.top.%]="pin.yPct"
-                (click)="$event.stopPropagation()"
-                [title]="'#' + (pi + 1) + ' (' + store.describePinRegionTr(pin.xPct, pin.yPct) + '): ' + (pin.note || 'Not girilmedi')"
-              >
-                <div class="w-6 h-6 rounded-full bg-rose-500 border-2 border-white shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white">
-                  {{ pi + 1 }}
-                </div>
-              </div>
-            }
+            <ng-container *ngTemplateOutlet="pinsOverlay; context: { page: page }"></ng-container>
 
             <!-- Draggable Vertical Divider -->
             <div
@@ -234,7 +236,7 @@
             <div
               #sideColorContainer
               (click)="onImageOverlayClick($event, sideColorContainer)"
-              [class.cursor-crosshair]="store.pinMode()"
+              [class.cursor-crosshair]="store.pinMode() || isAltHeld()"
               class="relative rounded-xl overflow-hidden border border-fuchsia-400/30 shadow-xl"
             >
               <img
@@ -245,19 +247,7 @@
                 draggable="false"
               />
               <span class="absolute top-2 left-2 px-2 py-0.5 rounded bg-fuchsia-600/85 text-[10px] text-white">Renkli</span>
-              @for (pin of page.revisionPins || []; track pin.id; let pi = $index) {
-                <div
-                  class="absolute -translate-x-1/2 -translate-y-1/2 z-30"
-                  [style.left.%]="pin.xPct"
-                  [style.top.%]="pin.yPct"
-                  (click)="$event.stopPropagation()"
-                  [title]="'#' + (pi + 1) + ': ' + (pin.note || 'Not girilmedi')"
-                >
-                  <div class="w-6 h-6 rounded-full bg-rose-500 border-2 border-white shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white">
-                    {{ pi + 1 }}
-                  </div>
-                </div>
-              }
+              <ng-container *ngTemplateOutlet="pinsOverlay; context: { page: page }"></ng-container>
             </div>
           </div>
         } @else if (store.viewMode() === 'colorized' && page.colorizedUrl) {
@@ -265,7 +255,7 @@
           <div
             #colorOnlyContainer
             (click)="onImageOverlayClick($event, colorOnlyContainer)"
-            [class.cursor-crosshair]="store.pinMode()"
+            [class.cursor-crosshair]="store.pinMode() || isAltHeld()"
             class="relative rounded-xl overflow-hidden border border-fuchsia-400/25 shadow-2xl shadow-black/60"
           >
             <img
@@ -275,26 +265,14 @@
               class="block max-h-[calc(100vh-11rem)] max-w-[60vw] object-contain pointer-events-none"
               draggable="false"
             />
-            @for (pin of page.revisionPins || []; track pin.id; let pi = $index) {
-              <div
-                class="absolute -translate-x-1/2 -translate-y-1/2 z-30"
-                [style.left.%]="pin.xPct"
-                [style.top.%]="pin.yPct"
-                (click)="$event.stopPropagation()"
-                [title]="'#' + (pi + 1) + ': ' + (pin.note || 'Not girilmedi')"
-              >
-                <div class="w-6 h-6 rounded-full bg-rose-500 border-2 border-white shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white">
-                  {{ pi + 1 }}
-                </div>
-              </div>
-            }
+            <ng-container *ngTemplateOutlet="pinsOverlay; context: { page: page }"></ng-container>
           </div>
         } @else {
           <!-- Original Only (or page not yet colorized) -->
           <div
             #origOnlyContainer
             (click)="onImageOverlayClick($event, origOnlyContainer)"
-            [class.cursor-crosshair]="store.pinMode()"
+            [class.cursor-crosshair]="store.pinMode() || isAltHeld()"
             class="relative rounded-xl overflow-hidden border border-white/10 shadow-2xl shadow-black/60"
           >
             <img
@@ -304,19 +282,7 @@
               class="block max-h-[calc(100vh-11rem)] max-w-[60vw] object-contain pointer-events-none"
               draggable="false"
             />
-            @for (pin of page.revisionPins || []; track pin.id; let pi = $index) {
-              <div
-                class="absolute -translate-x-1/2 -translate-y-1/2 z-30"
-                [style.left.%]="pin.xPct"
-                [style.top.%]="pin.yPct"
-                (click)="$event.stopPropagation()"
-                [title]="'#' + (pi + 1) + ': ' + (pin.note || 'Not girilmedi')"
-              >
-                <div class="w-6 h-6 rounded-full bg-rose-500 border-2 border-white shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white">
-                  {{ pi + 1 }}
-                </div>
-              </div>
-            }
+            <ng-container *ngTemplateOutlet="pinsOverlay; context: { page: page }"></ng-container>
             @if (!page.colorizedUrl && page.status !== 'processing' && page.status !== 'already-colored') {
               <div class="absolute bottom-3 inset-x-3 flex justify-center">
                 <button
@@ -418,4 +384,41 @@
       </div>
     </div>
   }
+  <!-- Shared Interactive Revision Pins Overlay Template -->
+  <ng-template #pinsOverlay let-page="page">
+    @for (pin of page.revisionPins || []; track pin.id; let pi = $index) {
+      <div
+        class="absolute -translate-x-1/2 -translate-y-1/2 z-30 group cursor-pointer"
+        [style.left.%]="pin.xPct"
+        [style.top.%]="pin.yPct"
+        (click)="onPinClick($event, pin.id)"
+        (contextmenu)="onPinRightClick($event, page.id, pin.id)"
+        [title]="'#' + (pi + 1) + ' (' + store.describePinRegionTr(pin.xPct, pin.yPct) + '): ' + (pin.note || 'Not girilmedi') + ' · Tıkla: Düzenle · Sağ Tık: Sil'"
+      >
+        <div
+          class="w-6 h-6 rounded-full border-2 shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white transition-transform group-hover:scale-110"
+          [ngClass]="store.selectedPinId() === pin.id
+            ? 'bg-rose-400 border-white ring-4 ring-rose-500/45 scale-110'
+            : 'bg-rose-500 border-white'"
+        >
+          {{ pi + 1 }}
+        </div>
+        <!-- Quick Remove × Badge on Hover -->
+        <button
+          type="button"
+          (click)="onPinRemoveClick($event, page.id, pin.id)"
+          class="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-[#0b0f19] hover:bg-rose-600 border border-white/60 text-white text-[10px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition shadow cursor-pointer"
+          title="Pini kaldır (veya Sağ Tık)"
+        >
+          ×
+        </button>
+        <!-- Hover Note Preview Pill -->
+        @if (pin.note) {
+          <div class="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 px-2 py-0.5 rounded-md bg-[#0b0f19]/95 border border-rose-400/40 text-[10px] text-slate-100 whitespace-nowrap max-w-[180px] truncate opacity-0 group-hover:opacity-100 transition shadow-lg">
+            {{ pin.note }}
+          </div>
+        }
+      </div>
+    }
+  </ng-template>
 </main>
