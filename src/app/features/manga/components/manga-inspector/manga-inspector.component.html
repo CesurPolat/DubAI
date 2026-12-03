@@ -501,6 +501,35 @@
         </section>
       }
 
+      <!-- Input Resolution Cap (Token Saver) -->
+      <section class="space-y-2 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
+        <div class="flex items-center justify-between gap-2">
+          <h4 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Girdi Çözünürlüğü</h4>
+          <span class="text-[10px] font-mono-code text-sky-300">
+            {{ (store.activeChapter().settings.inputMaxEdge || 0) > 0 ? 'Maks ' + store.activeChapter().settings.inputMaxEdge + ' px' : 'Orijinal' }}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-5 gap-1">
+          @for (opt of inputMaxEdgeOptions; track opt.value) {
+            <button
+              (click)="store.updateSettings({ inputMaxEdge: opt.value })"
+              [title]="opt.desc"
+              class="py-1.5 px-1 rounded-lg border text-[10px] font-mono-code font-medium transition cursor-pointer text-center"
+              [ngClass]="(store.activeChapter().settings.inputMaxEdge ?? 1280) === opt.value
+                ? 'bg-sky-500/20 border-sky-400/50 text-sky-100'
+                : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06]'"
+            >
+              {{ opt.label }}
+            </button>
+          }
+        </div>
+
+        <p class="text-[10px] text-slate-400 leading-relaxed">
+          <strong class="text-slate-300">{{ activeInputResDesc() }}</strong> · Orijinal dosya değişmez; yalnızca modele gönderilen görseller uzun kenara göre küçültülerek input token harcaması düşürülür.
+        </p>
+      </section>
+
       <!-- Token Usage & Credits / Limit Tracker -->
       <section class="space-y-2.5 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
         <div class="flex items-center justify-between">

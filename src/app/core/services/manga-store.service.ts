@@ -972,7 +972,8 @@ export class MangaStoreService {
             characters: enabledChars,
             previousColorizedPath,
             currentColorizedRefPath,
-            revisionPins: revisionPinsPayload.length > 0 ? revisionPinsPayload : undefined
+            revisionPins: revisionPinsPayload.length > 0 ? revisionPinsPayload : undefined,
+            inputMaxEdge: settings.inputMaxEdge
           });
 
           this.setPageState(pageId, {

@@ -1,4 +1,4 @@
-import { Component, ElementRef, HostListener, ViewChild, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, ViewChild, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
@@ -51,13 +51,26 @@ export class MangaCanvasStageComponent {
   readonly panX = signal<number>(0);
   readonly panY = signal<number>(0);
   readonly isPanning = signal<boolean>(false);
-  readonly originalDims = signal<string>('');
+  readonly originalSize = signal<{ w: number; h: number } | null>(null);
+  readonly originalDims = computed<string>(() => {
+    const s = this.originalSize();
+    return s ? `${s.w}×${s.h}` : '';
+  });
+  readonly sentInputDims = computed<string>(() => {
+    const s = this.originalSize();
+    const maxEdge = this.store.activeChapter().settings.inputMaxEdge ?? 1280;
+    if (!s || maxEdge <= 0) return '';
+    const longest = Math.max(s.w, s.h);
+    if (longest <= maxEdge) return '';
+    const scale = maxEdge / longest;
+    return `${Math.max(1, Math.round(s.w * scale))}×${Math.max(1, Math.round(s.h * scale))}`;
+  });
   readonly colorizedDims = signal<string>('');
 
   onOriginalImageLoad(event: Event): void {
     const img = event.target as HTMLImageElement | null;
     if (img?.naturalWidth && img?.naturalHeight) {
-      this.originalDims.set(`${img.naturalWidth}×${img.naturalHeight}`);
+      this.originalSize.set({ w: img.naturalWidth, h: img.naturalHeight });
     }
   }
 

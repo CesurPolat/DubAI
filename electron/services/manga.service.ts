@@ -1,4 +1,4 @@
-import { app, dialog, ipcMain, shell, WebContents } from 'electron';
+import { app, dialog, ipcMain, nativeImage, shell, WebContents } from 'electron';
 import { ChildProcess, execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';
@@ -60,6 +60,7 @@ export interface MangaColorizeRequest {
   previousColorizedPath?: string;
   currentColorizedRefPath?: string;
   revisionPins?: MangaRevisionPinRef[];
+  inputMaxEdge?: number;
 }
 
 export interface MangaUsageMetrics {
@@ -544,11 +545,52 @@ export class MangaService {
     return parts.join('\n\n');
   }
 
-  private fileToDataUrl(filePath: string): string {
-    const ext = path.extname(filePath).toLowerCase();
+  private prepareImageForApi(
+    filePath: string,
+    maxEdge?: number
+  ): { buffer: Buffer; mime: string; ext: string; resized: boolean } {
+    const ext = path.extname(filePath).toLowerCase() || '.png';
     const mime = MIME_BY_EXT[ext] || 'image/png';
-    const base64 = fs.readFileSync(filePath).toString('base64');
-    return `data:${mime};base64,${base64}`;
+
+    if (maxEdge && maxEdge > 0) {
+      try {
+        const img = nativeImage.createFromPath(filePath);
+        if (!img.isEmpty()) {
+          const { width, height } = img.getSize();
+          const longest = Math.max(width, height);
+          if (longest > maxEdge) {
+            const scale = maxEdge / longest;
+            const targetW = Math.max(1, Math.round(width * scale));
+            const targetH = Math.max(1, Math.round(height * scale));
+            const resized = img.resize({
+              width: targetW,
+              height: targetH,
+              quality: 'best'
+            });
+            return {
+              buffer: resized.toPNG(),
+              mime: 'image/png',
+              ext: '.png',
+              resized: true
+            };
+          }
+        }
+      } catch {
+        // Fall back to original file bytes if nativeImage cannot decode this format
+      }
+    }
+
+    return {
+      buffer: fs.readFileSync(filePath),
+      mime,
+      ext,
+      resized: false
+    };
+  }
+
+  private fileToDataUrl(filePath: string, maxEdge?: number): string {
+    const prepared = this.prepareImageForApi(filePath, maxEdge);
+    return `data:${prepared.mime};base64,${prepared.buffer.toString('base64')}`;
   }
 
   private validateAsciiKey(rawKey: string | undefined, label: string, prefixHint: string): string {
@@ -610,7 +652,8 @@ export class MangaService {
         ? 'google/gemini-3.1-flash-lite-image'
         : rawModel;
 
-    const sourceDataUrl = this.fileToDataUrl(req.sourcePath);
+    const maxEdge = req.inputMaxEdge;
+    const sourceDataUrl = this.fileToDataUrl(req.sourcePath, maxEdge);
 
     // Collect reference images (source B&W page first, then faulty colorized ref if in revision mode, then character refs, then previous page)
     const inputReferences: Array<{ type: 'image_url'; image_url: { url: string } }> = [
@@ -619,27 +662,38 @@ export class MangaService {
 
     const hasCurrentFixRef =
       !!req.currentColorizedRefPath && fs.existsSync(req.currentColorizedRefPath);
-    if (hasCurrentFixRef) {
+    const currentFixRefDataUrl = hasCurrentFixRef
+      ? this.fileToDataUrl(req.currentColorizedRefPath!, maxEdge)
+      : null;
+    if (currentFixRefDataUrl) {
       inputReferences.push({
         type: 'image_url',
-        image_url: { url: this.fileToDataUrl(req.currentColorizedRefPath!) }
+        image_url: { url: currentFixRefDataUrl }
       });
     }
 
     const charRefs = (req.characters || [])
       .filter((c) => c.referenceImagePath && fs.existsSync(c.referenceImagePath))
-      .slice(0, 3);
+      .slice(0, 3)
+      .map((c) => ({
+        name: c.name,
+        dataUrl: this.fileToDataUrl(c.referenceImagePath!, maxEdge)
+      }));
     for (const ref of charRefs) {
       inputReferences.push({
         type: 'image_url',
-        image_url: { url: this.fileToDataUrl(ref.referenceImagePath!) }
+        image_url: { url: ref.dataUrl }
       });
     }
 
-    if (req.previousColorizedPath && fs.existsSync(req.previousColorizedPath)) {
+    const previousColorizedDataUrl =
+      req.previousColorizedPath && fs.existsSync(req.previousColorizedPath)
+        ? this.fileToDataUrl(req.previousColorizedPath, maxEdge)
+        : null;
+    if (previousColorizedDataUrl) {
       inputReferences.push({
         type: 'image_url',
-        image_url: { url: this.fileToDataUrl(req.previousColorizedPath) }
+        image_url: { url: previousColorizedDataUrl }
       });
     }
 
@@ -743,14 +797,14 @@ export class MangaService {
         { type: 'text', text: prompt },
         { type: 'image_url', image_url: { url: sourceDataUrl } }
       ];
-      if (hasCurrentFixRef) {
+      if (currentFixRefDataUrl) {
         contentParts.push({
           type: 'text',
           text: 'Current colorized attempt of this page (keep good areas, fix the marked error locations):'
         });
         contentParts.push({
           type: 'image_url',
-          image_url: { url: this.fileToDataUrl(req.currentColorizedRefPath!) }
+          image_url: { url: currentFixRefDataUrl }
         });
       }
       for (const ref of charRefs) {
@@ -760,17 +814,17 @@ export class MangaService {
         });
         contentParts.push({
           type: 'image_url',
-          image_url: { url: this.fileToDataUrl(ref.referenceImagePath!) }
+          image_url: { url: ref.dataUrl }
         });
       }
-      if (req.previousColorizedPath && fs.existsSync(req.previousColorizedPath)) {
+      if (previousColorizedDataUrl) {
         contentParts.push({
           type: 'text',
           text: 'Previous colorized page reference for consistent palette and lighting:'
         });
         contentParts.push({
           type: 'image_url',
-          image_url: { url: this.fileToDataUrl(req.previousColorizedPath) }
+          image_url: { url: previousColorizedDataUrl }
         });
       }
 
@@ -918,13 +972,14 @@ export class MangaService {
     formData.append('model', 'gpt-image-1');
     formData.append('prompt', prompt);
 
-    const srcBuffer = fs.readFileSync(req.sourcePath);
-    const srcExt = path.extname(req.sourcePath).toLowerCase();
-    const srcMime = MIME_BY_EXT[srcExt] || 'image/png';
+    const srcPrepared = this.prepareImageForApi(req.sourcePath, req.inputMaxEdge);
+    const srcFileName = srcPrepared.resized
+      ? `${path.basename(req.sourcePath, path.extname(req.sourcePath))}.png`
+      : path.basename(req.sourcePath);
     formData.append(
       'image[]',
-      new Blob([srcBuffer], { type: srcMime }),
-      path.basename(req.sourcePath)
+      new Blob([new Uint8Array(srcPrepared.buffer)], { type: srcPrepared.mime }),
+      srcFileName
     );
 
     // Optional reference images
@@ -932,13 +987,14 @@ export class MangaService {
       .filter((c) => c.referenceImagePath && fs.existsSync(c.referenceImagePath))
       .slice(0, 2);
     for (const ref of charRefs) {
-      const refBuf = fs.readFileSync(ref.referenceImagePath!);
-      const refExt = path.extname(ref.referenceImagePath!).toLowerCase();
-      const refMime = MIME_BY_EXT[refExt] || 'image/png';
+      const refPrepared = this.prepareImageForApi(ref.referenceImagePath!, req.inputMaxEdge);
+      const refFileName = refPrepared.resized
+        ? `${path.basename(ref.referenceImagePath!, path.extname(ref.referenceImagePath!))}.png`
+        : path.basename(ref.referenceImagePath!);
       formData.append(
         'image[]',
-        new Blob([refBuf], { type: refMime }),
-        path.basename(ref.referenceImagePath!)
+        new Blob([new Uint8Array(refPrepared.buffer)], { type: refPrepared.mime }),
+        refFileName
       );
     }
 
@@ -1049,7 +1105,7 @@ export class MangaService {
       .trim()
       .replace(/\/+$/, '');
 
-    const imgBase64 = fs.readFileSync(req.sourcePath).toString('base64');
+    const imgBase64 = this.prepareImageForApi(req.sourcePath, req.inputMaxEdge).buffer.toString('base64');
 
     this.emitProgress({
       pageId: req.pageId,

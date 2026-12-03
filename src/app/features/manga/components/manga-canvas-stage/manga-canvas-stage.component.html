@@ -384,9 +384,15 @@
       <div class="flex items-center gap-2.5 min-w-0">
         <span class="truncate">{{ page.fileName }}</span>
         @if (originalDims()) {
-          <span class="font-mono-code text-[10px] text-slate-300 bg-white/[0.04] border border-white/[0.08] px-1.5 py-0.5 rounded shrink-0">
-            Girdi: {{ originalDims() }} px
-          </span>
+          <button
+            (click)="store.inspectorTab.set('engine')"
+            class="font-mono-code text-[10px] text-slate-300 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-1.5 py-0.5 rounded shrink-0 transition cursor-pointer"
+            [title]="sentInputDims()
+              ? 'Modele ' + sentInputDims() + ' px olarak küçültülüp gönderilecek (değiştirmek için tıklayın)'
+              : 'Modele gönderilecek girdi çözünürlüğünü ayarlamak için tıklayın'"
+          >
+            Girdi: {{ originalDims() }}@if (sentInputDims()) { <span class="text-sky-300">→ {{ sentInputDims() }}</span> } px
+          </button>
         }
         @if (page.colorizedUrl && colorizedDims()) {
           <span class="font-mono-code text-[10px] text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 px-1.5 py-0.5 rounded shrink-0">

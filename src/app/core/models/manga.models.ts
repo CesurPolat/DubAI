@@ -80,6 +80,7 @@ export interface MangaColorizeSettings {
   preserveSpeechBubbles: boolean;
   preserveLineArt: boolean;
   usePreviousPageAsRef: boolean;
+  inputMaxEdge: number; // 0 = original (no downscale), otherwise max long edge in px before sending to API
 }
 
 export interface MangaChapterProject {
@@ -204,6 +205,18 @@ export const RETIRED_MANGA_MODEL_MAP: Record<string, string> = {
   'google/gemini-2.5-flash-image-preview': 'google/gemini-3.1-flash-lite-image'
 };
 
+export const MANGA_INPUT_MAX_EDGE_OPTIONS: Array<{
+  value: number;
+  label: string;
+  desc: string;
+}> = [
+  { value: 1024, label: '1024', desc: 'En düşük input token (~1K)' },
+  { value: 1280, label: '1280', desc: 'Çıktı boyutu (~1K — Önerilen)' },
+  { value: 1536, label: '1536', desc: 'Dengeli (Metin & çizgi net)' },
+  { value: 2048, label: '2048', desc: 'Yüksek detay (2K)' },
+  { value: 0, label: 'Orijinal', desc: 'Küçültme yok (tam çözünürlük)' }
+];
+
 export function createDefaultMangaSettings(): MangaColorizeSettings {
   return {
     provider: 'openrouter',
@@ -214,6 +227,7 @@ export function createDefaultMangaSettings(): MangaColorizeSettings {
     customPrompt: '',
     preserveSpeechBubbles: true,
     preserveLineArt: true,
-    usePreviousPageAsRef: true
+    usePreviousPageAsRef: true,
+    inputMaxEdge: 1280
   };
 }
