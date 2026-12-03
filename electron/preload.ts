@@ -19,7 +19,9 @@ import {
   SynthesizeDubRequest,
   SynthesizeDubResult,
   TranslatedSegmentDTO,
-  TranslateRequest
+  TranslateRequest,
+  VoiceVectorMapResult,
+  VoiceVectorRequest
 } from './services/dubbing.service';
 import { AnalyzedLineResult } from './services/gpt.service';
 import {
@@ -75,6 +77,7 @@ export interface IAPIs {
   DeleteProjectFiles: (projectId: string) => Promise<boolean>;
   OpenProjectFolder: (projectId?: string) => Promise<boolean>;
   ExtractWaveform: (filePath: string, maxSamples?: number) => Promise<number[]>;
+  ExtractVoiceVectors: (req: VoiceVectorRequest) => Promise<VoiceVectorMapResult>;
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => () => void;
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
   OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => () => void;
@@ -145,6 +148,8 @@ const APIs: IAPIs = {
   OpenProjectFolder: (projectId?: string) => ipcRenderer.invoke('openProjectFolder', projectId),
   ExtractWaveform: (filePath: string, maxSamples?: number) =>
     ipcRenderer.invoke('extractWaveform', filePath, maxSamples),
+  ExtractVoiceVectors: (req: VoiceVectorRequest) =>
+    ipcRenderer.invoke('extractVoiceVectors', req),
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: PipelineProgressEvent) => cb(payload);
     ipcRenderer.on('pipeline:progress', listener);

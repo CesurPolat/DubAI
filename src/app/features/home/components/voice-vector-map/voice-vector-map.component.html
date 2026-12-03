@@ -1,0 +1,410 @@
+<div class="flex-1 min-h-0 flex flex-col overflow-hidden">
+  <!-- Top Controls Bar -->
+  <div class="px-2.5 py-2 border-b border-white/[0.06] flex items-center justify-between gap-1.5 shrink-0">
+    <div class="flex items-center gap-1 min-w-0">
+      @if (store.activeVoiceVectorMap(); as vm) {
+        <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 shrink-0">
+          {{ vm.embeddedSegments }} nokta
+        </span>
+        <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 shrink-0">
+          {{ vm.clusters.length }} küme
+        </span>
+      } @else {
+        <span class="text-[11px] text-slate-400 truncate">2D Ses Vektör Uzayı</span>
+      }
+    </div>
+
+    <div class="flex items-center gap-1 shrink-0">
+      <!-- Jump to subtitle toggle -->
+      <button
+        (click)="jumpToSubtitleOnClick.set(!jumpToSubtitleOnClick())"
+        class="px-1.5 py-0.5 rounded border text-[10px] font-medium transition cursor-pointer"
+        [ngClass]="jumpToSubtitleOnClick()
+          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+          : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
+        title="Noktaya tıklayınca Segmentler sekmesine geç ve o repliğe kaydır"
+      >
+        Segmente Git
+      </button>
+
+      <!-- Refresh vectors -->
+      <button
+        (click)="store.loadVoiceVectors(true)"
+        [disabled]="store.voiceVectorLoading()"
+        class="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.07] disabled:opacity-40 transition cursor-pointer"
+        title="Ses vektörlerini yeniden hesapla"
+      >
+        <ng-icon name="matRefresh" class="text-sm" [class.animate-spin]="store.voiceVectorLoading()"></ng-icon>
+      </button>
+    </div>
+  </div>
+
+  <!-- Sub-toolbar: Color classification mode + Vector lines toggle + Zoom -->
+  @if (store.activeVoiceVectorMap(); as vm) {
+    @if (vm.points.length > 0) {
+      <div class="px-2.5 py-1.5 border-b border-white/[0.05] flex items-center justify-between gap-1.5 shrink-0 bg-black/15">
+        <div class="flex items-center gap-1">
+          <button
+            (click)="colorBy.set('speaker')"
+            class="px-1.5 py-0.5 rounded text-[10px] font-medium transition cursor-pointer"
+            [ngClass]="effectiveColorBy() === 'speaker'
+              ? 'bg-sky-500/20 text-sky-300'
+              : 'text-slate-400 hover:text-slate-200'"
+            [title]="hasNamedSpeakers() ? 'Karakter adına göre renklendir' : 'Önce Karakter Analizi çalıştırın'"
+          >
+            Karakter
+          </button>
+          <button
+            (click)="colorBy.set('cluster')"
+            class="px-1.5 py-0.5 rounded text-[10px] font-medium transition cursor-pointer"
+            [ngClass]="effectiveColorBy() === 'cluster'
+              ? 'bg-sky-500/20 text-sky-300'
+              : 'text-slate-400 hover:text-slate-200'"
+            title="CAM++ akustik kümesine göre renklendir"
+          >
+            Küme
+          </button>
+          <button
+            (click)="showCentroidVectors.set(!showCentroidVectors())"
+            class="px-1.5 py-0.5 rounded text-[10px] font-medium transition cursor-pointer ml-1"
+            [ngClass]="showCentroidVectors()
+              ? 'bg-violet-500/20 text-violet-300'
+              : 'text-slate-500 hover:text-slate-300'"
+            title="Merkez vektör çizgilerini aç/kapat"
+          >
+            Vektörler
+          </button>
+        </div>
+
+        <div class="flex items-center gap-0.5">
+          <button
+            (click)="zoomBy(1.25)"
+            class="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.07] cursor-pointer"
+            title="Yakınlaştır"
+          >
+            <ng-icon name="matZoomIn" class="text-xs"></ng-icon>
+          </button>
+          <button
+            (click)="zoomBy(0.8)"
+            class="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.07] cursor-pointer"
+            title="Uzaklaştır"
+          >
+            <ng-icon name="matZoomOut" class="text-xs"></ng-icon>
+          </button>
+          <button
+            (click)="resetView()"
+            class="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.07] cursor-pointer"
+            title="Görünümü sıfırla"
+          >
+            <ng-icon name="matCenterFocusStrong" class="text-xs"></ng-icon>
+          </button>
+        </div>
+      </div>
+
+      <!-- Cluster Threshold Slider -->
+      <div class="px-2.5 py-1.5 border-b border-white/[0.05] flex items-center gap-2 shrink-0 bg-black/10">
+        <span class="text-[10px] text-slate-400 shrink-0" title="Küme birleştirme uzaklık eşiği (düşük = daha fazla küme, yüksek = daha az küme)">
+          Küme Eşiği
+        </span>
+        <input
+          type="range"
+          min="0.35"
+          max="0.70"
+          step="0.02"
+          [value]="store.voiceVectorThreshold()"
+          (input)="onThresholdInput($event)"
+          (change)="onThresholdCommit()"
+          class="flex-1 h-1 accent-sky-400 cursor-pointer"
+        />
+        <span class="font-mono-code text-[10px] text-sky-300 w-8 text-right shrink-0">
+          {{ store.voiceVectorThreshold().toFixed(2) }}
+        </span>
+      </div>
+    }
+  }
+
+  <!-- Body -->
+  <div class="flex-1 min-h-0 flex flex-col overflow-y-auto p-2.5 gap-2.5">
+    <!-- Loading State -->
+    @if (store.voiceVectorLoading()) {
+      <div class="p-6 rounded-xl border border-sky-400/25 bg-sky-500/5 text-center space-y-2.5">
+        <div class="w-8 h-8 mx-auto rounded-full border-2 border-sky-400/30 border-t-sky-400 animate-spin"></div>
+        <p class="text-xs font-medium text-sky-200">CAM++ Ses Vektörleri Çıkarılıyor...</p>
+        <p class="text-[11px] text-slate-400">
+          Her repliğin 512 boyutlu ses parmak izi çıkarılıp 2D vektör uzayına yansıtılıyor.
+        </p>
+      </div>
+    } @else if (store.voiceVectorError(); as err) {
+      <div class="p-4 rounded-xl border border-rose-400/30 bg-rose-500/10 space-y-2">
+        <p class="text-xs text-rose-200">{{ err }}</p>
+        <button
+          (click)="store.loadVoiceVectors(true)"
+          class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-xs text-rose-100 font-medium cursor-pointer"
+        >
+          Tekrar Dene
+        </button>
+      </div>
+    } @else if (!store.activeVoiceVectorMap() || store.activeVoiceVectorMap()!.points.length === 0) {
+      <div class="p-5 rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02] text-center space-y-3">
+        <ng-icon name="matHub" class="text-2xl text-sky-400/80 mx-auto"></ng-icon>
+        <div class="space-y-1">
+          <p class="text-xs font-medium text-slate-200">2D Ses Vektör Haritası</p>
+          <p class="text-[11px] text-slate-400">
+            Tüm replikleri ses benzerliğine göre 2D uzayda nokta olarak görün, tıklayıp o ana gidin.
+          </p>
+        </div>
+        <button
+          (click)="store.loadVoiceVectors(false)"
+          class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs text-sky-200 font-medium cursor-pointer transition"
+        >
+          Ses Vektörlerini Çıkar (CAM++)
+        </button>
+      </div>
+    } @else {
+      <!-- Interactive 2D SVG Vector Canvas -->
+      <div
+        class="relative rounded-xl border border-white/[0.08] bg-[#080d18] overflow-hidden select-none shrink-0"
+        (wheel)="onWheel($event)"
+        (pointerdown)="onPointerDown($event)"
+        (pointermove)="onPointerMove($event)"
+        (pointerup)="onPointerUp()"
+        (pointerleave)="onPointerUp(); hoveredSegmentId.set(null)"
+      >
+        <svg
+          [attr.viewBox]="'0 0 ' + viewW + ' ' + viewH"
+          class="w-full aspect-[320/260] block cursor-grab active:cursor-grabbing"
+        >
+          <g [attr.transform]="viewTransform()">
+            <!-- Coordinate Grid & Axes -->
+            <line
+              [attr.x1]="0" [attr.y1]="viewH / 2" [attr.x2]="viewW" [attr.y2]="viewH / 2"
+              stroke="rgba(148,163,184,0.12)" stroke-width="0.8" stroke-dasharray="3 3"
+            />
+            <line
+              [attr.x1]="viewW / 2" [attr.y1]="0" [attr.x2]="viewW / 2" [attr.y2]="viewH"
+              stroke="rgba(148,163,184,0.12)" stroke-width="0.8" stroke-dasharray="3 3"
+            />
+            <circle
+              [attr.cx]="viewW / 2" [attr.cy]="viewH / 2" r="55"
+              fill="none" stroke="rgba(148,163,184,0.06)" stroke-width="0.8"
+            />
+            <circle
+              [attr.cx]="viewW / 2" [attr.cy]="viewH / 2" r="105"
+              fill="none" stroke="rgba(148,163,184,0.06)" stroke-width="0.8"
+            />
+
+            <!-- Subtle Centroid-to-Point Vector Lines -->
+            @for (vec of centroidVectors(); track $index) {
+              <line
+                [attr.x1]="vec.x1"
+                [attr.y1]="vec.y1"
+                [attr.x2]="vec.x2"
+                [attr.y2]="vec.y2"
+                [attr.stroke]="vec.color"
+                [attr.stroke-opacity]="isDimmed(vec.groupKey) ? 0.04 : 0.18"
+                stroke-width="0.7"
+              />
+            }
+
+            <!-- Active Proximity Vector Lines (on hover/select) -->
+            @for (lnk of activeProximityLinks(); track $index) {
+              <line
+                [attr.x1]="lnk.x1"
+                [attr.y1]="lnk.y1"
+                [attr.x2]="lnk.x2"
+                [attr.y2]="lnk.y2"
+                [attr.stroke]="lnk.kind === 'centroid' ? '#38bdf8' : '#34d399'"
+                [attr.stroke-dasharray]="lnk.kind === 'centroid' ? 'none' : '3 2'"
+                stroke-opacity="0.85"
+                stroke-width="1.2"
+              />
+              <rect
+                [attr.x]="lnk.mx - 13"
+                [attr.y]="lnk.my - 6"
+                width="26"
+                height="12"
+                rx="3"
+                fill="#0b1222"
+                [attr.stroke]="lnk.kind === 'centroid' ? '#38bdf8' : '#34d399'"
+                stroke-width="0.6"
+                opacity="0.92"
+              />
+              <text
+                [attr.x]="lnk.mx"
+                [attr.y]="lnk.my + 3"
+                text-anchor="middle"
+                font-size="7"
+                font-family="monospace"
+                [attr.fill]="lnk.kind === 'centroid' ? '#bae6fd' : '#a7f3d0'"
+              >
+                {{ formatPct(lnk.sim) }}
+              </text>
+            }
+
+            <!-- Replik Points (Every Segment as a Dot) -->
+            @for (rp of renderedPoints(); track rp.point.segmentId) {
+              <!-- Live Playhead Pulse Ring -->
+              @if (rp.point.segmentId === activePlayheadId()) {
+                <circle
+                  [attr.cx]="rp.sx"
+                  [attr.cy]="rp.sy"
+                  r="7.5"
+                  fill="none"
+                  stroke="#34d399"
+                  stroke-width="1.4"
+                  opacity="0.9"
+                />
+              }
+
+              <!-- Selected / Hovered Outer Ring -->
+              @if (rp.point.segmentId === store.selectedSegmentId() || rp.point.segmentId === hoveredSegmentId()) {
+                <circle
+                  [attr.cx]="rp.sx"
+                  [attr.cy]="rp.sy"
+                  r="6"
+                  fill="none"
+                  stroke="#ffffff"
+                  stroke-width="1.2"
+                  opacity="0.95"
+                />
+              }
+
+              <circle
+                [attr.cx]="rp.sx"
+                [attr.cy]="rp.sy"
+                [attr.r]="rp.point.segmentId === hoveredSegmentId() || rp.point.segmentId === store.selectedSegmentId() ? 4.2 : 3.2"
+                [attr.fill]="rp.color"
+                [attr.fill-opacity]="isDimmed(rp.groupKey) ? 0.14 : 0.88"
+                stroke="#080d18"
+                stroke-width="0.7"
+                class="cursor-pointer transition-opacity"
+                (mouseenter)="hoveredSegmentId.set(rp.point.segmentId)"
+                (click)="onPointClick(rp, $event)"
+              />
+            }
+
+            <!-- Cluster Centroid Markers & Labels -->
+            @for (cl of renderedClusters(); track cl.cluster.clusterId) {
+              <g
+                class="cursor-pointer"
+                [attr.opacity]="isDimmed(cl.groupKey) ? 0.22 : 1"
+                (click)="toggleIsolateGroup(cl.groupKey); $event.stopPropagation()"
+              >
+                <polygon
+                  [attr.points]="cl.sx + ',' + (cl.sy - 5) + ' ' + (cl.sx + 5) + ',' + cl.sy + ' ' + cl.sx + ',' + (cl.sy + 5) + ' ' + (cl.sx - 5) + ',' + cl.sy"
+                  [attr.fill]="cl.color"
+                  stroke="#ffffff"
+                  stroke-width="1"
+                />
+                <text
+                  [attr.x]="cl.sx"
+                  [attr.y]="cl.sy - 8"
+                  text-anchor="middle"
+                  font-size="7.5"
+                  font-weight="600"
+                  fill="#e2e8f0"
+                  stroke="#080d18"
+                  stroke-width="2"
+                  paint-order="stroke"
+                >
+                  {{ cl.label }}
+                </text>
+              </g>
+            }
+          </g>
+        </svg>
+
+        <!-- Corner Axis Hint -->
+        <div class="pointer-events-none absolute bottom-1.5 left-2 text-[9px] font-mono-code text-slate-500">
+          PC1 × PC2 • Kosinüs Uzayı
+        </div>
+        <div class="pointer-events-none absolute bottom-1.5 right-2 text-[9px] font-mono-code text-slate-500">
+          {{ (zoom() * 100).toFixed(0) }}%
+        </div>
+      </div>
+
+      <!-- Focused / Hovered Replik Preview Card -->
+      @if (focusedPoint(); as fp) {
+        <div class="rounded-xl border border-white/[0.08] bg-[#141c2f] p-2.5 space-y-1.5 shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span
+                class="w-2.5 h-2.5 rounded-full shrink-0"
+                [style.background-color]="fp.color"
+              ></span>
+              <span class="text-xs font-semibold text-slate-100 truncate">{{ fp.groupLabel }}</span>
+              <span class="font-mono-code text-[10px] text-slate-500 shrink-0">#{{ fp.index }}</span>
+            </div>
+            <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 shrink-0">
+              {{ formatShortTime(fp.segment.start) }} – {{ formatShortTime(fp.segment.end) }}
+            </span>
+          </div>
+
+          <p class="text-[11px] text-slate-200 line-clamp-2 leading-snug">
+            {{ fp.segment.translatedText || fp.segment.originalText }}
+          </p>
+
+          <div class="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-slate-400">
+            <div class="flex items-center gap-2 font-mono-code">
+              <span>Merkez: <strong class="text-sky-300">{{ formatPct(fp.point.centroidSim) }}</strong></span>
+              @if (fp.point.pitchHz) {
+                <span>{{ fp.point.pitchHz }} Hz</span>
+              }
+              <span class="text-slate-500">{{ fp.point.clusterId }}</span>
+            </div>
+
+            <button
+              (click)="store.jumpToSegmentAndPlay(fp.point.segmentId, true)"
+              class="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 font-medium cursor-pointer"
+            >
+              <ng-icon name="matPlayArrow" class="text-xs"></ng-icon>
+              <span>Git & Oynat</span>
+            </button>
+          </div>
+        </div>
+      } @else {
+        <div class="rounded-lg border border-white/[0.05] bg-white/[0.02] px-2.5 py-2 text-[11px] text-slate-400 text-center shrink-0">
+          Bir noktanın üzerine gelin veya tıklayın — video o repliğe gidip oynar.
+        </div>
+      }
+
+      <!-- Classification Legend & Filter Chips -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between px-0.5">
+          <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+            Sınıflandırma ({{ legendItems().length }})
+          </span>
+          @if (isolatedGroup()) {
+            <button
+              (click)="isolatedGroup.set(null)"
+              class="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
+            >
+              Filtreyi Temizle
+            </button>
+          }
+        </div>
+
+        <div class="flex flex-wrap gap-1.5">
+          @for (item of legendItems(); track item.key) {
+            <button
+              (click)="toggleIsolateGroup(item.key)"
+              class="flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] transition cursor-pointer"
+              [ngClass]="isolatedGroup() === item.key
+                ? 'bg-white/[0.1] border-white/30 text-white'
+                : isDimmed(item.key)
+                  ? 'bg-white/[0.01] border-white/[0.04] text-slate-500 opacity-50'
+                  : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.06]'"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" [style.background-color]="item.color"></span>
+              <span class="truncate max-w-[110px]">{{ item.label }}</span>
+              <span class="font-mono-code text-[10px] text-slate-400">({{ item.count }})</span>
+              @if (item.medianPitchHz) {
+                <span class="font-mono-code text-[9px] text-slate-500">{{ item.medianPitchHz }}Hz</span>
+              }
+            </button>
+          }
+        </div>
+      </div>
+    }
+  </div>
+</div>

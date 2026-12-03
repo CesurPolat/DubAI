@@ -9,7 +9,9 @@ import type {
   SynthesizeDubRequest,
   SynthesizeDubResult,
   TranslatedSegmentDTO,
-  TranslateRequest
+  TranslateRequest,
+  VoiceVectorMapResult,
+  VoiceVectorRequest
 } from '../../../../electron/services/dubbing.service';
 import type { AnalyzedLineResult } from '../../../../electron/services/gpt.service';
 import type {
@@ -298,6 +300,11 @@ export class ElectronBridgeService {
       return window.API.ExtractWaveform(filePath, maxSamples);
     }
     return [];
+  }
+
+  async extractVoiceVectors(req: VoiceVectorRequest): Promise<VoiceVectorMapResult> {
+    this.requireElectron('Ses vektör haritası');
+    return window.API.ExtractVoiceVectors(req);
   }
 
   onPipelineProgress(cb: (event: PipelineProgressEvent) => void): () => void {

@@ -19,7 +19,7 @@
       <div class="flex items-center gap-1">
         <button
           (click)="store.inspectorTab.set('segments')"
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer"
+          class="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition cursor-pointer"
           [ngClass]="store.inspectorTab() === 'segments'
             ? 'bg-sky-500/15 text-sky-300'
             : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
@@ -30,8 +30,20 @@
         </button>
 
         <button
+          (click)="store.inspectorTab.set('vectors')"
+          class="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition cursor-pointer"
+          [ngClass]="store.inspectorTab() === 'vectors'
+            ? 'bg-sky-500/15 text-sky-300'
+            : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+          title="2D Ses Vektör Haritası"
+        >
+          <ng-icon name="matHub" class="text-sm"></ng-icon>
+          <span>Vektör</span>
+        </button>
+
+        <button
           (click)="store.inspectorTab.set('media')"
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer"
+          class="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition cursor-pointer"
           [ngClass]="store.inspectorTab() === 'media'
             ? 'bg-sky-500/15 text-sky-300'
             : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
@@ -271,8 +283,11 @@
           }
         </div>
       </div>
+    } @else if (store.inspectorTab() === 'vectors') {
+      <!-- Tab 2: 2D Voice Vector Map -->
+      <app-voice-vector-map class="flex-1 min-h-0 flex flex-col"></app-voice-vector-map>
     } @else {
-      <!-- Tab 2: Media & Project Metadata -->
+      <!-- Tab 3: Media & Project Metadata -->
       <div class="flex-1 overflow-y-auto p-3 space-y-4">
         @if (store.activeMedia(); as media) {
           <div class="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-3">

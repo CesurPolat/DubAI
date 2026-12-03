@@ -466,9 +466,7 @@ export class GptService {
                 ? rawGender
                 : charGenderMap.get(speaker.toLowerCase()) ??
                   this.inferGenderFromSpeakerName(speaker) ??
-                  (item?.audioGenderHint && item.audioGenderHint !== 'uncertain'
-                    ? item.audioGenderHint
-                    : null);
+                  null;
 
             const rawVoice = validVoices.has(String(l.voice || '').toLowerCase())
               ? String(l.voice).toLowerCase()
@@ -520,14 +518,14 @@ export class GptService {
           role: 'system',
           content:
             `You are an expert dubbing casting director and voice director. ` +
-            `Given sequential subtitle lines (with real neural voice-embedding speaker clusters "voiceCluster" and acoustic pitch hints "audioHint" measured directly from the original video audio) and already-identified characters, infer WHO is speaking each line and their exact gender. ` +
+            `Given sequential subtitle lines (with real neural voice-embedding speaker clusters "voiceCluster" and optional acoustic pitch "pitchHz" measured from the original video audio) and already-identified characters, infer WHO is speaking each line, their gender, and whether they are an adult or a child. ` +
             `CRITICAL SPEAKER & GENDER RULES: ` +
             `- VOICE CLUSTER RULE: Lines sharing the same "voiceCluster" (e.g. "SPK_1") were acoustically verified by a 512-dim CAM++ speaker embedding model to be the EXACT SAME PERSON. Always assign the exact same speaker name, gender, and voice to all lines with the same "voiceCluster"! ` +
             `- If a line includes "matchedVoiceprint" (matched from a previous episode's saved voiceprint), strongly prefer reusing that exact character name. ` +
-            `- FEMALE voices ONLY: "nova" (natural adult female), "shimmer" (young/energetic/higher-pitched female), "alloy" (calm/soft female). ` +
-            `- MALE voices ONLY: "echo" (warm/standard adult male), "onyx" (deep/authoritative male), "fable" (expressive/younger male). ` +
+            `- FEMALE voices ONLY: "nova" (natural adult female), "shimmer" (young/child/energetic female), "alloy" (calm/soft female). ` +
+            `- MALE voices ONLY: "echo" (warm/standard adult male), "onyx" (deep/authoritative adult male), "fable" (young/boy/expressive male). ` +
             `- NEVER assign a male voice ("onyx", "echo", "fable") to a female character, and NEVER assign a female voice ("nova", "shimmer", "alloy") to a male character! ` +
-            `- When a line includes "audioHint" (e.g. "female (~215Hz)" or "male (~118Hz)"), TRUST that acoustic measurement for gender unless dialogue context proves a clear exception. ` +
+            `- DO NOT assume high "pitchHz" means female: boys and young male anime/cartoon characters often have high pitch (>=180Hz). Determine gender and age (adult vs child) primarily from dialogue context, names, family terms, and relationships; use "pitchHz" only as a secondary tone clue (e.g., deeper adult male vs younger boy). ` +
             `Assign each distinct character a consistent name (actual character name if mentioned, or "Kadın 1", "Erkek 1", "Doktor", etc.) and reuse the exact same speaker name and voice from knownCharacters. ` +
             `Also write a concise English TTS delivery instruction ("speakingStyle", 2-6 words, e.g. "Speak calmly and warmly", "Speak urgently and tensely", "Whisper nervously"). ` +
             `Return ONLY raw valid JSON (no markdown fences) in this exact shape: ` +
@@ -544,9 +542,7 @@ export class GptService {
               text: i.text,
               ...(i.clusterId ? { voiceCluster: i.clusterId } : {}),
               ...(i.matchedSpeaker ? { matchedVoiceprint: i.matchedSpeaker } : {}),
-              ...(i.audioGenderHint && i.audioGenderHint !== 'uncertain' && i.pitchHz
-                ? { audioHint: `${i.audioGenderHint} (~${Math.round(i.pitchHz)}Hz)` }
-                : {})
+              ...(i.pitchHz && i.pitchHz > 0 ? { pitchHz: Math.round(i.pitchHz) } : {})
             }))
           })
         }

@@ -127,6 +127,47 @@ export interface PipelineProgressEvent {
   paused?: boolean;
 }
 
+export interface VoiceVectorRequest {
+  projectId: string;
+  sourceFilePath: string;
+  segments: Array<{ id: string; start: number; end: number }>;
+  distanceThreshold?: number;
+  forceRefresh?: boolean;
+}
+
+export interface VoiceVectorPoint {
+  segmentId: string;
+  clusterId: string;
+  x: number;
+  y: number;
+  pitchHz: number | null;
+  genderHint: 'female' | 'male' | 'uncertain';
+  centroidSim: number;
+  nearest: Array<{ id: string; sim: number }>;
+  matchedSpeaker: string | null;
+}
+
+export interface VoiceVectorCluster {
+  clusterId: string;
+  count: number;
+  x: number;
+  y: number;
+  medianPitchHz: number | null;
+  genderHint: 'female' | 'male' | 'uncertain';
+  similarities: Record<string, number>;
+  matchedSpeaker: string | null;
+  matchedVoice: string | null;
+  matchScore: number | null;
+}
+
+export interface VoiceVectorMapResult {
+  points: VoiceVectorPoint[];
+  clusters: VoiceVectorCluster[];
+  totalSegments: number;
+  embeddedSegments: number;
+  cached: boolean;
+}
+
 const TEXT_SUBTITLE_CODECS = new Set([
   'subrip',
   'srt',
@@ -180,6 +221,9 @@ export class DubbingService {
     ipcMain.handle('openProjectFolder', (_e, projectId?: string) => this.openProjectFolder(projectId));
     ipcMain.handle('extractWaveform', (_e, filePath: string, maxSamples?: number) =>
       this.extractWaveform(filePath, maxSamples)
+    );
+    ipcMain.handle('extractVoiceVectors', (_e, req: VoiceVectorRequest) =>
+      this.extractVoiceVectors(req)
     );
   }
 
@@ -1143,12 +1187,6 @@ export class DubbingService {
 
     voiced.sort((a, b) => a - b);
     const median = voiced[Math.floor(voiced.length / 2)];
-    if (median >= 175) {
-      return { pitchHz: median, audioGenderHint: 'female' };
-    }
-    if (median <= 145) {
-      return { pitchHz: median, audioGenderHint: 'male' };
-    }
     return { pitchHz: median, audioGenderHint: 'uncertain' };
   }
 
@@ -1162,10 +1200,156 @@ export class DubbingService {
     return path.join(this.getVideosRoot(), 'voiceprints.json');
   }
 
+  private getVoiceVectorsCacheDir(): string {
+    const dir = path.join(this.getBaseWorkRoot(), '_vectors');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  private getVoiceVectorCachePath(
+    sourceFilePath: string,
+    segments: Array<{ id: string; start: number; end: number }>,
+    distanceThreshold = 0.5
+  ): string | null {
+    try {
+      const stat = fs.statSync(sourceFilePath);
+      const segSig = segments
+        .map((s) => `${s.id}:${Math.round(s.start * 10)}-${Math.round(s.end * 10)}`)
+        .join('|');
+      const threshKey = Math.round(distanceThreshold * 100);
+      const key = crypto
+        .createHash('md5')
+        .update(`v3:${threshKey}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
+        .digest('hex')
+        .slice(0, 16);
+      return path.join(this.getVoiceVectorsCacheDir(), `vec_${key}.json`);
+    } catch {
+      return null;
+    }
+  }
+
+  private buildVoiceVectorMapFromDiarization(
+    diarization: NonNullable<Awaited<ReturnType<DubbingService['runSpeakerEmbeddingDiarization']>>>,
+    totalSegments: number,
+    cached: boolean
+  ): VoiceVectorMapResult {
+    const points: VoiceVectorPoint[] = [];
+    for (const [segmentId, info] of Object.entries(diarization.segments)) {
+      if (
+        info.clusterId &&
+        typeof info.x === 'number' &&
+        typeof info.y === 'number' &&
+        Number.isFinite(info.x) &&
+        Number.isFinite(info.y)
+      ) {
+        points.push({
+          segmentId,
+          clusterId: info.clusterId,
+          x: info.x,
+          y: info.y,
+          pitchHz: info.pitchHz,
+          genderHint: info.genderHint,
+          centroidSim: typeof info.centroidSim === 'number' ? info.centroidSim : 1,
+          nearest: Array.isArray(info.nearest) ? info.nearest : [],
+          matchedSpeaker: info.matchedSpeaker
+        });
+      }
+    }
+
+    const clusters: VoiceVectorCluster[] = diarization.clusters
+      .filter((c) => typeof c.x === 'number' && typeof c.y === 'number')
+      .map((c) => ({
+        clusterId: c.clusterId,
+        count: c.count,
+        x: c.x!,
+        y: c.y!,
+        medianPitchHz: c.medianPitchHz,
+        genderHint: c.genderHint,
+        similarities: c.similarities || {},
+        matchedSpeaker: c.matchedSpeaker,
+        matchedVoice: c.matchedVoice,
+        matchScore: c.matchScore
+      }));
+
+    return {
+      points,
+      clusters,
+      totalSegments,
+      embeddedSegments: points.length,
+      cached
+    };
+  }
+
+  async extractVoiceVectors(req: VoiceVectorRequest): Promise<VoiceVectorMapResult> {
+    if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
+      throw new Error('Ses vektörü çıkarmak için yerel video dosyası bulunamadı.');
+    }
+    const valid = (req.segments || []).filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start);
+    if (valid.length === 0) {
+      return {
+        points: [],
+        clusters: [],
+        totalSegments: 0,
+        embeddedSegments: 0,
+        cached: false
+      };
+    }
+
+    const distanceThreshold =
+      typeof req.distanceThreshold === 'number' && Number.isFinite(req.distanceThreshold)
+        ? Math.max(0.25, Math.min(0.75, req.distanceThreshold))
+        : 0.5;
+
+    const cachePath = this.getVoiceVectorCachePath(req.sourceFilePath, valid, distanceThreshold);
+    if (!req.forceRefresh && cachePath && fs.existsSync(cachePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as VoiceVectorMapResult;
+        if (parsed && Array.isArray(parsed.points) && Array.isArray(parsed.clusters)) {
+          return { ...parsed, cached: true };
+        }
+      } catch {
+        // cache corrupted, regenerate
+      }
+    }
+
+    const controller = this.beginJob();
+    const { signal } = controller;
+    try {
+      this.emitProgress('vectors', 'CAM++ ses vektörleri çıkarılıyor ve 2D uzaya yansıtılıyor...', 15);
+      const diarization = await this.runSpeakerEmbeddingDiarization(
+        req.sourceFilePath,
+        valid,
+        signal,
+        distanceThreshold
+      );
+      if (signal.aborted) {
+        throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+      }
+      if (!diarization) {
+        throw new Error(
+          'Ses vektörleri çıkarılamadı. Python ortamında onnxruntime, librosa ve scikit-learn kurulu olmalıdır.'
+        );
+      }
+      const result = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
+      if (cachePath) {
+        try {
+          fs.writeFileSync(cachePath, JSON.stringify(result), 'utf-8');
+        } catch {
+          // ignore cache write error
+        }
+      }
+      this.emitProgress('vectors', `${result.embeddedSegments} replik ses vektörü haritalandı.`, 100);
+      return result;
+    } finally {
+      this.endJob(controller);
+    }
+  }
+
   private async runSpeakerEmbeddingDiarization(
     audioPath: string,
     segments: Array<{ id: string; start: number; end: number }>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    distanceThreshold = 0.5
   ): Promise<{
     segments: Record<
       string,
@@ -1175,6 +1359,10 @@ export class DubbingService {
         genderHint: 'female' | 'male' | 'uncertain';
         matchedSpeaker: string | null;
         matchedVoice: string | null;
+        x?: number;
+        y?: number;
+        centroidSim?: number;
+        nearest?: Array<{ id: string; sim: number }>;
       }
     >;
     clusters: Array<{
@@ -1183,6 +1371,9 @@ export class DubbingService {
       medianPitchHz: number | null;
       genderHint: 'female' | 'male' | 'uncertain';
       centroid: number[];
+      x?: number;
+      y?: number;
+      similarities?: Record<string, number>;
       matchedSpeaker: string | null;
       matchedVoice: string | null;
       matchedGender: 'female' | 'male' | null;
@@ -1230,6 +1421,7 @@ export class DubbingService {
               audioPath,
               modelPath,
               voiceprintsPath,
+              distanceThreshold,
               segments: segments.map((s) => ({ id: s.id, start: s.start, end: s.end }))
             })
           );
@@ -1252,6 +1444,10 @@ export class DubbingService {
             genderHint: 'female' | 'male' | 'uncertain';
             matchedSpeaker: string | null;
             matchedVoice: string | null;
+            x?: number;
+            y?: number;
+            centroidSim?: number;
+            nearest?: Array<{ id: string; sim: number }>;
           }
         >;
         clusters?: Array<{
@@ -1260,6 +1456,9 @@ export class DubbingService {
           medianPitchHz: number | null;
           genderHint: 'female' | 'male' | 'uncertain';
           centroid: number[];
+          x?: number;
+          y?: number;
+          similarities?: Record<string, number>;
           matchedSpeaker: string | null;
           matchedVoice: string | null;
           matchedGender: 'female' | 'male' | null;
@@ -1361,6 +1560,17 @@ export class DubbingService {
           4
         );
         diarization = await this.runSpeakerEmbeddingDiarization(req.sourceFilePath, valid, signal);
+        if (diarization) {
+          const vecCachePath = this.getVoiceVectorCachePath(req.sourceFilePath, valid);
+          if (vecCachePath) {
+            try {
+              const vecMap = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
+              fs.writeFileSync(vecCachePath, JSON.stringify(vecMap), 'utf-8');
+            } catch {
+              // ignore cache write error
+            }
+          }
+        }
 
         if (!diarization && !signal.aborted) {
           this.emitProgress(
@@ -1447,18 +1657,12 @@ export class DubbingService {
 
         const normalizedLines = res.lines.map((line) => {
           const key = line.speaker.toLowerCase();
-          const segInfo = enrichedById.get(line.id);
           let voice = line.voice;
 
           const canonical = canonicalBySpeaker.get(key);
           if (canonical) {
             voice = canonical.voice;
           } else {
-            if (segInfo?.pitchHz && segInfo.pitchHz >= 182 && !femaleVoices.has(voice)) {
-              voice = segInfo.pitchHz >= 225 ? 'shimmer' : 'nova';
-            } else if (segInfo?.pitchHz && segInfo.pitchHz <= 138 && !maleVoices.has(voice)) {
-              voice = segInfo.pitchHz <= 112 ? 'onyx' : 'echo';
-            }
             const prof: CharacterProfile = {
               name: line.speaker,
               voice,
@@ -1495,13 +1699,7 @@ export class DubbingService {
           const votes = votesByCluster.get(cluster.clusterId);
           if (!votes || votes.size === 0) continue;
           const winner = Array.from(votes.values()).sort((a, b) => b.count - a.count)[0];
-          let finalVoice = winner.voice;
-          // Guard cluster-level voice against cluster median F0 pitch
-          if (cluster.medianPitchHz && cluster.medianPitchHz >= 182 && !femaleVoices.has(finalVoice)) {
-            finalVoice = cluster.medianPitchHz >= 225 ? 'shimmer' : 'nova';
-          } else if (cluster.medianPitchHz && cluster.medianPitchHz <= 138 && !maleVoices.has(finalVoice)) {
-            finalVoice = cluster.medianPitchHz <= 112 ? 'onyx' : 'echo';
-          }
+          const finalVoice = winner.voice;
           clusterIdentity.set(cluster.clusterId, {
             name: winner.name,
             voice: finalVoice,

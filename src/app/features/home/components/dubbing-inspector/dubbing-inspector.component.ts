@@ -7,6 +7,7 @@ import {
   matChevronLeft,
   matChevronRight,
   matDelete,
+  matHub,
   matMovie,
   matMyLocation,
   matRecordVoiceOver,
@@ -18,17 +19,19 @@ import {
   SegmentStatus,
   formatShortTime
 } from '../../../../core/models/workspace.models';
+import { VoiceVectorMapComponent } from '../voice-vector-map/voice-vector-map.component';
 
 @Component({
   selector: 'app-dubbing-inspector',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgIcon],
+  imports: [CommonModule, FormsModule, NgIcon, VoiceVectorMapComponent],
   providers: [
     provideIcons({
       matAdd,
       matChevronLeft,
       matChevronRight,
       matDelete,
+      matHub,
       matMovie,
       matMyLocation,
       matRecordVoiceOver,
@@ -76,6 +79,20 @@ export class DubbingInspectorComponent {
 
       this.lastScrolledId = activeId;
       this.scrollSegmentIntoView(scrollEl, activeId);
+    });
+
+    // When returning to Segments tab with a selected segment (e.g. clicked from Voice Vector Map), scroll directly to it
+    effect(() => {
+      const tab = this.store.inspectorTab();
+      const selectedId = this.store.selectedSegmentId();
+      const collapsed = this.store.rightPanelCollapsed();
+      const scrollEl = this.segmentsScroll()?.nativeElement;
+
+      if (tab !== 'segments' || !selectedId || collapsed || !scrollEl) {
+        return;
+      }
+
+      this.scrollSegmentIntoView(scrollEl, selectedId);
     });
   }
 

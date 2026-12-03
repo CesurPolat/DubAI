@@ -8,6 +8,7 @@ import {
   SubtitleOverlayMode,
   SubtitleSegment,
   TrackState,
+  VoiceVectorMapResult,
   formatSrtTimestamp
 } from '../models/workspace.models';
 import { ElectronBridgeService } from './electron-bridge.service';
@@ -72,6 +73,15 @@ export class WorkspaceStoreService {
   // Toast / Status & Error message
   readonly statusMessage = signal<string>('Başlamak için bir MKV dosyasını pencereye sürükleyip bırakın.');
   readonly errorMessage = signal<string>('');
+
+  // 2D Voice Vector Map state (cached per projectId)
+  readonly voiceVectorMapByProject = signal<Record<string, VoiceVectorMapResult>>({});
+  readonly voiceVectorLoading = signal<boolean>(false);
+  readonly voiceVectorError = signal<string>('');
+  readonly voiceVectorThreshold = signal<number>(0.5);
+  readonly activeVoiceVectorMap = computed<VoiceVectorMapResult | null>(
+    () => this.voiceVectorMapByProject()[this.activeProjectId()] ?? null
+  );
 
   // Computed selectors
   readonly activeProject = computed<StudioProject>(() => {
@@ -762,6 +772,55 @@ export class WorkspaceStoreService {
       if (seg) {
         this.seek(seg.start);
       }
+    }
+  }
+
+  jumpToSegmentAndPlay(segmentId: string, switchToSegmentsTab = true): void {
+    const seg = this.activeProject().segments.find((s) => s.id === segmentId);
+    if (!seg) return;
+    this.selectedSegmentId.set(segmentId);
+    this.seek(seg.start);
+    this.play();
+    if (switchToSegmentsTab) {
+      this.inspectorTab.set('segments');
+    }
+  }
+
+  async loadVoiceVectors(forceRefresh = false): Promise<void> {
+    const project = this.activeProject();
+    const media = this.activeMedia();
+    if (!media?.localFilePath) {
+      this.voiceVectorError.set('Ses vektör haritası için önce yerel bir video (MKV/MP4) yükleyin.');
+      return;
+    }
+    if (project.segments.length === 0) {
+      this.voiceVectorError.set('Ses vektörlerini çıkarmak için önce altyazı segmentleri yükleyin.');
+      return;
+    }
+    if (this.voiceVectorLoading()) return;
+
+    this.voiceVectorLoading.set(true);
+    this.voiceVectorError.set('');
+    try {
+      const res = await this.bridge.extractVoiceVectors({
+        projectId: project.id,
+        sourceFilePath: media.localFilePath,
+        segments: project.segments.map((s) => ({ id: s.id, start: s.start, end: s.end })),
+        distanceThreshold: this.voiceVectorThreshold(),
+        forceRefresh
+      });
+      this.voiceVectorMapByProject.update((map) => ({
+        ...map,
+        [project.id]: res
+      }));
+      this.statusMessage.set(
+        `Ses vektör haritası hazır: ${res.embeddedSegments}/${res.totalSegments} replik • ${res.clusters.length} küme${res.cached ? ' (önbellek)' : ''}.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Ses vektörleri çıkarılamadı.';
+      this.voiceVectorError.set(msg);
+    } finally {
+      this.voiceVectorLoading.set(false);
     }
   }
 

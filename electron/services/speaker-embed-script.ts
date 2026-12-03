@@ -95,11 +95,46 @@ def estimate_pitch_hz(wav: np.ndarray, sr: int = 16000) -> float:
 
 
 def gender_from_pitch(pitch_hz: float) -> str:
-    if pitch_hz >= 175.0:
-        return "female"
-    if 65.0 <= pitch_hz <= 145.0:
-        return "male"
+    # Do not infer gender from raw F0 pitch (children and young male characters often have high pitch)
     return "uncertain"
+
+
+def project_to_2d(emb_mat: np.ndarray, centroid_mat: np.ndarray):
+    n = emb_mat.shape[0]
+    m = centroid_mat.shape[0] if centroid_mat is not None and len(centroid_mat) > 0 else 0
+    if n == 0:
+        return np.zeros((0, 2), dtype=np.float32), np.zeros((m, 2), dtype=np.float32)
+    if n == 1:
+        return np.zeros((1, 2), dtype=np.float32), np.zeros((m, 2), dtype=np.float32)
+    if n == 2:
+        seg_2d = np.array([[-0.7, 0.0], [0.7, 0.0]], dtype=np.float32)
+        if m == 0:
+            return seg_2d, np.zeros((0, 2), dtype=np.float32)
+        # Project centroids along the vector between the 2 points
+        axis = emb_mat[1] - emb_mat[0]
+        norm = float(np.linalg.norm(axis))
+        if norm > 1e-8:
+            axis = axis / norm
+            mid = 0.5 * (emb_mat[0] + emb_mat[1])
+            cx = ((centroid_mat - mid) @ axis)
+            max_c = max(float(np.max(np.abs(cx))), 1e-6)
+            cent_2d = np.stack([cx / max_c * 0.7, np.zeros(m, dtype=np.float32)], axis=1)
+        else:
+            cent_2d = np.zeros((m, 2), dtype=np.float32)
+        return seg_2d, cent_2d
+
+    mu = np.mean(emb_mat, axis=0, keepdims=True)
+    centered = emb_mat - mu
+    _, _, vt = np.linalg.svd(centered, full_matrices=False)
+    basis = vt[:2].T  # (D, 2)
+    seg_2d = centered @ basis
+    cent_2d = (centroid_mat - mu) @ basis if m > 0 else np.zeros((0, 2), dtype=np.float32)
+
+    all_pts = np.concatenate([seg_2d, cent_2d], axis=0) if m > 0 else seg_2d
+    max_abs = float(np.max(np.abs(all_pts))) if all_pts.size > 0 else 1.0
+    if max_abs < 1e-6:
+        max_abs = 1.0
+    return (seg_2d / max_abs).astype(np.float32), (cent_2d / max_abs).astype(np.float32)
 
 
 def main() -> None:
@@ -173,13 +208,47 @@ def main() -> None:
         labels = np.array([0])
     elif len(seg_embs) > 1:
         emb_mat = np.stack(seg_embs, axis=0)
+        dist_thresh = float(req.get("distanceThreshold", 0.50))
         clustering = AgglomerativeClustering(
             n_clusters=None,
             metric="cosine",
             linkage="average",
-            distance_threshold=0.46,
+            distance_threshold=dist_thresh,
         )
         labels = clustering.fit_predict(emb_mat)
+
+        # Absorb tiny noisy 1-2 line clusters into the closest major cluster (>=3 lines)
+        # when cosine similarity >= 0.36, preventing hundreds of singleton clusters from BGM/short clips.
+        unique_lbls, counts = np.unique(labels, return_counts=True)
+        major_lbls = [int(l) for l, c in zip(unique_lbls, counts) if c >= 3]
+        if len(major_lbls) >= 1 and len(major_lbls) < len(unique_lbls):
+            major_centroids = {}
+            for ml in major_lbls:
+                idxs = np.where(labels == ml)[0]
+                c = np.mean(emb_mat[idxs], axis=0)
+                cn = float(np.linalg.norm(c))
+                if cn > 1e-8:
+                    major_centroids[ml] = c / cn
+            absorb_sim = max(0.32, (1.0 - dist_thresh) - 0.14)
+            for l, cnt in zip(unique_lbls, counts):
+                l_int = int(l)
+                if cnt >= 3:
+                    continue
+                idxs = np.where(labels == l_int)[0]
+                c = np.mean(emb_mat[idxs], axis=0)
+                cn = float(np.linalg.norm(c))
+                if cn <= 1e-8:
+                    continue
+                c = c / cn
+                best_ml = None
+                best_sim = -1.0
+                for ml, mc in major_centroids.items():
+                    sim = float(np.dot(c, mc))
+                    if sim > best_sim:
+                        best_sim = sim
+                        best_ml = ml
+                if best_ml is not None and best_sim >= absorb_sim:
+                    labels[idxs] = best_ml
     else:
         labels = np.array([], dtype=np.int32)
 
@@ -202,6 +271,8 @@ def main() -> None:
         # Sort clusters by frequency descending so SPK_1 is the lead speaker
         ordered_labels = sorted(by_label.keys(), key=lambda l: len(by_label[l]), reverse=True)
         label_to_spk = {}
+        centroid_list = []
+        cluster_meta = []
 
         for rank, lbl in enumerate(ordered_labels, start=1):
             spk_id = f"SPK_{rank}"
@@ -242,12 +313,52 @@ def main() -> None:
                         matched_voice = vp.get("voice")
                         matched_gender = vp.get("gender")
 
+            centroid_list.append(centroid)
+            cluster_meta.append({
+                "spk_id": spk_id,
+                "member_indices": member_indices,
+                "med_pitch": med_pitch,
+                "g_hint": g_hint,
+                "centroid": centroid,
+                "matched_speaker": matched_speaker,
+                "matched_voice": matched_voice,
+                "matched_gender": matched_gender,
+                "best_sim": best_sim,
+            })
+
+        emb_mat_all = np.stack(seg_embs, axis=0)
+        cent_mat_all = np.stack(centroid_list, axis=0) if centroid_list else np.zeros((0, emb_mat_all.shape[1]), dtype=np.float32)
+        seg_2d, cent_2d = project_to_2d(emb_mat_all, cent_mat_all)
+
+        # Pairwise cosine similarities (embeddings are L2-normalized)
+        seg_sim_mat = emb_mat_all @ emb_mat_all.T
+        cent_sim_mat = cent_mat_all @ cent_mat_all.T if len(centroid_list) > 0 else np.zeros((0, 0), dtype=np.float32)
+
+        for c_idx, cm in enumerate(cluster_meta):
+            spk_id = cm["spk_id"]
+            member_indices = cm["member_indices"]
+            med_pitch = cm["med_pitch"]
+            g_hint = cm["g_hint"]
+            centroid = cm["centroid"]
+            matched_speaker = cm["matched_speaker"]
+            matched_voice = cm["matched_voice"]
+            matched_gender = cm["matched_gender"]
+            best_sim = cm["best_sim"]
+
+            similarities = {}
+            for o_idx, o_cm in enumerate(cluster_meta):
+                if o_idx != c_idx:
+                    similarities[o_cm["spk_id"]] = round(float(cent_sim_mat[c_idx, o_idx]), 3)
+
             clusters_out.append({
                 "clusterId": spk_id,
                 "count": len(member_indices),
                 "medianPitchHz": round(med_pitch, 1) if med_pitch > 0 else None,
                 "genderHint": g_hint,
                 "centroid": [round(float(x), 5) for x in centroid.tolist()],
+                "x": round(float(cent_2d[c_idx, 0]), 4),
+                "y": round(float(cent_2d[c_idx, 1]), 4),
+                "similarities": similarities,
                 "matchedSpeaker": matched_speaker,
                 "matchedVoice": matched_voice,
                 "matchedGender": matched_gender,
@@ -257,12 +368,32 @@ def main() -> None:
             for i in member_indices:
                 sid = seg_valid_ids[i]
                 p = seg_pitches.get(sid, 0.0)
+                c_sim = round(float(np.dot(seg_embs[i], centroid)), 3)
+
+                # Top 4 nearest other segments by cosine similarity
+                row = seg_sim_mat[i].copy()
+                row[i] = -2.0
+                k = min(4, len(seg_valid_ids) - 1)
+                nearest = []
+                if k > 0:
+                    top_idx = np.argsort(row)[-k:][::-1]
+                    for j in top_idx:
+                        if row[j] > -1.5:
+                            nearest.append({
+                                "id": seg_valid_ids[int(j)],
+                                "sim": round(float(row[int(j)]), 3),
+                            })
+
                 seg_results[sid] = {
                     "clusterId": spk_id,
                     "pitchHz": round(p, 1) if p > 0 else (round(med_pitch, 1) if med_pitch > 0 else None),
                     "genderHint": g_hint if g_hint != "uncertain" else gender_from_pitch(p),
                     "matchedSpeaker": matched_speaker,
                     "matchedVoice": matched_voice,
+                    "x": round(float(seg_2d[i, 0]), 4),
+                    "y": round(float(seg_2d[i, 1]), 4),
+                    "centroidSim": c_sim,
+                    "nearest": nearest,
                 }
 
     # Add pitch-only info for short segments that didn't get clustered

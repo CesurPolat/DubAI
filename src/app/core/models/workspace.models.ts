@@ -4,7 +4,40 @@ export type AudioMixMode = 'original' | 'mix' | 'dubbed';
 
 export type SubtitleOverlayMode = 'both' | 'translated' | 'original' | 'off';
 
-export type InspectorTab = 'segments' | 'media';
+export type InspectorTab = 'segments' | 'vectors' | 'media';
+
+export interface VoiceVectorPoint {
+  segmentId: string;
+  clusterId: string;
+  x: number;
+  y: number;
+  pitchHz: number | null;
+  genderHint: 'female' | 'male' | 'uncertain';
+  centroidSim: number;
+  nearest: Array<{ id: string; sim: number }>;
+  matchedSpeaker: string | null;
+}
+
+export interface VoiceVectorCluster {
+  clusterId: string;
+  count: number;
+  x: number;
+  y: number;
+  medianPitchHz: number | null;
+  genderHint: 'female' | 'male' | 'uncertain';
+  similarities: Record<string, number>;
+  matchedSpeaker: string | null;
+  matchedVoice: string | null;
+  matchScore: number | null;
+}
+
+export interface VoiceVectorMapResult {
+  points: VoiceVectorPoint[];
+  clusters: VoiceVectorCluster[];
+  totalSegments: number;
+  embeddedSegments: number;
+  cached: boolean;
+}
 
 export interface EmbeddedSubtitleTrack {
   streamIndex: number;
