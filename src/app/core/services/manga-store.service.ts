@@ -8,6 +8,8 @@ import {
   MangaColorizeSettings,
   MangaInspectorTab,
   MangaPageItem,
+  MangaPageVersion,
+  MangaRevisionBaseMode,
   MangaViewMode,
   RETIRED_MANGA_MODEL_MAP,
   createDefaultMangaSettings
@@ -60,6 +62,7 @@ export class MangaStoreService {
   readonly pinMode = signal<boolean>(false);
   readonly selectedPinId = signal<string | null>(null);
   readonly isRefDropActive = signal<boolean>(false);
+  readonly compareLeftSource = signal<'original' | string>('original');
 
   readonly errorMessage = signal<string>('');
   readonly infoMessage = signal<string>('');
@@ -97,6 +100,12 @@ export class MangaStoreService {
     const page = this.activePage();
     if (!page) return -1;
     return this.pages().findIndex((p) => p.id === page.id);
+  });
+
+  readonly activePageVersion = computed<MangaPageVersion | null>(() => {
+    const page = this.activePage();
+    if (!page?.versions?.length) return null;
+    return page.versions.find((v) => v.id === page.activeVersionId) || page.versions[page.versions.length - 1];
   });
 
   readonly colorizedCount = computed<number>(
@@ -219,12 +228,44 @@ export class MangaStoreService {
               totalTokens: ch.usageStats?.totalTokens ?? 0,
               costUsd: ch.usageStats?.costUsd ?? 0
             },
-            pages: (ch.pages || []).map((p) => ({
-              ...p,
-              status: p.status === 'processing' ? 'pending' : p.status,
-              originalUrl: p.sourcePath ? this.bridge.getMediaUrl(p.sourcePath) : p.originalUrl,
-              colorizedUrl: p.colorizedPath ? this.bridge.getMediaUrl(p.colorizedPath) : p.colorizedUrl
-            })),
+            pages: (ch.pages || []).map((p) => {
+              const originalUrl = p.sourcePath ? this.bridge.getMediaUrl(p.sourcePath) : p.originalUrl;
+              const colorizedUrl = p.colorizedPath ? this.bridge.getMediaUrl(p.colorizedPath) : p.colorizedUrl;
+              let versions: MangaPageVersion[] = (p.versions || []).map((v) => ({
+                ...v,
+                outputUrl: v.outputPath ? this.bridge.getMediaUrl(v.outputPath) : v.outputUrl
+              }));
+              // Auto-migrate legacy colorized pages that predate version history
+              if (versions.length === 0 && p.colorizedPath) {
+                versions = [
+                  {
+                    id: makeId('ver'),
+                    versionNumber: 1,
+                    outputPath: p.colorizedPath,
+                    outputUrl: colorizedUrl || '',
+                    createdAt: p.updatedAt || new Date().toISOString(),
+                    styleName: p.lastStyleName || 'Renklendirme',
+                    modelUsed: p.lastModelUsed || '',
+                    usage: p.lastUsage,
+                    baseMode: 'original'
+                  }
+                ];
+              }
+              const activeVer =
+                versions.find((v) => v.id === p.activeVersionId) ||
+                (versions.length > 0 ? versions[versions.length - 1] : null);
+              return {
+                ...p,
+                status: p.status === 'processing' ? 'pending' : p.status,
+                originalUrl,
+                versions,
+                activeVersionId: activeVer?.id,
+                colorizedPath: activeVer?.outputPath || p.colorizedPath,
+                colorizedUrl: activeVer?.outputUrl || colorizedUrl,
+                revisionBaseMode:
+                  p.revisionBaseMode || (versions.length > 0 ? 'hybrid' : 'original')
+              };
+            }),
             characters: (ch.characters || []).map((c) => ({
               ...c,
               referenceImageUrl: c.referenceImagePath
@@ -626,6 +667,7 @@ export class MangaStoreService {
 
   selectPage(pageId: string): void {
     this.selectedPinId.set(null);
+    this.compareLeftSource.set('original');
     this.updateActiveChapter((ch) => ({
       ...ch,
       activePageId: pageId
@@ -744,6 +786,107 @@ export class MangaStoreService {
 
   setPageFixRef(pageId: string, enabled: boolean): void {
     this.setPageState(pageId, { useCurrentColorizedAsFixRef: enabled });
+  }
+
+  // Version History & Revision Base Controls
+  selectPageVersion(pageId: string, versionId: string): void {
+    const page = this.pages().find((p) => p.id === pageId);
+    const ver = page?.versions?.find((v) => v.id === versionId);
+    if (!page || !ver) return;
+
+    // Remove newly active version from extraRefVersionIds if it was marked there
+    const extraRefs = (page.extraRefVersionIds || []).filter((id) => id !== versionId);
+    // If compareLeftSource was pointing at this newly active version, fall back to 'original'
+    if (this.compareLeftSource() === versionId) {
+      this.compareLeftSource.set('original');
+    }
+
+    this.setPageState(pageId, {
+      activeVersionId: ver.id,
+      colorizedPath: ver.outputPath,
+      colorizedUrl: ver.outputUrl,
+      lastStyleName: ver.styleName,
+      lastModelUsed: ver.modelUsed,
+      lastUsage: ver.usage,
+      extraRefVersionIds: extraRefs
+    });
+  }
+
+  stepPageVersion(pageId: string, delta: -1 | 1): void {
+    const page = this.pages().find((p) => p.id === pageId);
+    const list = page?.versions || [];
+    if (list.length < 2) return;
+    const idx = list.findIndex((v) => v.id === page?.activeVersionId);
+    const currentIdx = idx === -1 ? list.length - 1 : idx;
+    const nextIdx = Math.max(0, Math.min(list.length - 1, currentIdx + delta));
+    if (nextIdx !== currentIdx) {
+      this.selectPageVersion(pageId, list[nextIdx].id);
+    }
+  }
+
+  deletePageVersion(pageId: string, versionId: string): void {
+    const page = this.pages().find((p) => p.id === pageId);
+    if (!page?.versions?.length) return;
+    const remaining = page.versions.filter((v) => v.id !== versionId);
+    const extraRefs = (page.extraRefVersionIds || []).filter((id) => id !== versionId);
+    if (this.compareLeftSource() === versionId) {
+      this.compareLeftSource.set('original');
+    }
+
+    if (remaining.length === 0) {
+      this.setPageState(pageId, {
+        versions: [],
+        activeVersionId: undefined,
+        colorizedPath: undefined,
+        colorizedUrl: undefined,
+        lastStyleName: undefined,
+        lastModelUsed: undefined,
+        lastUsage: undefined,
+        extraRefVersionIds: [],
+        revisionBaseMode: 'original',
+        status: page.status === 'done' ? 'pending' : page.status
+      });
+      return;
+    }
+
+    const nextActive =
+      page.activeVersionId === versionId
+        ? remaining[remaining.length - 1]
+        : remaining.find((v) => v.id === page.activeVersionId) || remaining[remaining.length - 1];
+
+    this.setPageState(pageId, {
+      versions: remaining,
+      activeVersionId: nextActive.id,
+      colorizedPath: nextActive.outputPath,
+      colorizedUrl: nextActive.outputUrl,
+      lastStyleName: nextActive.styleName,
+      lastModelUsed: nextActive.modelUsed,
+      lastUsage: nextActive.usage,
+      extraRefVersionIds: extraRefs
+    });
+  }
+
+  setPageBaseMode(pageId: string, mode: MangaRevisionBaseMode): void {
+    this.setPageState(pageId, { revisionBaseMode: mode });
+  }
+
+  toggleExtraVersionRef(pageId: string, versionId: string): void {
+    const page = this.pages().find((p) => p.id === pageId);
+    if (!page || page.activeVersionId === versionId) return;
+    const existing = page.extraRefVersionIds || [];
+    const next = existing.includes(versionId)
+      ? existing.filter((id) => id !== versionId)
+      : [...existing.slice(-1), versionId]; // keep max 2 extra version refs
+    this.setPageState(pageId, { extraRefVersionIds: next });
+  }
+
+  restoreVersionPins(pageId: string, versionId: string): void {
+    const page = this.pages().find((p) => p.id === pageId);
+    const ver = page?.versions?.find((v) => v.id === versionId);
+    if (!page || !ver?.pinsSnapshot?.length) return;
+    const cloned = ver.pinsSnapshot.map((p) => ({ ...p, id: makeId('pin') }));
+    this.setPageState(pageId, { revisionPins: cloned });
+    this.showInfo(`v${ver.versionNumber} pinleri (${cloned.length}) geri yüklendi.`);
   }
 
   // Settings
@@ -1027,10 +1170,26 @@ export class MangaStoreService {
           }))
           .filter((p) => !!p.note);
 
-        const currentColorizedRefPath =
-          page.useCurrentColorizedAsFixRef && page.colorizedPath
-            ? page.colorizedPath
-            : undefined;
+        const existingVersions = page.versions || [];
+        const activeVer =
+          existingVersions.find((v) => v.id === page.activeVersionId) ||
+          (existingVersions.length > 0 ? existingVersions[existingVersions.length - 1] : null);
+        const activeBasePath = activeVer?.outputPath || page.colorizedPath;
+
+        // Resolve effective base mode:
+        // If page has a colorized version, honor revisionBaseMode (defaulting to 'hybrid'); otherwise 'original'
+        const effectiveBaseMode: MangaRevisionBaseMode = activeBasePath
+          ? page.revisionBaseMode || 'hybrid'
+          : 'original';
+
+        const extraVersionRefPaths = (page.extraRefVersionIds || [])
+          .filter((id) => id !== activeVer?.id)
+          .map((id) => existingVersions.find((v) => v.id === id))
+          .filter((v): v is MangaPageVersion => !!v && !!v.outputPath)
+          .slice(0, 2)
+          .map((v) => ({ label: `v${v.versionNumber}`, path: v.outputPath }));
+
+        const pinsSnapshot = (page.revisionPins || []).map((p) => ({ ...p }));
 
         try {
           const result = await this.bridge.mangaColorizePage({
@@ -1048,16 +1207,41 @@ export class MangaStoreService {
             preserveSpeechBubbles: settings.preserveSpeechBubbles,
             preserveLineArt: settings.preserveLineArt,
             characters: enabledChars,
-            previousColorizedPath,
-            currentColorizedRefPath,
+            // Only send previous page ref when generating fresh from original; during revisions it hurts consistency
+            previousColorizedPath:
+              effectiveBaseMode === 'original' ? previousColorizedPath : undefined,
+            baseMode: effectiveBaseMode,
+            baseVersionPath: effectiveBaseMode !== 'original' ? activeBasePath : undefined,
+            extraVersionRefPaths: extraVersionRefPaths.length > 0 ? extraVersionRefPaths : undefined,
             revisionPins: revisionPinsPayload.length > 0 ? revisionPinsPayload : undefined,
             inputMaxEdge: settings.inputMaxEdge
           });
 
+          const outputUrl = this.bridge.getMediaUrl(result.outputPath);
+          const nextVersionNumber =
+            existingVersions.reduce((max, v) => Math.max(max, v.versionNumber), 0) + 1;
+          const newVersion: MangaPageVersion = {
+            id: makeId('ver'),
+            versionNumber: nextVersionNumber,
+            outputPath: result.outputPath,
+            outputUrl,
+            createdAt: new Date().toISOString(),
+            styleName: preset.name,
+            modelUsed: result.modelUsed,
+            usage: result.usage,
+            baseMode: effectiveBaseMode,
+            parentVersionId: effectiveBaseMode !== 'original' ? activeVer?.id : undefined,
+            pinsSnapshot: pinsSnapshot.length > 0 ? pinsSnapshot : undefined,
+            customPromptSnapshot: settings.customPrompt?.trim() || undefined
+          };
+
           this.setPageState(pageId, {
             status: 'done',
             colorizedPath: result.outputPath,
-            colorizedUrl: this.bridge.getMediaUrl(result.outputPath),
+            colorizedUrl: outputUrl,
+            versions: [...existingVersions, newVersion],
+            activeVersionId: newVersion.id,
+            revisionBaseMode: page.revisionBaseMode || 'hybrid',
             lastStyleName: preset.name,
             lastModelUsed: result.modelUsed,
             lastUsage: result.usage,

@@ -60,6 +60,9 @@ export interface MangaColorizeRequest {
   characters?: MangaCharacterPromptRef[];
   previousColorizedPath?: string;
   currentColorizedRefPath?: string;
+  baseMode?: 'original' | 'active-version' | 'hybrid';
+  baseVersionPath?: string;
+  extraVersionRefPaths?: Array<{ label: string; path: string }>;
   revisionPins?: MangaRevisionPinRef[];
   inputMaxEdge?: number;
 }
@@ -480,10 +483,48 @@ export class MangaService {
     return savePath;
   }
 
+  private resolveEffectiveBase(req: MangaColorizeRequest): {
+    mode: 'original' | 'active-version' | 'hybrid';
+    primaryPath: string;
+    hybridOriginalPath: string | null;
+  } {
+    const hasBaseVersion = !!req.baseVersionPath && fs.existsSync(req.baseVersionPath);
+    if (req.baseMode === 'active-version' && hasBaseVersion) {
+      return {
+        mode: 'active-version',
+        primaryPath: req.baseVersionPath!,
+        hybridOriginalPath: null
+      };
+    }
+    if (req.baseMode === 'hybrid' && hasBaseVersion) {
+      return {
+        mode: 'hybrid',
+        primaryPath: req.baseVersionPath!,
+        hybridOriginalPath: req.sourcePath
+      };
+    }
+    return {
+      mode: 'original',
+      primaryPath: req.sourcePath,
+      hybridOriginalPath: null
+    };
+  }
+
   private buildColorizationPrompt(req: MangaColorizeRequest): string {
-    const parts: string[] = [
-      'Colorize this black-and-white manga page into a full-color manga page.'
-    ];
+    const base = this.resolveEffectiveBase(req);
+    const parts: string[] = [];
+
+    if (base.mode === 'active-version') {
+      parts.push(
+        'DIRECT REVISION MODE: Image #1 is an ALREADY COLORIZED manga page. Edit this colorized image directly — preserve all existing colors, lighting, shading, backgrounds, and unaffected regions identically, and apply ONLY the requested fixes and directions below.'
+      );
+    } else if (base.mode === 'hybrid') {
+      parts.push(
+        'HYBRID REVISION MODE: Image #1 is the existing colorized version of this manga page (PRIMARY color, lighting, shading, and palette base). Image #2 is the original black-and-white ink scan (STRICT anchor for crisp line art, character faces, panel borders, and legible dialogue text). Keep Image #1 colors and atmosphere everywhere except the requested fixes below, while preserving Image #2 ink sharpness and text clarity.'
+      );
+    } else {
+      parts.push('Colorize this black-and-white manga page into a full-color manga page.');
+    }
 
     if (req.stylePrompt?.trim()) {
       parts.push(`Art style: ${req.styleName}. ${req.stylePrompt.trim()}`);
@@ -521,7 +562,19 @@ export class MangaService {
       );
     }
 
-    if (req.currentColorizedRefPath && fs.existsSync(req.currentColorizedRefPath)) {
+    const extraRefs = (req.extraVersionRefPaths || []).filter(
+      (r) => r.path && fs.existsSync(r.path)
+    );
+    if (extraRefs.length > 0) {
+      const labels = extraRefs.map((r) => r.label).join(', ');
+      parts.push(
+        `Additional earlier colorized version(s) of this page (${labels}) are also attached as secondary visual/palette references if helpful for the requested fixes.`
+      );
+    } else if (
+      base.mode === 'original' &&
+      req.currentColorizedRefPath &&
+      fs.existsSync(req.currentColorizedRefPath)
+    ) {
       parts.push(
         'REVISION MODE: An existing colorized attempt of this EXACT page is also provided as a reference image. Keep the good parts of that colorized version (overall palette, lighting, background colors, and already-correct areas) consistent, while strictly preserving the original black-and-white line art, and apply ONLY the requested fixes below.'
       );
@@ -660,22 +713,53 @@ export class MangaService {
         : rawModel;
 
     const maxEdge = req.inputMaxEdge;
-    const sourceDataUrl = this.fileToDataUrl(req.sourcePath, maxEdge);
+    const base = this.resolveEffectiveBase(req);
+    const primaryDataUrl = this.fileToDataUrl(base.primaryPath, maxEdge);
 
-    // Collect reference images (source B&W page first, then faulty colorized ref if in revision mode, then character refs, then previous page)
+    // Collect reference images in priority order:
+    // Image #1: Primary base (either selected colorized version in active-version/hybrid mode, or B&W original)
+    // Image #2 (hybrid only): B&W original ink line-art anchor
     const inputReferences: Array<{ type: 'image_url'; image_url: { url: string } }> = [
-      { type: 'image_url', image_url: { url: sourceDataUrl } }
+      { type: 'image_url', image_url: { url: primaryDataUrl } }
     ];
 
-    const hasCurrentFixRef =
-      !!req.currentColorizedRefPath && fs.existsSync(req.currentColorizedRefPath);
-    const currentFixRefDataUrl = hasCurrentFixRef
-      ? this.fileToDataUrl(req.currentColorizedRefPath!, maxEdge)
+    const hybridOriginalDataUrl = base.hybridOriginalPath
+      ? this.fileToDataUrl(base.hybridOriginalPath, maxEdge)
       : null;
-    if (currentFixRefDataUrl) {
+    if (hybridOriginalDataUrl) {
       inputReferences.push({
         type: 'image_url',
-        image_url: { url: currentFixRefDataUrl }
+        image_url: { url: hybridOriginalDataUrl }
+      });
+    }
+
+    // Optional extra past versions attached as secondary references
+    const extraVersionRefs = (req.extraVersionRefPaths || [])
+      .filter((r) => r.path && fs.existsSync(r.path))
+      .slice(0, 2)
+      .map((r) => ({
+        label: r.label,
+        dataUrl: this.fileToDataUrl(r.path, maxEdge)
+      }));
+    for (const ref of extraVersionRefs) {
+      inputReferences.push({
+        type: 'image_url',
+        image_url: { url: ref.dataUrl }
+      });
+    }
+
+    // Legacy fallback if caller used currentColorizedRefPath in original mode
+    const legacyFixRefDataUrl =
+      base.mode === 'original' &&
+      extraVersionRefs.length === 0 &&
+      !!req.currentColorizedRefPath &&
+      fs.existsSync(req.currentColorizedRefPath)
+        ? this.fileToDataUrl(req.currentColorizedRefPath, maxEdge)
+        : null;
+    if (legacyFixRefDataUrl) {
+      inputReferences.push({
+        type: 'image_url',
+        image_url: { url: legacyFixRefDataUrl }
       });
     }
 
@@ -813,16 +897,36 @@ export class MangaService {
       // 2. Fallback: OpenRouter Chat Completions API (/api/v1/chat/completions)
       const contentParts: Array<Record<string, unknown>> = [
         { type: 'text', text: prompt },
-        { type: 'image_url', image_url: { url: sourceDataUrl } }
+        { type: 'image_url', image_url: { url: primaryDataUrl } }
       ];
-      if (currentFixRefDataUrl) {
+      if (hybridOriginalDataUrl) {
+        contentParts.push({
+          type: 'text',
+          text: 'Original black-and-white manga scan (strict line art, face, and text anchor):'
+        });
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: hybridOriginalDataUrl }
+        });
+      }
+      for (const ref of extraVersionRefs) {
+        contentParts.push({
+          type: 'text',
+          text: `Additional past colorized version reference (${ref.label}):`
+        });
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: ref.dataUrl }
+        });
+      }
+      if (legacyFixRefDataUrl) {
         contentParts.push({
           type: 'text',
           text: 'Current colorized attempt of this page (keep good areas, fix the marked error locations):'
         });
         contentParts.push({
           type: 'image_url',
-          image_url: { url: currentFixRefDataUrl }
+          image_url: { url: legacyFixRefDataUrl }
         });
       }
       for (const ref of charRefs) {
@@ -1000,42 +1104,41 @@ export class MangaService {
     formData.append('model', 'gpt-image-1');
     formData.append('prompt', prompt);
 
-    const srcPrepared = this.prepareImageForApi(req.sourcePath, req.inputMaxEdge);
-    const srcFileName = srcPrepared.resized
-      ? `${path.basename(req.sourcePath, path.extname(req.sourcePath))}.png`
-      : path.basename(req.sourcePath);
-    formData.append(
-      'image[]',
-      new Blob([new Uint8Array(srcPrepared.buffer)], { type: srcPrepared.mime }),
-      srcFileName
-    );
+    const base = this.resolveEffectiveBase(req);
+    const appendImage = (filePath: string) => {
+      const prepared = this.prepareImageForApi(filePath, req.inputMaxEdge);
+      const fileName = prepared.resized
+        ? `${path.basename(filePath, path.extname(filePath))}.png`
+        : path.basename(filePath);
+      formData.append(
+        'image[]',
+        new Blob([new Uint8Array(prepared.buffer)], { type: prepared.mime }),
+        fileName
+      );
+    };
 
-    // Optional reference images
+    appendImage(base.primaryPath);
+    if (base.hybridOriginalPath) {
+      appendImage(base.hybridOriginalPath);
+    }
+
+    const extraVersionRefs = (req.extraVersionRefPaths || [])
+      .filter((r) => r.path && fs.existsSync(r.path))
+      .slice(0, 2);
+    for (const ref of extraVersionRefs) {
+      appendImage(ref.path);
+    }
+
+    // Optional character reference images
     const charRefs = (req.characters || [])
       .filter((c) => c.referenceImagePath && fs.existsSync(c.referenceImagePath))
       .slice(0, 2);
     for (const ref of charRefs) {
-      const refPrepared = this.prepareImageForApi(ref.referenceImagePath!, req.inputMaxEdge);
-      const refFileName = refPrepared.resized
-        ? `${path.basename(ref.referenceImagePath!, path.extname(ref.referenceImagePath!))}.png`
-        : path.basename(ref.referenceImagePath!);
-      formData.append(
-        'image[]',
-        new Blob([new Uint8Array(refPrepared.buffer)], { type: refPrepared.mime }),
-        refFileName
-      );
+      appendImage(ref.referenceImagePath!);
     }
 
     if (req.customPromptRefPath && fs.existsSync(req.customPromptRefPath)) {
-      const promptRefPrepared = this.prepareImageForApi(req.customPromptRefPath, req.inputMaxEdge);
-      const promptRefFileName = promptRefPrepared.resized
-        ? `${path.basename(req.customPromptRefPath, path.extname(req.customPromptRefPath))}.png`
-        : path.basename(req.customPromptRefPath);
-      formData.append(
-        'image[]',
-        new Blob([new Uint8Array(promptRefPrepared.buffer)], { type: promptRefPrepared.mime }),
-        promptRefFileName
-      );
+      appendImage(req.customPromptRefPath);
     }
 
     this.emitProgress({
@@ -1145,7 +1248,8 @@ export class MangaService {
       .trim()
       .replace(/\/+$/, '');
 
-    const imgBase64 = this.prepareImageForApi(req.sourcePath, req.inputMaxEdge).buffer.toString('base64');
+    const base = this.resolveEffectiveBase(req);
+    const imgBase64 = this.prepareImageForApi(base.primaryPath, req.inputMaxEdge).buffer.toString('base64');
 
     this.emitProgress({
       pageId: req.pageId,

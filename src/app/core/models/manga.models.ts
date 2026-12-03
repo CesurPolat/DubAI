@@ -53,6 +53,23 @@ export interface MangaRevisionPin {
   note: string;
 }
 
+export type MangaRevisionBaseMode = 'original' | 'active-version' | 'hybrid';
+
+export interface MangaPageVersion {
+  id: string;
+  versionNumber: number;
+  outputPath: string;
+  outputUrl: string;
+  createdAt: string;
+  styleName: string;
+  modelUsed: string;
+  usage?: MangaUsageMetrics;
+  baseMode: MangaRevisionBaseMode;
+  parentVersionId?: string;
+  pinsSnapshot?: MangaRevisionPin[];
+  customPromptSnapshot?: string;
+}
+
 export interface MangaPageItem {
   id: string;
   fileName: string;
@@ -60,6 +77,10 @@ export interface MangaPageItem {
   originalUrl: string;
   colorizedPath?: string;
   colorizedUrl?: string;
+  versions?: MangaPageVersion[];
+  activeVersionId?: string;
+  revisionBaseMode?: MangaRevisionBaseMode;
+  extraRefVersionIds?: string[];
   status: MangaPageStatus;
   errorMessage?: string;
   lastStyleName?: string;

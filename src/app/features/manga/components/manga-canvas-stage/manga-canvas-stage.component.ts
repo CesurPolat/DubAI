@@ -1,5 +1,6 @@
 import { Component, ElementRef, HostListener, ViewChild, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAddPhotoAlternate,
@@ -22,7 +23,7 @@ import { MangaViewMode } from '../../../../core/models/manga.models';
 @Component({
   selector: 'app-manga-canvas-stage',
   standalone: true,
-  imports: [CommonModule, NgIcon],
+  imports: [CommonModule, FormsModule, NgIcon],
   providers: [
     provideIcons({
       matAddPhotoAlternate,
@@ -67,6 +68,45 @@ export class MangaCanvasStageComponent {
     return `${Math.max(1, Math.round(s.w * scale))}×${Math.max(1, Math.round(s.h * scale))}`;
   });
   readonly colorizedDims = signal<string>('');
+
+  readonly comparableVersions = computed(() => {
+    const page = this.store.activePage();
+    if (!page?.versions?.length) return [];
+    return page.versions.filter((v) => v.id !== page.activeVersionId);
+  });
+
+  readonly compareLeftUrl = computed<string>(() => {
+    const page = this.store.activePage();
+    if (!page) return '';
+    const leftId = this.store.compareLeftSource();
+    if (leftId !== 'original') {
+      const ver = page.versions?.find((v) => v.id === leftId);
+      if (ver?.outputUrl) return ver.outputUrl;
+    }
+    return page.originalUrl;
+  });
+
+  readonly compareLeftLabel = computed<string>(() => {
+    const page = this.store.activePage();
+    const leftId = this.store.compareLeftSource();
+    if (leftId !== 'original') {
+      const ver = page?.versions?.find((v) => v.id === leftId);
+      if (ver) return `v${ver.versionNumber}`;
+    }
+    return 'Orijinal';
+  });
+
+  readonly activeVersionLabel = computed<string>(() => {
+    const ver = this.store.activePageVersion();
+    return ver ? `v${ver.versionNumber}` : 'Renkli';
+  });
+
+  readonly activeVersionIndex = computed<number>(() => {
+    const page = this.store.activePage();
+    if (!page?.versions?.length) return -1;
+    const idx = page.versions.findIndex((v) => v.id === page.activeVersionId);
+    return idx === -1 ? page.versions.length - 1 : idx;
+  });
 
   onOriginalImageLoad(event: Event): void {
     const img = event.target as HTMLImageElement | null;

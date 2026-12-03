@@ -24,7 +24,8 @@ import {
   MANGA_INPUT_MAX_EDGE_OPTIONS,
   MANGA_OPENROUTER_MODELS,
   MANGA_STYLE_PRESETS,
-  MangaProvider
+  MangaProvider,
+  MangaRevisionBaseMode
 } from '../../../../core/models/manga.models';
 
 @Component({
@@ -66,6 +67,39 @@ export class MangaInspectorComponent {
   activeInputResDesc(): string {
     const val = this.store.activeChapter().settings.inputMaxEdge ?? 1280;
     return this.inputMaxEdgeOptions.find((o) => o.value === val)?.desc || '';
+  }
+
+  activeBaseMode(): MangaRevisionBaseMode {
+    const pg = this.store.activePage();
+    if (!pg?.versions?.length) return 'original';
+    return pg.revisionBaseMode || 'hybrid';
+  }
+
+  baseModeDescription(): string {
+    const mode = this.activeBaseMode();
+    const verNum = this.store.activePageVersion()?.versionNumber ?? 1;
+    if (mode === 'hybrid') {
+      return `v${verNum} renk/ışık bazı + Orijinal S/B çizgi & metin çapası birlikte gönderilir.`;
+    }
+    if (mode === 'active-version') {
+      return `Doğrudan v${verNum} düzenlenir; mevcut renkler korunur, yalnızca pin/notlar değişir.`;
+    }
+    return 'Siyah-beyaz orijinalden sıfırdan yeni bir renkli sürüm üretilir.';
+  }
+
+  activeActionLabel(): string {
+    const pg = this.store.activePage();
+    const ver = this.store.activePageVersion();
+    if (!pg || !ver) return 'Aktif Sayfayı Renklendir';
+    const mode = this.activeBaseMode();
+    if (mode === 'original') return 'Orijinalden Yeni Sürüm Üret';
+    if (mode === 'hybrid') return `v${ver.versionNumber} + Orijinal ile Revize Et`;
+    return `v${ver.versionNumber} Üzerinden Revize Et`;
+  }
+
+  isExtraVersionRef(versionId: string): boolean {
+    const pg = this.store.activePage();
+    return !!pg?.extraRefVersionIds?.includes(versionId);
   }
 
   onPromptRefDragOver(event: DragEvent): void {

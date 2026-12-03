@@ -1,44 +1,62 @@
 <main class="h-full flex flex-col bg-[#070a12] select-none overflow-hidden">
   <!-- Stage Toolbar -->
   <div class="h-11 shrink-0 bg-[#0d1320]/90 border-b border-white/[0.08] px-3 flex items-center justify-between gap-2">
-    <!-- View Mode Switcher -->
-    <div class="flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg p-0.5 text-xs">
-      <button
-        (click)="setViewMode('split')"
-        class="px-2.5 py-1 rounded-md transition cursor-pointer"
-        [ngClass]="store.viewMode() === 'split'
-          ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
-          : 'text-slate-400 hover:text-slate-200'"
-      >
-        Karşılaştır
-      </button>
-      <button
-        (click)="setViewMode('colorized')"
-        class="px-2.5 py-1 rounded-md transition cursor-pointer"
-        [ngClass]="store.viewMode() === 'colorized'
-          ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
-          : 'text-slate-400 hover:text-slate-200'"
-      >
-        Renkli
-      </button>
-      <button
-        (click)="setViewMode('original')"
-        class="px-2.5 py-1 rounded-md transition cursor-pointer"
-        [ngClass]="store.viewMode() === 'original'
-          ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
-          : 'text-slate-400 hover:text-slate-200'"
-      >
-        Orijinal
-      </button>
-      <button
-        (click)="setViewMode('side-by-side')"
-        class="hidden md:inline-block px-2.5 py-1 rounded-md transition cursor-pointer"
-        [ngClass]="store.viewMode() === 'side-by-side'
-          ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
-          : 'text-slate-400 hover:text-slate-200'"
-      >
-        Yan Yana
-      </button>
+    <!-- View Mode Switcher & Compare Source -->
+    <div class="flex items-center gap-1.5">
+      <div class="flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg p-0.5 text-xs">
+        <button
+          (click)="setViewMode('split')"
+          class="px-2.5 py-1 rounded-md transition cursor-pointer"
+          [ngClass]="store.viewMode() === 'split'
+            ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
+            : 'text-slate-400 hover:text-slate-200'"
+        >
+          Karşılaştır
+        </button>
+        <button
+          (click)="setViewMode('colorized')"
+          class="px-2.5 py-1 rounded-md transition cursor-pointer"
+          [ngClass]="store.viewMode() === 'colorized'
+            ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
+            : 'text-slate-400 hover:text-slate-200'"
+        >
+          Renkli
+        </button>
+        <button
+          (click)="setViewMode('original')"
+          class="px-2.5 py-1 rounded-md transition cursor-pointer"
+          [ngClass]="store.viewMode() === 'original'
+            ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
+            : 'text-slate-400 hover:text-slate-200'"
+        >
+          Orijinal
+        </button>
+        <button
+          (click)="setViewMode('side-by-side')"
+          class="hidden md:inline-block px-2.5 py-1 rounded-md transition cursor-pointer"
+          [ngClass]="store.viewMode() === 'side-by-side'
+            ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
+            : 'text-slate-400 hover:text-slate-200'"
+        >
+          Yan Yana
+        </button>
+      </div>
+
+      @if ((store.viewMode() === 'split' || store.viewMode() === 'side-by-side') && comparableVersions().length > 0) {
+        <select
+          [ngModel]="store.compareLeftSource()"
+          (ngModelChange)="store.compareLeftSource.set($event)"
+          class="bg-[#0b0f19] border border-white/[0.1] hover:border-fuchsia-400/50 rounded-lg px-2 py-1 text-[11px] font-mono-code text-slate-200 outline-none cursor-pointer"
+          title="Sol tarafta kıyaslanacak kaynağı seç (Orijinal veya eski sürümler)"
+        >
+          <option value="original" class="bg-[#0b0f19] text-slate-100">Sol: Orijinal</option>
+          @for (ver of comparableVersions(); track ver.id) {
+            <option [value]="ver.id" class="bg-[#0b0f19] text-slate-100">
+              Sol: v{{ ver.versionNumber }}
+            </option>
+          }
+        </select>
+      }
     </div>
 
     <!-- Page Stepper -->
@@ -183,15 +201,15 @@
               draggable="false"
             />
 
-            <!-- Top Layer: Original B&W clipped to left of slider -->
+            <!-- Top Layer: Compare Left (Original B&W or selected past version) clipped to left of slider -->
             <div
               class="absolute inset-0 overflow-hidden pointer-events-none"
               [style.clip-path]="'inset(0 ' + (100 - store.splitPosition()) + '% 0 0)'"
             >
               <img
-                [src]="page.originalUrl"
-                [alt]="page.fileName + ' (Orijinal)'"
-                (load)="onOriginalImageLoad($event)"
+                [src]="compareLeftUrl()"
+                [alt]="page.fileName + ' (' + compareLeftLabel() + ')'"
+                (load)="store.compareLeftSource() === 'original' && onOriginalImageLoad($event)"
                 class="w-full h-full object-contain select-none"
                 draggable="false"
               />
@@ -199,10 +217,10 @@
 
             <!-- Corner Labels -->
             <span class="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm border border-white/10 text-[10px] font-medium text-slate-200 pointer-events-none">
-              Orijinal
+              {{ compareLeftLabel() }}
             </span>
             <span class="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-fuchsia-600/80 backdrop-blur-sm border border-fuchsia-300/30 text-[10px] font-medium text-white pointer-events-none">
-              Renkli
+              {{ activeVersionLabel() }}
             </span>
 
             <!-- Revision Pins Overlay -->
@@ -225,13 +243,13 @@
           <div class="flex items-center justify-center gap-4 max-h-[calc(100vh-11rem)]">
             <div class="relative rounded-xl overflow-hidden border border-white/10 shadow-xl">
               <img
-                [src]="page.originalUrl"
+                [src]="compareLeftUrl()"
                 [alt]="page.fileName"
-                (load)="onOriginalImageLoad($event)"
+                (load)="store.compareLeftSource() === 'original' && onOriginalImageLoad($event)"
                 class="block max-h-[calc(100vh-12rem)] max-w-[30vw] object-contain pointer-events-none"
                 draggable="false"
               />
-              <span class="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-slate-200">Orijinal</span>
+              <span class="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-slate-200">{{ compareLeftLabel() }}</span>
             </div>
             <div
               #sideColorContainer
@@ -241,12 +259,12 @@
             >
               <img
                 [src]="page.colorizedUrl"
-                [alt]="page.fileName + ' (Renkli)'"
+                [alt]="page.fileName + ' (' + activeVersionLabel() + ')'"
                 (load)="onColorizedImageLoad($event)"
                 class="block max-h-[calc(100vh-12rem)] max-w-[30vw] object-contain pointer-events-none"
                 draggable="false"
               />
-              <span class="absolute top-2 left-2 px-2 py-0.5 rounded bg-fuchsia-600/85 text-[10px] text-white">Renkli</span>
+              <span class="absolute top-2 left-2 px-2 py-0.5 rounded bg-fuchsia-600/85 text-[10px] text-white">{{ activeVersionLabel() }}</span>
               <ng-container *ngTemplateOutlet="pinsOverlay; context: { page: page }"></ng-container>
             </div>
           </div>
@@ -359,6 +377,27 @@
           >
             Girdi: {{ originalDims() }}@if (sentInputDims()) { <span class="text-sky-300">→ {{ sentInputDims() }}</span> } px
           </button>
+        }
+        @if ((page.versions?.length || 0) > 1) {
+          <div class="inline-flex items-center gap-0.5 font-mono-code text-[10px] text-fuchsia-200 bg-fuchsia-500/15 border border-fuchsia-400/30 rounded px-1 py-0.5 shrink-0">
+            <button
+              (click)="store.stepPageVersion(page.id, -1)"
+              [disabled]="activeVersionIndex() <= 0"
+              class="px-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
+              title="Önceki sürüm"
+            >
+              ‹
+            </button>
+            <span class="px-0.5">{{ activeVersionLabel() }}/{{ page.versions!.length }}</span>
+            <button
+              (click)="store.stepPageVersion(page.id, 1)"
+              [disabled]="activeVersionIndex() >= page.versions!.length - 1"
+              class="px-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
+              title="Sonraki sürüm"
+            >
+              ›
+            </button>
+          </div>
         }
         @if (page.colorizedUrl && colorizedDims()) {
           <span class="font-mono-code text-[10px] text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 px-1.5 py-0.5 rounded shrink-0">
