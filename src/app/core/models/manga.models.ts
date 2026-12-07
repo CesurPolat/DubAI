@@ -4,7 +4,7 @@ export type MangaPageStatus = 'pending' | 'processing' | 'done' | 'already-color
 
 export type MangaViewMode = 'split' | 'colorized' | 'original' | 'side-by-side';
 
-export type MangaInspectorTab = 'adjust' | 'style' | 'engine';
+export type MangaInspectorTab = 'adjust' | 'style' | 'rag' | 'engine';
 
 export interface MangaStylePreset {
   id: string;

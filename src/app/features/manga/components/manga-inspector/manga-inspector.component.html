@@ -32,6 +32,22 @@
       }
     </button>
     <button
+      (click)="store.inspectorTab.set('rag')"
+      class="px-2 flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer shrink-0"
+      [ngClass]="store.inspectorTab() === 'rag'
+        ? 'bg-violet-500/25 text-violet-200 border border-violet-400/35'
+        : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+      title="Modele gönderilen RAG pasajları, tespit edilen sahne ve ref görseller"
+    >
+      <ng-icon name="matHub" class="text-sm"></ng-icon>
+      <span>RAG</span>
+      @if (store.activePageRagTrace(); as tr) {
+        <span class="px-1 rounded-full bg-violet-500/35 text-violet-100 text-[9px] font-mono-code">
+          {{ tr.ragPassages.length }}
+        </span>
+      }
+    </button>
+    <button
       (click)="store.inspectorTab.set('engine')"
       class="px-2.5 flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer shrink-0"
       [ngClass]="store.inspectorTab() === 'engine'
@@ -563,6 +579,246 @@
           </div>
         }
       </section>
+    }
+
+    <!-- TAB 3B: RAG & SENT CONTEXT INSPECTOR -->
+    @if (store.inspectorTab() === 'rag') {
+      @if (store.activePageRagTrace(); as trace) {
+        <div class="space-y-3.5 select-text">
+          <!-- Header summary -->
+          <div class="rounded-xl border border-violet-400/25 bg-violet-500/[0.08] p-3 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-semibold text-violet-200 flex items-center gap-1.5">
+                <ng-icon name="matHub" class="text-sm"></ng-icon>
+                <span>{{ trace.seriesName || 'Seri Hafızası Bağlı Değil' }}</span>
+              </span>
+              <span class="text-[10px] font-mono-code text-slate-400">
+                {{ trace.timestamp | date: 'HH:mm:ss' }}
+              </span>
+            </div>
+            <p class="text-[10px] text-slate-400">
+              Bu sayfanın son renklendirmesinde modele gönderilen sahne analizi, görsel referanslar ve RAG metinleri.
+            </p>
+          </div>
+
+          <!-- 1. VLM Detected Scene -->
+          @if (trace.vlmError) {
+            <div class="rounded-xl border border-amber-400/30 bg-amber-500/10 p-2.5 text-[10px] text-amber-200 space-y-0.5">
+              <div class="font-semibold">Sahne Analizi (VLM) Uyarısı{{ trace.vlmModel ? ' (' + trace.vlmModel + ')' : '' }}</div>
+              <div class="text-amber-200/80 break-words">{{ trace.vlmError }}</div>
+            </div>
+          }
+          @if (trace.detectedScene; as scene) {
+            <section class="rounded-xl border border-sky-400/25 bg-sky-500/[0.06] p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                  Otomatik Sahne Analizi (VLM)
+                </div>
+                @if (trace.vlmModel) {
+                  <span class="text-[9px] font-mono-code text-slate-400">{{ trace.vlmModel }}</span>
+                }
+              </div>
+              @if (scene.summary) {
+                <p class="text-[11px] text-slate-200 leading-relaxed">{{ scene.summary }}</p>
+              }
+              @if (scene.characters.length > 0) {
+                <div class="flex flex-wrap gap-1">
+                  @for (cName of scene.characters; track cName) {
+                    <span class="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 text-[10px] text-sky-100">
+                      👤 {{ cName }}
+                    </span>
+                  }
+                </div>
+              }
+              @if (scene.location) {
+                <div class="text-[11px] text-emerald-200">
+                  📍 Mekan: <strong>{{ scene.location }}</strong>
+                </div>
+              }
+              @if (scene.visualKeywords.length > 0) {
+                <div class="flex flex-wrap gap-1 pt-0.5">
+                  @for (kw of scene.visualKeywords; track kw) {
+                    <span class="px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] text-slate-300 font-mono-code">
+                      #{{ kw }}
+                    </span>
+                  }
+                </div>
+              }
+            </section>
+          }
+
+          <!-- 1B. 2-Hop Wiki Graph Resolution -->
+          @if (trace.wikiGraphHops && trace.wikiGraphHops.length > 0) {
+            <section class="rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3 space-y-2">
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                Wiki Bilgi Grafiği Çözümlemeleri ({{ trace.wikiGraphHops.length }})
+              </div>
+              <div class="space-y-1.5">
+                @for (hop of trace.wikiGraphHops; track $index) {
+                  <div class="rounded-lg border border-white/[0.07] bg-black/30 px-2.5 py-1.5 text-[10px] space-y-0.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-slate-200 font-medium truncate">
+                        {{ hop.source }} <span class="text-amber-300">─({{ hop.relation }})→</span> {{ hop.target }}
+                      </span>
+                      @if (hop.hasImage) {
+                        <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 text-[9px] shrink-0">Ref ✓</span>
+                      }
+                    </div>
+                    @if (hop.excerpt) {
+                      <div class="text-[9px] text-slate-400 line-clamp-2">{{ hop.excerpt }}</div>
+                    }
+                  </div>
+                }
+              </div>
+            </section>
+          }
+
+          <!-- 2. Sent Reference Images (Character + Scene/Location) -->
+          <section class="space-y-2">
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-fuchsia-300">
+              Modele Giden Ref Görseller
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              @for (chRef of trace.sentCharacterRefs; track chRef.name) {
+                @if (chRef.referenceImagePath) {
+                  <div class="rounded-lg border border-white/[0.1] bg-black/35 overflow-hidden flex flex-col">
+                    <div class="h-24 bg-slate-900 overflow-hidden">
+                      <img
+                        [src]="store.getMediaUrl(chRef.referenceImagePath)"
+                        [alt]="chRef.name"
+                        class="w-full h-full object-cover object-top"
+                      />
+                    </div>
+                    <div class="px-2 py-1.5 space-y-0.5">
+                      <div class="text-[10px] font-semibold text-white truncate" [title]="chRef.name">
+                        {{ chRef.name }}
+                      </div>
+                      <div class="text-[9px] text-slate-400 truncate">
+                        {{ chRef.hairColor || 'Karakter Ref' }}
+                      </div>
+                    </div>
+                  </div>
+                }
+              }
+
+              @for (scRef of trace.sentSceneRefs; track scRef.path) {
+                <div class="rounded-lg border border-emerald-400/30 bg-emerald-500/[0.06] overflow-hidden flex flex-col">
+                  <div class="h-24 bg-slate-900 overflow-hidden">
+                    <img
+                      [src]="store.getMediaUrl(scRef.path)"
+                      [alt]="scRef.label"
+                      class="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div class="px-2 py-1.5 space-y-0.5">
+                    <div class="text-[10px] font-semibold text-emerald-200 truncate" [title]="scRef.label">
+                      {{ scRef.label }}
+                    </div>
+                    <div class="text-[9px] text-emerald-300/75">Sahne / Katalog Ref</div>
+                  </div>
+                </div>
+              }
+            </div>
+
+            @if (!hasAnySentRefImage()) {
+              <div class="rounded-lg border border-dashed border-white/[0.1] p-3 text-[11px] text-slate-500 text-center">
+                Bu istekte ekstra karakter veya katalog ref görseli gönderilmedi.
+              </div>
+            }
+          </section>
+
+          <!-- 3. Character Color Specs Sent in Prompt -->
+          @if (trace.sentCharacterRefs.length > 0) {
+            <section class="space-y-1.5">
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Prompt'a Giren Karakter Profilleri ({{ trace.sentCharacterRefs.length }})
+              </div>
+              <div class="space-y-1">
+                @for (ch of trace.sentCharacterRefs; track ch.name) {
+                  <div class="rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 py-1.5 text-[10px] space-y-0.5">
+                    <div class="font-semibold text-slate-100">{{ ch.name }}</div>
+                    <div class="text-slate-400">
+                      @if (ch.hairColor) { <span>Saç: {{ ch.hairColor }}</span> }
+                      @if (ch.eyeColor) { <span> • Göz: {{ ch.eyeColor }}</span> }
+                      @if (ch.outfitColor) { <span> • Kıyafet: {{ ch.outfitColor }}</span> }
+                    </div>
+                  </div>
+                }
+              </div>
+            </section>
+          }
+
+          <!-- 4. Matched Locations -->
+          @if (trace.matchedLocations.length > 0) {
+            <section class="space-y-1.5">
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+                Eşleşen Mekan Atmosferi ({{ trace.matchedLocations.length }})
+              </div>
+              @for (loc of trace.matchedLocations; track loc.name) {
+                <div class="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.05] px-2.5 py-2 text-[10px] space-y-0.5">
+                  <div class="font-semibold text-emerald-200">{{ loc.name }}</div>
+                  <div class="text-slate-300">{{ loc.visualAtmosphere }}</div>
+                  @if (loc.paletteNotes) {
+                    <div class="text-slate-400">Palet: {{ loc.paletteNotes }}</div>
+                  }
+                </div>
+              }
+            </section>
+          }
+
+          <!-- 5. RAG Passages -->
+          <section class="space-y-1.5">
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-violet-300">
+              RAG'dan Çekilen LN / Wiki Pasajları ({{ trace.ragPassages.length }})
+            </div>
+            @if (trace.ragPassages.length === 0) {
+              <div class="rounded-lg border border-dashed border-white/[0.1] p-3 text-[11px] text-slate-500 text-center">
+                Eşleşen RAG pasajı yok.
+              </div>
+            } @else {
+              <div class="space-y-2">
+                @for (p of trace.ragPassages; track $index) {
+                  <div class="rounded-lg border border-white/[0.08] bg-black/35 p-2.5 space-y-1">
+                    <div class="flex items-center justify-between gap-2 text-[10px] font-mono-code">
+                      <span class="text-violet-300 truncate">{{ p.docTitle }}</span>
+                      @if (p.volumeTag) {
+                        <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 shrink-0">{{ p.volumeTag }}</span>
+                      }
+                    </div>
+                    <p class="text-[11px] text-slate-300 leading-relaxed whitespace-pre-wrap">{{ p.text }}</p>
+                  </div>
+                }
+              </div>
+            }
+          </section>
+
+          <!-- 6. Collapsible Full Prompt Sent to Model -->
+          <section class="space-y-1.5">
+            <button
+              type="button"
+              (click)="showFullRagPrompt.set(!showFullRagPrompt())"
+              class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.06] text-[11px] font-medium text-slate-300 transition cursor-pointer"
+            >
+              <span>Modele Giden Tam Prompt ({{ trace.finalPrompt.length }} krk)</span>
+              <span class="text-slate-500">{{ showFullRagPrompt() ? '▲ Gizle' : '▼ Göster' }}</span>
+            </button>
+            @if (showFullRagPrompt()) {
+              <pre class="rounded-lg border border-white/[0.08] bg-black/50 p-2.5 text-[10px] font-mono-code text-slate-300 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">{{ trace.finalPrompt }}</pre>
+            }
+          </section>
+        </div>
+      } @else {
+        <div class="py-10 px-4 text-center space-y-2">
+          <div class="w-10 h-10 mx-auto rounded-xl bg-violet-500/15 border border-violet-400/30 flex items-center justify-center text-violet-300">
+            <ng-icon name="matHub" class="text-xl"></ng-icon>
+          </div>
+          <div class="text-xs font-semibold text-slate-200">Henüz RAG İz Kaydı Yok</div>
+          <p class="text-[11px] text-slate-400 leading-relaxed">
+            Üst bardan bir <strong>Seri Hafızası</strong> seçip bu sayfayı renklendirdiğinde, VLM sahne analizi, seçilen karakter/mekan ref görselleri, LN/Wiki RAG pasajları ve modele giden tam prompt burada canlı olarak görünür.
+          </p>
+        </div>
+      }
     }
 
     <!-- TAB 3: AI ENGINE & LOCAL PYTHON -->

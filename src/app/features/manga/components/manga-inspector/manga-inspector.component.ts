@@ -11,6 +11,7 @@ import {
   matDeleteOutline,
   matErrorOutline,
   matFolderOpen,
+  matHub,
   matImage,
   matPalette,
   matPeople,
@@ -41,6 +42,7 @@ import {
       matDeleteOutline,
       matErrorOutline,
       matFolderOpen,
+      matHub,
       matImage,
       matPalette,
       matPeople,
@@ -59,6 +61,16 @@ export class MangaInspectorComponent {
   readonly inputMaxEdgeOptions = MANGA_INPUT_MAX_EDGE_OPTIONS;
   readonly isDragOverPromptRef = signal<boolean>(false);
   readonly dragOverCharId = signal<string | null>(null);
+  readonly showFullRagPrompt = signal<boolean>(false);
+
+  hasAnySentRefImage(): boolean {
+    const tr = this.store.activePageRagTrace();
+    if (!tr) return false;
+    return (
+      tr.sentSceneRefs.length > 0 ||
+      tr.sentCharacterRefs.some((c) => !!c.referenceImagePath)
+    );
+  }
 
   selectProvider(provider: MangaProvider): void {
     this.store.updateSettings({ provider });

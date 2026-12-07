@@ -16,6 +16,7 @@ import {
 } from '../models/manga.models';
 import type {
   MangaLocalCheckResult,
+  MangaRagDebugTrace,
   OpenRouterCreditsSummary,
   SelectedMangaImage
 } from '../../../../electron/services/manga.service';
@@ -63,6 +64,7 @@ export class MangaStoreService {
   readonly selectedPinId = signal<string | null>(null);
   readonly isRefDropActive = signal<boolean>(false);
   readonly compareLeftSource = signal<'original' | string>('original');
+  readonly ragTraceByPage = signal<Record<string, MangaRagDebugTrace>>({});
 
   readonly errorMessage = signal<string>('');
   readonly infoMessage = signal<string>('');
@@ -159,6 +161,16 @@ export class MangaStoreService {
     return this.avgCostPerPage() * this.pendingCount();
   });
 
+  readonly activePageRagTrace = computed<MangaRagDebugTrace | null>(() => {
+    const pg = this.activePage();
+    if (!pg) return null;
+    return this.ragTraceByPage()[pg.id] || null;
+  });
+
+  getMediaUrl(filePath: string): string {
+    return this.bridge.getMediaUrl(filePath);
+  }
+
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private cancelRequested = false;
   private pauseRequested = false;
@@ -166,6 +178,12 @@ export class MangaStoreService {
 
   constructor() {
     this.bridge.onMangaProgress((ev) => {
+      if (ev.ragTrace) {
+        this.ragTraceByPage.update((map) => ({
+          ...map,
+          [ev.pageId]: ev.ragTrace!
+        }));
+      }
       const current = this.batchState();
       if (!current.running) return;
       const baseFraction = current.total > 0 ? current.currentIndex / current.total : 0;
@@ -1229,6 +1247,12 @@ export class MangaStoreService {
             inputMaxEdge: settings.inputMaxEdge
           });
 
+          if (result.ragTrace) {
+            this.ragTraceByPage.update((map) => ({
+              ...map,
+              [pageId]: result.ragTrace!
+            }));
+          }
           const outputUrl = this.bridge.getMediaUrl(result.outputPath);
           const nextVersionNumber =
             existingVersions.reduce((max, v) => Math.max(max, v.versionNumber), 0) + 1;

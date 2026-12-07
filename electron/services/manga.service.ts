@@ -5,7 +5,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PDFDocument } from 'pdf-lib';
 import { ConfigService, MangaProvider } from './config.service';
-import type { SeriesBrainService } from './series-brain.service';
+import type {
+  MangaDetectedSceneHint,
+  SeriesBrainService,
+  WikiGraphHopTrace
+} from './series-brain.service';
 
 const execFilePromise = promisify(execFile);
 
@@ -69,6 +73,7 @@ export interface MangaColorizeRequest {
   seriesId?: string;
   volumeTag?: string;
   seriesContextPrompt?: string;
+  seriesSceneRefPaths?: Array<{ label: string; path: string }>;
 }
 
 export interface MangaUsageMetrics {
@@ -91,11 +96,47 @@ export interface OpenRouterCreditsSummary {
   error?: string;
 }
 
+export interface MangaRagDebugTrace {
+  pageId: string;
+  timestamp: number;
+  seriesName?: string;
+  vlmModel?: string;
+  vlmError?: string;
+  detectedScene?: {
+    characters: string[];
+    relationClues?: string[];
+    location: string;
+    visualKeywords: string[];
+    summary: string;
+  } | null;
+  wikiGraphHops?: WikiGraphHopTrace[];
+  sentCharacterRefs: Array<{
+    name: string;
+    hairColor?: string;
+    eyeColor?: string;
+    outfitColor?: string;
+    referenceImagePath?: string;
+  }>;
+  sentSceneRefs: Array<{ label: string; path: string }>;
+  matchedLocations: Array<{
+    name: string;
+    visualAtmosphere: string;
+    paletteNotes?: string;
+  }>;
+  ragPassages: Array<{
+    docTitle: string;
+    volumeTag?: string;
+    text: string;
+  }>;
+  finalPrompt: string;
+}
+
 export interface MangaColorizeResult {
   outputPath: string;
   providerUsed: MangaProvider;
   modelUsed: string;
   usage: MangaUsageMetrics;
+  ragTrace?: MangaRagDebugTrace;
 }
 
 export interface MangaExportPageItem {
@@ -114,6 +155,7 @@ export interface MangaProgressEvent {
   stage: string;
   label: string;
   progress: number;
+  ragTrace?: MangaRagDebugTrace;
 }
 
 function naturalSort(a: string, b: string): number {
@@ -538,9 +580,13 @@ export class MangaService {
 
     if (req.preserveLineArt) {
       parts.push(
-        'Strictly preserve all original black ink line art, panel borders, screentone structure, character expressions, and composition without redrawing or distorting faces or anatomy.'
+        'STRICT GEOMETRY & HAIRSTYLE LOCK: Preserve 100% of the original black ink line art, character hairstyles (exact hair length, bangs, strands, parting), facial expressions, body proportions, clothing folds/cuts, panel borders, white gutters, and composition from the target manga page. NEVER redraw, restyle, lengthen, shorten, or replace any character hairstyle or outfit shape—even if a reference image or note shows the character at a different age or with a different hairstyle.'
       );
     }
+
+    parts.push(
+      'INTRA-PAGE PANEL CONSISTENCY: Keep hair hue, eye hue, skin tone, and clothing colors 100% identical for the same character across EVERY panel on this page. Keep lighting temperature and background palette consistent across panels in the same scene, and keep all panel borders and white gutters clean and razor-sharp.'
+    );
 
     if (req.preserveSpeechBubbles) {
       parts.push(
@@ -559,7 +605,9 @@ export class MangaService {
         if (c.notes) details.push(c.notes);
         return `- ${c.name}: ${details.join(', ') || 'consistent signature colors'}`;
       });
-      parts.push(`Character color palette guide (maintain strict consistency):\n${charLines.join('\n')}`);
+      parts.push(
+        `Character color palette guide (EXTRACT COLORS ONLY — apply these pigments to the exact hairstyles and outfits already drawn on the target page; NEVER alter drawn hairstyle or clothing shape):\n${charLines.join('\n')}`
+      );
     }
 
     if (req.previousColorizedPath && fs.existsSync(req.previousColorizedPath)) {
@@ -599,6 +647,13 @@ export class MangaService {
 
     if (req.seriesContextPrompt?.trim()) {
       parts.push(req.seriesContextPrompt.trim());
+    }
+    if (req.seriesSceneRefPaths && req.seriesSceneRefPaths.length > 0) {
+      parts.push(
+        `Attached color scene/location reference image(s) for atmosphere and palette matching: ` +
+          req.seriesSceneRefPaths.map((r) => r.label).join(', ') +
+          `. Match their color palette, lighting, and character colors where applicable.`
+      );
     }
 
     if (req.customPrompt?.trim()) {
@@ -676,20 +731,213 @@ export class MangaService {
     return key;
   }
 
+  /**
+   * Fast, lightweight VLM scan of the B&W manga page to identify which canonical series
+   * characters, locations, and visual elements appear on this page — so Series Brain can
+   * dynamically pick their exact color reference images and targeted Wiki/LN visual lore.
+   */
+  private async analyzeMangaPageScene(
+    sourcePath: string,
+    seriesId: string,
+    customPrompt?: string
+  ): Promise<{ scene: MangaDetectedSceneHint | null; modelUsed?: string; error?: string }> {
+    if (!this.seriesBrainService) return { scene: null, error: 'SeriesBrainService yok' };
+    const bible = this.seriesBrainService.getSeries(seriesId);
+    if (!bible) return { scene: null, error: 'Seri bulunamadı' };
+
+    const provider = ConfigService.get('aiProvider') || 'openai';
+    const openRouterKey = (ConfigService.get('openRouterToken') || '').trim();
+    const openAiKey = (ConfigService.get('gptToken') || '').trim();
+
+    let endpoint = '';
+    let apiKey = '';
+    let model = '';
+    let extraHeaders: Record<string, string> = {};
+
+    if (provider === 'openrouter' && openRouterKey) {
+      endpoint = 'https://openrouter.ai/api/v1/chat/completions';
+      apiKey = openRouterKey;
+      model = 'openai/gpt-4o-mini';
+      extraHeaders = {
+        'HTTP-Referer': 'https://dubai.local',
+        'X-Title': 'DubAI Manga Scene Analyzer'
+      };
+    } else if (openAiKey) {
+      endpoint = 'https://api.openai.com/v1/chat/completions';
+      apiKey = openAiKey;
+      model = 'gpt-4o-mini';
+    } else if (openRouterKey) {
+      endpoint = 'https://openrouter.ai/api/v1/chat/completions';
+      apiKey = openRouterKey;
+      model = 'openai/gpt-4o-mini';
+      extraHeaders = {
+        'HTTP-Referer': 'https://dubai.local',
+        'X-Title': 'DubAI Manga Scene Analyzer'
+      };
+    } else {
+      return { scene: null, error: 'OpenAI veya OpenRouter API anahtarı tanımlı değil' };
+    }
+
+    // Give the VLM visual cues (gender, age, hair/outfit/distinctive notes) so it can recognize characters in B&W lineart
+    const castList = bible.characters
+      .slice(0, 35)
+      .map((c) => {
+        const aliasPart = c.aliases.length > 0 ? ` [${c.aliases.slice(0, 2).join('/')}]` : '';
+        const traits = [
+          c.gender !== 'unknown' ? c.gender : '',
+          c.visual.hairColor ? `hair:${c.visual.hairColor}` : '',
+          c.visual.outfitColor ? `outfit:${c.visual.outfitColor}` : '',
+          c.visual.notes ? c.visual.notes.slice(0, 70) : ''
+        ]
+          .filter(Boolean)
+          .join(', ');
+        return `- ${c.name}${aliasPart}${traits ? `: ${traits}` : ''}`;
+      })
+      .join('\n');
+    const locList = bible.locations.slice(0, 18).map((l) => l.name).join(', ');
+
+    const pageDataUrl = this.fileToDataUrl(sourcePath, 896);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          ...extraHeaders
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 360,
+          messages: [
+            {
+              role: 'system',
+              content:
+                `You are a strict, high-precision manga page scene analyzer for the series "${bible.name}". ` +
+                `Inspect the B&W manga page carefully: read any visible speech bubbles/dialogue/names AND examine character visual features (hairstyle, twin braids, ponytail, elf/beast ears, eye patch, forehead gem, glasses, robe, hat, age, gender). ` +
+                `You are NOT restricted to the known list below: if you recognize ANY character or ANY location/building/village/mansion from "${bible.name}" (even if not in the list), include its canonical English Wiki name! ` +
+                `Also, if an unnamed relative/parent/family member appears or is addressed in speech bubbles (e.g. "father", "mother", "parents", "grandfather", "sister"), add that clue to "relationClues" so our Wiki Graph can automatically resolve that character's parents/family and their color reference images! ` +
+                `STRICT RULE: ONLY include characters/locations you are genuinely confident about. NEVER guess random names! If unsure, return []. ` +
+                `Return ONLY raw valid JSON (no markdown) with this exact schema: ` +
+                `{"characters":["Canonical English Name"],"relationClues":["father","mother"],"location":"Canonical English location name or empty string","visualKeywords":["short visual keyword"],"summary":"1 concise Turkish sentence describing what is visually happening on this page"}`
+            },
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text:
+                    `Known Series Characters (with visual traits):\n${castList || 'none'}\n\n` +
+                    `Known Series Locations: ${locList || 'none'}\n` +
+                    (customPrompt?.trim() ? `User Note: ${customPrompt.trim()}\n` : '') +
+                    `Analyze this B&W manga page and return JSON only.`
+                },
+                {
+                  type: 'image_url',
+                  image_url: { url: pageDataUrl }
+                }
+              ]
+            }
+          ]
+        })
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => res.statusText);
+        return { scene: null, modelUsed: model, error: `HTTP ${res.status}: ${errBody.slice(0, 140)}` };
+      }
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const raw = (data.choices?.[0]?.message?.content || '')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const first = raw.indexOf('{');
+      const last = raw.lastIndexOf('}');
+      if (first === -1 || last <= first) {
+        return { scene: null, modelUsed: model, error: 'Model geçerli JSON döndürmedi' };
+      }
+      const parsed = JSON.parse(raw.slice(first, last + 1)) as MangaDetectedSceneHint;
+      return {
+        modelUsed: model,
+        scene: {
+          characters: Array.isArray(parsed.characters)
+            ? parsed.characters.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 6)
+            : [],
+          relationClues: Array.isArray(parsed.relationClues)
+            ? parsed.relationClues.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 6)
+            : [],
+          location: typeof parsed.location === 'string' ? parsed.location.trim() : '',
+          visualKeywords: Array.isArray(parsed.visualKeywords)
+            ? parsed.visualKeywords.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 8)
+            : [],
+          summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : ''
+        }
+      };
+    } catch (err) {
+      return {
+        scene: null,
+        modelUsed: model,
+        error: err instanceof Error ? err.message : String(err)
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async colorizePage(req: MangaColorizeRequest): Promise<MangaColorizeResult> {
     if (!req.sourcePath || !fs.existsSync(req.sourcePath)) {
       throw new Error('Kaynak manga sayfası diskte bulunamadı.');
     }
 
     let effectiveReq: MangaColorizeRequest = req;
+    let detectedScene: MangaDetectedSceneHint | null = null;
+    let vlmModel: string | undefined;
+    let vlmError: string | undefined;
+    let seriesName: string | undefined;
+    let matchedLocations: Array<{ name: string; visualAtmosphere: string; paletteNotes?: string }> = [];
+    let wikiGraphHops: WikiGraphHopTrace[] = [];
+    let ragPassages: Array<{ docTitle: string; volumeTag?: string; text: string }> = [];
+
     if (req.seriesId && this.seriesBrainService) {
+      this.emitProgress({
+        pageId: req.pageId,
+        stage: 'preparing',
+        label: 'Sayfa sahnesi analiz ediliyor (karakter, mekan & renk ref seçimi)...',
+        progress: 6
+      });
+
+      const vlmRes = await this.analyzeMangaPageScene(
+        req.sourcePath,
+        req.seriesId,
+        req.customPrompt
+      );
+      detectedScene = vlmRes.scene;
+      vlmModel = vlmRes.modelUsed;
+      vlmError = vlmRes.error;
+
       const seriesCtx = await this.seriesBrainService.buildMangaColorizeContext(
         req.seriesId,
         req.customPrompt || '',
         (req.characters || []).map((c) => c.name),
-        req.volumeTag
+        req.volumeTag,
+        detectedScene
       );
       if (seriesCtx) {
+        seriesName = seriesCtx.seriesName;
+        matchedLocations = seriesCtx.locations.map((l) => ({
+          name: l.name,
+          visualAtmosphere: l.visualAtmosphere,
+          paletteNotes: l.paletteNotes
+        }));
+        wikiGraphHops = seriesCtx.wikiGraphHops || [];
+        ragPassages = seriesCtx.ragPassages;
         const mergedChars = [
           ...(req.characters || []),
           ...seriesCtx.characters.slice(0, 6)
@@ -697,8 +945,23 @@ export class MangaService {
         effectiveReq = {
           ...req,
           characters: mergedChars,
-          seriesContextPrompt: seriesCtx.promptBlock || undefined
+          seriesContextPrompt: seriesCtx.promptBlock || undefined,
+          seriesSceneRefPaths: seriesCtx.sceneRefImages.slice(0, 1)
         };
+
+        const detectedNames = (detectedScene?.characters || []).slice(0, 3).join(', ');
+        const refCount =
+          mergedChars.filter((c) => c.referenceImagePath).slice(0, 3).length +
+          seriesCtx.sceneRefImages.slice(0, 1).length;
+        const summaryLabel = detectedNames
+          ? `Sahne: ${detectedNames}${detectedScene?.location ? ' @ ' + detectedScene.location : ''} (${refCount} ref görsel + ${seriesCtx.ragPassages.length} RAG pasajı)`
+          : `Seri Hafızası hazır (${refCount} ref görsel + ${seriesCtx.ragPassages.length} RAG pasajı)`;
+        this.emitProgress({
+          pageId: req.pageId,
+          stage: 'preparing',
+          label: summaryLabel,
+          progress: 11
+        });
       }
     }
 
@@ -707,20 +970,63 @@ export class MangaService {
     const outputPath = path.join(outputDir, `${safePageId}_${Date.now()}.png`);
     const prompt = this.buildColorizationPrompt(effectiveReq);
 
+    const maxCharRefLimit = effectiveReq.provider === 'openai' ? 2 : 3;
+    const sentCharacterRefs = (effectiveReq.characters || [])
+      .slice(0, 6)
+      .map((c, idx) => ({
+        name: c.name,
+        hairColor: c.hairColor,
+        eyeColor: c.eyeColor,
+        outfitColor: c.outfitColor,
+        referenceImagePath:
+          idx < maxCharRefLimit && c.referenceImagePath && fs.existsSync(c.referenceImagePath)
+            ? c.referenceImagePath
+            : undefined
+      }));
+    const sentSceneRefs = (effectiveReq.seriesSceneRefPaths || [])
+      .filter((r) => r.path && fs.existsSync(r.path))
+      .slice(0, 1);
+
+    const ragTrace: MangaRagDebugTrace = {
+      pageId: effectiveReq.pageId,
+      timestamp: Date.now(),
+      seriesName,
+      vlmModel,
+      vlmError,
+      detectedScene: detectedScene
+        ? {
+            characters: detectedScene.characters || [],
+            relationClues: detectedScene.relationClues || [],
+            location: detectedScene.location || '',
+            visualKeywords: detectedScene.visualKeywords || [],
+            summary: detectedScene.summary || ''
+          }
+        : null,
+      wikiGraphHops,
+      sentCharacterRefs,
+      sentSceneRefs,
+      matchedLocations,
+      ragPassages,
+      finalPrompt: prompt
+    };
+
     this.emitProgress({
       pageId: effectiveReq.pageId,
       stage: 'preparing',
       label: 'Sayfa hazırlanıyor...',
-      progress: 12
+      progress: 12,
+      ragTrace
     });
 
+    let result: MangaColorizeResult;
     if (effectiveReq.provider === 'openrouter') {
-      return this.colorizeViaOpenRouter(effectiveReq, prompt, outputPath);
+      result = await this.colorizeViaOpenRouter(effectiveReq, prompt, outputPath);
+    } else if (effectiveReq.provider === 'openai') {
+      result = await this.colorizeViaOpenAI(effectiveReq, prompt, outputPath);
+    } else {
+      result = await this.colorizeViaLocal(effectiveReq, prompt, outputPath);
     }
-    if (effectiveReq.provider === 'openai') {
-      return this.colorizeViaOpenAI(effectiveReq, prompt, outputPath);
-    }
-    return this.colorizeViaLocal(effectiveReq, prompt, outputPath);
+    return { ...result, ragTrace };
   }
 
   private async colorizeViaOpenRouter(
@@ -744,14 +1050,19 @@ export class MangaService {
         : rawModel;
 
     const maxEdge = req.inputMaxEdge;
+    const swatchMaxEdge = maxEdge ? Math.min(maxEdge, 512) : 512;
     const base = this.resolveEffectiveBase(req);
     const primaryDataUrl = this.fileToDataUrl(base.primaryPath, maxEdge);
 
-    // Collect reference images in priority order:
-    // Image #1: Primary base (either selected colorized version in active-version/hybrid mode, or B&W original)
-    // Image #2 (hybrid only): B&W original ink line-art anchor
+    // Collect reference images in priority order and record explicit 1-based roles
+    // so the image model never confuses color swatches with the target manga page.
     const inputReferences: Array<{ type: 'image_url'; image_url: { url: string } }> = [
       { type: 'image_url', image_url: { url: primaryDataUrl } }
+    ];
+    const imageRoles: string[] = [
+      base.mode === 'original'
+        ? 'Image #1: TARGET B&W MANGA PAGE TO COLORIZE IN PLACE (STRICT anchor for exact ink lines, hairstyles, faces, outfits, panel borders, and gutters).'
+        : 'Image #1: PRIMARY COLORIZED BASE OF THIS EXACT PAGE (preserve existing palette and layout; apply only requested fixes).'
     ];
 
     const hybridOriginalDataUrl = base.hybridOriginalPath
@@ -762,6 +1073,9 @@ export class MangaService {
         type: 'image_url',
         image_url: { url: hybridOriginalDataUrl }
       });
+      imageRoles.push(
+        `Image #${inputReferences.length}: ORIGINAL B&W INK SCAN OF THIS EXACT PAGE (STRICT structural anchor for crisp line art, hairstyles, panel borders, and text).`
+      );
     }
 
     // Optional extra past versions attached as secondary references
@@ -777,6 +1091,9 @@ export class MangaService {
         type: 'image_url',
         image_url: { url: ref.dataUrl }
       });
+      imageRoles.push(
+        `Image #${inputReferences.length}: Earlier colorized version (${ref.label}) of this same page (secondary color reference only).`
+      );
     }
 
     // Legacy fallback if caller used currentColorizedRefPath in original mode
@@ -792,31 +1109,55 @@ export class MangaService {
         type: 'image_url',
         image_url: { url: legacyFixRefDataUrl }
       });
+      imageRoles.push(
+        `Image #${inputReferences.length}: Previous colorized attempt of this page (keep good colors consistent; preserve Image #1 ink lines).`
+      );
     }
 
+    // Downscale character & scene swatches to 512px so they act purely as color palettes
+    // and never overpower the target page's geometry or hairstyle.
     const charRefs = (req.characters || [])
       .filter((c) => c.referenceImagePath && fs.existsSync(c.referenceImagePath))
       .slice(0, 3)
       .map((c) => ({
         name: c.name,
-        dataUrl: this.fileToDataUrl(c.referenceImagePath!, maxEdge)
+        dataUrl: this.fileToDataUrl(c.referenceImagePath!, swatchMaxEdge)
       }));
     for (const ref of charRefs) {
       inputReferences.push({
         type: 'image_url',
         image_url: { url: ref.dataUrl }
       });
+      imageRoles.push(
+        `Image #${inputReferences.length}: COLOR-PALETTE-ONLY SWATCH for ${ref.name} (extract ONLY hair/eye/skin/outfit color hues — DO NOT copy hairstyle, hair length, age, outfit design, or pose).`
+      );
+    }
+
+    const sceneRefs = (req.seriesSceneRefPaths || [])
+      .filter((r) => r.path && fs.existsSync(r.path))
+      .slice(0, 1);
+    for (const ref of sceneRefs) {
+      inputReferences.push({
+        type: 'image_url',
+        image_url: { url: this.fileToDataUrl(ref.path, swatchMaxEdge) }
+      });
+      imageRoles.push(
+        `Image #${inputReferences.length}: COLOR-PALETTE-ONLY ATMOSPHERE SWATCH (${ref.label}) (extract ONLY lighting mood & color palette — DO NOT alter target page layout or backgrounds).`
+      );
     }
 
     const previousColorizedDataUrl =
       req.previousColorizedPath && fs.existsSync(req.previousColorizedPath)
-        ? this.fileToDataUrl(req.previousColorizedPath, maxEdge)
+        ? this.fileToDataUrl(req.previousColorizedPath, swatchMaxEdge)
         : null;
     if (previousColorizedDataUrl) {
       inputReferences.push({
         type: 'image_url',
         image_url: { url: previousColorizedDataUrl }
       });
+      imageRoles.push(
+        `Image #${inputReferences.length}: PREVIOUS COLORIZED PAGE OF THIS CHAPTER (match lighting, atmosphere, and recurring character/outfit colors across pages — DO NOT copy its panels or layout).`
+      );
     }
 
     const customPromptRefDataUrl =
@@ -828,7 +1169,15 @@ export class MangaService {
         type: 'image_url',
         image_url: { url: customPromptRefDataUrl }
       });
+      imageRoles.push(
+        `Image #${inputReferences.length}: USER-ATTACHED CUSTOM REFERENCE IMAGE (follow user note instructions).`
+      );
     }
+
+    const effectivePrompt =
+      imageRoles.length > 1
+        ? `${prompt}\n\n[ATTACHED IMAGE ROLES — FOLLOW STRICTLY]\n${imageRoles.join('\n')}`
+        : prompt;
 
     this.emitProgress({
       pageId: req.pageId,
@@ -855,7 +1204,7 @@ export class MangaService {
         headers: commonHeaders,
         body: JSON.stringify({
           model,
-          prompt,
+          prompt: effectivePrompt,
           input_references: inputReferences
         })
       });
@@ -927,7 +1276,7 @@ export class MangaService {
 
       // 2. Fallback: OpenRouter Chat Completions API (/api/v1/chat/completions)
       const contentParts: Array<Record<string, unknown>> = [
-        { type: 'text', text: prompt },
+        { type: 'text', text: effectivePrompt },
         { type: 'image_url', image_url: { url: primaryDataUrl } }
       ];
       if (hybridOriginalDataUrl) {
@@ -1166,6 +1515,13 @@ export class MangaService {
       .slice(0, 2);
     for (const ref of charRefs) {
       appendImage(ref.referenceImagePath!);
+    }
+
+    const sceneRefs = (req.seriesSceneRefPaths || [])
+      .filter((r) => r.path && fs.existsSync(r.path))
+      .slice(0, 1);
+    for (const ref of sceneRefs) {
+      appendImage(ref.path);
     }
 
     if (req.customPromptRefPath && fs.existsSync(req.customPromptRefPath)) {
