@@ -16,7 +16,8 @@ import { WorkspaceStoreService } from '../../../../core/services/workspace-store
 import {
   AudioMixMode,
   SubtitleOverlayMode,
-  formatTimecode
+  formatTimecode,
+  isKeepOriginalText
 } from '../../../../core/models/workspace.models';
 
 @Component({
@@ -41,6 +42,7 @@ import {
 export class PreviewStageComponent {
   readonly store = inject(WorkspaceStoreService);
   readonly formatTimecode = formatTimecode;
+  readonly isKeepOriginalText = isKeepOriginalText;
 
   readonly mixModes: { id: AudioMixMode; label: string }[] = [
     { id: 'original', label: 'Orijinal' },

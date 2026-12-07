@@ -137,7 +137,7 @@
                   </div>
 
                   <div class="flex items-center gap-1.5">
-                    @if (seg.translatedText.trim()) {
+                    @if (seg.translatedText.trim() && !isKeepOriginalText(seg.translatedText)) {
                       <button
                         (click)="$event.stopPropagation(); store.synthesizePartialDub([seg.id])"
                         [disabled]="store.jobState().running"
@@ -152,14 +152,21 @@
                       </button>
                     }
 
-                    <span
-                      class="text-[10px] px-1.5 py-0.5 rounded font-medium"
-                      [ngClass]="{
-                        'bg-emerald-500/15 text-emerald-300': seg.status === 'dubbed',
-                        'bg-violet-500/15 text-violet-300': seg.status === 'translated',
-                        'bg-slate-500/20 text-slate-400': seg.status === 'draft'
-                      }"
-                    >{{ statusLabel(seg.status) }}</span>
+                    @if (isKeepOriginalText(seg.translatedText)) {
+                      <span
+                        class="text-[10px] px-1.5 py-0.5 rounded font-medium bg-amber-500/15 text-amber-300"
+                        title="Bu ifade dublajlanmaz, orijinal oyuncunun doğal sesi duyulur"
+                      >Orijinal Ses</span>
+                    } @else {
+                      <span
+                        class="text-[10px] px-1.5 py-0.5 rounded font-medium"
+                        [ngClass]="{
+                          'bg-emerald-500/15 text-emerald-300': seg.status === 'dubbed',
+                          'bg-violet-500/15 text-violet-300': seg.status === 'translated',
+                          'bg-slate-500/20 text-slate-400': seg.status === 'draft'
+                        }"
+                      >{{ statusLabel(seg.status) }}</span>
+                    }
 
                     <button
                       (click)="$event.stopPropagation(); store.deleteSegment(seg.id)"
@@ -265,9 +272,21 @@
 
                     <!-- Translated / Dubbing Text -->
                     <div>
-                      <label class="block text-[10px] uppercase tracking-wider text-sky-400/80 mb-0.5">
-                        Çeviri / Dublaj ({{ store.activeProject().targetLang.toUpperCase() }})
-                      </label>
+                      <div class="flex items-center justify-between mb-0.5">
+                        <label class="block text-[10px] uppercase tracking-wider text-sky-400/80">
+                          Çeviri / Dublaj ({{ store.activeProject().targetLang.toUpperCase() }})
+                        </label>
+                        <button
+                          (click)="store.toggleKeepOriginalAudio(seg.id)"
+                          class="text-[10px] px-1.5 py-0.5 rounded border transition cursor-pointer"
+                          [ngClass]="isKeepOriginalText(seg.translatedText)
+                            ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                            : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-amber-200 hover:border-amber-400/30'"
+                          title="Bu repliği dublajlama, orijinal ses duyulsun (Huh?, Hmph, gülüş vb.)"
+                        >
+                          {{ isKeepOriginalText(seg.translatedText) ? 'Orijinal Ses Korunuyor' : 'Orijinal Sesi Koru' }}
+                        </button>
+                      </div>
                       <textarea
                         rows="2"
                         [ngModel]="seg.translatedText"
@@ -281,7 +300,7 @@
                     <div class="pt-1 flex items-center gap-1.5">
                       <button
                         (click)="store.synthesizePartialDub([seg.id])"
-                        [disabled]="store.jobState().running || !seg.translatedText.trim()"
+                        [disabled]="store.jobState().running || !seg.translatedText.trim() || isKeepOriginalText(seg.translatedText)"
                         class="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 text-[11px] font-medium text-sky-200 disabled:opacity-40 transition cursor-pointer"
                         title="Tüm videoyu baştan dublajlamadan sadece bu repliği yeniden sentezleyip mevcut dublaj kanalında değiştir"
                       >

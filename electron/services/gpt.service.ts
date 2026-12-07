@@ -53,6 +53,44 @@ export interface AnalyzedLineResult {
   speakingStyle: string;
 }
 
+export const KEEP_ORIGINAL_MARKER = '[ORİJİNAL]';
+
+export function isKeepOriginalText(text: string | undefined | null): boolean {
+  if (!text) return false;
+  return /^\[(orijinal|orİjİnal|original|skip|ses_koru)\]$/i.test(text.trim());
+}
+
+/**
+ * Detects pure non-verbal vocalizations, grunts, gasps, laughs, sighs, or sound tags
+ * (e.g. "Huh?", "Hmph!", "Ugh...", "Haha", "[sighs]", "(gasps)") that sound unnatural
+ * when synthesized by AI TTS and should preserve the original actor's authentic audio.
+ */
+export function isNonVerbalVocalization(rawText: string | undefined | null): boolean {
+  if (!rawText) return false;
+  const cleaned = rawText
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\{\\[^}]+\}/g, ' ')
+    .trim();
+  if (!cleaned) return true;
+
+  // Entirely bracketed/parenthesized SFX or stage direction: [sighs], (gasps), ♪...♪
+  if (/^(?:[\[\(][^\]\)]+[\]\)]|♪[^♪]*♪|\s|[.…,!?\-~–—])+$/.test(cleaned)) {
+    return true;
+  }
+
+  // Strip surrounding punctuation/whitespace and test pure vocalization tokens
+  const stripped = cleaned.replace(/[?!.,…\-~–—"'«»()\[\]♪]+/g, ' ').trim();
+  if (!stripped) return true;
+
+  const tokens = stripped.split(/\s+/);
+  if (tokens.length > 3) return false;
+
+  const nonVerbalToken =
+    /^(h+u+h+|e+h+|u+h+|u+m+|h+m+|h+m+p+h+|t+c+h+|t+s+k+|u+g+h+|a+g+h+|a+r+g+h+|o+o+f+|o+w+|o+u+c+h+|w+h*o+a+h*|m+m+|a+h+|o+h+|o+o+h+|e+e+k+|p+f+f+t+|p+s+s+t+|s+h+h+|g+a+s+p+|s+i+g+h+|g+r+r+|h+e+h+|h+a+h+a+|h+e+h+e+|h+i+h+i+|h+u+h+u+|u+h-?h+u+h+|m+m-?h+m+|u+h-?o+h+|n+g+h+|k+h+|y+a+w+n+|h+ı+h+|h+a+|h+ı+)$/i;
+
+  return tokens.every((t) => nonVerbalToken.test(t));
+}
+
 export class RateLimitError extends Error {
   readonly retryAfterMs: number;
 
@@ -266,10 +304,27 @@ export class GptService {
 
     const turkishStyleGuidance =
       targetLang === 'tr'
-        ? ` For Turkish dubbing: write genuinely natural, idiomatic, everyday spoken Turkish — NEVER stiff literal "translate-ese". ` +
-          `Use natural spoken rhythm, contractions, and exclamations appropriate to the character's age and emotion. ` +
-          `Keep "sen/siz" formality strictly consistent between the same characters across lines and with previousContext. `
+        ? ` TURKISH DUBBING ADAPTATION RULES (CRITICAL — NEVER SOUND LIKE A LITERAL TRANSLATION): ` +
+          `Adapt every line the way a real Turkish native actor in a professional studio dubbing booth would actually say it in that exact situation and emotion — NEVER word-for-word "translate-ese"! ` +
+          `Ask yourself: "Bir Türk oyuncu bu sahnede, bu duyguyla bunu gerçek hayatta nasıl söylerdi?" ` +
+          `Use natural Turkish idioms, everyday spoken patterns, contractions, and conversational word order instead of English calques: ` +
+          `• "I'm home" / "I'm back" -> "Ben geldim!" (NEVER "Evdeyim") ` +
+          `• "Or so I say" / ironic self-undercut -> "Dermişim..." (NEVER "Ya da ben öyle diyorum") ` +
+          `• "No way!" -> "Yok artık!" / "Hadi canım!" (NEVER "Hiçbir yolu yok") ` +
+          `• "I see" -> "Anladım" / "Haa, tamam" (NEVER "Görüyorum") ` +
+          `• "What's wrong?" / "What's the matter?" -> "Neyin var?" / "Ne oldu?" (NEVER "Sorun ne?" when personal) ` +
+          `• "Leave it to me" -> "Bana bırak" / "Bende o iş" ` +
+          `• "Good grief" / "Oh boy" -> "Hay Allah" / "Al işte" ` +
+          `• "Thank goodness" -> "Çok şükür" / "İyi ki" ` +
+          `• "You've got to be kidding me" -> "Şaka yapıyor olmalısın" / "Ciddi olamazsın" ` +
+          `• "Never mind" -> "Boş ver" / "Neyse, önemli değil" ` +
+          `• "Long time no see" -> "Ne zamandır görüşmüyoruz" ` +
+          `Keep "sen/siz" formality strictly consistent between the same characters across all lines and with previousContext. `
         : '';
+
+    const nonVerbalRule =
+      `5) NON-VERBAL / KEEP ORIGINAL AUDIO RULE: If a line is PURELY a short non-verbal vocalization, grunt, gasp, sigh, laugh, or universal reaction sound that sounds robotic when dubbed by AI TTS (such as "Huh?", "Eh?", "Uh...", "Hmm", "Hmph!", "Tch", "Ugh", "Agh", "Whoa", "Haha", "Hehe", "[sighs]", "(gasps)", "..."), return literally "${KEEP_ORIGINAL_MARKER}" as translatedText so the original actor's authentic audio is heard untouched! ` +
+      `IMPORTANT: Do NOT use "${KEEP_ORIGINAL_MARKER}" for actual meaningful words like "No!", "Wait!", "Why?", "What?!", "Stop!", "Hey!" — always adapt meaningful words naturally into ${dstName}. `;
 
     const userPayload: Record<string, unknown> = { items: payload };
     if (context?.previous && context.previous.length > 0) {
@@ -281,18 +336,19 @@ export class GptService {
 
     const body: Record<string, unknown> = {
       model: cfg.model,
-      temperature: 0.3,
+      temperature: 0.35,
       messages: [
         {
           role: 'system',
           content:
-            `You are a senior audiovisual dubbing dialogue adapter translating from ${srcName} into natural, idiomatic spoken ${dstName} for professional voice acting. ` +
+            `You are a senior audiovisual dubbing dialogue director and script adapter adapting from ${srcName} into genuinely natural, idiomatic spoken ${dstName} for professional voice acting. ` +
             `Rules: ` +
-            `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, recurring names/terms, tone, and register before translating. ` +
+            `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, emotional subtext, sarcasm/irony, recurring names/terms, tone, and register before adapting. ` +
             `2) When consecutive lines by the same speaker form one continuous sentence (especially when "continuesNext": true), adapt the FULL sentence naturally in ${dstName} word order first, then split it smoothly across those line IDs so it flows seamlessly when spoken aloud. ` +
             `3) Keep each line's spoken length natural for its durationSec so voice actors do not have to rush or clip words. ` +
             turkishStyleGuidance +
             `4) Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. ` +
+            nonVerbalRule +
             `Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`
         },
         {

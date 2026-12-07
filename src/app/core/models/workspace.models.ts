@@ -253,6 +253,13 @@ export const LANGUAGE_OPTIONS = [
   { code: 'ja', label: 'Japonca (JA)' }
 ];
 
+export const KEEP_ORIGINAL_MARKER = '[ORİJİNAL]';
+
+export function isKeepOriginalText(text: string | undefined | null): boolean {
+  if (!text) return false;
+  return /^\[(orijinal|orİjİnal|original|skip|ses_koru)\]$/i.test(text.trim());
+}
+
 export function formatTimecode(seconds: number): string {
   const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
   const hrs = Math.floor(safe / 3600);

@@ -17,7 +17,8 @@ import { WorkspaceStoreService } from '../../../../core/services/workspace-store
 import {
   AI_VOICES,
   SegmentStatus,
-  formatShortTime
+  formatShortTime,
+  isKeepOriginalText
 } from '../../../../core/models/workspace.models';
 import { VoiceVectorMapComponent } from '../voice-vector-map/voice-vector-map.component';
 
@@ -44,6 +45,7 @@ export class DubbingInspectorComponent {
   readonly store = inject(WorkspaceStoreService);
   readonly voices = AI_VOICES;
   readonly formatShortTime = formatShortTime;
+  readonly isKeepOriginalText = isKeepOriginalText;
 
   readonly followPlayhead = signal<boolean>(true);
   readonly activePlayheadId = computed(() => this.store.activeSegmentAtPlayhead()?.id ?? null);
@@ -143,7 +145,10 @@ export class DubbingInspectorComponent {
     return this.store
       .activeProject()
       .segments.filter(
-        (s) => (s.speaker || '').trim().toLowerCase() === key && s.translatedText.trim().length > 0
+        (s) =>
+          (s.speaker || '').trim().toLowerCase() === key &&
+          s.translatedText.trim().length > 0 &&
+          !isKeepOriginalText(s.translatedText)
       ).length;
   }
 

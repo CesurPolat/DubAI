@@ -3,6 +3,7 @@ import {
   AI_VOICES,
   AudioMixMode,
   InspectorTab,
+  KEEP_ORIGINAL_MARKER,
   MediaAsset,
   PipelineJobState,
   StudioProject,
@@ -10,7 +11,8 @@ import {
   SubtitleSegment,
   TrackState,
   VoiceVectorMapResult,
-  formatSrtTimestamp
+  formatSrtTimestamp,
+  isKeepOriginalText
 } from '../models/workspace.models';
 import { ElectronBridgeService } from './electron-bridge.service';
 import { Content } from '../../../../electron/DTOs/content';
@@ -1204,7 +1206,9 @@ export class WorkspaceStoreService {
         paused: false
       });
       try {
-        const speechRanges = project.segments.map((s) => ({ start: s.start, end: s.end }));
+        const speechRanges = project.segments
+          .filter((s) => !isKeepOriginalText(s.translatedText))
+          .map((s) => ({ start: s.start, end: s.end }));
         const res = await this.bridge.separateVocals({
           projectId: project.id,
           sourceFilePath: media.localFilePath,
@@ -1341,7 +1345,7 @@ export class WorkspaceStoreService {
           voice: s.voice,
           speakingStyle: s.speakingStyle || ''
         }))
-        .filter((s) => s.translatedText.length > 0);
+        .filter((s) => s.translatedText.length > 0 && !isKeepOriginalText(s.translatedText));
       const dubTargets = isTest ? allDubTargets.slice(0, limit) : allDubTargets;
 
       if (dubTargets.length === 0) {
@@ -1430,10 +1434,13 @@ export class WorkspaceStoreService {
 
     const idSet = new Set(targetSegmentIds);
     const validTargets = project.segments.filter(
-      (s) => idSet.has(s.id) && s.translatedText.trim().length > 0
+      (s) =>
+        idSet.has(s.id) &&
+        s.translatedText.trim().length > 0 &&
+        !isKeepOriginalText(s.translatedText)
     );
     if (validTargets.length === 0) {
-      this.errorMessage.set('Bu repliği dublajlamak için önce çeviri/dublaj metni girilmelidir.');
+      this.errorMessage.set('Bu replik "Orijinal Ses" olarak işaretli veya çeviri metni boş.');
       return;
     }
 
@@ -1525,11 +1532,24 @@ export class WorkspaceStoreService {
     if (!trimmed) return;
     const ids = this.activeProject()
       .segments.filter(
-        (s) => (s.speaker || '').trim().toLowerCase() === trimmed && s.translatedText.trim().length > 0
+        (s) =>
+          (s.speaker || '').trim().toLowerCase() === trimmed &&
+          s.translatedText.trim().length > 0 &&
+          !isKeepOriginalText(s.translatedText)
       )
       .map((s) => s.id);
     if (ids.length === 0) return;
     await this.synthesizePartialDub(ids, { forceRegenerate: true, seekToFirst: true });
+  }
+
+  toggleKeepOriginalAudio(segmentId: string): void {
+    const seg = this.activeProject().segments.find((s) => s.id === segmentId);
+    if (!seg) return;
+    if (isKeepOriginalText(seg.translatedText)) {
+      this.updateSegment(segmentId, { translatedText: '', status: 'draft' });
+    } else {
+      this.updateSegment(segmentId, { translatedText: KEEP_ORIGINAL_MARKER, status: 'translated' });
+    }
   }
 
   async exportDubbedVideo(): Promise<void> {

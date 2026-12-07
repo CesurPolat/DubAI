@@ -9,7 +9,10 @@ import {
   AnalyzedLineResult,
   CharacterProfile,
   GptService,
-  RateLimitError
+  KEEP_ORIGINAL_MARKER,
+  RateLimitError,
+  isKeepOriginalText,
+  isNonVerbalVocalization
 } from './gpt.service';
 import { SPEAKER_EMBED_PY } from './speaker-embed-script';
 import { FEMALE_VOICE_SET, MALE_VOICE_SET } from './voice-catalog';
@@ -1964,6 +1967,20 @@ export class DubbingService {
     const translatedById = new Map<string, string>();
     const retryCountById = new Map<string, number>();
 
+    // Pre-mark pure non-verbal vocalizations ("Huh?", "Hmph!", "Ugh...", "[sighs]") to keep original audio
+    const preSkipped: TranslatedSegmentDTO[] = [];
+    for (const seg of validSegments) {
+      if (isNonVerbalVocalization(seg.originalText)) {
+        const dto: TranslatedSegmentDTO = { id: seg.id, translatedText: KEEP_ORIGINAL_MARKER };
+        translated.push(dto);
+        translatedById.set(seg.id, KEEP_ORIGINAL_MARKER);
+        preSkipped.push(dto);
+      }
+    }
+    if (preSkipped.length > 0) {
+      this.emitTranslationBatch(preSkipped);
+    }
+
     try {
       let cursor = 0;
       while (cursor < validSegments.length) {
@@ -2095,7 +2112,7 @@ export class DubbingService {
 
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
     const rawTargets = req.segments
-      .filter((s) => s.translatedText.trim().length > 0)
+      .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
       .sort((a, b) => a.start - b.start || a.end - b.end);
     if (rawTargets.length === 0) {
       throw new Error('Dublaj üretmek için önce çevrilmiş altyazı segmentleri gerekir.');
@@ -2337,7 +2354,7 @@ export class DubbingService {
   async synthesizePartialDub(req: PartialDubRequest): Promise<PartialDubResult> {
     const targetIdSet = new Set(req.targetSegmentIds || []);
     const allSorted = req.segments
-      .filter((s) => s.translatedText.trim().length > 0)
+      .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
       .sort((a, b) => a.start - b.start || a.end - b.end);
 
     const targets = allSorted.filter((s) => targetIdSet.has(s.id));
