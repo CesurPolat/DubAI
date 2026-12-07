@@ -79,6 +79,8 @@ export class SeriesBrainPageComponent implements OnInit {
   readonly importVolumeTag = signal<string>('');
   readonly ragTestQuery = signal<string>('');
   readonly ragTestVolume = signal<string>('');
+  readonly isLnDragOver = signal<boolean>(false);
+  private lnDragDepth = 0;
 
   ngOnInit(): void {
     void this.store.refreshList(true);
@@ -160,5 +162,45 @@ export class SeriesBrainPageComponent implements OnInit {
     this.newLocName.set('');
     this.newLocAtmosphere.set('');
     this.newLocPalette.set('');
+  }
+
+  onLnDragEnter(event: DragEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.store.busyAction()) return;
+    this.lnDragDepth++;
+    this.isLnDragOver.set(true);
+  }
+
+  onLnDragOver(event: DragEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = this.store.busyAction() ? 'none' : 'copy';
+    }
+    if (!this.store.busyAction() && !this.isLnDragOver()) {
+      this.isLnDragOver.set(true);
+    }
+  }
+
+  onLnDragLeave(event: DragEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.lnDragDepth = Math.max(0, this.lnDragDepth - 1);
+    if (this.lnDragDepth === 0) {
+      this.isLnDragOver.set(false);
+    }
+  }
+
+  async onLnDrop(event: DragEvent): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+    this.lnDragDepth = 0;
+    this.isLnDragOver.set(false);
+    if (this.store.busyAction()) return;
+
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (files.length === 0) return;
+    await this.store.importDroppedDocuments(files, this.importVolumeTag());
   }
 }

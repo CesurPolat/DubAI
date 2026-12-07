@@ -230,13 +230,13 @@ export class SeriesBrainStoreService {
   }
 
   // LN Document & RAG Actions
-  async importDocument(volumeTag = ''): Promise<void> {
+  async importDocument(volumeTag = '', filePath?: string): Promise<void> {
     const cur = this.activeSeries();
     if (!cur || this.busyAction()) return;
     this.busyAction.set('Light Novel yükleniyor ve parçalanıyor...');
     this.errorMessage.set('');
     try {
-      const updated = await this.bridge.seriesImportDocument(cur.id, volumeTag);
+      const updated = await this.bridge.seriesImportDocument(cur.id, volumeTag, filePath);
       if (updated) {
         this.activeSeries.set(updated);
         await this.refreshList(false);
@@ -244,6 +244,85 @@ export class SeriesBrainStoreService {
       }
     } catch (err) {
       this.errorMessage.set(`Belge yükleme hatası: ${(err as Error).message}`);
+    } finally {
+      this.busyAction.set('');
+    }
+  }
+
+  async importDroppedDocuments(files: File[], volumeTag = ''): Promise<void> {
+    const cur = this.activeSeries();
+    if (!cur || this.busyAction() || !files.length) return;
+
+    const allowedExts = ['.epub', '.txt', '.pdf', '.md'];
+    const validTargets: Array<{ name: string; filePath: string }> = [];
+    const unsupported: string[] = [];
+
+    for (const file of files) {
+      const lower = (file.name || '').toLowerCase();
+      const isAllowed = allowedExts.some((ext) => lower.endsWith(ext));
+      if (!isAllowed) {
+        unsupported.push(file.name);
+        continue;
+      }
+      const filePath = this.bridge.getPathForFile(file);
+      if (filePath) {
+        validTargets.push({ name: file.name, filePath });
+      }
+    }
+
+    if (validTargets.length === 0) {
+      this.errorMessage.set(
+        unsupported.length > 0
+          ? `Desteklenmeyen dosya formatı (${unsupported.join(', ')}). Yalnızca .epub, .txt, .pdf veya .md yükleyebilirsiniz.`
+          : 'Sürüklenen dosyanın yolu okunamadı. Uygulamayı Electron üzerinden çalıştırdığınızdan emin olun.'
+      );
+      return;
+    }
+
+    this.errorMessage.set('');
+    let importedCount = 0;
+    const failedNames: string[] = [];
+
+    try {
+      for (let i = 0; i < validTargets.length; i++) {
+        const target = validTargets[i];
+        const prefix =
+          validTargets.length > 1 ? `(${i + 1}/${validTargets.length}) ` : '';
+        this.busyAction.set(`Light Novel yükleniyor ${prefix}${target.name}...`);
+        try {
+          const updated = await this.bridge.seriesImportDocument(
+            cur.id,
+            volumeTag,
+            target.filePath
+          );
+          if (updated) {
+            this.activeSeries.set(updated);
+            importedCount++;
+          }
+        } catch (err) {
+          failedNames.push(`${target.name}: ${(err as Error).message}`);
+        }
+      }
+
+      if (importedCount > 0) {
+        await this.refreshList(false);
+        this.statusMessage.set(
+          importedCount === 1
+            ? `"${validTargets[0].name}" başarıyla indekslendi (BM25 RAG hazır).`
+            : `${importedCount} Light Novel belgesi başarıyla indekslendi (BM25 RAG hazır).`
+        );
+      }
+
+      const warnings: string[] = [];
+      if (unsupported.length > 0) {
+        warnings.push(`Atlanan dosyalar (desteklenmeyen format): ${unsupported.join(', ')}`);
+      }
+      if (failedNames.length > 0) {
+        warnings.push(`Yüklenemeyenler: ${failedNames.join(' | ')}`);
+      }
+      if (warnings.length > 0) {
+        this.errorMessage.set(warnings.join(' — '));
+      }
     } finally {
       this.busyAction.set('');
     }

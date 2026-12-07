@@ -225,6 +225,11 @@ def extract_epub(file_path):
 def extract_pdf(file_path):
     try:
         import fitz
+        try:
+            fitz.TOOLS.mupdf_display_errors(False)
+            fitz.TOOLS.mupdf_display_warnings(False)
+        except Exception:
+            pass
         doc = fitz.open(file_path)
         pages = [page.get_text("text") for page in doc]
         return "\n\n".join(p.strip() for p in pages if p and p.strip())
@@ -250,7 +255,8 @@ def main():
     else:
         with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
             text = f.read()
-    sys.stdout.write(json.dumps({"text": text}))
+    sys.stdout.write("\n__DUBAI_JSON_START__" + json.dumps({"text": text}) + "__DUBAI_JSON_END__\n")
+    sys.stdout.flush()
 
 if __name__ == "__main__":
     main()
@@ -517,7 +523,20 @@ export class SeriesBrainService {
     if (!res.ok) {
       throw new Error(`Belge okunamadı (${ext}): ${res.stderr.slice(-300)}`);
     }
-    const parsed = JSON.parse(res.stdout) as { text?: string };
+    const startMarker = '__DUBAI_JSON_START__';
+    const endMarker = '__DUBAI_JSON_END__';
+    const startIdx = res.stdout.lastIndexOf(startMarker);
+    const endIdx = res.stdout.lastIndexOf(endMarker);
+    let jsonPayload = res.stdout.trim();
+    if (startIdx !== -1 && endIdx > startIdx) {
+      jsonPayload = res.stdout.slice(startIdx + startMarker.length, endIdx).trim();
+    } else {
+      const braceIdx = res.stdout.lastIndexOf('{"text":');
+      if (braceIdx !== -1) {
+        jsonPayload = res.stdout.slice(braceIdx).trim();
+      }
+    }
+    const parsed = JSON.parse(jsonPayload) as { text?: string };
     return parsed?.text || '';
   }
 

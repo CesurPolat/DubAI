@@ -553,45 +553,84 @@
         <!-- TAB 4: LIGHT NOVEL & RAG -->
         @if (store.activeTab() === 'documents') {
           <div class="flex-1 overflow-y-auto p-5 space-y-5">
-            <!-- Upload & Actions Bar -->
-            <div class="rounded-2xl border border-violet-400/25 bg-violet-500/[0.06] p-4 flex flex-wrap items-center justify-between gap-3">
-              <div class="flex items-center gap-2 flex-wrap">
-                <input
-                  type="text"
-                  [ngModel]="importVolumeTag()"
-                  (ngModelChange)="importVolumeTag.set($event)"
-                  placeholder="Cilt / Arc etiketi (ör. Vol 1)"
-                  class="w-44 bg-black/40 border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
-                />
-                <button
-                  (click)="store.importDocument(importVolumeTag())"
-                  [disabled]="!!store.busyAction()"
-                  class="px-3.5 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 text-xs font-medium text-violet-100 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
-                >
-                  <ng-icon name="matUploadFile" class="text-sm"></ng-icon>
-                  <span>LN Yükle (.epub / .txt / .pdf)</span>
-                </button>
+            <!-- Upload Dropzone & Actions -->
+            <div class="rounded-2xl border border-violet-400/25 bg-violet-500/[0.06] p-4 space-y-3">
+              <!-- Drag & Drop Zone -->
+              <div
+                (dragenter)="onLnDragEnter($event)"
+                (dragover)="onLnDragOver($event)"
+                (dragleave)="onLnDragLeave($event)"
+                (drop)="onLnDrop($event)"
+                (click)="!store.busyAction() && store.importDocument(importVolumeTag())"
+                class="relative rounded-xl border-2 border-dashed px-4 py-6 text-center transition cursor-pointer"
+                [ngClass]="isLnDragOver()
+                  ? 'border-violet-400 bg-violet-500/20 shadow-[0_0_24px_rgba(139,92,246,0.22)] scale-[1.005]'
+                  : store.busyAction()
+                    ? 'border-white/[0.08] bg-black/20 opacity-50 cursor-not-allowed'
+                    : 'border-violet-400/35 hover:border-violet-400/65 bg-black/25 hover:bg-violet-500/10'"
+              >
+                <div class="flex flex-col items-center justify-center gap-2 pointer-events-none">
+                  <div
+                    class="w-10 h-10 rounded-xl flex items-center justify-center border transition"
+                    [ngClass]="isLnDragOver()
+                      ? 'bg-violet-500/35 border-violet-300/60 text-white scale-110'
+                      : 'bg-violet-500/15 border-violet-400/30 text-violet-200'"
+                  >
+                    <ng-icon name="matUploadFile" class="text-xl"></ng-icon>
+                  </div>
+                  <div class="text-xs font-medium text-slate-100">
+                    @if (isLnDragOver()) {
+                      <span class="text-violet-200">Bırakarak Light Novel dosyalarını hemen ekle</span>
+                    } @else {
+                      <span>Light Novel dosyalarını buraya sürükleyip bırak veya <span class="text-violet-300 underline underline-offset-2">dosya seç</span></span>
+                    }
+                  </div>
+                  <div class="text-[11px] text-slate-400">
+                    Desteklenen formatlar: <span class="font-mono-code text-violet-200/90">.epub</span>, <span class="font-mono-code text-violet-200/90">.txt</span>, <span class="font-mono-code text-violet-200/90">.pdf</span>, <span class="font-mono-code text-violet-200/90">.md</span> • Birden fazla dosya bırakabilirsin
+                  </div>
+                </div>
               </div>
 
-              <div class="flex items-center gap-2 flex-wrap">
-                <button
-                  (click)="store.extractBibleFromLn()"
-                  [disabled]="!!store.busyAction() || series.documents.length === 0"
-                  class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-xs font-medium text-amber-200 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
-                  title="Yüklü LN metinlerinden karakter renklerini, kişiliklerini ve sözlüğü otomatik çıkar"
-                >
-                  <ng-icon name="matAutoFixHigh" class="text-sm"></ng-icon>
-                  <span>LN'den Karakter & Sözlük Çıkar</span>
-                </button>
-                <button
-                  (click)="store.embedIndex()"
-                  [disabled]="!!store.busyAction() || series.documents.length === 0"
-                  class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs font-medium text-emerald-200 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
-                  title="BM25 aramasına ek olarak semantik vektör embedding indeksi oluştur (Hibrit RAG)"
-                >
-                  <ng-icon name="matHub" class="text-sm"></ng-icon>
-                  <span>Vektör İndeksle (Hibrit RAG)</span>
-                </button>
+              <!-- Volume Tag & AI/RAG Actions Bar -->
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <input
+                    type="text"
+                    [ngModel]="importVolumeTag()"
+                    (ngModelChange)="importVolumeTag.set($event)"
+                    placeholder="Cilt / Arc etiketi (ör. Vol 1)"
+                    class="w-48 bg-black/40 border border-white/[0.1] focus:border-violet-400/50 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none"
+                  />
+                  <button
+                    (click)="store.importDocument(importVolumeTag())"
+                    [disabled]="!!store.busyAction()"
+                    class="px-3.5 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 text-xs font-medium text-violet-100 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ng-icon name="matUploadFile" class="text-sm"></ng-icon>
+                    <span>Dosya Seç</span>
+                  </button>
+                </div>
+
+                <div class="flex items-center gap-2 flex-wrap">
+                  <button
+                    (click)="store.extractBibleFromLn()"
+                    [disabled]="!!store.busyAction() || series.documents.length === 0"
+                    class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-xs font-medium text-amber-200 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                    title="Yüklü LN metinlerinden karakter renklerini, kişiliklerini ve sözlüğü otomatik çıkar"
+                  >
+                    <ng-icon name="matAutoFixHigh" class="text-sm"></ng-icon>
+                    <span>LN'den Karakter & Sözlük Çıkar</span>
+                  </button>
+                  <button
+                    (click)="store.embedIndex()"
+                    [disabled]="!!store.busyAction() || series.documents.length === 0"
+                    class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs font-medium text-emerald-200 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                    title="BM25 aramasına ek olarak semantik vektör embedding indeksi oluştur (Hibrit RAG)"
+                  >
+                    <ng-icon name="matHub" class="text-sm"></ng-icon>
+                    <span>Vektör İndeksle (Hibrit RAG)</span>
+                  </button>
+                </div>
               </div>
             </div>
 
