@@ -1,17 +1,23 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, HostListener, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
+  matCallMerge,
   matCenterFocusStrong,
+  matCheck,
+  matClose,
   matGraphicEq,
   matHub,
   matPlayArrow,
   matRefresh,
+  matUndo,
   matZoomIn,
   matZoomOut
 } from '@ng-icons/material-icons/baseline';
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
 import {
+  AI_VOICES,
   SubtitleSegment,
   VoiceVectorCluster,
   VoiceVectorPoint,
@@ -79,14 +85,18 @@ const PAD = 28;
 @Component({
   selector: 'app-voice-vector-map',
   standalone: true,
-  imports: [CommonModule, NgIcon],
+  imports: [CommonModule, FormsModule, NgIcon],
   providers: [
     provideIcons({
+      matCallMerge,
       matCenterFocusStrong,
+      matCheck,
+      matClose,
       matGraphicEq,
       matHub,
       matPlayArrow,
       matRefresh,
+      matUndo,
       matZoomIn,
       matZoomOut
     })
@@ -95,16 +105,20 @@ const PAD = 28;
 })
 export class VoiceVectorMapComponent {
   readonly store = inject(WorkspaceStoreService);
+  readonly voices = AI_VOICES;
   readonly formatShortTime = formatShortTime;
   readonly viewW = VIEW_W;
   readonly viewH = VIEW_H;
 
   // Controls
   readonly colorBy = signal<'speaker' | 'cluster'>('speaker');
-  readonly jumpToSubtitleOnClick = signal<boolean>(true);
+  readonly jumpToSubtitleOnClick = signal<boolean>(false);
   readonly showCentroidVectors = signal<boolean>(true);
   readonly isolatedGroup = signal<string | null>(null);
   readonly hoveredSegmentId = signal<string | null>(null);
+  readonly editGroupName = signal<string>('');
+  readonly editGroupVoice = signal<string>('nova');
+  readonly mergeTargetKey = signal<string>('');
 
   // Pan & Zoom state in SVG coordinates
   readonly zoom = signal<number>(1);
@@ -309,6 +323,138 @@ export class VoiceVectorMapComponent {
     return this.renderedPoints().find((p) => p.point.segmentId === id) ?? null;
   });
 
+  readonly reassignTargets = computed(() => {
+    const allPts = this.renderedPoints();
+    const byKey = new Map<string, RenderedVectorPoint[]>();
+    for (const p of allPts) {
+      const arr = byKey.get(p.groupKey) ?? [];
+      arr.push(p);
+      byKey.set(p.groupKey, arr);
+    }
+
+    return Array.from(byKey.entries())
+      .map(([key, members]) => {
+        const speakerCounts = new Map<string, number>();
+        const voiceCounts = new Map<string, number>();
+        const clusterCounts = new Map<string, number>();
+        for (const m of members) {
+          const sp = (m.segment.speaker || '').trim();
+          if (sp) speakerCounts.set(sp, (speakerCounts.get(sp) || 0) + 1);
+          if (m.segment.voice) voiceCounts.set(m.segment.voice, (voiceCounts.get(m.segment.voice) || 0) + 1);
+          clusterCounts.set(m.point.clusterId, (clusterCounts.get(m.point.clusterId) || 0) + 1);
+        }
+        const topSpeaker =
+          Array.from(speakerCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].groupLabel;
+        const topVoice =
+          Array.from(voiceCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'nova';
+        const primaryClusterId =
+          Array.from(clusterCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].point.clusterId;
+
+        return {
+          key,
+          label: members[0].groupLabel,
+          count: members.length,
+          topSpeaker,
+          topVoice,
+          primaryClusterId
+        };
+      })
+      .sort((a, b) => b.count - a.count);
+  });
+
+  readonly selectedGroupInfo = computed(() => {
+    const key = this.isolatedGroup();
+    if (!key) return null;
+    const members = this.renderedPoints().filter((p) => p.groupKey === key);
+    if (members.length === 0) return null;
+
+    // Dominant speaker & voice among members
+    const speakerCounts = new Map<string, number>();
+    const voiceCounts = new Map<string, number>();
+    for (const m of members) {
+      const sp = (m.segment.speaker || '').trim();
+      if (sp) speakerCounts.set(sp, (speakerCounts.get(sp) || 0) + 1);
+      if (m.segment.voice) voiceCounts.set(m.segment.voice, (voiceCounts.get(m.segment.voice) || 0) + 1);
+    }
+    const topSpeaker =
+      Array.from(speakerCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].groupLabel;
+    const topVoice =
+      Array.from(voiceCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'nova';
+
+    const clusterIds = Array.from(new Set(members.map((m) => m.point.clusterId)));
+
+    return {
+      key,
+      label: members[0].groupLabel,
+      color: members[0].color,
+      count: members.length,
+      segmentIds: members.map((m) => m.point.segmentId),
+      clusterIds,
+      topSpeaker,
+      topVoice
+    };
+  });
+
+  readonly mergeCandidates = computed(() => {
+    const grp = this.selectedGroupInfo();
+    const vecMap = this.store.activeVoiceVectorMap();
+    if (!grp || !vecMap) return [];
+
+    const allPts = this.renderedPoints();
+    const clusterById = new Map(vecMap.clusters.map((c) => [c.clusterId, c]));
+    const byKey = new Map<string, RenderedVectorPoint[]>();
+    for (const p of allPts) {
+      if (p.groupKey === grp.key) continue;
+      const arr = byKey.get(p.groupKey) ?? [];
+      arr.push(p);
+      byKey.set(p.groupKey, arr);
+    }
+
+    const candidates = Array.from(byKey.entries()).map(([key, members]) => {
+      const speakerCounts = new Map<string, number>();
+      const voiceCounts = new Map<string, number>();
+      const clusterCounts = new Map<string, number>();
+      for (const m of members) {
+        const sp = (m.segment.speaker || '').trim();
+        if (sp) speakerCounts.set(sp, (speakerCounts.get(sp) || 0) + 1);
+        if (m.segment.voice) voiceCounts.set(m.segment.voice, (voiceCounts.get(m.segment.voice) || 0) + 1);
+        clusterCounts.set(m.point.clusterId, (clusterCounts.get(m.point.clusterId) || 0) + 1);
+      }
+
+      const topSpeaker =
+        Array.from(speakerCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].groupLabel;
+      const topVoice =
+        Array.from(voiceCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'nova';
+      const primaryClusterId =
+        Array.from(clusterCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].point.clusterId;
+
+      // Best 512D cosine similarity between any cluster in source group and any cluster in target group
+      let bestSim: number | null = null;
+      for (const srcCid of grp.clusterIds) {
+        const srcCl = clusterById.get(srcCid);
+        if (!srcCl?.similarities) continue;
+        for (const tgtCid of clusterCounts.keys()) {
+          const s = srcCl.similarities[tgtCid];
+          if (typeof s === 'number' && (bestSim === null || s > bestSim)) {
+            bestSim = s;
+          }
+        }
+      }
+
+      return {
+        key,
+        label: members[0].groupLabel,
+        count: members.length,
+        topSpeaker,
+        topVoice,
+        primaryClusterId,
+        similarity: bestSim
+      };
+    });
+
+    return candidates.sort((a, b) => (b.similarity ?? -1) - (a.similarity ?? -1) || b.count - a.count);
+  });
+
   // Background subtle centroid-to-point vectors
   readonly centroidVectors = computed<Array<{ x1: number; y1: number; x2: number; y2: number; color: string; groupKey: string }>>(() => {
     if (!this.showCentroidVectors()) return [];
@@ -405,7 +551,101 @@ export class VoiceVectorMapComponent {
   }
 
   toggleIsolateGroup(key: string): void {
-    this.isolatedGroup.update((cur) => (cur === key ? null : key));
+    const next = this.isolatedGroup() === key ? null : key;
+    this.isolatedGroup.set(next);
+    if (next) {
+      const info = this.selectedGroupInfo();
+      if (info) {
+        this.editGroupName.set(info.topSpeaker);
+        this.editGroupVoice.set(info.topVoice);
+      }
+      const firstCand = this.mergeCandidates()[0];
+      this.mergeTargetKey.set(firstCand?.key ?? '');
+    } else {
+      this.mergeTargetKey.set('');
+    }
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  onKeyDown(event: KeyboardEvent): void {
+    if (this.store.inspectorTab() !== 'vectors' || this.store.rightPanelCollapsed()) return;
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if (this.store.canUndoVectorEdit()) {
+        event.preventDefault();
+        this.undoLastEdit();
+      }
+    }
+  }
+
+  undoLastEdit(): void {
+    if (this.store.undoVectorEdit()) {
+      this.isolatedGroup.set(null);
+      this.mergeTargetKey.set('');
+    }
+  }
+
+  mergeSelectedIntoTarget(): void {
+    const grp = this.selectedGroupInfo();
+    const targetKey = this.mergeTargetKey();
+    if (!grp || !targetKey) return;
+    const target = this.mergeCandidates().find((c) => c.key === targetKey);
+    if (!target) return;
+
+    this.store.pushVectorUndoSnapshot(`"${grp.label}" → "${target.label}" birleştirme`);
+    this.store.updateSegmentsBatch(grp.segmentIds, {
+      speaker: target.topSpeaker,
+      voice: target.topVoice
+    });
+    this.store.mergeVoiceVectorClusters(grp.clusterIds, target.primaryClusterId);
+
+    // Focus the target group after merge
+    this.isolatedGroup.set(target.key);
+    this.editGroupName.set(target.topSpeaker);
+    this.editGroupVoice.set(target.topVoice);
+    const nextCand = this.mergeCandidates()[0];
+    this.mergeTargetKey.set(nextCand?.key ?? '');
+  }
+
+  applyGroupRename(): void {
+    const info = this.selectedGroupInfo();
+    const trimmed = this.editGroupName().trim();
+    if (!info || !trimmed) return;
+    this.store.pushVectorUndoSnapshot(`"${info.label}" → "${trimmed}" adlandırma`);
+    this.store.updateSegmentsBatch(info.segmentIds, {
+      speaker: trimmed,
+      voice: this.editGroupVoice()
+    });
+    if (this.effectiveColorBy() === 'speaker') {
+      this.isolatedGroup.set(trimmed);
+    }
+  }
+
+  onGroupVoiceChange(voice: string): void {
+    this.editGroupVoice.set(voice);
+    const info = this.selectedGroupInfo();
+    if (!info) return;
+    this.store.pushVectorUndoSnapshot(`"${info.label}" AI ses değişikliği`);
+    this.store.updateSegmentsBatch(info.segmentIds, { voice });
+  }
+
+  onReassignPoint(rp: RenderedVectorPoint, targetKey: string): void {
+    if (!targetKey || targetKey === rp.groupKey) return;
+    const target = this.reassignTargets().find((t) => t.key === targetKey);
+    if (!target) return;
+
+    this.store.pushVectorUndoSnapshot(`#${rp.index} repliği "${target.topSpeaker}" kümesine taşıma`);
+    this.store.updateSegment(rp.point.segmentId, {
+      speaker: target.topSpeaker,
+      voice: target.topVoice
+    });
+    this.store.reassignVoiceVectorPoint(rp.point.segmentId, target.primaryClusterId);
+    this.store.statusMessage.set(
+      `#${rp.index} numaralı replik "${target.topSpeaker}" (${target.topVoice}) kümesine taşındı.`
+    );
   }
 
   isDimmed(groupKey: string): boolean {

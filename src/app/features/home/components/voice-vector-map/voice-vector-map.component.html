@@ -15,6 +15,16 @@
     </div>
 
     <div class="flex items-center gap-1 shrink-0">
+      <!-- Undo button (Ctrl+Z) -->
+      <button
+        (click)="undoLastEdit()"
+        [disabled]="!store.canUndoVectorEdit()"
+        class="p-1 rounded text-slate-400 hover:text-amber-200 hover:bg-amber-500/15 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-400 transition cursor-pointer"
+        [title]="store.canUndoVectorEdit() ? 'Geri Al (Ctrl+Z): ' + store.lastVectorUndoLabel() : 'Geri alınacak işlem yok (Ctrl+Z)'"
+      >
+        <ng-icon name="matUndo" class="text-sm"></ng-icon>
+      </button>
+
       <!-- Jump to subtitle toggle -->
       <button
         (click)="jumpToSubtitleOnClick.set(!jumpToSubtitleOnClick())"
@@ -323,6 +333,87 @@
         </div>
       </div>
 
+      <!-- Selected Cluster / Speaker Rename & Voice Editor -->
+      @if (selectedGroupInfo(); as grp) {
+        <div class="rounded-xl border border-sky-400/35 bg-[#121c33] p-2.5 space-y-2 shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" [style.background-color]="grp.color"></span>
+              <span class="text-[11px] font-semibold text-sky-200 truncate">Kümeyi Düzenle</span>
+              <span class="font-mono-code text-[10px] text-slate-400 shrink-0">({{ grp.count }} replik)</span>
+            </div>
+            <button
+              (click)="isolatedGroup.set(null)"
+              class="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+              title="Seçimi kapat"
+            >
+              <ng-icon name="matClose" class="text-xs"></ng-icon>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 gap-1.5">
+            <div class="flex items-center gap-1.5">
+              <input
+                type="text"
+                [ngModel]="editGroupName()"
+                (ngModelChange)="editGroupName.set($event)"
+                (keydown.enter)="applyGroupRename()"
+                placeholder="Karakter adı (ör. Baba, Eren)..."
+                class="flex-1 min-w-0 bg-black/35 border border-white/[0.1] focus:border-sky-400/60 rounded-md px-2 py-1 text-xs text-slate-100 outline-none"
+              />
+              <button
+                (click)="applyGroupRename()"
+                class="flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-[11px] text-sky-100 font-medium cursor-pointer shrink-0"
+                title="Bu kümedeki tüm repliklerin adını güncelle"
+              >
+                <ng-icon name="matCheck" class="text-xs"></ng-icon>
+                <span>Kaydet</span>
+              </button>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] uppercase tracking-wider text-slate-400 shrink-0">AI Ses</span>
+              <select
+                [ngModel]="editGroupVoice()"
+                (ngModelChange)="onGroupVoiceChange($event)"
+                aria-label="Küme AI Sesi"
+                class="flex-1 bg-black/35 border border-white/[0.1] focus:border-sky-400/60 rounded-md px-2 py-1 text-xs text-slate-100 outline-none cursor-pointer"
+              >
+                @for (v of voices; track v.id) {
+                  <option [value]="v.id" class="bg-[#0f1524] text-slate-100">{{ v.label }}</option>
+                }
+              </select>
+            </div>
+
+            @if (mergeCandidates().length > 0) {
+              <div class="flex items-center gap-1.5 pt-1 border-t border-white/[0.06]">
+                <select
+                  [ngModel]="mergeTargetKey()"
+                  (ngModelChange)="mergeTargetKey.set($event)"
+                  aria-label="Birleştirilecek Hedef Küme"
+                  class="flex-1 min-w-0 bg-black/35 border border-white/[0.1] focus:border-violet-400/60 rounded-md px-2 py-1 text-xs text-slate-100 outline-none cursor-pointer"
+                >
+                  @for (cand of mergeCandidates(); track cand.key) {
+                    <option [value]="cand.key" class="bg-[#0f1524] text-slate-100">
+                      {{ cand.label }} ({{ cand.count }})@if (cand.similarity !== null) { • {{ formatPct(cand.similarity) }} yakın }
+                    </option>
+                  }
+                </select>
+                <button
+                  (click)="mergeSelectedIntoTarget()"
+                  [disabled]="!mergeTargetKey()"
+                  class="flex items-center gap-1 px-2 py-1 rounded-md bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 text-[11px] text-violet-100 font-medium cursor-pointer disabled:opacity-40 shrink-0"
+                  title="Bu kümedeki tüm replikleri seçili hedef kümeyle birleştir"
+                >
+                  <ng-icon name="matCallMerge" class="text-xs"></ng-icon>
+                  <span>Birleştir</span>
+                </button>
+              </div>
+            }
+          </div>
+        </div>
+      }
+
       <!-- Focused / Hovered Replik Preview Card -->
       @if (focusedPoint(); as fp) {
         <div class="rounded-xl border border-white/[0.08] bg-[#141c2f] p-2.5 space-y-1.5 shrink-0">
@@ -361,6 +452,25 @@
               <span>Git & Oynat</span>
             </button>
           </div>
+
+          <!-- Single-point cluster/speaker reassignment -->
+          @if (reassignTargets().length > 1) {
+            <div class="flex items-center gap-1.5 pt-1.5 border-t border-white/[0.06]">
+              <span class="text-[10px] text-slate-400 shrink-0">Küme/Kişi Taşı:</span>
+              <select
+                [ngModel]="fp.groupKey"
+                (ngModelChange)="onReassignPoint(fp, $event)"
+                aria-label="Repliği başka kümeye taşı"
+                class="flex-1 min-w-0 bg-black/35 border border-white/[0.1] focus:border-sky-400/60 rounded-md px-2 py-0.5 text-[11px] text-slate-100 outline-none cursor-pointer"
+              >
+                @for (t of reassignTargets(); track t.key) {
+                  <option [value]="t.key" class="bg-[#0f1524] text-slate-100">
+                    {{ t.label }} ({{ t.count }})
+                  </option>
+                }
+              </select>
+            </div>
+          }
         </div>
       } @else {
         <div class="rounded-lg border border-white/[0.05] bg-white/[0.02] px-2.5 py-2 text-[11px] text-slate-400 text-center shrink-0">

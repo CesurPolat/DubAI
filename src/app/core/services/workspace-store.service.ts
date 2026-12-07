@@ -83,6 +83,26 @@ export class WorkspaceStoreService {
     () => this.voiceVectorMapByProject()[this.activeProjectId()] ?? null
   );
 
+  private readonly vectorUndoStack = signal<
+    Array<{
+      projectId: string;
+      segments: SubtitleSegment[];
+      vectorMap: VoiceVectorMapResult | null;
+      label: string;
+    }>
+  >([]);
+  readonly canUndoVectorEdit = computed(() =>
+    this.vectorUndoStack().some((s) => s.projectId === this.activeProjectId())
+  );
+  readonly lastVectorUndoLabel = computed(() => {
+    const pid = this.activeProjectId();
+    const list = this.vectorUndoStack();
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].projectId === pid) return list[i].label;
+    }
+    return '';
+  });
+
   // Computed selectors
   readonly activeProject = computed<StudioProject>(() => {
     const list = this.projects();
@@ -835,6 +855,148 @@ export class WorkspaceStoreService {
         return { ...p, segments, updatedAt: 'Az önce' };
       })
     );
+  }
+
+  updateSegmentsBatch(
+    segmentIds: string[],
+    patch: Partial<Pick<SubtitleSegment, 'speaker' | 'voice'>>
+  ): void {
+    if (!segmentIds.length) return;
+    const idSet = new Set(segmentIds);
+    const activeId = this.activeProjectId();
+    this.projects.update((list) =>
+      list.map((p) => {
+        if (p.id !== activeId) return p;
+        const segments = p.segments.map((s) => (idSet.has(s.id) ? { ...s, ...patch } : s));
+        return { ...p, segments, updatedAt: 'Az önce' };
+      })
+    );
+    const parts: string[] = [];
+    if (patch.speaker) parts.push(`"${patch.speaker}"`);
+    if (patch.voice) parts.push(`ses: ${patch.voice}`);
+    this.statusMessage.set(`${segmentIds.length} replik güncellendi (${parts.join(' • ')}).`);
+  }
+
+  mergeVoiceVectorClusters(sourceClusterIds: string[], targetClusterId: string): void {
+    const projectId = this.activeProjectId();
+    const current = this.voiceVectorMapByProject()[projectId];
+    if (!current || !targetClusterId || sourceClusterIds.length === 0) return;
+
+    const srcSet = new Set(sourceClusterIds.filter((id) => id !== targetClusterId));
+    if (srcSet.size === 0) return;
+
+    const nextPoints = current.points.map((p) =>
+      srcSet.has(p.clusterId) ? { ...p, clusterId: targetClusterId } : p
+    );
+
+    // Recompute target cluster centroid (2D) & count, drop absorbed clusters
+    const targetMembers = nextPoints.filter((p) => p.clusterId === targetClusterId);
+    const avgX =
+      targetMembers.length > 0
+        ? targetMembers.reduce((sum, p) => sum + p.x, 0) / targetMembers.length
+        : 0;
+    const avgY =
+      targetMembers.length > 0
+        ? targetMembers.reduce((sum, p) => sum + p.y, 0) / targetMembers.length
+        : 0;
+
+    const nextClusters = current.clusters
+      .filter((c) => !srcSet.has(c.clusterId))
+      .map((c) =>
+        c.clusterId === targetClusterId
+          ? {
+              ...c,
+              count: targetMembers.length,
+              x: Math.round(avgX * 10000) / 10000,
+              y: Math.round(avgY * 10000) / 10000
+            }
+          : c
+      );
+
+    this.voiceVectorMapByProject.update((map) => ({
+      ...map,
+      [projectId]: {
+        ...current,
+        points: nextPoints,
+        clusters: nextClusters
+      }
+    }));
+  }
+
+  reassignVoiceVectorPoint(segmentId: string, targetClusterId: string): void {
+    const projectId = this.activeProjectId();
+    const current = this.voiceVectorMapByProject()[projectId];
+    if (!current || !segmentId || !targetClusterId) return;
+
+    const nextPoints = current.points.map((p) =>
+      p.segmentId === segmentId ? { ...p, clusterId: targetClusterId } : p
+    );
+
+    const counts = new Map<string, number>();
+    for (const p of nextPoints) {
+      counts.set(p.clusterId, (counts.get(p.clusterId) || 0) + 1);
+    }
+
+    const nextClusters = current.clusters
+      .map((c) => ({ ...c, count: counts.get(c.clusterId) || 0 }))
+      .filter((c) => c.count > 0);
+
+    this.voiceVectorMapByProject.update((map) => ({
+      ...map,
+      [projectId]: {
+        ...current,
+        points: nextPoints,
+        clusters: nextClusters
+      }
+    }));
+  }
+
+  pushVectorUndoSnapshot(label: string): void {
+    const project = this.activeProject();
+    const vecMap = this.activeVoiceVectorMap();
+    const snap = {
+      projectId: project.id,
+      segments: project.segments.map((s) => ({ ...s })),
+      vectorMap: vecMap
+        ? {
+            ...vecMap,
+            points: vecMap.points.map((p) => ({ ...p, nearest: p.nearest.map((n) => ({ ...n })) })),
+            clusters: vecMap.clusters.map((c) => ({ ...c, similarities: { ...c.similarities } }))
+          }
+        : null,
+      label
+    };
+    this.vectorUndoStack.update((stack) => [...stack.slice(-29), snap]);
+  }
+
+  undoVectorEdit(): boolean {
+    const pid = this.activeProjectId();
+    const stack = this.vectorUndoStack();
+    let idx = -1;
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].projectId === pid) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === -1) return false;
+
+    const snap = stack[idx];
+    this.vectorUndoStack.set([...stack.slice(0, idx), ...stack.slice(idx + 1)]);
+
+    this.projects.update((list) =>
+      list.map((p) =>
+        p.id === pid ? { ...p, segments: snap.segments, updatedAt: 'Az önce' } : p
+      )
+    );
+    if (snap.vectorMap) {
+      this.voiceVectorMapByProject.update((map) => ({
+        ...map,
+        [pid]: snap.vectorMap!
+      }));
+    }
+    this.statusMessage.set(`Geri alındı: ${snap.label}`);
+    return true;
   }
 
   addSegment(atTime?: number): void {

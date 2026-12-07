@@ -1219,7 +1219,7 @@ export class DubbingService {
       const threshKey = Math.round(distanceThreshold * 100);
       const key = crypto
         .createHash('md5')
-        .update(`v3:${threshKey}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
+        .update(`v5:${threshKey}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
         .digest('hex')
         .slice(0, 16);
       return path.join(this.getVoiceVectorsCacheDir(), `vec_${key}.json`);
@@ -1500,7 +1500,15 @@ export class DubbingService {
       for (const c of clusters) {
         if (!c.centroid?.length || c.count < 2) continue;
         const id = clusterIdentity.get(c.clusterId);
-        if (!id || !id.name || /^konuşmacı\s*\d+$/i.test(id.name)) continue;
+        if (
+          !id ||
+          !id.name ||
+          /^(konuşmacı|konusmaci|erkek|kadın|kadin|çocuk(\s+erkek|\s+kız)?|cocuk(\s+erkek|\s+kiz)?|kız(\s+çocuk)?|kiz(\s+cocuk)?|speaker|man|woman|boy|girl)\s*\d*$/i.test(
+            id.name.trim()
+          )
+        ) {
+          continue;
+        }
 
         const key = id.name.toLowerCase();
         const prev = byName.get(key);
@@ -1694,16 +1702,83 @@ export class DubbingService {
           votesByCluster.set(cid, map);
         }
 
+        const dotCosine = (a: number[], b: number[]): number => {
+          if (!a?.length || a.length !== b?.length) return 0;
+          let dot = 0;
+          let na = 0;
+          let nb = 0;
+          for (let i = 0; i < a.length; i++) {
+            dot += a[i] * b[i];
+            na += a[i] * a[i];
+            nb += b[i] * b[i];
+          }
+          const denom = Math.sqrt(na) * Math.sqrt(nb);
+          return denom > 1e-8 ? dot / denom : 0;
+        };
+
+        const maleVoicePool = ['echo', 'onyx', 'fable'];
+        const femaleVoicePool = ['nova', 'shimmer', 'alloy'];
+        const usedSpeakerNames = new Set<string>();
+        const claimedBySpeaker = new Map<
+          string,
+          Array<{ clusterId: string; centroid: number[]; voice: string }>
+        >();
+
+        const allocateUniqueName = (baseName: string): string => {
+          const stripped = baseName.replace(/\s+\d+$/, '').trim() || baseName;
+          let n = 2;
+          while (usedSpeakerNames.has(`${stripped} ${n}`.toLowerCase())) {
+            n++;
+          }
+          return `${stripped} ${n}`;
+        };
+
         const clusterIdentity = new Map<string, { name: string; voice: string; gender: 'female' | 'male' }>();
-        for (const cluster of diarization.clusters) {
+        // Process clusters from largest (SPK_1) to smallest so lead characters keep the primary name/voice
+        const sortedClusters = [...diarization.clusters].sort((a, b) => b.count - a.count);
+
+        for (const cluster of sortedClusters) {
           const votes = votesByCluster.get(cluster.clusterId);
           if (!votes || votes.size === 0) continue;
           const winner = Array.from(votes.values()).sort((a, b) => b.count - a.count)[0];
-          const finalVoice = winner.voice;
+          let finalName = winner.name.trim();
+          let finalVoice = winner.voice;
+          const gender: 'female' | 'male' = femaleVoices.has(finalVoice) ? 'female' : 'male';
+
+          // Acoustic Collision Guard (major clusters only, count >= 3):
+          // Centroids are denoised means, so two different adult speakers can have 0.50-0.68 centroid similarity.
+          // If GPT lazily assigned the same name to two separate major clusters with centroid sim < 0.72,
+          // split the second cluster into a distinct character & voice!
+          const existingClaims = claimedBySpeaker.get(finalName.toLowerCase());
+          if (cluster.count >= 3 && existingClaims && existingClaims.length > 0 && cluster.centroid?.length) {
+            const maxSimToClaimed = existingClaims.reduce(
+              (best, claim) => Math.max(best, dotCosine(cluster.centroid, claim.centroid)),
+              -1
+            );
+            if (maxSimToClaimed < 0.72) {
+              finalName = allocateUniqueName(finalName);
+              const pool = gender === 'female' ? femaleVoicePool : maleVoicePool;
+              const usedVoices = new Set(existingClaims.map((c) => c.voice));
+              const altVoice = pool.find((v) => !usedVoices.has(v));
+              if (altVoice) {
+                finalVoice = altVoice;
+              }
+            }
+          }
+
+          usedSpeakerNames.add(finalName.toLowerCase());
+          const claimList = claimedBySpeaker.get(finalName.toLowerCase()) ?? [];
+          claimList.push({
+            clusterId: cluster.clusterId,
+            centroid: cluster.centroid || [],
+            voice: finalVoice
+          });
+          claimedBySpeaker.set(finalName.toLowerCase(), claimList);
+
           clusterIdentity.set(cluster.clusterId, {
-            name: winner.name,
+            name: finalName,
             voice: finalVoice,
-            gender: femaleVoices.has(finalVoice) ? 'female' : 'male'
+            gender
           });
         }
 

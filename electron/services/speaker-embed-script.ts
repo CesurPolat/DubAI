@@ -217,10 +217,11 @@ def main() -> None:
         )
         labels = clustering.fit_predict(emb_mat)
 
-        # Absorb tiny noisy 1-2 line clusters into the closest major cluster (>=3 lines)
-        # when cosine similarity >= 0.36, preventing hundreds of singleton clusters from BGM/short clips.
+        # Absorb tiny noisy clusters (< major_min lines) into the closest major cluster
+        # when cosine similarity >= absorb_sim, preventing dozens of micro-clusters from BGM/short clips.
+        major_min = 4 if len(seg_embs) >= 40 else 3
         unique_lbls, counts = np.unique(labels, return_counts=True)
-        major_lbls = [int(l) for l, c in zip(unique_lbls, counts) if c >= 3]
+        major_lbls = [int(l) for l, c in zip(unique_lbls, counts) if c >= major_min]
         if len(major_lbls) >= 1 and len(major_lbls) < len(unique_lbls):
             major_centroids = {}
             for ml in major_lbls:
@@ -229,10 +230,10 @@ def main() -> None:
                 cn = float(np.linalg.norm(c))
                 if cn > 1e-8:
                     major_centroids[ml] = c / cn
-            absorb_sim = max(0.32, (1.0 - dist_thresh) - 0.14)
+            absorb_sim = max(0.28, (1.0 - dist_thresh) - 0.16)
             for l, cnt in zip(unique_lbls, counts):
                 l_int = int(l)
-                if cnt >= 3:
+                if cnt >= major_min:
                     continue
                 idxs = np.where(labels == l_int)[0]
                 c = np.mean(emb_mat[idxs], axis=0)
@@ -247,7 +248,8 @@ def main() -> None:
                     if sim > best_sim:
                         best_sim = sim
                         best_ml = ml
-                if best_ml is not None and best_sim >= absorb_sim:
+                req_sim = 0.18 if cnt == 1 else absorb_sim
+                if best_ml is not None and best_sim >= req_sim:
                     labels[idxs] = best_ml
     else:
         labels = np.array([], dtype=np.int32)
