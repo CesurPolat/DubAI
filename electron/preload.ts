@@ -38,6 +38,11 @@ import {
   SeriesSummary
 } from './services/series-brain.service';
 import {
+  AgentRunRequest,
+  AgentRunResult,
+  AgentStreamEvent
+} from './services/ai-agent.service';
+import {
   MangaColorizeRequest,
   MangaColorizeResult,
   MangaExportPageItem,
@@ -138,6 +143,11 @@ export interface IAPIs {
     topK?: number,
     volumeTag?: string
   ) => Promise<SeriesRagHit[]>;
+
+  // Internet-enabled AI Research & Translation Revision Agent
+  AgentRun: (req: AgentRunRequest) => Promise<AgentRunResult>;
+  AgentCancel: () => Promise<boolean>;
+  OnAgentEvent: (cb: (event: AgentStreamEvent) => void) => () => void;
 }
 
 const APIs: IAPIs = {
@@ -253,7 +263,16 @@ const APIs: IAPIs = {
   SeriesExtractBibleFromLn: (seriesId: string, docId?: string) =>
     ipcRenderer.invoke('seriesExtractBibleFromLn', seriesId, docId),
   SeriesQueryRag: (seriesId: string, query: string, topK?: number, volumeTag?: string) =>
-    ipcRenderer.invoke('seriesQueryRag', seriesId, query, topK, volumeTag)
+    ipcRenderer.invoke('seriesQueryRag', seriesId, query, topK, volumeTag),
+
+  // Internet-enabled AI Research & Translation Revision Agent
+  AgentRun: (req: AgentRunRequest) => ipcRenderer.invoke('agent:run', req),
+  AgentCancel: () => ipcRenderer.invoke('agent:cancel'),
+  OnAgentEvent: (cb: (event: AgentStreamEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: AgentStreamEvent) => cb(payload);
+    ipcRenderer.on('agent:event', listener);
+    return () => ipcRenderer.removeListener('agent:event', listener);
+  }
 };
 
 contextBridge.exposeInMainWorld('API', APIs);

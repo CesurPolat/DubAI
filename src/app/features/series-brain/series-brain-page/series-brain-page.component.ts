@@ -5,6 +5,7 @@ import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAdd,
+  matAutoAwesome,
   matAutoFixHigh,
   matBook,
   matDelete,
@@ -15,11 +16,13 @@ import {
   matPalette,
   matPerson,
   matPlace,
+  matPublic,
   matSearch,
   matSettings,
   matUploadFile
 } from '@ng-icons/material-icons/baseline';
 import { SeriesBrainStoreService } from '../../../core/services/series-brain-store.service';
+import { AiAgentStoreService } from '../../../core/services/ai-agent-store.service';
 import { AI_VOICES } from '../../../core/models/workspace.models';
 import type {
   SeriesCharacter,
@@ -33,6 +36,7 @@ import type {
   providers: [
     provideIcons({
       matAdd,
+      matAutoAwesome,
       matAutoFixHigh,
       matBook,
       matDelete,
@@ -43,6 +47,7 @@ import type {
       matPalette,
       matPerson,
       matPlace,
+      matPublic,
       matSearch,
       matSettings,
       matUploadFile
@@ -52,6 +57,7 @@ import type {
 })
 export class SeriesBrainPageComponent implements OnInit {
   readonly store = inject(SeriesBrainStoreService);
+  readonly agent = inject(AiAgentStoreService);
   readonly voices = AI_VOICES;
 
   // Create series form
@@ -162,6 +168,12 @@ export class SeriesBrainPageComponent implements OnInit {
     this.newLocName.set('');
     this.newLocAtmosphere.set('');
     this.newLocPalette.set('');
+  }
+
+  onResearchSeriesOnline(seriesName: string): void {
+    void this.agent.openWithPrompt(
+      `"${seriesName}" serisi için AniList ve web üzerinden ana karakterleri (saç/göz/kıyafet renkleri, kişilik, konuşma tarzı, sen/siz ilişkileri), önemli terimler sözlüğünü ve mekanları araştırıp Seri Hafızasına kaydet. Mümkünse ana karakterlerin AniList referans görsellerini de indir.`
+    );
   }
 
   onLnDragEnter(event: DragEvent): void {

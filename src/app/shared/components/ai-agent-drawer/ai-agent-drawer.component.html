@@ -1,0 +1,285 @@
+@if (agent.isOpen()) {
+  <!-- Right Slide-Over AI Agent Panel -->
+  <div class="fixed inset-y-0 right-0 z-50 w-[440px] max-w-[95vw] bg-[#0c111e]/95 backdrop-blur-xl border-l border-violet-400/25 shadow-2xl shadow-black/70 flex flex-col select-text">
+    <!-- Header -->
+    <header class="px-4 py-3 border-b border-white/[0.08] bg-[#101729] flex items-center justify-between gap-2 shrink-0 select-none">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-500 to-sky-500 flex items-center justify-center shadow-md shadow-violet-500/25 shrink-0">
+          <ng-icon name="matAutoAwesome" class="text-white text-base"></ng-icon>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span class="text-xs font-semibold text-white">DubAI AI Agent</span>
+            <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[9px] font-medium text-emerald-300">
+              <ng-icon name="matPublic" class="text-[10px]"></ng-icon>
+              Web
+            </span>
+          </div>
+          <div class="text-[10px] text-slate-400 truncate">
+            İnternet Araştırması • Seri Hafıza • Çeviri Revizyonu
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1 shrink-0">
+        @if (agent.messages().length > 0 && !agent.running()) {
+          <button
+            (click)="agent.clearChat()"
+            class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+            title="Sohbeti temizle"
+          >
+            <ng-icon name="matDeleteSweep" class="text-base"></ng-icon>
+          </button>
+        }
+        <button
+          (click)="agent.close()"
+          class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+          title="Paneli kapat"
+        >
+          <ng-icon name="matClose" class="text-base"></ng-icon>
+        </button>
+      </div>
+    </header>
+
+    <!-- Active Context Bar -->
+    <div class="px-4 py-2 border-b border-white/[0.06] bg-black/25 flex items-center gap-2 flex-wrap text-[10px] select-none shrink-0">
+      @if (agent.getActiveSeriesContext(); as ser) {
+        <span class="px-2 py-0.5 rounded-md bg-violet-500/15 border border-violet-400/30 text-violet-200 truncate max-w-[200px]">
+          Seri: <strong>{{ ser.name }}</strong>
+        </span>
+      } @else {
+        <span class="px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.08] text-slate-400">
+          Seri seçili değil
+        </span>
+      }
+
+      @if (agent.getActiveProjectSubtitleCount() > 0) {
+        <span class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-200">
+          {{ agent.getActiveProjectSubtitleCount() }} altyazı satırı bağlı
+        </span>
+      }
+    </div>
+
+    <!-- Error Banner -->
+    @if (agent.errorMessage()) {
+      <div class="px-4 py-2 bg-rose-500/15 border-b border-rose-400/30 text-[11px] text-rose-200 flex items-center justify-between gap-2 shrink-0">
+        <span class="break-words">{{ agent.errorMessage() }}</span>
+        <button (click)="agent.errorMessage.set('')" class="text-rose-300 hover:text-white cursor-pointer shrink-0">Kapat</button>
+      </div>
+    }
+
+    <!-- Messages Area -->
+    <div #scrollContainer class="flex-1 overflow-y-auto p-4 space-y-4">
+      @if (agent.messages().length === 0 && !agent.running()) {
+        <div class="space-y-4 pt-2">
+          <div class="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4 space-y-2">
+            <div class="text-xs font-semibold text-white">Nasıl yardımcı olabilirim?</div>
+            <p class="text-[11px] text-slate-400 leading-relaxed">
+              AniList, Fandom Wiki ve web araması yaparak aktif <strong>Seri Hafızasına</strong> karakter, renk paleti, ref görsel ve sözlük ekleyebilir; açık <strong>Dublaj projesindeki</strong> çevirileri tarayıp tek tıkla revize etmeni sağlayabilirim.
+            </p>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 px-1">Hızlı Komutlar</div>
+            @if (agent.getActiveSeriesContext(); as ser) {
+              <button
+                (click)="runQuickPrompt(ser.name + ' serisi için AniList ve web üzerinden ana karakterleri (saç/göz/kıyafet renkleri, kişilik, konuşma tarzı, sen/siz ilişkileri), önemli terimler sözlüğünü ve mekanları araştırıp Seri Hafızasına kaydet.')"
+                class="w-full text-left px-3 py-2.5 rounded-xl border border-violet-400/25 bg-violet-500/10 hover:bg-violet-500/20 text-[11px] text-violet-100 transition cursor-pointer"
+              >
+                🌐 <strong>{{ ser.name }}</strong> için karakterleri, renkleri ve sözlüğü internetten doldur
+              </button>
+              <button
+                (click)="runQuickPrompt(ser.name + ' serisinin ana karakterlerini AniList üzerinden bul ve referans görsellerini Seri Hafızasına indir.')"
+                class="w-full text-left px-3 py-2.5 rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] text-[11px] text-slate-200 transition cursor-pointer"
+              >
+                🖼️ Ana karakterlerin referans görsellerini AniList'ten indir
+              </button>
+            }
+            @if (agent.getActiveProjectSubtitleCount() > 0) {
+              <button
+                (click)="runQuickPrompt('Açık projedeki altyazı çevirilerini incele; özel terimleri internetten ve Seri Hafızasından doğrula, doğal olmayan veya sen/siz hatası olan satırlar için revizyon öner.')"
+                class="w-full text-left px-3 py-2.5 rounded-xl border border-sky-400/25 bg-sky-500/10 hover:bg-sky-500/20 text-[11px] text-sky-100 transition cursor-pointer"
+              >
+                ✨ Çevirileri terim & sen/siz tutarlılığı açısından revize et
+              </button>
+            }
+          </div>
+        </div>
+      }
+
+      @for (msg of agent.messages(); track msg.id) {
+        @if (msg.role === 'user') {
+          <div class="flex justify-end">
+            <div class="max-w-[88%] rounded-2xl rounded-br-md bg-violet-500/25 border border-violet-400/35 px-3.5 py-2.5 text-xs text-slate-100 whitespace-pre-wrap leading-relaxed">
+              {{ msg.content }}
+            </div>
+          </div>
+        } @else {
+          <div class="space-y-2">
+            <!-- Executed Tool Steps -->
+            @if (msg.steps && msg.steps.length > 0) {
+              <div class="rounded-xl border border-white/[0.07] bg-black/30 p-2.5 space-y-1.5">
+                <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  Çalıştırılan Araçlar ({{ msg.steps.length }})
+                </div>
+                @for (step of msg.steps; track step.id) {
+                  <div class="flex items-start gap-1.5 text-[11px]">
+                    @if (step.status === 'done') {
+                      <ng-icon name="matCheckCircle" class="text-emerald-400 text-xs mt-0.5 shrink-0"></ng-icon>
+                    } @else {
+                      <ng-icon name="matErrorOutline" class="text-rose-400 text-xs mt-0.5 shrink-0"></ng-icon>
+                    }
+                    <div class="min-w-0 flex-1">
+                      <span class="text-slate-300">{{ step.label }}</span>
+                      @if (step.summary) {
+                        <span class="text-slate-500"> — {{ step.summary }}</span>
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+
+            <!-- Series Updated Pill -->
+            @if (msg.seriesUpdated) {
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-[11px] text-emerald-200">
+                <ng-icon name="matCheckCircle" class="text-xs"></ng-icon>
+                <span>Seri Hafızası otomatik güncellendi</span>
+              </div>
+            }
+
+            <!-- Assistant Reply Text -->
+            <div class="rounded-2xl rounded-bl-md bg-white/[0.04] border border-white/[0.08] px-3.5 py-2.5 text-xs text-slate-100 whitespace-pre-wrap leading-relaxed">
+              {{ msg.content }}
+            </div>
+
+            <!-- Proposed Translation Edits -->
+            @if (msg.proposedEdits && msg.proposedEdits.length > 0) {
+              <div class="rounded-xl border border-sky-400/30 bg-sky-500/[0.06] p-3 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-semibold text-sky-200">
+                    Önerilen Çeviri Revizyonları ({{ msg.proposedEdits.length }})
+                  </span>
+                  @if (hasPendingEdits(msg)) {
+                    <button
+                      (click)="agent.applyAllEdits(msg.id)"
+                      class="px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <ng-icon name="matDoneAll" class="text-xs"></ng-icon>
+                      <span>Tümünü Uygula ({{ pendingEditCount(msg) }})</span>
+                    </button>
+                  } @else {
+                    <span class="text-[10px] text-emerald-300 font-medium">Tümü uygulandı ✓</span>
+                  }
+                </div>
+
+                <div class="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+                  @for (edit of msg.proposedEdits; track edit.segmentId) {
+                    <div class="rounded-lg border border-white/[0.08] bg-black/35 p-2.5 space-y-1.5 text-[11px]">
+                      <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                          <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-white/[0.07] text-slate-300">
+                            #{{ edit.index || '?' }}
+                          </span>
+                          @if (edit.speaker) {
+                            <span class="text-[10px] text-violet-300 truncate">{{ edit.speaker }}</span>
+                          }
+                        </div>
+                        @if (edit.applied) {
+                          <span class="text-[10px] text-emerald-300 flex items-center gap-0.5">
+                            <ng-icon name="matCheck" class="text-xs"></ng-icon>
+                            Uygulandı
+                          </span>
+                        } @else {
+                          <button
+                            (click)="agent.applyEdit(msg.id, edit.segmentId)"
+                            class="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/35 text-[10px] text-emerald-200 cursor-pointer transition"
+                          >
+                            Uygula
+                          </button>
+                        }
+                      </div>
+
+                      @if (edit.originalText) {
+                        <div class="text-[10px] text-slate-500 italic">{{ edit.originalText }}</div>
+                      }
+                      @if (edit.oldText) {
+                        <div class="text-rose-300/80 line-through">{{ edit.oldText }}</div>
+                      }
+                      <div class="text-emerald-200 font-medium">{{ edit.newText }}</div>
+                      @if (edit.reason) {
+                        <div class="text-[10px] text-slate-400">Neden: {{ edit.reason }}</div>
+                      }
+                    </div>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        }
+      }
+
+      <!-- Live Running Progress -->
+      @if (agent.running()) {
+        <div class="rounded-xl border border-violet-400/30 bg-violet-500/[0.08] p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 text-xs text-violet-200">
+              <span class="w-2 h-2 rounded-full bg-violet-400 animate-pulse"></span>
+              <span>{{ agent.liveStatus() || 'Çalışıyor...' }}</span>
+            </div>
+            <button
+              (click)="agent.cancel()"
+              class="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/35 text-[10px] text-rose-200 flex items-center gap-1 cursor-pointer"
+            >
+              <ng-icon name="matStop" class="text-xs"></ng-icon>
+              <span>Durdur</span>
+            </button>
+          </div>
+
+          @if (agent.liveSteps().length > 0) {
+            <div class="space-y-1 pt-1 border-t border-white/[0.06]">
+              @for (step of agent.liveSteps(); track step.id) {
+                <div class="flex items-center gap-1.5 text-[11px]">
+                  @if (step.status === 'running') {
+                    <span class="w-2 h-2 rounded-full bg-sky-400 animate-ping shrink-0"></span>
+                  } @else if (step.status === 'done') {
+                    <ng-icon name="matCheckCircle" class="text-emerald-400 text-xs shrink-0"></ng-icon>
+                  } @else {
+                    <ng-icon name="matErrorOutline" class="text-rose-400 text-xs shrink-0"></ng-icon>
+                  }
+                  <span class="text-slate-300 truncate">{{ step.label }}</span>
+                  @if (step.summary) {
+                    <span class="text-slate-500 truncate">— {{ step.summary }}</span>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+
+    <!-- Input Footer -->
+    <footer class="p-3 border-t border-white/[0.08] bg-[#0e1422] shrink-0">
+      <div class="flex items-end gap-2">
+        <textarea
+          rows="2"
+          [ngModel]="draft()"
+          (ngModelChange)="draft.set($event)"
+          (keydown)="onKeydown($event)"
+          [disabled]="agent.running()"
+          placeholder="Ör. 'Solo Leveling karakterlerini internetten doldur' veya '20-50 arası çevirileri revize et'..."
+          class="flex-1 resize-none bg-black/40 border border-white/[0.1] focus:border-violet-400/55 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none disabled:opacity-50"
+        ></textarea>
+        <button
+          (click)="onSend()"
+          [disabled]="agent.running() || !draft().trim()"
+          class="h-10 px-3.5 rounded-xl bg-violet-500 hover:bg-violet-400 disabled:opacity-40 text-white text-xs font-medium flex items-center justify-center transition cursor-pointer shrink-0"
+          title="Gönder (Enter)"
+        >
+          <ng-icon name="matSend" class="text-base"></ng-icon>
+        </button>
+      </div>
+    </footer>
+  </div>
+}

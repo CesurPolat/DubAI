@@ -28,6 +28,11 @@ import type {
   SeriesSummary
 } from '../../../../electron/services/series-brain.service';
 import type {
+  AgentRunRequest,
+  AgentRunResult,
+  AgentStreamEvent
+} from '../../../../electron/services/ai-agent.service';
+import type {
   MangaColorizeRequest,
   MangaColorizeResult,
   MangaExportPageItem,
@@ -577,6 +582,26 @@ export class ElectronBridgeService {
   ): Promise<SeriesRagHit[]> {
     if (!this.isElectron || typeof window.API.SeriesQueryRag !== 'function') return [];
     return window.API.SeriesQueryRag(seriesId, query, topK, volumeTag);
+  }
+
+  // Internet-enabled AI Research & Translation Revision Agent
+  async agentRun(req: AgentRunRequest): Promise<AgentRunResult> {
+    this.requireElectron('AI Agent');
+    return window.API.AgentRun(req);
+  }
+
+  async agentCancel(): Promise<boolean> {
+    if (this.isElectron && typeof window.API.AgentCancel === 'function') {
+      return window.API.AgentCancel();
+    }
+    return true;
+  }
+
+  onAgentEvent(cb: (event: AgentStreamEvent) => void): () => void {
+    if (this.isElectron && typeof window.API.OnAgentEvent === 'function') {
+      return window.API.OnAgentEvent(cb);
+    }
+    return () => {};
   }
 
   private requireElectron(featureName: string): void {

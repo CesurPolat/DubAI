@@ -42,6 +42,27 @@
       } @else if (store.statusMessage()) {
         <span class="text-[11px] text-emerald-300/90 max-w-md truncate">{{ store.statusMessage() }}</span>
       }
+      @if (store.activeSeries(); as activeSer) {
+        <button
+          (click)="onResearchSeriesOnline(activeSer.name)"
+          class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs font-medium text-emerald-200 flex items-center gap-1.5 transition cursor-pointer"
+          title="AI Agent ile bu serinin karakterlerini, renklerini, ref görsellerini ve sözlüğünü internetten araştırıp doldur"
+        >
+          <ng-icon name="matPublic" class="text-sm"></ng-icon>
+          <span>İnternetten Doldur</span>
+        </button>
+      }
+      <button
+        (click)="agent.toggle()"
+        class="px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+        [ngClass]="agent.isOpen()
+          ? 'bg-violet-500/30 border-violet-400/50 text-white'
+          : 'bg-violet-500/15 hover:bg-violet-500/25 border-violet-400/30 text-violet-200'"
+        title="İnternet erişimli AI Araştırma & Revizyon Ajanı"
+      >
+        <ng-icon name="matAutoAwesome" class="text-sm"></ng-icon>
+        <span>AI Agent</span>
+      </button>
       <a
         routerLink="/settings"
         class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition"

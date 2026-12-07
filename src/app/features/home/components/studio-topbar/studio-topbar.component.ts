@@ -21,6 +21,7 @@ import {
 } from '@ng-icons/material-icons/baseline';
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
 import { SeriesBrainStoreService } from '../../../../core/services/series-brain-store.service';
+import { AiAgentStoreService } from '../../../../core/services/ai-agent-store.service';
 import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
 
 @Component({
@@ -50,6 +51,7 @@ import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
 export class StudioTopbarComponent implements OnInit {
   readonly store = inject(WorkspaceStoreService);
   readonly seriesBrain = inject(SeriesBrainStoreService);
+  readonly agent = inject(AiAgentStoreService);
   readonly languages = LANGUAGE_OPTIONS;
 
   ngOnInit(): void {

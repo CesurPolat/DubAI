@@ -178,6 +178,18 @@
   <!-- Right: Import, Export, Views, Settings -->
   <div class="flex items-center gap-1.5">
     <button
+      (click)="agent.toggle()"
+      class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer"
+      [ngClass]="agent.isOpen()
+        ? 'bg-violet-500/30 border-violet-400/50 text-white'
+        : 'bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border-violet-400/30'"
+      title="İnternet erişimli AI Agent (Çeviri Revizyonu & Seri Hafıza Araştırması)"
+    >
+      <ng-icon name="matAutoAwesome" class="text-sm text-violet-300"></ng-icon>
+      <span class="hidden md:inline">AI Agent</span>
+    </button>
+
+    <button
       (click)="store.importModalOpen.set(true)"
       class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] text-slate-100 border border-white/[0.08] transition cursor-pointer"
     >

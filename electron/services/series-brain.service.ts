@@ -490,6 +490,14 @@ export class SeriesBrainService {
     return dst;
   }
 
+  saveRefImageBuffer(seriesId: string, baseName: string, ext: string, buffer: Buffer): string {
+    const safeExt = /^\.[a-z0-9]{2,5}$/i.test(ext) ? ext.toLowerCase() : '.jpg';
+    const base = (baseName || 'ref').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || 'ref';
+    const dst = path.join(this.getRefsDir(seriesId), `${base}_${Date.now()}${safeExt}`);
+    fs.writeFileSync(dst, buffer);
+    return dst;
+  }
+
   private async extractDocumentText(filePath: string): Promise<string> {
     const ext = path.extname(filePath).toLowerCase();
     if (ext === '.txt' || ext === '.md') {
