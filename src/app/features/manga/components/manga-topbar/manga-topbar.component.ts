@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -11,6 +11,7 @@ import {
   matDownload,
   matFolderOpen,
   matGraphicEq,
+  matHub,
   matPalette,
   matPause,
   matPictureAsPdf,
@@ -18,6 +19,7 @@ import {
   matSettings
 } from '@ng-icons/material-icons/baseline';
 import { MangaStoreService } from '../../../../core/services/manga-store.service';
+import { SeriesBrainStoreService } from '../../../../core/services/series-brain-store.service';
 
 @Component({
   selector: 'app-manga-topbar',
@@ -32,6 +34,7 @@ import { MangaStoreService } from '../../../../core/services/manga-store.service
       matDownload,
       matFolderOpen,
       matGraphicEq,
+      matHub,
       matPalette,
       matPause,
       matPictureAsPdf,
@@ -41,8 +44,13 @@ import { MangaStoreService } from '../../../../core/services/manga-store.service
   ],
   templateUrl: './manga-topbar.component.html'
 })
-export class MangaTopbarComponent {
+export class MangaTopbarComponent implements OnInit {
   readonly store = inject(MangaStoreService);
+  readonly seriesBrain = inject(SeriesBrainStoreService);
+
+  ngOnInit(): void {
+    void this.seriesBrain.refreshList(false);
+  }
 
   onChapterNameChange(name: string): void {
     this.store.renameActiveChapter(name);

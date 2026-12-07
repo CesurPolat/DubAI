@@ -1276,6 +1276,7 @@ export class WorkspaceStoreService {
       try {
         const results = await this.bridge.analyzeCharacters({
           sourceFilePath: this.activeMedia()?.localFilePath,
+          seriesId: project.seriesId,
           segments: targets
         });
         this.applyAnalysisBatch(results);
@@ -1309,6 +1310,7 @@ export class WorkspaceStoreService {
       try {
         const results = await this.bridge.translateSegments({
           sourceFilePath: this.activeMedia()?.localFilePath,
+          seriesId: project.seriesId,
           segments: targets.map((s) => ({
             id: s.id,
             originalText: s.originalText,
@@ -1540,6 +1542,14 @@ export class WorkspaceStoreService {
       .map((s) => s.id);
     if (ids.length === 0) return;
     await this.synthesizePartialDub(ids, { forceRegenerate: true, seekToFirst: true });
+  }
+
+  setActiveProjectSeries(seriesId: string | null): void {
+    const id = this.activeProjectId();
+    const clean = seriesId?.trim() || undefined;
+    this.projects.update((list) =>
+      list.map((p) => (p.id === id ? { ...p, seriesId: clean, updatedAt: 'Az önce' } : p))
+    );
   }
 
   toggleKeepOriginalAudio(segmentId: string): void {

@@ -1,0 +1,1306 @@
+import { app, dialog, ipcMain, WebContents } from 'electron';
+import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as crypto from 'crypto';
+import { ConfigService } from './config.service';
+
+export interface SeriesCharacterRelation {
+  targetName: string;
+  formality: 'sen' | 'siz';
+  note?: string;
+}
+
+export interface SeriesCharacterVisual {
+  hairColor?: string;
+  eyeColor?: string;
+  outfitColor?: string;
+  skinTone?: string;
+  auraColor?: string;
+  notes?: string;
+}
+
+export interface SeriesCharacter {
+  id: string;
+  name: string;
+  aliases: string[];
+  gender: 'female' | 'male' | 'unknown';
+  ageGroup: 'child' | 'young' | 'adult' | 'mature';
+  personality?: string;
+  speechStyle?: string;
+  relations: SeriesCharacterRelation[];
+  visual: SeriesCharacterVisual;
+  preferredVoice?: string;
+  refImagePaths: string[];
+  volumeTag?: string;
+}
+
+export interface SeriesGlossaryItem {
+  id: string;
+  sourceTerm: string;
+  targetTerm: string;
+  category: 'skill' | 'place' | 'title' | 'item' | 'other';
+  note?: string;
+}
+
+export interface SeriesLocation {
+  id: string;
+  name: string;
+  visualAtmosphere: string;
+  paletteNotes?: string;
+  refImagePath?: string;
+}
+
+export interface SeriesDocumentMeta {
+  id: string;
+  fileName: string;
+  title: string;
+  volumeTag?: string;
+  ext: string;
+  charCount: number;
+  chunkCount: number;
+  embeddedCount: number;
+  addedAt: number;
+}
+
+export interface SeriesBible {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: number;
+  updatedAt: number;
+  characters: SeriesCharacter[];
+  glossary: SeriesGlossaryItem[];
+  locations: SeriesLocation[];
+  documents: SeriesDocumentMeta[];
+}
+
+export interface SeriesSummary {
+  id: string;
+  name: string;
+  description?: string;
+  characterCount: number;
+  glossaryCount: number;
+  locationCount: number;
+  documentCount: number;
+  totalChunks: number;
+  embeddedChunks: number;
+  updatedAt: number;
+}
+
+export interface SeriesRagChunk {
+  id: string;
+  docId: string;
+  docTitle: string;
+  volumeTag?: string;
+  chunkIndex: number;
+  text: string;
+  embedding?: number[];
+}
+
+export interface SeriesRagHit {
+  chunkId: string;
+  docId: string;
+  docTitle: string;
+  volumeTag?: string;
+  text: string;
+  score: number;
+  mode: 'hybrid' | 'bm25';
+}
+
+export interface SeriesAnimeTranslationContext {
+  seriesName: string;
+  characters: Array<{
+    name: string;
+    gender: string;
+    personality?: string;
+    speechStyle?: string;
+    relations?: SeriesCharacterRelation[];
+  }>;
+  glossary: Array<{ sourceTerm: string; targetTerm: string; note?: string }>;
+  ragPassages: Array<{ docTitle: string; volumeTag?: string; text: string }>;
+}
+
+export interface SeriesMangaContext {
+  seriesName: string;
+  characters: Array<{
+    name: string;
+    hairColor?: string;
+    eyeColor?: string;
+    outfitColor?: string;
+    skinTone?: string;
+    notes?: string;
+    referenceImagePath?: string;
+  }>;
+  locations: Array<{ name: string; visualAtmosphere: string; paletteNotes?: string }>;
+  ragPassages: Array<{ docTitle: string; volumeTag?: string; text: string }>;
+  promptBlock: string;
+}
+
+export interface SeriesExtractResult {
+  addedCharacters: number;
+  updatedCharacters: number;
+  addedGlossary: number;
+  addedLocations: number;
+  bible: SeriesBible;
+}
+
+const EPUB_PDF_EXTRACT_PY = String.raw`import sys
+import os
+import json
+import zipfile
+import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
+
+class TextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self._skip = False
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        if t in ("script", "style"):
+            self._skip = True
+        elif t in ("p", "div", "br", "h1", "h2", "h3", "h4", "li"):
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        t = tag.lower()
+        if t in ("script", "style"):
+            self._skip = False
+        elif t in ("p", "div", "h1", "h2", "h3", "h4", "li"):
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self._skip and data:
+            self.parts.append(data)
+
+    def get_text(self):
+        raw = "".join(self.parts)
+        lines = [ln.strip() for ln in raw.splitlines()]
+        return "\n".join(ln for ln in lines if ln)
+
+def extract_epub(file_path):
+    texts = []
+    with zipfile.ZipFile(file_path, "r") as zf:
+        names = zf.namelist()
+        ordered = []
+        opf_files = [n for n in names if n.lower().endswith(".opf")]
+        if opf_files:
+            try:
+                opf_path = opf_files[0]
+                opf_dir = os.path.dirname(opf_path)
+                root = ET.fromstring(zf.read(opf_path))
+                ns = {"opf": "http://www.idpf.org/2007/opf"}
+                manifest = {}
+                for item in root.findall(".//opf:manifest/opf:item", ns) or root.findall(".//{*}item"):
+                    iid = item.attrib.get("id")
+                    href = item.attrib.get("href")
+                    if iid and href:
+                        full = os.path.normpath(os.path.join(opf_dir, href)).replace("\\", "/")
+                        manifest[iid] = full
+                for ref in root.findall(".//opf:spine/opf:itemref", ns) or root.findall(".//{*}itemref"):
+                    idref = ref.attrib.get("idref")
+                    if idref in manifest and manifest[idref] in names:
+                        ordered.append(manifest[idref])
+            except Exception:
+                ordered = []
+        if not ordered:
+            ordered = sorted(
+                [n for n in names if n.lower().endswith((".xhtml", ".html", ".htm")) and "nav" not in n.lower()]
+            )
+        for member in ordered:
+            try:
+                html_str = zf.read(member).decode("utf-8", errors="ignore")
+                parser = TextExtractor()
+                parser.feed(html_str)
+                txt = parser.get_text()
+                if txt:
+                    texts.append(txt)
+            except Exception:
+                continue
+    return "\n\n".join(texts)
+
+def extract_pdf(file_path):
+    try:
+        import fitz
+        doc = fitz.open(file_path)
+        pages = [page.get_text("text") for page in doc]
+        return "\n\n".join(p.strip() for p in pages if p and p.strip())
+    except Exception:
+        pass
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(file_path)
+        pages = [page.extract_text() or "" for page in reader.pages]
+        return "\n\n".join(p.strip() for p in pages if p and p.strip())
+    except Exception:
+        pass
+    raise RuntimeError("PDF okuma için Python'da 'pypdf' veya 'pymupdf' kurulu olmalıdır (veya .epub / .txt yükleyin).")
+
+def main():
+    req = json.loads(sys.stdin.read())
+    fpath = req["filePath"]
+    ext = os.path.splitext(fpath)[1].lower()
+    if ext == ".epub":
+        text = extract_epub(fpath)
+    elif ext == ".pdf":
+        text = extract_pdf(fpath)
+    else:
+        with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+            text = f.read()
+    sys.stdout.write(json.dumps({"text": text}))
+
+if __name__ == "__main__":
+    main()
+`;
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+}
+
+function tokenizeText(text: string): string[] {
+  return (text || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+}
+
+function dotCosine(a: number[], b: number[]): number {
+  if (!a?.length || a.length !== b?.length) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  const denom = Math.sqrt(na) * Math.sqrt(nb);
+  return denom > 1e-8 ? dot / denom : 0;
+}
+
+export class SeriesBrainService {
+  private readonly webContents?: WebContents;
+
+  constructor(webContents?: WebContents) {
+    this.webContents = webContents;
+    this.initListeners();
+  }
+
+  private getVideosRoot(): string {
+    const base =
+      (ConfigService.getVideosDirectory() || '').trim() ||
+      path.join(app.getPath('videos'), 'DubAI');
+    fs.mkdirSync(base, { recursive: true });
+    return base;
+  }
+
+  private getRootDir(): string {
+    const dir = path.join(this.getVideosRoot(), '.dubai-work', '_series_brain');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  private getSeriesDir(seriesId: string): string {
+    const safe = seriesId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const dir = path.join(this.getRootDir(), safe);
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  private getBiblePath(seriesId: string): string {
+    return path.join(this.getSeriesDir(seriesId), 'bible.json');
+  }
+
+  private getRagIndexPath(seriesId: string): string {
+    return path.join(this.getSeriesDir(seriesId), 'rag_index.json');
+  }
+
+  private getRefsDir(seriesId: string): string {
+    const dir = path.join(this.getSeriesDir(seriesId), 'refs');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  private emitProgress(stage: string, label: string, progress: number): void {
+    try {
+      this.webContents?.send('pipeline:progress', { stage, label, progress });
+    } catch {
+      // ignore
+    }
+  }
+
+  private initListeners(): void {
+    ipcMain.handle('seriesList', () => this.listSeries());
+    ipcMain.handle('seriesGet', (_e, seriesId: string) => this.getSeries(seriesId));
+    ipcMain.handle('seriesCreate', (_e, name: string, description?: string) =>
+      this.createSeries(name, description)
+    );
+    ipcMain.handle('seriesUpdate', (_e, bible: SeriesBible) => this.saveSeries(bible));
+    ipcMain.handle('seriesDelete', (_e, seriesId: string) => this.deleteSeries(seriesId));
+    ipcMain.handle('seriesImportRefImage', (_e, seriesId: string) =>
+      this.importRefImage(seriesId)
+    );
+    ipcMain.handle(
+      'seriesImportDocument',
+      (_e, seriesId: string, volumeTag?: string, filePath?: string) =>
+        this.importDocument(seriesId, volumeTag, filePath)
+    );
+    ipcMain.handle('seriesDeleteDocument', (_e, seriesId: string, docId: string) =>
+      this.deleteDocument(seriesId, docId)
+    );
+    ipcMain.handle('seriesEmbedIndex', (_e, seriesId: string) => this.embedSeriesIndex(seriesId));
+    ipcMain.handle(
+      'seriesExtractBibleFromLn',
+      (_e, seriesId: string, docId?: string) => this.extractBibleFromLn(seriesId, docId)
+    );
+    ipcMain.handle(
+      'seriesQueryRag',
+      (_e, seriesId: string, query: string, topK?: number, volumeTag?: string) =>
+        this.queryRag(seriesId, query, topK ?? 5, volumeTag)
+    );
+  }
+
+  listSeries(): SeriesSummary[] {
+    const root = this.getRootDir();
+    const entries = fs.readdirSync(root, { withFileTypes: true });
+    const list: SeriesSummary[] = [];
+
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const biblePath = path.join(root, ent.name, 'bible.json');
+      if (!fs.existsSync(biblePath)) continue;
+      try {
+        const bible = JSON.parse(fs.readFileSync(biblePath, 'utf-8')) as SeriesBible;
+        const totalChunks = (bible.documents || []).reduce((sum, d) => sum + (d.chunkCount || 0), 0);
+        const embeddedChunks = (bible.documents || []).reduce(
+          (sum, d) => sum + (d.embeddedCount || 0),
+          0
+        );
+        list.push({
+          id: bible.id,
+          name: bible.name,
+          description: bible.description,
+          characterCount: bible.characters?.length || 0,
+          glossaryCount: bible.glossary?.length || 0,
+          locationCount: bible.locations?.length || 0,
+          documentCount: bible.documents?.length || 0,
+          totalChunks,
+          embeddedChunks,
+          updatedAt: bible.updatedAt || bible.createdAt || 0
+        });
+      } catch {
+        // skip corrupted entry
+      }
+    }
+
+    return list.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  getSeries(seriesId: string): SeriesBible | null {
+    if (!seriesId) return null;
+    const biblePath = this.getBiblePath(seriesId);
+    if (!fs.existsSync(biblePath)) return null;
+    try {
+      return JSON.parse(fs.readFileSync(biblePath, 'utf-8')) as SeriesBible;
+    } catch {
+      return null;
+    }
+  }
+
+  createSeries(name: string, description?: string): SeriesBible {
+    const cleanName = (name || '').trim() || 'Yeni Seri';
+    const now = Date.now();
+    const bible: SeriesBible = {
+      id: makeId('ser'),
+      name: cleanName,
+      description: (description || '').trim(),
+      createdAt: now,
+      updatedAt: now,
+      characters: [],
+      glossary: [],
+      locations: [],
+      documents: []
+    };
+    this.saveSeries(bible);
+    return bible;
+  }
+
+  saveSeries(bible: SeriesBible): SeriesBible {
+    const next: SeriesBible = {
+      ...bible,
+      updatedAt: Date.now(),
+      characters: Array.isArray(bible.characters) ? bible.characters : [],
+      glossary: Array.isArray(bible.glossary) ? bible.glossary : [],
+      locations: Array.isArray(bible.locations) ? bible.locations : [],
+      documents: Array.isArray(bible.documents) ? bible.documents : []
+    };
+    fs.writeFileSync(this.getBiblePath(next.id), JSON.stringify(next, null, 2), 'utf-8');
+    return next;
+  }
+
+  deleteSeries(seriesId: string): boolean {
+    if (!seriesId) return false;
+    const dir = this.getSeriesDir(seriesId);
+    if (fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return true;
+    }
+    return false;
+  }
+
+  private loadRagChunks(seriesId: string): SeriesRagChunk[] {
+    const p = this.getRagIndexPath(seriesId);
+    if (!fs.existsSync(p)) return [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf-8')) as { chunks?: SeriesRagChunk[] };
+      return Array.isArray(parsed?.chunks) ? parsed.chunks : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveRagChunks(seriesId: string, chunks: SeriesRagChunk[]): void {
+    const p = this.getRagIndexPath(seriesId);
+    fs.writeFileSync(p, JSON.stringify({ version: 1, updatedAt: Date.now(), chunks }), 'utf-8');
+  }
+
+  async importRefImage(seriesId: string): Promise<string | null> {
+    const res = await dialog.showOpenDialog({
+      title: 'Karakter / Mekan Referans Görseli Seç',
+      properties: ['openFile'],
+      filters: [{ name: 'Görseller', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }]
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+
+    const src = res.filePaths[0];
+    const ext = path.extname(src).toLowerCase() || '.png';
+    const base = path.basename(src, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+    const dst = path.join(this.getRefsDir(seriesId), `${base}_${Date.now()}${ext}`);
+    fs.copyFileSync(src, dst);
+    return dst;
+  }
+
+  private async extractDocumentText(filePath: string): Promise<string> {
+    const ext = path.extname(filePath).toLowerCase();
+    if (ext === '.txt' || ext === '.md') {
+      return fs.readFileSync(filePath, 'utf-8');
+    }
+
+    const scriptPath = path.join(this.getRootDir(), 'extract_ln_doc.py');
+    fs.writeFileSync(scriptPath, EPUB_PDF_EXTRACT_PY, 'utf-8');
+
+    const payload = JSON.stringify({ filePath });
+    const runPy = (cmd: string) =>
+      new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => {
+        const child = spawn(cmd, [scriptPath], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (c) => (stdout += c.toString('utf-8')));
+        child.stderr.on('data', (c) => (stderr += c.toString('utf-8')));
+        child.on('error', (err) => resolve({ ok: false, stdout: '', stderr: err.message }));
+        child.on('close', (code) =>
+          resolve({ ok: code === 0 && stdout.trim().length > 0, stdout, stderr })
+        );
+        child.stdin.write(payload);
+        child.stdin.end();
+      });
+
+    let res = await runPy('py');
+    if (!res.ok) res = await runPy('python');
+    if (!res.ok) {
+      throw new Error(`Belge okunamadı (${ext}): ${res.stderr.slice(-300)}`);
+    }
+    const parsed = JSON.parse(res.stdout) as { text?: string };
+    return parsed?.text || '';
+  }
+
+  private chunkDocumentText(
+    text: string,
+    docId: string,
+    docTitle: string,
+    volumeTag?: string
+  ): SeriesRagChunk[] {
+    const normalized = text.replace(/\r\n/g, '\n').trim();
+    if (!normalized) return [];
+
+    const paragraphs = normalized
+      .split(/\n{2,}/)
+      .map((p) => p.replace(/\s+/g, ' ').trim())
+      .filter((p) => p.length > 0);
+
+    const chunks: SeriesRagChunk[] = [];
+    const targetLen = 1050;
+    const overlapLen = 180;
+    let buf = '';
+
+    const flush = () => {
+      const trimmed = buf.trim();
+      if (trimmed.length >= 40) {
+        chunks.push({
+          id: `${docId}_c${chunks.length}`,
+          docId,
+          docTitle,
+          volumeTag: volumeTag || undefined,
+          chunkIndex: chunks.length,
+          text: trimmed
+        });
+      }
+    };
+
+    for (const para of paragraphs) {
+      if (buf.length + para.length + 2 <= targetLen) {
+        buf = buf ? `${buf}\n\n${para}` : para;
+      } else {
+        if (buf.length > 0) {
+          flush();
+          const tail = buf.slice(-overlapLen).trim();
+          buf = tail ? `${tail}\n\n${para}` : para;
+        } else {
+          // Single giant paragraph fallback: hard split
+          let pos = 0;
+          while (pos < para.length) {
+            const slice = para.slice(pos, pos + targetLen);
+            buf = slice;
+            flush();
+            pos += targetLen - overlapLen;
+          }
+          buf = '';
+        }
+      }
+    }
+    if (buf.trim().length > 0) {
+      flush();
+    }
+    return chunks;
+  }
+
+  async importDocument(
+    seriesId: string,
+    volumeTag?: string,
+    providedPath?: string
+  ): Promise<SeriesBible | null> {
+    const bible = this.getSeries(seriesId);
+    if (!bible) throw new Error('Seri bulunamadı.');
+
+    let filePath = providedPath;
+    if (!filePath) {
+      const res = await dialog.showOpenDialog({
+        title: 'Light Novel / Lore Belgesi Seç (.epub, .txt, .pdf, .md)',
+        properties: ['openFile'],
+        filters: [{ name: 'Belgeler', extensions: ['epub', 'txt', 'pdf', 'md'] }]
+      });
+      if (res.canceled || !res.filePaths[0]) return null;
+      filePath = res.filePaths[0];
+    }
+
+    const fileName = path.basename(filePath);
+    const ext = path.extname(filePath).toLowerCase();
+    const title = path.basename(filePath, ext);
+    const cleanVol = (volumeTag || '').trim() || undefined;
+
+    this.emitProgress('series', `"${fileName}" okunuyor ve parçalara ayrılıyor...`, 25);
+    const text = await this.extractDocumentText(filePath);
+    if (!text.trim()) {
+      throw new Error(`"${fileName}" içinden metin çıkarılamadı.`);
+    }
+
+    const docId = makeId('doc');
+    const newChunks = this.chunkDocumentText(text, docId, title, cleanVol);
+    const existingChunks = this.loadRagChunks(seriesId);
+    this.saveRagChunks(seriesId, [...existingChunks, ...newChunks]);
+
+    const docMeta: SeriesDocumentMeta = {
+      id: docId,
+      fileName,
+      title,
+      volumeTag: cleanVol,
+      ext,
+      charCount: text.length,
+      chunkCount: newChunks.length,
+      embeddedCount: 0,
+      addedAt: Date.now()
+    };
+
+    bible.documents = [...(bible.documents || []), docMeta];
+    const saved = this.saveSeries(bible);
+    this.emitProgress(
+      'series',
+      `"${fileName}" indekslendi (${newChunks.length} parça hazır).`,
+      100
+    );
+    return saved;
+  }
+
+  deleteDocument(seriesId: string, docId: string): SeriesBible | null {
+    const bible = this.getSeries(seriesId);
+    if (!bible) return null;
+    bible.documents = (bible.documents || []).filter((d) => d.id !== docId);
+    const remaining = this.loadRagChunks(seriesId).filter((c) => c.docId !== docId);
+    this.saveRagChunks(seriesId, remaining);
+    return this.saveSeries(bible);
+  }
+
+  private getEmbeddingConfig(): {
+    endpoint: string;
+    apiKey: string;
+    model: string;
+    extraHeaders: Record<string, string>;
+  } | null {
+    const provider = ConfigService.get('aiProvider') || 'openai';
+    const openAiKey = (ConfigService.get('gptToken') || '').trim();
+    const openRouterKey = (ConfigService.get('openRouterToken') || '').trim();
+
+    if (provider === 'openrouter' && openRouterKey) {
+      return {
+        endpoint: 'https://openrouter.ai/api/v1/embeddings',
+        apiKey: openRouterKey,
+        model: 'openai/text-embedding-3-small',
+        extraHeaders: {
+          'HTTP-Referer': 'https://dubai.local',
+          'X-Title': 'DubAI Studio'
+        }
+      };
+    }
+    if (openAiKey) {
+      return {
+        endpoint: 'https://api.openai.com/v1/embeddings',
+        apiKey: openAiKey,
+        model: 'text-embedding-3-small',
+        extraHeaders: {}
+      };
+    }
+    if (openRouterKey) {
+      return {
+        endpoint: 'https://openrouter.ai/api/v1/embeddings',
+        apiKey: openRouterKey,
+        model: 'openai/text-embedding-3-small',
+        extraHeaders: {
+          'HTTP-Referer': 'https://dubai.local',
+          'X-Title': 'DubAI Studio'
+        }
+      };
+    }
+    return null;
+  }
+
+  private async fetchEmbeddings(texts: string[]): Promise<number[][]> {
+    const cfg = this.getEmbeddingConfig();
+    if (!cfg) {
+      throw new Error('Embedding için geçerli bir OpenAI veya OpenRouter API anahtarı bulunamadı.');
+    }
+    const response = await fetch(cfg.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        'Content-Type': 'application/json',
+        ...cfg.extraHeaders
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        input: texts
+      })
+    });
+    if (!response.ok) {
+      const errText = await response.text().catch(() => response.statusText);
+      throw new Error(`Embedding API hatası (${response.status}): ${errText.slice(0, 200)}`);
+    }
+    const data = (await response.json()) as {
+      data?: Array<{ embedding?: number[]; index?: number }>;
+    };
+    const rows = (data.data || []).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+    return rows.map((r) => (r.embedding || []).map((v) => Math.round(v * 1e5) / 1e5));
+  }
+
+  async embedSeriesIndex(seriesId: string): Promise<SeriesBible> {
+    const bible = this.getSeries(seriesId);
+    if (!bible) throw new Error('Seri bulunamadı.');
+
+    const chunks = this.loadRagChunks(seriesId);
+    const pending = chunks.filter((c) => !c.embedding || c.embedding.length === 0);
+    if (pending.length === 0) {
+      this.emitProgress('series', 'Tüm LN parçalarının vektör indeksi zaten güncel.', 100);
+      return bible;
+    }
+
+    const batchSize = 32;
+    let done = 0;
+    for (let i = 0; i < pending.length; i += batchSize) {
+      const batch = pending.slice(i, i + batchSize);
+      const pct = Math.min(95, Math.round((done / pending.length) * 90) + 5);
+      this.emitProgress(
+        'series',
+        `LN vektör indeksi oluşturuluyor (${done}/${pending.length})...`,
+        pct
+      );
+      const vecs = await this.fetchEmbeddings(batch.map((b) => b.text));
+      for (let j = 0; j < batch.length; j++) {
+        if (vecs[j]?.length) {
+          batch[j].embedding = vecs[j];
+        }
+      }
+      done += batch.length;
+    }
+
+    this.saveRagChunks(seriesId, chunks);
+
+    // Update per-document embedded counts
+    const countByDoc = new Map<string, number>();
+    for (const c of chunks) {
+      if (c.embedding?.length) {
+        countByDoc.set(c.docId, (countByDoc.get(c.docId) || 0) + 1);
+      }
+    }
+    bible.documents = (bible.documents || []).map((d) => ({
+      ...d,
+      embeddedCount: countByDoc.get(d.id) || 0
+    }));
+    const saved = this.saveSeries(bible);
+    this.emitProgress('series', `Vektör indeksi hazır (${done} yeni parça eklendi).`, 100);
+    return saved;
+  }
+
+  /**
+   * Hybrid BM25 + Cosine Vector Retrieval (Reciprocal Rank Fusion).
+   * Always works offline via BM25; upgrades seamlessly to hybrid when chunk embeddings exist.
+   */
+  async queryRag(
+    seriesId: string,
+    query: string,
+    topK = 4,
+    volumeTag?: string
+  ): Promise<SeriesRagHit[]> {
+    const allChunks = this.loadRagChunks(seriesId);
+    if (allChunks.length === 0 || !query.trim()) return [];
+
+    const cleanVol = (volumeTag || '').trim().toLowerCase();
+    const pool = cleanVol
+      ? allChunks.filter((c) => !c.volumeTag || c.volumeTag.toLowerCase() === cleanVol)
+      : allChunks;
+    const chunks = pool.length > 0 ? pool : allChunks;
+
+    const queryTokens = Array.from(new Set(tokenizeText(query)));
+    if (queryTokens.length === 0) return [];
+
+    // 1. BM25 lexical scoring
+    const docFreq = new Map<string, number>();
+    const docTokens: string[][] = chunks.map((c) => {
+      const toks = tokenizeText(c.text);
+      const seen = new Set(toks);
+      for (const t of seen) {
+        docFreq.set(t, (docFreq.get(t) || 0) + 1);
+      }
+      return toks;
+    });
+
+    const N = chunks.length;
+    const avgDl = docTokens.reduce((sum, t) => sum + t.length, 0) / Math.max(1, N);
+    const k1 = 1.5;
+    const b = 0.75;
+
+    const bm25Scores = chunks.map((chunk, idx) => {
+      const toks = docTokens[idx];
+      const dl = toks.length;
+      const tfMap = new Map<string, number>();
+      for (const t of toks) tfMap.set(t, (tfMap.get(t) || 0) + 1);
+
+      let score = 0;
+      for (const qt of queryTokens) {
+        const tf = tfMap.get(qt) || 0;
+        if (tf === 0) continue;
+        const df = docFreq.get(qt) || 0;
+        const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5));
+        score += idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (dl / Math.max(1, avgDl)))));
+      }
+      return { idx, score };
+    });
+
+    const bm25Ranked = [...bm25Scores]
+      .filter((x) => x.score > 0)
+      .sort((a, b2) => b2.score - a.score);
+
+    // 2. Optional dense semantic scoring if chunks have embeddings
+    const hasEmbeddings = chunks.some((c) => c.embedding && c.embedding.length > 0);
+    let vecRanked: Array<{ idx: number; score: number }> = [];
+    let isHybrid = false;
+
+    if (hasEmbeddings && this.getEmbeddingConfig()) {
+      try {
+        const [qEmb] = await this.fetchEmbeddings([query.slice(0, 1500)]);
+        if (qEmb?.length) {
+          isHybrid = true;
+          vecRanked = chunks
+            .map((c, idx) => ({
+              idx,
+              score: c.embedding?.length ? dotCosine(qEmb, c.embedding) : -1
+            }))
+            .filter((x) => x.score > 0.15)
+            .sort((a, b2) => b2.score - a.score);
+        }
+      } catch {
+        // Gracefully fall back to BM25-only
+      }
+    }
+
+    // 3. Combine via Reciprocal Rank Fusion (RRF)
+    const rrf = new Map<number, number>();
+    const rrfK = 60;
+    bm25Ranked.slice(0, 40).forEach((item, rank) => {
+      rrf.set(item.idx, (rrf.get(item.idx) || 0) + 1 / (rrfK + rank + 1));
+    });
+    if (isHybrid) {
+      vecRanked.slice(0, 40).forEach((item, rank) => {
+        rrf.set(item.idx, (rrf.get(item.idx) || 0) + 1.15 / (rrfK + rank + 1));
+      });
+    }
+
+    const merged = Array.from(rrf.entries())
+      .sort((a, b2) => b2[1] - a[1])
+      .slice(0, topK);
+
+    return merged.map(([idx, score]) => {
+      const c = chunks[idx];
+      return {
+        chunkId: c.id,
+        docId: c.docId,
+        docTitle: c.docTitle,
+        volumeTag: c.volumeTag,
+        text: c.text,
+        score: Math.round(score * 10000) / 10000,
+        mode: isHybrid ? 'hybrid' : 'bm25'
+      };
+    });
+  }
+
+  private getLlmConfig(): {
+    provider: 'openai' | 'openrouter';
+    endpoint: string;
+    apiKey: string;
+    model: string;
+    extraHeaders: Record<string, string>;
+  } {
+    const provider = ConfigService.get('aiProvider') || 'openai';
+    if (provider === 'openrouter') {
+      const apiKey = (ConfigService.get('openRouterToken') || '').trim();
+      if (!apiKey) throw new Error('OpenRouter API anahtarı tanımlı değil.');
+      return {
+        provider: 'openrouter',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+        apiKey,
+        model: (ConfigService.get('openRouterModel') || 'openai/gpt-4o-mini').trim(),
+        extraHeaders: {
+          'HTTP-Referer': 'https://dubai.local',
+          'X-Title': 'DubAI Studio'
+        }
+      };
+    }
+    const apiKey = (ConfigService.get('gptToken') || '').trim();
+    if (!apiKey) throw new Error('OpenAI API anahtarı tanımlı değil.');
+    return {
+      provider: 'openai',
+      endpoint: 'https://api.openai.com/v1/chat/completions',
+      apiKey,
+      model: 'gpt-4o-mini',
+      extraHeaders: {}
+    };
+  }
+
+  /**
+   * Uses the active LLM to automatically extract structured character profiles (colors, personality,
+   * speech style, sen/siz relations), glossary terms, and locations from uploaded Light Novel chunks,
+   * merging non-destructively into bible.json.
+   */
+  async extractBibleFromLn(seriesId: string, docId?: string): Promise<SeriesExtractResult> {
+    const bible = this.getSeries(seriesId);
+    if (!bible) throw new Error('Seri bulunamadı.');
+
+    const allChunks = this.loadRagChunks(seriesId);
+    const targetChunks = docId ? allChunks.filter((c) => c.docId === docId) : allChunks;
+    if (targetChunks.length === 0) {
+      throw new Error('Önce bu seriye en az bir Light Novel (.epub / .txt / .pdf) belgesi yükleyin.');
+    }
+
+    // Sample up to 20 representative chunks evenly across the document (~20k chars)
+    const maxSamples = 20;
+    const sampled: SeriesRagChunk[] = [];
+    if (targetChunks.length <= maxSamples) {
+      sampled.push(...targetChunks);
+    } else {
+      for (let i = 0; i < maxSamples; i++) {
+        const idx = Math.floor((i * (targetChunks.length - 1)) / (maxSamples - 1));
+        sampled.push(targetChunks[idx]);
+      }
+    }
+
+    const excerptText = sampled
+      .map((c, i) => `--- EXCERPT ${i + 1} (${c.docTitle}${c.volumeTag ? ' / ' + c.volumeTag : ''}) ---\n${c.text}`)
+      .join('\n\n')
+      .slice(0, 24000);
+
+    this.emitProgress('series', 'Light Novel analiz ediliyor: karakterler, renkler ve sözlük çıkarılıyor...', 35);
+
+    const cfg = this.getLlmConfig();
+    const body: Record<string, unknown> = {
+      model: cfg.model,
+      temperature: 0.2,
+      messages: [
+        {
+          role: 'system',
+          content:
+            `You are an expert anime/manga localization director and visual art bible builder. ` +
+            `Analyze the provided Light Novel excerpts for the series "${bible.name}" and extract a structured Series Bible in Turkish (for notes/descriptions/targetTerm) + English/original names. ` +
+            `Extract ONLY facts clearly supported by the text (do not invent random colors if not mentioned). ` +
+            `Return ONLY raw valid JSON (no markdown fences) in this exact schema: ` +
+            `{` +
+            `"characters":[{"name":"...","aliases":["..."],"gender":"female|male|unknown","ageGroup":"child|young|adult|mature","personality":"kısa kişilik","speechStyle":"konuşma tarzı (ör. kibar, alaycı, soğukkanlı)","relations":[{"targetName":"...","formality":"sen|siz","note":"..."}],"visual":{"hairColor":"...","eyeColor":"...","outfitColor":"...","skinTone":"...","auraColor":"...","notes":"..."}}],` +
+            `"glossary":[{"sourceTerm":"...","targetTerm":"Türkçe karşılık","category":"skill|place|title|item|other","note":"..."}],` +
+            `"locations":[{"name":"...","visualAtmosphere":"ışık/atmosfer tarifi","paletteNotes":"renk tonları"}]` +
+            `}`
+        },
+        {
+          role: 'user',
+          content: excerptText
+        }
+      ]
+    };
+    if (cfg.provider === 'openai') {
+      body['response_format'] = { type: 'json_object' };
+    }
+
+    const response = await fetch(cfg.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        'Content-Type': 'application/json',
+        ...cfg.extraHeaders
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => response.statusText);
+      throw new Error(`LN analiz hatası (${response.status}): ${errText.slice(0, 220)}`);
+    }
+
+    const data = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const raw = (data.choices?.[0]?.message?.content || '')
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    const firstBrace = raw.indexOf('{');
+    const lastBrace = raw.lastIndexOf('}');
+    const jsonStr = firstBrace !== -1 && lastBrace > firstBrace ? raw.slice(firstBrace, lastBrace + 1) : raw;
+    const parsed = JSON.parse(jsonStr) as {
+      characters?: Array<Partial<SeriesCharacter>>;
+      glossary?: Array<Partial<SeriesGlossaryItem>>;
+      locations?: Array<Partial<SeriesLocation>>;
+    };
+
+    let addedCharacters = 0;
+    let updatedCharacters = 0;
+    let addedGlossary = 0;
+    let addedLocations = 0;
+
+    // Non-destructive merge for characters
+    for (const c of parsed.characters || []) {
+      const name = (c.name || '').trim();
+      if (!name) continue;
+      const existing = bible.characters.find(
+        (x) =>
+          x.name.toLowerCase() === name.toLowerCase() ||
+          x.aliases.some((a) => a.toLowerCase() === name.toLowerCase())
+      );
+
+      if (existing) {
+        let changed = false;
+        if (!existing.personality && c.personality) {
+          existing.personality = c.personality;
+          changed = true;
+        }
+        if (!existing.speechStyle && c.speechStyle) {
+          existing.speechStyle = c.speechStyle;
+          changed = true;
+        }
+        if (c.visual) {
+          existing.visual = {
+            hairColor: existing.visual.hairColor || c.visual.hairColor,
+            eyeColor: existing.visual.eyeColor || c.visual.eyeColor,
+            outfitColor: existing.visual.outfitColor || c.visual.outfitColor,
+            skinTone: existing.visual.skinTone || c.visual.skinTone,
+            auraColor: existing.visual.auraColor || c.visual.auraColor,
+            notes: existing.visual.notes || c.visual.notes
+          };
+          changed = true;
+        }
+        if (changed) updatedCharacters++;
+      } else {
+        bible.characters.push({
+          id: makeId('chr'),
+          name,
+          aliases: Array.isArray(c.aliases) ? c.aliases.filter((a) => typeof a === 'string' && a.trim()) : [],
+          gender: c.gender === 'female' || c.gender === 'male' ? c.gender : 'unknown',
+          ageGroup:
+            c.ageGroup === 'child' || c.ageGroup === 'young' || c.ageGroup === 'mature'
+              ? c.ageGroup
+              : 'adult',
+          personality: (c.personality || '').trim() || undefined,
+          speechStyle: (c.speechStyle || '').trim() || undefined,
+          relations: Array.isArray(c.relations)
+            ? c.relations
+                .filter((r) => r && r.targetName)
+                .map((r) => ({
+                  targetName: String(r.targetName).trim(),
+                  formality: r.formality === 'siz' ? 'siz' : 'sen',
+                  note: r.note ? String(r.note).trim() : undefined
+                }))
+            : [],
+          visual: {
+            hairColor: c.visual?.hairColor || undefined,
+            eyeColor: c.visual?.eyeColor || undefined,
+            outfitColor: c.visual?.outfitColor || undefined,
+            skinTone: c.visual?.skinTone || undefined,
+            auraColor: c.visual?.auraColor || undefined,
+            notes: c.visual?.notes || undefined
+          },
+          refImagePaths: []
+        });
+        addedCharacters++;
+      }
+    }
+
+    // Non-destructive merge for glossary
+    for (const g of parsed.glossary || []) {
+      const src = (g.sourceTerm || '').trim();
+      const tgt = (g.targetTerm || '').trim();
+      if (!src || !tgt) continue;
+      if (bible.glossary.some((x) => x.sourceTerm.toLowerCase() === src.toLowerCase())) continue;
+      bible.glossary.push({
+        id: makeId('gls'),
+        sourceTerm: src,
+        targetTerm: tgt,
+        category:
+          g.category === 'skill' ||
+          g.category === 'place' ||
+          g.category === 'title' ||
+          g.category === 'item'
+            ? g.category
+            : 'other',
+        note: (g.note || '').trim() || undefined
+      });
+      addedGlossary++;
+    }
+
+    // Non-destructive merge for locations
+    for (const loc of parsed.locations || []) {
+      const name = (loc.name || '').trim();
+      if (!name) continue;
+      if (bible.locations.some((x) => x.name.toLowerCase() === name.toLowerCase())) continue;
+      bible.locations.push({
+        id: makeId('loc'),
+        name,
+        visualAtmosphere: (loc.visualAtmosphere || '').trim(),
+        paletteNotes: (loc.paletteNotes || '').trim() || undefined
+      });
+      addedLocations++;
+    }
+
+    const saved = this.saveSeries(bible);
+    this.emitProgress(
+      'series',
+      `LN analizi tamamlandı: +${addedCharacters} karakter, +${addedGlossary} terim, +${addedLocations} mekan.`,
+      100
+    );
+    return {
+      addedCharacters,
+      updatedCharacters,
+      addedGlossary,
+      addedLocations,
+      bible: saved
+    };
+  }
+
+  /**
+   * Builds canonical cast list for Anime character analysis (analyzeCharacters).
+   */
+  buildAnimeCastContext(seriesId: string): Array<{
+    name: string;
+    aliases: string[];
+    gender: 'female' | 'male' | 'unknown';
+    ageGroup: string;
+    personality?: string;
+    speechStyle?: string;
+    preferredVoice?: string;
+  }> {
+    const bible = this.getSeries(seriesId);
+    if (!bible) return [];
+    return bible.characters.map((c) => ({
+      name: c.name,
+      aliases: c.aliases,
+      gender: c.gender,
+      ageGroup: c.ageGroup,
+      personality: c.personality,
+      speechStyle: c.speechStyle,
+      preferredVoice: c.preferredVoice
+    }));
+  }
+
+  /**
+   * Builds a compact, token-budgeted Series Context for a single Anime translation batch:
+   * - Only active speakers/mentioned characters' speech styles & sen/siz relations
+   * - Only glossary terms appearing in the batch text (plus top terms)
+   * - Top-3 LN RAG passages matching the batch dialogue
+   */
+  async buildAnimeTranslationContext(
+    seriesId: string,
+    batchText: string,
+    speakerNames: string[],
+    volumeTag?: string
+  ): Promise<SeriesAnimeTranslationContext | null> {
+    const bible = this.getSeries(seriesId);
+    if (!bible) return null;
+
+    const lowerText = batchText.toLowerCase();
+    const speakerSet = new Set(speakerNames.map((s) => s.trim().toLowerCase()).filter(Boolean));
+
+    const matchedChars = bible.characters
+      .filter((c) => {
+        const names = [c.name, ...c.aliases].map((n) => n.toLowerCase());
+        return names.some((n) => speakerSet.has(n) || (n.length >= 3 && lowerText.includes(n)));
+      })
+      .slice(0, 10)
+      .map((c) => ({
+        name: c.name,
+        gender: c.gender,
+        ...(c.personality ? { personality: c.personality } : {}),
+        ...(c.speechStyle ? { speechStyle: c.speechStyle } : {}),
+        ...(c.relations.length > 0 ? { relations: c.relations.slice(0, 6) } : {})
+      }));
+
+    const matchedGlossary = bible.glossary
+      .filter((g) => lowerText.includes(g.sourceTerm.toLowerCase()))
+      .slice(0, 20)
+      .map((g) => ({
+        sourceTerm: g.sourceTerm,
+        targetTerm: g.targetTerm,
+        ...(g.note ? { note: g.note } : {})
+      }));
+
+    const ragHits = await this.queryRag(seriesId, batchText.slice(0, 1200), 3, volumeTag);
+    const ragPassages = ragHits.map((h) => ({
+      docTitle: h.docTitle,
+      ...(h.volumeTag ? { volumeTag: h.volumeTag } : {}),
+      text: h.text.slice(0, 600)
+    }));
+
+    if (matchedChars.length === 0 && matchedGlossary.length === 0 && ragPassages.length === 0) {
+      return null;
+    }
+
+    return {
+      seriesName: bible.name,
+      characters: matchedChars,
+      glossary: matchedGlossary,
+      ragPassages
+    };
+  }
+
+  /**
+   * Builds visual character specs, ref image paths, locations, and LN visual/atmosphere excerpts
+   * for Manga Colorization.
+   */
+  async buildMangaColorizeContext(
+    seriesId: string,
+    queryHint: string,
+    existingChapterCharNames: string[] = [],
+    volumeTag?: string
+  ): Promise<SeriesMangaContext | null> {
+    const bible = this.getSeries(seriesId);
+    if (!bible) return null;
+
+    const existingLower = new Set(existingChapterCharNames.map((n) => n.trim().toLowerCase()));
+    const characters = bible.characters
+      .filter((c) => !existingLower.has(c.name.toLowerCase()))
+      .map((c) => {
+        const validRef = c.refImagePaths.find((p) => p && fs.existsSync(p));
+        const extraNotes = [
+          c.visual.auraColor ? `Aura/Magic: ${c.visual.auraColor}` : '',
+          c.visual.notes || ''
+        ]
+          .filter(Boolean)
+          .join('; ');
+        return {
+          name: c.name,
+          hairColor: c.visual.hairColor,
+          eyeColor: c.visual.eyeColor,
+          outfitColor: c.visual.outfitColor,
+          skinTone: c.visual.skinTone,
+          notes: extraNotes || undefined,
+          referenceImagePath: validRef
+        };
+      });
+
+    const lowerHint = (queryHint || '').toLowerCase();
+    const locations = bible.locations
+      .filter((l) => !lowerHint || lowerHint.includes(l.name.toLowerCase()))
+      .slice(0, 4)
+      .map((l) => ({
+        name: l.name,
+        visualAtmosphere: l.visualAtmosphere,
+        paletteNotes: l.paletteNotes
+      }));
+
+    const ragQuery = [
+      queryHint,
+      ...bible.characters.slice(0, 6).map((c) => c.name),
+      ...bible.locations.slice(0, 3).map((l) => l.name)
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const ragHits = ragQuery.trim()
+      ? await this.queryRag(seriesId, ragQuery, 2, volumeTag)
+      : [];
+    const ragPassages = ragHits.map((h) => ({
+      docTitle: h.docTitle,
+      ...(h.volumeTag ? { volumeTag: h.volumeTag } : {}),
+      text: h.text.slice(0, 500)
+    }));
+
+    const promptParts: string[] = [];
+    if (locations.length > 0) {
+      promptParts.push(
+        `Series "${bible.name}" Location & Lighting Reference: ` +
+          locations
+            .map(
+              (l) =>
+                `${l.name}: ${l.visualAtmosphere}${l.paletteNotes ? ` (Palette: ${l.paletteNotes})` : ''}`
+            )
+            .join(' | ')
+      );
+    }
+    if (ragPassages.length > 0) {
+      promptParts.push(
+        `Series Light Novel Visual/Atmosphere Lore (follow mentioned hair/eye/outfit/magic colors and lighting): ` +
+          ragPassages.map((p) => `[${p.docTitle}] ${p.text}`).join(' || ')
+      );
+    }
+
+    return {
+      seriesName: bible.name,
+      characters,
+      locations,
+      ragPassages,
+      promptBlock: promptParts.join('\n')
+    };
+  }
+}

@@ -32,6 +32,12 @@ import {
   VoiceCatalogStatus
 } from './services/voice-calibration.service';
 import {
+  SeriesBible,
+  SeriesExtractResult,
+  SeriesRagHit,
+  SeriesSummary
+} from './services/series-brain.service';
+import {
   MangaColorizeRequest,
   MangaColorizeResult,
   MangaExportPageItem,
@@ -110,6 +116,28 @@ export interface IAPIs {
   MangaOpenFolder: (chapterId?: string) => Promise<boolean>;
   MangaGetOpenRouterCredits: () => Promise<OpenRouterCreditsSummary>;
   OnMangaProgress: (cb: (event: MangaProgressEvent) => void) => () => void;
+
+  // Series Brain (Shared Manga + Anime Lore & LN RAG)
+  SeriesList: () => Promise<SeriesSummary[]>;
+  SeriesGet: (seriesId: string) => Promise<SeriesBible | null>;
+  SeriesCreate: (name: string, description?: string) => Promise<SeriesBible>;
+  SeriesUpdate: (bible: SeriesBible) => Promise<SeriesBible>;
+  SeriesDelete: (seriesId: string) => Promise<boolean>;
+  SeriesImportRefImage: (seriesId: string) => Promise<string | null>;
+  SeriesImportDocument: (
+    seriesId: string,
+    volumeTag?: string,
+    filePath?: string
+  ) => Promise<SeriesBible | null>;
+  SeriesDeleteDocument: (seriesId: string, docId: string) => Promise<SeriesBible | null>;
+  SeriesEmbedIndex: (seriesId: string) => Promise<SeriesBible>;
+  SeriesExtractBibleFromLn: (seriesId: string, docId?: string) => Promise<SeriesExtractResult>;
+  SeriesQueryRag: (
+    seriesId: string,
+    query: string,
+    topK?: number,
+    volumeTag?: string
+  ) => Promise<SeriesRagHit[]>;
 }
 
 const APIs: IAPIs = {
@@ -207,7 +235,25 @@ const APIs: IAPIs = {
     const listener = (_event: Electron.IpcRendererEvent, payload: MangaProgressEvent) => cb(payload);
     ipcRenderer.on('manga:progress', listener);
     return () => ipcRenderer.removeListener('manga:progress', listener);
-  }
+  },
+
+  // Series Brain (Shared Manga + Anime Lore & LN RAG)
+  SeriesList: () => ipcRenderer.invoke('seriesList'),
+  SeriesGet: (seriesId: string) => ipcRenderer.invoke('seriesGet', seriesId),
+  SeriesCreate: (name: string, description?: string) =>
+    ipcRenderer.invoke('seriesCreate', name, description),
+  SeriesUpdate: (bible: SeriesBible) => ipcRenderer.invoke('seriesUpdate', bible),
+  SeriesDelete: (seriesId: string) => ipcRenderer.invoke('seriesDelete', seriesId),
+  SeriesImportRefImage: (seriesId: string) => ipcRenderer.invoke('seriesImportRefImage', seriesId),
+  SeriesImportDocument: (seriesId: string, volumeTag?: string, filePath?: string) =>
+    ipcRenderer.invoke('seriesImportDocument', seriesId, volumeTag, filePath),
+  SeriesDeleteDocument: (seriesId: string, docId: string) =>
+    ipcRenderer.invoke('seriesDeleteDocument', seriesId, docId),
+  SeriesEmbedIndex: (seriesId: string) => ipcRenderer.invoke('seriesEmbedIndex', seriesId),
+  SeriesExtractBibleFromLn: (seriesId: string, docId?: string) =>
+    ipcRenderer.invoke('seriesExtractBibleFromLn', seriesId, docId),
+  SeriesQueryRag: (seriesId: string, query: string, topK?: number, volumeTag?: string) =>
+    ipcRenderer.invoke('seriesQueryRag', seriesId, query, topK, volumeTag)
 };
 
 contextBridge.exposeInMainWorld('API', APIs);

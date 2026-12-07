@@ -11,6 +11,7 @@ import {
   resolveGeminiVoice,
   resolveOpenAiVoiceForModel
 } from './voice-catalog';
+import type { SeriesAnimeTranslationContext } from './series-brain.service';
 
 const execFilePromise = promisify(execFile);
 
@@ -27,6 +28,17 @@ export interface TranslationInputItem {
 export interface TranslationContextWindow {
   previous?: Array<{ speaker?: string; original: string; translated: string }>;
   next?: Array<{ speaker?: string; original: string }>;
+  seriesContext?: SeriesAnimeTranslationContext | null;
+}
+
+export interface SeriesCastHint {
+  name: string;
+  aliases: string[];
+  gender: 'female' | 'male' | 'unknown';
+  ageGroup: string;
+  personality?: string;
+  speechStyle?: string;
+  preferredVoice?: string;
 }
 
 export interface CharacterAnalysisItem {
@@ -333,6 +345,16 @@ export class GptService {
     if (context?.next && context.next.length > 0) {
       userPayload['nextContext'] = context.next;
     }
+    if (context?.seriesContext) {
+      userPayload['seriesContext'] = context.seriesContext;
+    }
+
+    const seriesBrainRule = context?.seriesContext
+      ? `6) SERIES BIBLE & LIGHT NOVEL LORE RULE: When "seriesContext" is provided: ` +
+        `- STRICTLY use "seriesContext.glossary" targetTerm mappings for every matching skill, place, title, or item. ` +
+        `- Follow "seriesContext.characters" speechStyle and "relations" (exact sen/siz formality between specific characters). ` +
+        `- Read "seriesContext.ragPassages" (Light Novel excerpts) to understand emotional subtext, inner thoughts, and true intent before adapting dialogue! `
+      : '';
 
     const body: Record<string, unknown> = {
       model: cfg.model,
@@ -349,6 +371,7 @@ export class GptService {
             turkishStyleGuidance +
             `4) Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. ` +
             nonVerbalRule +
+            seriesBrainRule +
             `Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`
         },
         {
@@ -564,12 +587,32 @@ export class GptService {
   async analyzeCharactersBatch(
     items: CharacterAnalysisItem[],
     knownCharacters: CharacterProfile[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    seriesCast?: SeriesCastHint[]
   ): Promise<{ characters: CharacterProfile[]; lines: AnalyzedLineResult[] }> {
     if (items.length === 0) return { characters: knownCharacters, lines: [] };
 
     const itemsById = new Map(items.map((i) => [i.id, i]));
     const cfg = this.getTranslationConfig();
+    const seriesCastRule =
+      seriesCast && seriesCast.length > 0
+        ? `- SERIES BIBLE CAST RULE: "seriesCast" lists the canonical characters of this series (with aliases, gender, ageGroup, personality, speechStyle, preferredVoice). Strongly prefer matching speakers to their canonical name in "seriesCast" (and reuse their preferredVoice and personality-appropriate speakingStyle) instead of inventing generic labels! `
+        : '';
+
+    const userAnalysisPayload: Record<string, unknown> = {
+      knownCharacters,
+      ...(seriesCast && seriesCast.length > 0 ? { seriesCast } : {}),
+      lines: items.map((i) => ({
+        id: i.id,
+        start: i.start,
+        end: i.end,
+        text: i.text,
+        ...(i.clusterId ? { voiceCluster: i.clusterId } : {}),
+        ...(i.matchedSpeaker ? { matchedVoiceprint: i.matchedSpeaker } : {}),
+        ...(i.pitchHz && i.pitchHz > 0 ? { pitchHz: Math.round(i.pitchHz) } : {})
+      }))
+    };
+
     const body: Record<string, unknown> = {
       model: cfg.model,
       temperature: 0.2,
@@ -583,6 +626,7 @@ export class GptService {
             `- VOICE CLUSTER RULE: Lines sharing the same "voiceCluster" (e.g. "SPK_1") were acoustically verified by a 512-dim CAM++ speaker embedding model to be the EXACT SAME PERSON. Always assign the exact same speaker name, gender, and voice to all lines with the same "voiceCluster"! ` +
             `- DISTINCT VOICE CLUSTER RULE: Different "voiceCluster" IDs (e.g. "SPK_1" vs "SPK_2" vs "SPK_3") are acoustically DIFFERENT PEOPLE with distinct voices. NEVER assign the same generic speaker name (like "Erkek 1" or "Kadın 1") to two different "voiceCluster" IDs! Give each distinct cluster its own unique character name (actual name if known, or distinct labels like "Erkek 1", "Erkek 2", "Çocuk Erkek 1", "Kadın 1", "Kız Çocuk 1") and vary their voices ("echo" vs "onyx" vs "fable"; "nova" vs "shimmer" vs "alloy"). ` +
             `- If a line includes "matchedVoiceprint" (matched from a previous episode's saved voiceprint), strongly prefer reusing that exact character name. ` +
+            seriesCastRule +
             `- FEMALE voices ONLY: "nova" (natural adult), "shimmer" (young/energetic), "alloy" (calm/neutral), "coral" (warm/friendly), "sage" (mature/wise), "marin" (clear/young), "ballad" (soft/emotional). ` +
             `- MALE voices ONLY: "echo" (warm adult), "onyx" (deep/authoritative), "fable" (young/boy/expressive), "ash" (raspy/strong), "verse" (dynamic/youthful), "cedar" (grounded/mature). ` +
             `- NEVER assign a male voice to a female character, and NEVER assign a female voice to a male character! ` +
@@ -594,18 +638,7 @@ export class GptService {
         },
         {
           role: 'user',
-          content: JSON.stringify({
-            knownCharacters,
-            lines: items.map((i) => ({
-              id: i.id,
-              start: i.start,
-              end: i.end,
-              text: i.text,
-              ...(i.clusterId ? { voiceCluster: i.clusterId } : {}),
-              ...(i.matchedSpeaker ? { matchedVoiceprint: i.matchedSpeaker } : {}),
-              ...(i.pitchHz && i.pitchHz > 0 ? { pitchHz: Math.round(i.pitchHz) } : {})
-            }))
-          })
+          content: JSON.stringify(userAnalysisPayload)
         }
       ]
     };
@@ -652,14 +685,14 @@ export class GptService {
 
     if (items.length > 1) {
       const mid = Math.ceil(items.length / 2);
-      const left = await this.analyzeCharactersBatch(items.slice(0, mid), knownCharacters, signal);
+      const left = await this.analyzeCharactersBatch(items.slice(0, mid), knownCharacters, signal, seriesCast);
       const mergedKnown = [...knownCharacters];
       for (const c of left.characters) {
         if (!mergedKnown.some((k) => k.name.toLowerCase() === c.name.toLowerCase())) {
           mergedKnown.push(c);
         }
       }
-      const right = await this.analyzeCharactersBatch(items.slice(mid), mergedKnown, signal);
+      const right = await this.analyzeCharactersBatch(items.slice(mid), mergedKnown, signal, seriesCast);
       return {
         characters: [...mergedKnown, ...right.characters],
         lines: [...left.lines, ...right.lines]

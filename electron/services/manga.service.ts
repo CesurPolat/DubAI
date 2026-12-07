@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PDFDocument } from 'pdf-lib';
 import { ConfigService, MangaProvider } from './config.service';
+import type { SeriesBrainService } from './series-brain.service';
 
 const execFilePromise = promisify(execFile);
 
@@ -65,6 +66,9 @@ export interface MangaColorizeRequest {
   extraVersionRefPaths?: Array<{ label: string; path: string }>;
   revisionPins?: MangaRevisionPinRef[];
   inputMaxEdge?: number;
+  seriesId?: string;
+  volumeTag?: string;
+  seriesContextPrompt?: string;
 }
 
 export interface MangaUsageMetrics {
@@ -118,11 +122,13 @@ function naturalSort(a: string, b: string): number {
 
 export class MangaService {
   private webContents: WebContents;
+  private seriesBrainService?: SeriesBrainService;
   private activeAbortController: AbortController | null = null;
   private activeChildProcess: ChildProcess | null = null;
 
-  constructor(webContents: WebContents) {
+  constructor(webContents: WebContents, seriesBrainService?: SeriesBrainService) {
     this.webContents = webContents;
+    this.seriesBrainService = seriesBrainService;
     this.initListeners();
   }
 
@@ -591,6 +597,10 @@ export class MangaService {
       );
     }
 
+    if (req.seriesContextPrompt?.trim()) {
+      parts.push(req.seriesContextPrompt.trim());
+    }
+
     if (req.customPrompt?.trim()) {
       parts.push(`Additional artist direction: ${req.customPrompt.trim()}`);
     }
@@ -671,25 +681,46 @@ export class MangaService {
       throw new Error('Kaynak manga sayfası diskte bulunamadı.');
     }
 
-    const outputDir = this.getChapterColorizedDir(req.chapterId);
-    const safePageId = req.pageId.replace(/[^a-zA-Z0-9_-]/g, '_') || 'page';
+    let effectiveReq: MangaColorizeRequest = req;
+    if (req.seriesId && this.seriesBrainService) {
+      const seriesCtx = await this.seriesBrainService.buildMangaColorizeContext(
+        req.seriesId,
+        req.customPrompt || '',
+        (req.characters || []).map((c) => c.name),
+        req.volumeTag
+      );
+      if (seriesCtx) {
+        const mergedChars = [
+          ...(req.characters || []),
+          ...seriesCtx.characters.slice(0, 6)
+        ];
+        effectiveReq = {
+          ...req,
+          characters: mergedChars,
+          seriesContextPrompt: seriesCtx.promptBlock || undefined
+        };
+      }
+    }
+
+    const outputDir = this.getChapterColorizedDir(effectiveReq.chapterId);
+    const safePageId = effectiveReq.pageId.replace(/[^a-zA-Z0-9_-]/g, '_') || 'page';
     const outputPath = path.join(outputDir, `${safePageId}_${Date.now()}.png`);
-    const prompt = this.buildColorizationPrompt(req);
+    const prompt = this.buildColorizationPrompt(effectiveReq);
 
     this.emitProgress({
-      pageId: req.pageId,
+      pageId: effectiveReq.pageId,
       stage: 'preparing',
       label: 'Sayfa hazırlanıyor...',
       progress: 12
     });
 
-    if (req.provider === 'openrouter') {
-      return this.colorizeViaOpenRouter(req, prompt, outputPath);
+    if (effectiveReq.provider === 'openrouter') {
+      return this.colorizeViaOpenRouter(effectiveReq, prompt, outputPath);
     }
-    if (req.provider === 'openai') {
-      return this.colorizeViaOpenAI(req, prompt, outputPath);
+    if (effectiveReq.provider === 'openai') {
+      return this.colorizeViaOpenAI(effectiveReq, prompt, outputPath);
     }
-    return this.colorizeViaLocal(req, prompt, outputPath);
+    return this.colorizeViaLocal(effectiveReq, prompt, outputPath);
   }
 
   private async colorizeViaOpenRouter(

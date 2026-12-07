@@ -109,6 +109,7 @@ export interface MangaColorizeSettings {
 export interface MangaChapterProject {
   id: string;
   name: string;
+  seriesId?: string;
   updatedAt: string;
   pages: MangaPageItem[];
   activePageId: string | null;

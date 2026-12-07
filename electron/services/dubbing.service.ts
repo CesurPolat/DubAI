@@ -22,6 +22,7 @@ import {
   VoiceCalibrationService,
   VoiceCatalogStatus
 } from './voice-calibration.service';
+import type { SeriesBrainService } from './series-brain.service';
 
 const execFilePromise = promisify(execFile);
 
@@ -60,11 +61,15 @@ export interface SubtitleSegmentDTO {
 
 export interface AnalyzeCharactersRequest {
   sourceFilePath?: string;
+  seriesId?: string;
+  volumeTag?: string;
   segments: Array<{ id: string; text: string; start: number; end: number }>;
 }
 
 export interface TranslateRequest {
   sourceFilePath?: string;
+  seriesId?: string;
+  volumeTag?: string;
   segments: Array<{
     id: string;
     originalText: string;
@@ -211,6 +216,7 @@ const BROWSER_FRIENDLY_AUDIO = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac'])
 export class DubbingService {
   private readonly gptService = new GptService();
   private readonly voiceCalibrationService: VoiceCalibrationService;
+  private readonly seriesBrainService?: SeriesBrainService;
   private readonly webContents: WebContents;
   private activeAbortController: AbortController | null = null;
   private activeChildProcess: ChildProcess | null = null;
@@ -218,8 +224,9 @@ export class DubbingService {
   private pauseResumeResolvers: Array<() => void> = [];
   private lastProgress: PipelineProgressEvent = { stage: '', label: '', progress: 0 };
 
-  constructor(webContents: WebContents) {
+  constructor(webContents: WebContents, seriesBrainService?: SeriesBrainService) {
     this.webContents = webContents;
+    this.seriesBrainService = seriesBrainService;
     this.voiceCalibrationService = new VoiceCalibrationService(
       this.gptService,
       () => this.getBaseWorkRoot(),
@@ -1695,6 +1702,20 @@ export class DubbingService {
       });
       const enrichedById = new Map(enriched.map((e) => [e.id, e]));
 
+      const seriesCast =
+        req.seriesId && this.seriesBrainService
+          ? this.seriesBrainService.buildAnimeCastContext(req.seriesId)
+          : [];
+      const preferredVoiceByChar = new Map<string, string>();
+      for (const sc of seriesCast) {
+        if (sc.preferredVoice) {
+          preferredVoiceByChar.set(sc.name.toLowerCase(), sc.preferredVoice);
+          for (const al of sc.aliases || []) {
+            preferredVoiceByChar.set(al.toLowerCase(), sc.preferredVoice);
+          }
+        }
+      }
+
       const clusterCountLabel = diarization?.clusters.length
         ? ` (${diarization.clusters.length} akustik ses kümesi)`
         : '';
@@ -1714,7 +1735,7 @@ export class DubbingService {
         );
 
         const res = await this.runWithRateLimitRetry(
-          () => this.gptService.analyzeCharactersBatch(slice, knownCharacters, signal),
+          () => this.gptService.analyzeCharactersBatch(slice, knownCharacters, signal, seriesCast),
           'analyze',
           pct,
           signal
@@ -1845,6 +1866,12 @@ export class DubbingService {
         for (const cluster of sortedClusters) {
           const id = clusterIdentity.get(cluster.clusterId);
           if (!id) continue;
+          // Preserve explicit Series Bible preferredVoice if configured for this canonical character
+          const seriesPrefVoice = preferredVoiceByChar.get(id.name.toLowerCase());
+          if (seriesPrefVoice) {
+            id.voice = seriesPrefVoice;
+            continue;
+          }
           // Preserve cross-episode voiceprint voice if already matched from previous episode
           if (cluster.matchedSpeaker && cluster.matchedVoice) continue;
           clustersToMatch.push({
@@ -2026,6 +2053,16 @@ export class DubbingService {
           original: s.originalText
         }));
 
+        const seriesContext =
+          req.seriesId && this.seriesBrainService
+            ? await this.seriesBrainService.buildAnimeTranslationContext(
+                req.seriesId,
+                slice.map((s) => s.originalText).join(' '),
+                slice.map((s) => s.speaker || '').filter(Boolean),
+                req.volumeTag
+              )
+            : null;
+
         const map = await this.runWithRateLimitRetry(
           () =>
             this.gptService.translateBatch(
@@ -2053,7 +2090,7 @@ export class DubbingService {
               req.sourceLang,
               req.targetLang,
               signal,
-              { previous, next }
+              { previous, next, seriesContext }
             ),
           'translate',
           pct,

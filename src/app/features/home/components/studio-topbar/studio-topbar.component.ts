@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -9,6 +9,7 @@ import {
   matClose,
   matDownload,
   matGraphicEq,
+  matHub,
   matPalette,
   matPause,
   matPlayArrow,
@@ -19,6 +20,7 @@ import {
   matUploadFile
 } from '@ng-icons/material-icons/baseline';
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
+import { SeriesBrainStoreService } from '../../../../core/services/series-brain-store.service';
 import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
 
 @Component({
@@ -32,6 +34,7 @@ import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
       matClose,
       matDownload,
       matGraphicEq,
+      matHub,
       matPalette,
       matPause,
       matPlayArrow,
@@ -44,9 +47,14 @@ import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
   ],
   templateUrl: './studio-topbar.component.html'
 })
-export class StudioTopbarComponent {
+export class StudioTopbarComponent implements OnInit {
   readonly store = inject(WorkspaceStoreService);
+  readonly seriesBrain = inject(SeriesBrainStoreService);
   readonly languages = LANGUAGE_OPTIONS;
+
+  ngOnInit(): void {
+    void this.seriesBrain.refreshList(false);
+  }
 
   onProjectNameChange(name: string): void {
     this.store.updateActiveProjectMeta({ name });

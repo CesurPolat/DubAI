@@ -27,7 +27,31 @@
         <ng-icon name="matPalette" class="text-sm text-fuchsia-400"></ng-icon>
         <span class="hidden sm:inline">Manga</span>
       </a>
+      <a
+        routerLink="/series-brain"
+        class="flex items-center gap-1 px-2.5 py-1 rounded-md text-slate-400 hover:text-white transition"
+        title="Ortak Seri Hafızası (Karakterler, Ref Görseller, LN RAG)"
+      >
+        <ng-icon name="matHub" class="text-sm text-violet-400"></ng-icon>
+        <span class="hidden sm:inline">Hafıza</span>
+      </a>
     </div>
+
+    <!-- Linked Series Brain Selector -->
+    @if (seriesBrain.seriesList().length > 0) {
+      <select
+        [ngModel]="store.activeProject().seriesId || ''"
+        (ngModelChange)="store.setActiveProjectSeries($event || null)"
+        aria-label="Bağlı Seri Hafızası"
+        title="Bu projeyi bir Seri Hafızasına bağla (sözlük, sen/siz, LN RAG ve karakter sesleri otomatik kullanılır)"
+        class="bg-violet-500/10 border border-violet-400/25 focus:border-violet-400/55 rounded-lg px-2 py-1 text-[11px] text-violet-200 outline-none cursor-pointer max-w-36 truncate shrink-0"
+      >
+        <option value="" class="bg-[#0f1524] text-slate-400">Seri: Yok</option>
+        @for (s of seriesBrain.seriesList(); track s.id) {
+          <option [value]="s.id" class="bg-[#0f1524] text-slate-100">🧠 {{ s.name }}</option>
+        }
+      </select>
+    }
 
     <input
       type="text"

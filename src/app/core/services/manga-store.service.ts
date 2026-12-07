@@ -108,6 +108,17 @@ export class MangaStoreService {
     return page.versions.find((v) => v.id === page.activeVersionId) || page.versions[page.versions.length - 1];
   });
 
+  setActiveChapterSeries(seriesId: string | null): void {
+    const clean = seriesId?.trim() || undefined;
+    const chId = this.activeChapterId();
+    this.chapters.update((list) =>
+      list.map((c) =>
+        c.id === chId ? { ...c, seriesId: clean, updatedAt: new Date().toISOString() } : c
+      )
+    );
+    this.scheduleSave();
+  }
+
   readonly colorizedCount = computed<number>(
     () =>
       this.pages().filter(
@@ -1196,6 +1207,7 @@ export class MangaStoreService {
             chapterId: ch.id,
             pageId: page.id,
             sourcePath: page.sourcePath,
+            seriesId: ch.seriesId,
             provider: settings.provider,
             openRouterModel: settings.openRouterModel,
             localEndpoint: settings.localEndpoint,

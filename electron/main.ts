@@ -7,6 +7,7 @@ import { SetupService } from './services/setup.service';
 import { WebInstallationService } from './services/webInstallation.service';
 import { DubbingService } from './services/dubbing.service';
 import { MangaService } from './services/manga.service';
+import { SeriesBrainService } from './services/series-brain.service';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -114,8 +115,9 @@ function createWindow() {
 
   new SetupService();
   const webInstallationService = new WebInstallationService(win.webContents);
-  new DubbingService(win.webContents);
-  new MangaService(win.webContents);
+  const seriesBrainService = new SeriesBrainService(win.webContents);
+  new DubbingService(win.webContents, seriesBrainService);
+  new MangaService(win.webContents, seriesBrainService);
 
   win.setMenuBarVisibility(false);
 

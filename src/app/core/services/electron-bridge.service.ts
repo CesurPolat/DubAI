@@ -22,6 +22,12 @@ import type {
   VoiceCatalogStatus
 } from '../../../../electron/services/voice-calibration.service';
 import type {
+  SeriesBible,
+  SeriesExtractResult,
+  SeriesRagHit,
+  SeriesSummary
+} from '../../../../electron/services/series-brain.service';
+import type {
   MangaColorizeRequest,
   MangaColorizeResult,
   MangaExportPageItem,
@@ -503,6 +509,74 @@ export class ElectronBridgeService {
       return window.API.OnMangaProgress(cb);
     }
     return () => {};
+  }
+
+  // Series Brain (Shared Manga + Anime Lore & LN RAG)
+  async seriesList(): Promise<SeriesSummary[]> {
+    if (!this.isElectron || typeof window.API.SeriesList !== 'function') return [];
+    return window.API.SeriesList();
+  }
+
+  async seriesGet(seriesId: string): Promise<SeriesBible | null> {
+    if (!this.isElectron || typeof window.API.SeriesGet !== 'function') return null;
+    return window.API.SeriesGet(seriesId);
+  }
+
+  async seriesCreate(name: string, description?: string): Promise<SeriesBible> {
+    this.requireElectron('Seri Hafızası');
+    return window.API.SeriesCreate(name, description);
+  }
+
+  async seriesUpdate(bible: SeriesBible): Promise<SeriesBible> {
+    this.requireElectron('Seri Hafızası');
+    return window.API.SeriesUpdate(bible);
+  }
+
+  async seriesDelete(seriesId: string): Promise<boolean> {
+    this.requireElectron('Seri Hafızası');
+    return window.API.SeriesDelete(seriesId);
+  }
+
+  async seriesImportRefImage(seriesId: string): Promise<string | null> {
+    this.requireElectron('Referans görsel');
+    return window.API.SeriesImportRefImage(seriesId);
+  }
+
+  async seriesImportDocument(
+    seriesId: string,
+    volumeTag?: string,
+    filePath?: string
+  ): Promise<SeriesBible | null> {
+    this.requireElectron('Light Novel yükleme');
+    return window.API.SeriesImportDocument(seriesId, volumeTag, filePath);
+  }
+
+  async seriesDeleteDocument(seriesId: string, docId: string): Promise<SeriesBible | null> {
+    this.requireElectron('Light Novel silme');
+    return window.API.SeriesDeleteDocument(seriesId, docId);
+  }
+
+  async seriesEmbedIndex(seriesId: string): Promise<SeriesBible> {
+    this.requireElectron('Vektör indeksleme');
+    return window.API.SeriesEmbedIndex(seriesId);
+  }
+
+  async seriesExtractBibleFromLn(
+    seriesId: string,
+    docId?: string
+  ): Promise<SeriesExtractResult> {
+    this.requireElectron('LN otomatik analiz');
+    return window.API.SeriesExtractBibleFromLn(seriesId, docId);
+  }
+
+  async seriesQueryRag(
+    seriesId: string,
+    query: string,
+    topK = 5,
+    volumeTag?: string
+  ): Promise<SeriesRagHit[]> {
+    if (!this.isElectron || typeof window.API.SeriesQueryRag !== 'function') return [];
+    return window.API.SeriesQueryRag(seriesId, query, topK, volumeTag);
   }
 
   private requireElectron(featureName: string): void {

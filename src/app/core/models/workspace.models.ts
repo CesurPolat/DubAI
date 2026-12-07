@@ -119,6 +119,7 @@ export interface StudioProject {
   name: string;
   sourceLang: string;
   targetLang: string;
+  seriesId?: string;
   updatedAt: string;
   mediaAssets: MediaAsset[];
   activeMediaId: string | null;

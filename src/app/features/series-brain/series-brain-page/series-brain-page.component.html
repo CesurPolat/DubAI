@@ -1,0 +1,708 @@
+<div class="h-screen w-screen flex flex-col bg-[#0b0f19] text-slate-100 overflow-hidden select-none">
+  <!-- Top Bar -->
+  <header class="h-12 px-3 border-b border-white/[0.08] bg-[#0e1422] flex items-center justify-between gap-3 shrink-0">
+    <div class="flex items-center gap-2">
+      <div class="flex items-center gap-1.5 pr-2 border-r border-white/[0.08]">
+        <span class="w-6 h-6 rounded-lg bg-gradient-to-br from-violet-500 to-sky-500 flex items-center justify-center shadow">
+          <ng-icon name="matHub" class="text-sm text-white"></ng-icon>
+        </span>
+        <span class="text-xs font-semibold tracking-wide text-slate-100">DubAI</span>
+      </div>
+
+      <!-- Mode Switcher -->
+      <nav class="flex items-center gap-1 bg-black/30 p-0.5 rounded-lg border border-white/[0.06]">
+        <a
+          routerLink="/home"
+          class="px-2.5 py-1 rounded-md text-xs text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] transition flex items-center gap-1.5"
+        >
+          <ng-icon name="matMovie" class="text-sm"></ng-icon>
+          <span>Anime Dublaj</span>
+        </a>
+        <a
+          routerLink="/manga"
+          class="px-2.5 py-1 rounded-md text-xs text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] transition flex items-center gap-1.5"
+        >
+          <ng-icon name="matPalette" class="text-sm"></ng-icon>
+          <span>Manga Renklendirme</span>
+        </a>
+        <span
+          class="px-2.5 py-1 rounded-md text-xs font-medium bg-violet-500/25 text-violet-200 border border-violet-400/35 flex items-center gap-1.5"
+        >
+          <ng-icon name="matHub" class="text-sm"></ng-icon>
+          <span>Seri Hafızası (RAG)</span>
+        </span>
+      </nav>
+    </div>
+
+    <div class="flex items-center gap-2">
+      @if (store.busyAction()) {
+        <span class="text-[11px] px-2.5 py-1 rounded-md bg-violet-500/20 border border-violet-400/30 text-violet-200 animate-pulse">
+          {{ store.busyAction() }}
+        </span>
+      } @else if (store.statusMessage()) {
+        <span class="text-[11px] text-emerald-300/90 max-w-md truncate">{{ store.statusMessage() }}</span>
+      }
+      <a
+        routerLink="/settings"
+        class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition"
+        title="Ayarlar"
+      >
+        <ng-icon name="matSettings" class="text-base"></ng-icon>
+      </a>
+    </div>
+  </header>
+
+  @if (store.errorMessage()) {
+    <div class="px-4 py-2 bg-rose-500/15 border-b border-rose-400/30 text-xs text-rose-200 flex items-center justify-between">
+      <span>{{ store.errorMessage() }}</span>
+      <button (click)="store.errorMessage.set('')" class="text-rose-300 hover:text-white cursor-pointer text-[11px]">Kapat</button>
+    </div>
+  }
+
+  <!-- Body -->
+  <div class="flex-1 min-h-0 flex overflow-hidden">
+    <!-- Left Sidebar: Series List -->
+    <aside class="w-64 border-r border-white/[0.08] bg-[#0d1220] flex flex-col shrink-0">
+      <div class="p-3 border-b border-white/[0.06] space-y-2">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Seriler (Ortak Hafıza)</div>
+        <div class="flex gap-1.5">
+          <input
+            type="text"
+            [ngModel]="newSeriesName()"
+            (ngModelChange)="newSeriesName.set($event)"
+            (keydown.enter)="onCreateSeries()"
+            placeholder="Yeni seri adı (ör. Re:Zero)"
+            class="flex-1 min-w-0 bg-black/35 border border-white/[0.09] focus:border-violet-400/50 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none"
+          />
+          <button
+            (click)="onCreateSeries()"
+            [disabled]="!newSeriesName().trim()"
+            class="px-2.5 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/35 text-violet-200 disabled:opacity-35 transition cursor-pointer"
+            title="Yeni Seri Oluştur"
+          >
+            <ng-icon name="matAdd" class="text-sm"></ng-icon>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-2 space-y-1.5">
+        @if (store.seriesList().length === 0) {
+          <div class="p-4 text-center text-xs text-slate-500">
+            Henüz seri yok. Yukarıdan bir seri oluşturup Light Novel ve karakter ref görselleri ekleyebilirsin.
+          </div>
+        } @else {
+          @for (item of store.seriesList(); track item.id) {
+            <div
+              (click)="store.selectSeries(item.id)"
+              class="group rounded-xl border p-2.5 cursor-pointer transition"
+              [ngClass]="store.activeSeries()?.id === item.id
+                ? 'bg-violet-500/15 border-violet-400/45'
+                : 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.04]'"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-slate-100 truncate">{{ item.name }}</span>
+                <button
+                  (click)="$event.stopPropagation(); store.deleteSeries(item.id)"
+                  class="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-500 hover:text-rose-400 transition cursor-pointer"
+                  title="Seriyi sil"
+                >
+                  <ng-icon name="matDelete" class="text-xs"></ng-icon>
+                </button>
+              </div>
+              <div class="mt-1.5 flex flex-wrap gap-1 text-[10px] font-mono-code">
+                <span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">{{ item.characterCount }} krk</span>
+                <span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">{{ item.glossaryCount }} terim</span>
+                <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">{{ item.documentCount }} LN ({{ item.totalChunks }})</span>
+              </div>
+            </div>
+          }
+        }
+      </div>
+    </aside>
+
+    <!-- Main Series Editor -->
+    <main class="flex-1 min-w-0 flex flex-col overflow-hidden">
+      @if (store.activeSeries(); as series) {
+        <!-- Series Header & Sub-Tabs -->
+        <div class="px-5 py-3 border-b border-white/[0.08] bg-white/[0.015] flex items-center justify-between gap-4 shrink-0">
+          <div class="min-w-0">
+            <h1 class="text-sm font-semibold text-white truncate">{{ series.name }}</h1>
+            <p class="text-[11px] text-slate-400">
+              Hem Anime Dublaj hem Manga Renklendirme projelerinden bu seriyi seçtiğinde tüm kurallar, ref görseller ve LN RAG otomatik devreye girer.
+            </p>
+          </div>
+
+          <div class="flex items-center gap-1 bg-black/30 p-1 rounded-xl border border-white/[0.07] shrink-0">
+            <button
+              (click)="store.activeTab.set('characters')"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer flex items-center gap-1.5"
+              [ngClass]="store.activeTab() === 'characters'
+                ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
+                : 'text-slate-400 hover:text-slate-200'"
+            >
+              <ng-icon name="matPerson" class="text-sm"></ng-icon>
+              <span>Karakterler ({{ series.characters.length }})</span>
+            </button>
+            <button
+              (click)="store.activeTab.set('glossary')"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer flex items-center gap-1.5"
+              [ngClass]="store.activeTab() === 'glossary'
+                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/35'
+                : 'text-slate-400 hover:text-slate-200'"
+            >
+              <ng-icon name="matBook" class="text-sm"></ng-icon>
+              <span>Sözlük ({{ series.glossary.length }})</span>
+            </button>
+            <button
+              (click)="store.activeTab.set('locations')"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer flex items-center gap-1.5"
+              [ngClass]="store.activeTab() === 'locations'
+                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
+                : 'text-slate-400 hover:text-slate-200'"
+            >
+              <ng-icon name="matPlace" class="text-sm"></ng-icon>
+              <span>Mekanlar ({{ series.locations.length }})</span>
+            </button>
+            <button
+              (click)="store.activeTab.set('documents')"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer flex items-center gap-1.5"
+              [ngClass]="store.activeTab() === 'documents'
+                ? 'bg-violet-500/20 text-violet-200 border border-violet-400/35'
+                : 'text-slate-400 hover:text-slate-200'"
+            >
+              <ng-icon name="matMenuBook" class="text-sm"></ng-icon>
+              <span>Light Novel & RAG ({{ series.documents.length }})</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- TAB 1: CHARACTERS -->
+        @if (store.activeTab() === 'characters') {
+          <div class="flex-1 overflow-y-auto p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <p class="text-xs text-slate-400">
+                Her karakterin renk paleti + ref görselleri Manga Renklendirme'de; kişilik, konuşma tarzı, sen/siz ilişkileri ve AI sesi Anime Dublaj'da otomatik kullanılır.
+              </p>
+              <button
+                (click)="onAddCharacter()"
+                class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs font-medium text-sky-200 flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <ng-icon name="matAdd" class="text-sm"></ng-icon>
+                <span>Karakter Ekle</span>
+              </button>
+            </div>
+
+            @if (series.characters.length === 0) {
+              <div class="p-10 text-center rounded-2xl border border-dashed border-white/[0.1] bg-white/[0.02] text-xs text-slate-400">
+                Henüz karakter yok. Elle ekleyebilir veya <strong>Light Novel & RAG</strong> sekmesinden LN yükleyip otomatik çıkartabilirsin.
+              </div>
+            } @else {
+              <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                @for (chr of series.characters; track chr.id) {
+                  <div class="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4 space-y-3">
+                    <!-- Header -->
+                    <div class="flex items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        [ngModel]="chr.name"
+                        (ngModelChange)="store.updateCharacter(chr.id, { name: $event })"
+                        class="text-sm font-semibold bg-transparent border-b border-transparent focus:border-sky-400/50 text-white outline-none flex-1"
+                        placeholder="Karakter adı"
+                      />
+                      <button
+                        (click)="store.deleteCharacter(chr.id)"
+                        class="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                        title="Karakteri sil"
+                      >
+                        <ng-icon name="matDelete" class="text-sm"></ng-icon>
+                      </button>
+                    </div>
+
+                    <!-- Identity Row -->
+                    <div class="grid grid-cols-3 gap-2">
+                      <div>
+                        <label class="block text-[10px] uppercase text-slate-500 mb-0.5">Cinsiyet</label>
+                        <select
+                          [ngModel]="chr.gender"
+                          (ngModelChange)="store.updateCharacter(chr.id, { gender: $event })"
+                          aria-label="Cinsiyet"
+                          class="w-full bg-black/35 border border-white/[0.08] rounded-md px-2 py-1 text-xs text-slate-100 outline-none"
+                        >
+                          <option value="female" class="bg-[#0f1524]">Kadın</option>
+                          <option value="male" class="bg-[#0f1524]">Erkek</option>
+                          <option value="unknown" class="bg-[#0f1524]">Belirsiz</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label class="block text-[10px] uppercase text-slate-500 mb-0.5">Yaş Grubu</label>
+                        <select
+                          [ngModel]="chr.ageGroup"
+                          (ngModelChange)="store.updateCharacter(chr.id, { ageGroup: $event })"
+                          aria-label="Yaş Grubu"
+                          class="w-full bg-black/35 border border-white/[0.08] rounded-md px-2 py-1 text-xs text-slate-100 outline-none"
+                        >
+                          <option value="child" class="bg-[#0f1524]">Çocuk</option>
+                          <option value="young" class="bg-[#0f1524]">Genç</option>
+                          <option value="adult" class="bg-[#0f1524]">Yetişkin</option>
+                          <option value="mature" class="bg-[#0f1524]">Olgun / Yaşlı</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label class="block text-[10px] uppercase text-slate-500 mb-0.5">Tercih AI Ses</label>
+                        <select
+                          [ngModel]="chr.preferredVoice || ''"
+                          (ngModelChange)="store.updateCharacter(chr.id, { preferredVoice: $event || undefined })"
+                          aria-label="Tercih AI Ses"
+                          class="w-full bg-black/35 border border-white/[0.08] rounded-md px-2 py-1 text-xs text-slate-100 outline-none"
+                        >
+                          <option value="" class="bg-[#0f1524]">Otomatik (CAM++)</option>
+                          @for (v of voices; track v.id) {
+                            <option [value]="v.id" class="bg-[#0f1524]">{{ v.label }}</option>
+                          }
+                        </select>
+                      </div>
+                    </div>
+
+                    <!-- Aliases + Speech Style -->
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] uppercase text-slate-500 mb-0.5">Takma Adlar (virgülle)</label>
+                        <input
+                          type="text"
+                          [ngModel]="chr.aliases.join(', ')"
+                          (ngModelChange)="updateAliasesText(chr, $event)"
+                          placeholder="ör. Rudy, Quagmire"
+                          class="w-full bg-black/35 border border-white/[0.08] rounded-md px-2 py-1 text-xs text-slate-100 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label class="block text-[10px] uppercase text-slate-500 mb-0.5">Konuşma Tarzı (Dublaj)</label>
+                        <input
+                          type="text"
+                          [ngModel]="chr.speechStyle || ''"
+                          (ngModelChange)="store.updateCharacter(chr.id, { speechStyle: $event })"
+                          placeholder="ör. Alaycı, rahat, kısa cümleler"
+                          class="w-full bg-black/35 border border-white/[0.08] rounded-md px-2 py-1 text-xs text-slate-100 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <!-- Manga Visual Colors -->
+                    <div class="p-2.5 rounded-xl bg-black/25 border border-white/[0.06] space-y-2">
+                      <div class="text-[10px] font-semibold uppercase tracking-wider text-violet-300">
+                        Manga Renk Paleti & Görsel Tutarlılık
+                      </div>
+                      <div class="grid grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          [ngModel]="chr.visual.hairColor || ''"
+                          (ngModelChange)="updateVisualField(chr, 'hairColor', $event)"
+                          placeholder="Saç rengi"
+                          class="bg-black/40 border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-100 outline-none"
+                        />
+                        <input
+                          type="text"
+                          [ngModel]="chr.visual.eyeColor || ''"
+                          (ngModelChange)="updateVisualField(chr, 'eyeColor', $event)"
+                          placeholder="Göz rengi"
+                          class="bg-black/40 border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-100 outline-none"
+                        />
+                        <input
+                          type="text"
+                          [ngModel]="chr.visual.outfitColor || ''"
+                          (ngModelChange)="updateVisualField(chr, 'outfitColor', $event)"
+                          placeholder="Kıyafet / Zırh"
+                          class="bg-black/40 border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-100 outline-none"
+                        />
+                        <input
+                          type="text"
+                          [ngModel]="chr.visual.skinTone || ''"
+                          (ngModelChange)="updateVisualField(chr, 'skinTone', $event)"
+                          placeholder="Ten tonu"
+                          class="bg-black/40 border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-100 outline-none"
+                        />
+                        <input
+                          type="text"
+                          [ngModel]="chr.visual.auraColor || ''"
+                          (ngModelChange)="updateVisualField(chr, 'auraColor', $event)"
+                          placeholder="Büyü / Aura rengi"
+                          class="bg-black/40 border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-100 outline-none"
+                        />
+                        <input
+                          type="text"
+                          [ngModel]="chr.visual.notes || ''"
+                          (ngModelChange)="updateVisualField(chr, 'notes', $event)"
+                          placeholder="Ek görsel not (yara, aksesuar)"
+                          class="bg-black/40 border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-100 outline-none"
+                        />
+                      </div>
+
+                      <!-- Ref Images -->
+                      <div class="pt-1 flex items-center gap-2 flex-wrap">
+                        @for (imgPath of chr.refImagePaths; track imgPath) {
+                          <div class="relative group w-14 h-14 rounded-lg overflow-hidden border border-white/[0.15] bg-black/50">
+                            <img [src]="store.getMediaUrl(imgPath)" class="w-full h-full object-cover" alt="ref" />
+                            <button
+                              (click)="store.removeCharacterRefImage(chr.id, imgPath)"
+                              class="absolute top-0.5 right-0.5 opacity-0 group-hover:opacity-100 bg-black/75 text-rose-300 rounded p-0.5 cursor-pointer"
+                              title="Referansı kaldır"
+                            >
+                              <ng-icon name="matDelete" class="text-[11px]"></ng-icon>
+                            </button>
+                          </div>
+                        }
+                        <button
+                          (click)="store.addCharacterRefImage(chr.id)"
+                          class="h-14 px-3 rounded-lg border border-dashed border-violet-400/35 hover:border-violet-400/60 bg-violet-500/10 hover:bg-violet-500/15 text-[11px] text-violet-200 flex items-center gap-1.5 cursor-pointer transition"
+                        >
+                          <ng-icon name="matImage" class="text-sm"></ng-icon>
+                          <span>Ref Görsel Ekle</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Sen / Siz Relations -->
+                    <div class="space-y-1.5">
+                      <div class="text-[10px] uppercase tracking-wider text-slate-500">Hitap & İlişki Kuralları (Sen / Siz)</div>
+                      @if (chr.relations.length > 0) {
+                        <div class="flex flex-wrap gap-1.5">
+                          @for (rel of chr.relations; track $index) {
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08] text-[11px] text-slate-200">
+                              <span>→ {{ rel.targetName }}:</span>
+                              <strong [class]="rel.formality === 'siz' ? 'text-amber-300' : 'text-emerald-300'">{{ rel.formality }}</strong>
+                              @if (rel.note) {
+                                <span class="text-slate-400">({{ rel.note }})</span>
+                              }
+                              <button (click)="removeRelation(chr, $index)" class="text-slate-500 hover:text-rose-400 ml-0.5 cursor-pointer">×</button>
+                            </span>
+                          }
+                        </div>
+                      }
+                      <div class="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          [ngModel]="newRelTarget()"
+                          (ngModelChange)="newRelTarget.set($event)"
+                          placeholder="Hedef karakter"
+                          class="flex-1 bg-black/30 border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-100 outline-none"
+                        />
+                        <select
+                          [ngModel]="newRelFormality()"
+                          (ngModelChange)="newRelFormality.set($event)"
+                          aria-label="Hitap"
+                          class="bg-black/30 border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-100 outline-none"
+                        >
+                          <option value="sen" class="bg-[#0f1524]">sen</option>
+                          <option value="siz" class="bg-[#0f1524]">siz</option>
+                        </select>
+                        <button
+                          (click)="addRelation(chr)"
+                          class="px-2 py-1 rounded bg-white/[0.07] hover:bg-white/[0.12] text-[11px] text-slate-200 cursor-pointer"
+                        >Ekle</button>
+                      </div>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        }
+
+        <!-- TAB 2: GLOSSARY -->
+        @if (store.activeTab() === 'glossary') {
+          <div class="flex-1 overflow-y-auto p-5 space-y-4">
+            <div class="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4 grid grid-cols-1 md:grid-cols-5 gap-2 items-end">
+              <div>
+                <label class="block text-[10px] uppercase text-slate-500 mb-1">Kaynak Terim</label>
+                <input
+                  type="text"
+                  [ngModel]="newGlossarySource()"
+                  (ngModelChange)="newGlossarySource.set($event)"
+                  placeholder="ör. Shadow Monarch"
+                  class="w-full bg-black/35 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <div>
+                <label class="block text-[10px] uppercase text-slate-500 mb-1">Türkçe Karşılık</label>
+                <input
+                  type="text"
+                  [ngModel]="newGlossaryTarget()"
+                  (ngModelChange)="newGlossaryTarget.set($event)"
+                  (keydown.enter)="onAddGlossary()"
+                  placeholder="ör. Gölge Hükümdarı"
+                  class="w-full bg-black/35 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <div>
+                <label class="block text-[10px] uppercase text-slate-500 mb-1">Kategori</label>
+                <select
+                  [ngModel]="newGlossaryCategory()"
+                  (ngModelChange)="newGlossaryCategory.set($event)"
+                  aria-label="Kategori"
+                  class="w-full bg-black/35 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                >
+                  <option value="skill" class="bg-[#0f1524]">Büyü / Yetenek</option>
+                  <option value="place" class="bg-[#0f1524]">Mekan</option>
+                  <option value="title" class="bg-[#0f1524]">Unvan</option>
+                  <option value="item" class="bg-[#0f1524]">Eşya</option>
+                  <option value="other" class="bg-[#0f1524]">Diğer</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] uppercase text-slate-500 mb-1">Not (Opsiyonel)</label>
+                <input
+                  type="text"
+                  [ngModel]="newGlossaryNote()"
+                  (ngModelChange)="newGlossaryNote.set($event)"
+                  placeholder="Kullanım notu"
+                  class="w-full bg-black/35 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <button
+                (click)="onAddGlossary()"
+                class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-xs font-medium text-amber-200 cursor-pointer"
+              >Terim Ekle</button>
+            </div>
+
+            <div class="space-y-1.5">
+              @for (g of series.glossary; track g.id) {
+                <div class="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="text-[10px] uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono-code">{{ g.category }}</span>
+                    <span class="text-xs font-medium text-slate-300">{{ g.sourceTerm }}</span>
+                    <span class="text-slate-500">→</span>
+                    <span class="text-xs font-semibold text-white">{{ g.targetTerm }}</span>
+                    @if (g.note) {
+                      <span class="text-[11px] text-slate-500 truncate">({{ g.note }})</span>
+                    }
+                  </div>
+                  <button
+                    (click)="store.deleteGlossaryItem(g.id)"
+                    class="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                  >
+                    <ng-icon name="matDelete" class="text-sm"></ng-icon>
+                  </button>
+                </div>
+              }
+            </div>
+          </div>
+        }
+
+        <!-- TAB 3: LOCATIONS -->
+        @if (store.activeTab() === 'locations') {
+          <div class="flex-1 overflow-y-auto p-5 space-y-4">
+            <div class="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4 grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
+              <div>
+                <label class="block text-[10px] uppercase text-slate-500 mb-1">Mekan Adı</label>
+                <input
+                  type="text"
+                  [ngModel]="newLocName()"
+                  (ngModelChange)="newLocName.set($event)"
+                  placeholder="ör. Kırmızı Zindan"
+                  class="w-full bg-black/35 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <div>
+                <label class="block text-[10px] uppercase text-slate-500 mb-1">Atmosfer & Işık</label>
+                <input
+                  type="text"
+                  [ngModel]="newLocAtmosphere()"
+                  (ngModelChange)="newLocAtmosphere.set($event)"
+                  placeholder="ör. Soğuk mavi taş duvarlar, meşale ışığı"
+                  class="w-full bg-black/35 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <div>
+                <label class="block text-[10px] uppercase text-slate-500 mb-1">Renk Paleti Notu</label>
+                <input
+                  type="text"
+                  [ngModel]="newLocPalette()"
+                  (ngModelChange)="newLocPalette.set($event)"
+                  placeholder="ör. Koyu lacivert, turuncu gölgeler"
+                  class="w-full bg-black/35 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+              <button
+                (click)="onAddLocation()"
+                class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs font-medium text-emerald-200 cursor-pointer"
+              >Mekan Ekle</button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              @for (loc of series.locations; track loc.id) {
+                <div class="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 flex items-start justify-between gap-3">
+                  <div class="space-y-1">
+                    <div class="text-xs font-semibold text-emerald-200">{{ loc.name }}</div>
+                    <p class="text-xs text-slate-300">{{ loc.visualAtmosphere }}</p>
+                    @if (loc.paletteNotes) {
+                      <p class="text-[11px] text-slate-400">Palet: {{ loc.paletteNotes }}</p>
+                    }
+                  </div>
+                  <button
+                    (click)="store.deleteLocation(loc.id)"
+                    class="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                  >
+                    <ng-icon name="matDelete" class="text-sm"></ng-icon>
+                  </button>
+                </div>
+              }
+            </div>
+          </div>
+        }
+
+        <!-- TAB 4: LIGHT NOVEL & RAG -->
+        @if (store.activeTab() === 'documents') {
+          <div class="flex-1 overflow-y-auto p-5 space-y-5">
+            <!-- Upload & Actions Bar -->
+            <div class="rounded-2xl border border-violet-400/25 bg-violet-500/[0.06] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2 flex-wrap">
+                <input
+                  type="text"
+                  [ngModel]="importVolumeTag()"
+                  (ngModelChange)="importVolumeTag.set($event)"
+                  placeholder="Cilt / Arc etiketi (ör. Vol 1)"
+                  class="w-44 bg-black/40 border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+                <button
+                  (click)="store.importDocument(importVolumeTag())"
+                  [disabled]="!!store.busyAction()"
+                  class="px-3.5 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 text-xs font-medium text-violet-100 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                >
+                  <ng-icon name="matUploadFile" class="text-sm"></ng-icon>
+                  <span>LN Yükle (.epub / .txt / .pdf)</span>
+                </button>
+              </div>
+
+              <div class="flex items-center gap-2 flex-wrap">
+                <button
+                  (click)="store.extractBibleFromLn()"
+                  [disabled]="!!store.busyAction() || series.documents.length === 0"
+                  class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-xs font-medium text-amber-200 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                  title="Yüklü LN metinlerinden karakter renklerini, kişiliklerini ve sözlüğü otomatik çıkar"
+                >
+                  <ng-icon name="matAutoFixHigh" class="text-sm"></ng-icon>
+                  <span>LN'den Karakter & Sözlük Çıkar</span>
+                </button>
+                <button
+                  (click)="store.embedIndex()"
+                  [disabled]="!!store.busyAction() || series.documents.length === 0"
+                  class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs font-medium text-emerald-200 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                  title="BM25 aramasına ek olarak semantik vektör embedding indeksi oluştur (Hibrit RAG)"
+                >
+                  <ng-icon name="matHub" class="text-sm"></ng-icon>
+                  <span>Vektör İndeksle (Hibrit RAG)</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Uploaded LN List -->
+            <div class="space-y-2">
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Yüklü Belgeler ({{ series.documents.length }})
+              </div>
+              @if (series.documents.length === 0) {
+                <div class="p-8 text-center rounded-xl border border-dashed border-white/[0.1] text-xs text-slate-500">
+                  Henüz Light Novel yüklenmedi. Bir <strong>.epub</strong>, <strong>.txt</strong> veya <strong>.pdf</strong> yüklediğinde BM25 RAG anında aktif olur.
+                </div>
+              } @else {
+                @for (doc of series.documents; track doc.id) {
+                  <div class="rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2">
+                        <span class="text-xs font-semibold text-white truncate">{{ doc.fileName }}</span>
+                        @if (doc.volumeTag) {
+                          <span class="text-[10px] px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 font-mono-code">{{ doc.volumeTag }}</span>
+                        }
+                      </div>
+                      <div class="mt-1 flex items-center gap-2 text-[10px] font-mono-code text-slate-400">
+                        <span>{{ (doc.charCount / 1000).toFixed(1) }}k karakter</span>
+                        <span>•</span>
+                        <span class="text-sky-300">{{ doc.chunkCount }} parça (BM25 hazır)</span>
+                        <span>•</span>
+                        <span [class]="doc.embeddedCount === doc.chunkCount && doc.chunkCount > 0 ? 'text-emerald-300' : 'text-slate-400'">
+                          {{ doc.embeddedCount }}/{{ doc.chunkCount }} vektör
+                        </span>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        (click)="store.extractBibleFromLn(doc.id)"
+                        [disabled]="!!store.busyAction()"
+                        class="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-[10px] text-amber-200 cursor-pointer"
+                        title="Sadece bu belgeden karakter ve sözlük çıkar"
+                      >Analiz Et</button>
+                      <button
+                        (click)="store.deleteDocument(doc.id)"
+                        class="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                        title="Belgeyi sil"
+                      >
+                        <ng-icon name="matDelete" class="text-sm"></ng-icon>
+                      </button>
+                    </div>
+                  </div>
+                }
+              }
+            </div>
+
+            <!-- Live RAG Test Query Box -->
+            <div class="rounded-2xl border border-white/[0.08] bg-black/25 p-4 space-y-3">
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                Canlı RAG Test Sorgusu
+              </div>
+              <div class="flex gap-2">
+                <input
+                  type="text"
+                  [ngModel]="ragTestQuery()"
+                  (ngModelChange)="ragTestQuery.set($event)"
+                  (keydown.enter)="store.queryRag(ragTestQuery(), ragTestVolume())"
+                  placeholder="ör. göz rengi, kılıç tekniği, veya bir sahne repliği yaz..."
+                  class="flex-1 bg-black/40 border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                />
+                <input
+                  type="text"
+                  [ngModel]="ragTestVolume()"
+                  (ngModelChange)="ragTestVolume.set($event)"
+                  placeholder="Cilt filtresi (ops.)"
+                  class="w-36 bg-black/40 border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+                <button
+                  (click)="store.queryRag(ragTestQuery(), ragTestVolume())"
+                  [disabled]="store.ragSearching() || !ragTestQuery().trim()"
+                  class="px-3.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs font-medium text-sky-200 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                >
+                  <ng-icon name="matSearch" class="text-sm"></ng-icon>
+                  <span>{{ store.ragSearching() ? 'Aranıyor...' : 'Ara' }}</span>
+                </button>
+              </div>
+
+              @if (store.ragHits().length > 0) {
+                <div class="space-y-2 pt-1">
+                  @for (hit of store.ragHits(); track hit.chunkId) {
+                    <div class="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 space-y-1">
+                      <div class="flex items-center justify-between text-[10px] font-mono-code">
+                        <span class="text-violet-300">{{ hit.docTitle }} {{ hit.volumeTag ? '(' + hit.volumeTag + ')' : '' }}</span>
+                        <span class="text-emerald-300">{{ hit.mode.toUpperCase() }} • skor {{ hit.score }}</span>
+                      </div>
+                      <p class="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">{{ hit.text }}</p>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+        }
+      } @else {
+        <div class="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
+          <div class="w-14 h-14 rounded-2xl bg-violet-500/15 border border-violet-400/30 flex items-center justify-center">
+            <ng-icon name="matHub" class="text-2xl text-violet-300"></ng-icon>
+          </div>
+          <h2 class="text-sm font-semibold text-white">Ortak Seri Hafızası (Series Brain)</h2>
+          <p class="text-xs text-slate-400 max-w-md leading-relaxed">
+            Sol taraftan yeni bir seri oluştur, karakter renklerini / ref görsellerini ve Light Novel (.epub, .txt, .pdf) dosyalarını ekle.
+            Hem <strong>Anime Dublaj</strong> hem <strong>Manga Renklendirme</strong> aynı hafızadan beslensin.
+          </p>
+        </div>
+      }
+    </main>
+  </div>
+</div>
