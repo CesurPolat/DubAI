@@ -137,6 +137,21 @@
                   </div>
 
                   <div class="flex items-center gap-1.5">
+                    @if (seg.translatedText.trim()) {
+                      <button
+                        (click)="$event.stopPropagation(); store.synthesizePartialDub([seg.id])"
+                        [disabled]="store.jobState().running"
+                        class="p-0.5 rounded text-sky-400 hover:text-sky-200 hover:bg-sky-500/15 disabled:opacity-35 transition cursor-pointer"
+                        title="Sadece bu repliği dublajla ve mevcut dublaj kanalında değiştir"
+                      >
+                        <ng-icon
+                          name="matRecordVoiceOver"
+                          class="text-sm"
+                          [class.animate-pulse]="isPartialDubbing(seg.id)"
+                        ></ng-icon>
+                      </button>
+                    }
+
                     <span
                       class="text-[10px] px-1.5 py-0.5 rounded font-medium"
                       [ngClass]="{
@@ -260,6 +275,36 @@
                         placeholder="Dublaj metnini girin..."
                         class="w-full bg-sky-950/25 border border-sky-400/25 focus:border-sky-400/60 rounded-md px-2 py-1.5 text-xs text-white outline-none resize-none leading-relaxed"
                       ></textarea>
+                    </div>
+
+                    <!-- Partial / Surgical Dub Action Row -->
+                    <div class="pt-1 flex items-center gap-1.5">
+                      <button
+                        (click)="store.synthesizePartialDub([seg.id])"
+                        [disabled]="store.jobState().running || !seg.translatedText.trim()"
+                        class="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 text-[11px] font-medium text-sky-200 disabled:opacity-40 transition cursor-pointer"
+                        title="Tüm videoyu baştan dublajlamadan sadece bu repliği yeniden sentezleyip mevcut dublaj kanalında değiştir"
+                      >
+                        <ng-icon
+                          name="matRecordVoiceOver"
+                          class="text-sm"
+                          [class.animate-pulse]="isPartialDubbing(seg.id)"
+                        ></ng-icon>
+                        <span>
+                          {{ isPartialDubbing(seg.id) ? 'Dublajlanıyor...' : 'Sadece Bu Repliği Dublajla' }}
+                        </span>
+                      </button>
+
+                      @if (seg.speaker && speakerTranslatedCount(seg.speaker) > 1) {
+                        <button
+                          (click)="store.synthesizeSpeakerDub(seg.speaker)"
+                          [disabled]="store.jobState().running"
+                          class="px-2 py-1.5 rounded-lg border border-violet-400/30 bg-violet-500/15 hover:bg-violet-500/25 text-[11px] font-medium text-violet-200 disabled:opacity-40 transition cursor-pointer shrink-0"
+                          [title]="'Sadece ' + seg.speaker + ' konuşmacısının tüm repliklerini (' + speakerTranslatedCount(seg.speaker) + ') yeniden dublajlayıp değiştir'"
+                        >
+                          Karakteri Yenile ({{ speakerTranslatedCount(seg.speaker) }})
+                        </button>
+                      }
                     </div>
                   </div>
                 } @else {

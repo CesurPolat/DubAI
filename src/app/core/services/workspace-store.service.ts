@@ -111,6 +111,7 @@ export class WorkspaceStoreService {
   // Multi-emotion TTS voice calibration status
   readonly voiceCatalogStatus = signal<VoiceCatalogStatus | null>(null);
   readonly voiceCalibrationLoading = signal<boolean>(false);
+  readonly partialDubbingSegmentIds = signal<Set<string>>(new Set());
 
   // Computed selectors
   readonly activeProject = computed<StudioProject>(() => {
@@ -1408,6 +1409,127 @@ export class WorkspaceStoreService {
         this.jobState.set({ running: false, label: '', progress: 0 });
       }
     }
+  }
+
+  /**
+   * Partial / Surgical Dub:
+   * Dubs ONLY the selected segment(s) and splices them into the existing dub track
+   * without re-dubbing the entire video.
+   */
+  async synthesizePartialDub(
+    targetSegmentIds: string[],
+    options?: { forceRegenerate?: boolean; seekToFirst?: boolean }
+  ): Promise<void> {
+    const project = this.activeProject();
+    if (!project || targetSegmentIds.length === 0) return;
+
+    if (this.jobState().running) {
+      this.statusMessage.set('Devam eden bir işlem var, lütfen bitmesini bekleyin.');
+      return;
+    }
+
+    const idSet = new Set(targetSegmentIds);
+    const validTargets = project.segments.filter(
+      (s) => idSet.has(s.id) && s.translatedText.trim().length > 0
+    );
+    if (validTargets.length === 0) {
+      this.errorMessage.set('Bu repliği dublajlamak için önce çeviri/dublaj metni girilmelidir.');
+      return;
+    }
+
+    this.errorMessage.set('');
+    this.partialDubbingSegmentIds.set(new Set(validTargets.map((s) => s.id)));
+    const label =
+      validTargets.length === 1
+        ? `Tek replik dublajlanıyor (${validTargets[0].speaker || 'Konuşmacı'})...`
+        : `${validTargets.length} seçili replik dublajlanıyor...`;
+
+    this.jobState.set({
+      running: true,
+      label,
+      progress: 10,
+      paused: false
+    });
+
+    try {
+      const media = this.activeMedia();
+      const res = await this.bridge.synthesizePartialDub({
+        projectId: project.id,
+        sourceFilePath: media?.localFilePath,
+        existingDubTrackPath: media?.dubTrackPath,
+        targetSegmentIds: validTargets.map((s) => s.id),
+        forceRegenerate: options?.forceRegenerate !== false,
+        duration: this.duration(),
+        segments: project.segments
+          .filter((s) => s.translatedText.trim().length > 0)
+          .map((s) => ({
+            id: s.id,
+            start: s.start,
+            end: s.end,
+            speaker: s.speaker,
+            translatedText: s.translatedText,
+            voice: s.voice,
+            speakingStyle: s.speakingStyle
+          }))
+      });
+
+      const dubbedSet = new Set(res.synthesizedIds);
+      const activeId = project.id;
+      this.projects.update((list) =>
+        list.map((p) => {
+          if (p.id !== activeId) return p;
+          return {
+            ...p,
+            updatedAt: 'Az önce',
+            segments: p.segments.map((s) =>
+              dubbedSet.has(s.id) ? { ...s, status: 'dubbed' } : s
+            )
+          };
+        })
+      );
+
+      if (media) {
+        const dubTrackUrl = `${this.bridge.getMediaUrl(res.dubTrackPath)}&v=${Date.now()}`;
+        this.patchMediaAsset(media.id, {
+          dubTrackPath: res.dubTrackPath,
+          dubTrackUrl
+        });
+      }
+
+      if (this.audioMixMode() === 'original') {
+        this.audioMixMode.set('mix');
+      }
+
+      if (options?.seekToFirst !== false && validTargets.length > 0) {
+        const first = [...validTargets].sort((a, b) => a.start - b.start)[0];
+        this.seek(Math.max(0, first.start - 0.15));
+      }
+
+      this.statusMessage.set(
+        res.patchedExisting
+          ? `${res.synthesizedIds.length} replik yeniden dublajlandı ve mevcut kanala işlendi.`
+          : `${res.synthesizedIds.length} replik için kısmi dublaj kanalı oluşturuldu.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Kısmi dublaj sırasında hata oluştu.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+    } finally {
+      this.partialDubbingSegmentIds.set(new Set());
+      this.jobState.set({ running: false, label: '', progress: 0 });
+    }
+  }
+
+  async synthesizeSpeakerDub(speaker: string): Promise<void> {
+    const trimmed = (speaker || '').trim().toLowerCase();
+    if (!trimmed) return;
+    const ids = this.activeProject()
+      .segments.filter(
+        (s) => (s.speaker || '').trim().toLowerCase() === trimmed && s.translatedText.trim().length > 0
+      )
+      .map((s) => s.id);
+    if (ids.length === 0) return;
+    await this.synthesizePartialDub(ids, { forceRegenerate: true, seekToFirst: true });
   }
 
   async exportDubbedVideo(): Promise<void> {

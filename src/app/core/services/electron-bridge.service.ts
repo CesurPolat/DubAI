@@ -4,6 +4,8 @@ import type {
   AnalyzeCharactersRequest,
   ExportSrtRequest,
   ExportVideoRequest,
+  PartialDubRequest,
+  PartialDubResult,
   SeparateVocalsRequest,
   SeparateVocalsResult,
   SynthesizeDubRequest,
@@ -225,6 +227,11 @@ export class ElectronBridgeService {
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
     this.requireElectron('AI Dublaj sentezi');
     return window.API.SynthesizeDub(req);
+  }
+
+  async synthesizePartialDub(req: PartialDubRequest): Promise<PartialDubResult> {
+    this.requireElectron('Kısmi dublaj sentezi');
+    return window.API.SynthesizePartialDub(req);
   }
 
   async separateVocals(req: SeparateVocalsRequest): Promise<SeparateVocalsResult> {

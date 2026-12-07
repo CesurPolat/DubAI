@@ -12,6 +12,8 @@ import {
   ExportSrtRequest,
   ExportVideoRequest,
   MediaProbeResult,
+  PartialDubRequest,
+  PartialDubResult,
   PipelineProgressEvent,
   SeparateVocalsRequest,
   SeparateVocalsResult,
@@ -71,6 +73,7 @@ export interface IAPIs {
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => Promise<AnalyzedLineResult[]>;
   TranslateSegments: (req: TranslateRequest) => Promise<TranslatedSegmentDTO[]>;
   SynthesizeDub: (req: SynthesizeDubRequest) => Promise<SynthesizeDubResult>;
+  SynthesizePartialDub: (req: PartialDubRequest) => Promise<PartialDubResult>;
   SeparateVocals: (req: SeparateVocalsRequest) => Promise<SeparateVocalsResult>;
   ExportDubbedVideo: (req: ExportVideoRequest) => Promise<string | null>;
   ExportSrtFile: (req: ExportSrtRequest) => Promise<string | null>;
@@ -144,6 +147,8 @@ const APIs: IAPIs = {
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => ipcRenderer.invoke('analyzeCharacters', req),
   TranslateSegments: (req: TranslateRequest) => ipcRenderer.invoke('translateSegments', req),
   SynthesizeDub: (req: SynthesizeDubRequest) => ipcRenderer.invoke('synthesizeDub', req),
+  SynthesizePartialDub: (req: PartialDubRequest) =>
+    ipcRenderer.invoke('synthesizePartialDub', req),
   SeparateVocals: (req: SeparateVocalsRequest) => ipcRenderer.invoke('separateVocals', req),
   ExportDubbedVideo: (req: ExportVideoRequest) => ipcRenderer.invoke('exportDubbedVideo', req),
   ExportSrtFile: (req: ExportSrtRequest) => ipcRenderer.invoke('exportSrtFile', req),

@@ -133,6 +133,20 @@ export class DubbingInspectorComponent {
     }
   }
 
+  isPartialDubbing(segmentId: string): boolean {
+    return this.store.partialDubbingSegmentIds().has(segmentId);
+  }
+
+  speakerTranslatedCount(speaker: string): number {
+    const key = (speaker || '').trim().toLowerCase();
+    if (!key) return 0;
+    return this.store
+      .activeProject()
+      .segments.filter(
+        (s) => (s.speaker || '').trim().toLowerCase() === key && s.translatedText.trim().length > 0
+      ).length;
+  }
+
   formatFileSize(bytes?: number): string {
     if (!bytes) return '—';
     const mb = bytes / (1024 * 1024);
