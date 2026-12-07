@@ -2,6 +2,15 @@ import * as fs from 'fs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { AiProvider, ConfigService } from './config.service';
+import {
+  ALL_VOICE_CATALOG,
+  FEMALE_VOICE_SET,
+  MALE_VOICE_SET,
+  OPENAI_VOICE_SET,
+  getVoiceEntry,
+  resolveGeminiVoice,
+  resolveOpenAiVoiceForModel
+} from './voice-catalog';
 
 const execFilePromise = promisify(execFile);
 
@@ -43,15 +52,6 @@ export interface AnalyzedLineResult {
   voice: string;
   speakingStyle: string;
 }
-
-const GEMINI_VOICE_MAP: Record<string, string> = {
-  nova: 'Kore',
-  shimmer: 'Aoede',
-  onyx: 'Charon',
-  echo: 'Fenrir',
-  alloy: 'Zephyr',
-  fable: 'Puck'
-};
 
 export class RateLimitError extends Error {
   readonly retryAfterMs: number;
@@ -371,8 +371,8 @@ export class GptService {
     return { [items[0].id]: fallbackText || items[0].text };
   }
 
-  private readonly femaleVoices = new Set(['nova', 'shimmer', 'alloy']);
-  private readonly maleVoices = new Set(['onyx', 'echo', 'fable']);
+  private readonly femaleVoices = FEMALE_VOICE_SET;
+  private readonly maleVoices = MALE_VOICE_SET;
 
   private inferGenderFromSpeakerName(name: string): 'female' | 'male' | null {
     const n = name.toLowerCase();
@@ -398,14 +398,16 @@ export class GptService {
     gender: 'female' | 'male' | null,
     pitchHz?: number
   ): string {
-    const v = voice.toLowerCase();
-    if (gender === 'female' && !this.femaleVoices.has(v)) {
+    const entry = getVoiceEntry(voice);
+    const canonical = entry ? entry.id : voice.trim();
+    const lower = canonical.toLowerCase();
+    if (gender === 'female' && !this.femaleVoices.has(lower)) {
       return pitchHz && pitchHz >= 225 ? 'shimmer' : 'nova';
     }
-    if (gender === 'male' && !this.maleVoices.has(v)) {
+    if (gender === 'male' && !this.maleVoices.has(lower)) {
       return pitchHz && pitchHz <= 115 ? 'onyx' : 'echo';
     }
-    return v;
+    return canonical;
   }
 
   private parseAnalysisJson(
@@ -431,7 +433,7 @@ export class GptService {
           }>;
         };
         if (!Array.isArray(parsed?.lines)) return null;
-        const validVoices = new Set(['alloy', 'nova', 'onyx', 'echo', 'shimmer', 'fable']);
+        const validVoices = new Set(ALL_VOICE_CATALOG.map((v) => v.id.toLowerCase()));
 
         const charGenderMap = new Map<string, 'female' | 'male'>();
         const characters: CharacterProfile[] = (parsed.characters || [])
@@ -443,14 +445,15 @@ export class GptService {
               rawGender === 'female' || rawGender === 'male'
                 ? rawGender
                 : this.inferGenderFromSpeakerName(name);
-            const rawVoice = validVoices.has(String(c.voice || '').toLowerCase())
-              ? String(c.voice).toLowerCase()
+            const rawVoiceInput = String(c.voice || '').trim();
+            const rawVoice = validVoices.has(rawVoiceInput.toLowerCase())
+              ? (getVoiceEntry(rawVoiceInput)?.id ?? rawVoiceInput)
               : explicitGender === 'male'
                 ? 'echo'
                 : 'nova';
             const voice = this.normalizeVoiceForGender(rawVoice, explicitGender);
             const finalGender: 'female' | 'male' =
-              explicitGender ?? (this.femaleVoices.has(voice) ? 'female' : 'male');
+              explicitGender ?? (this.femaleVoices.has(voice.toLowerCase()) ? 'female' : 'male');
             charGenderMap.set(name.toLowerCase(), finalGender);
             return { name, voice, gender: finalGender };
           });
@@ -468,8 +471,9 @@ export class GptService {
                   this.inferGenderFromSpeakerName(speaker) ??
                   null;
 
-            const rawVoice = validVoices.has(String(l.voice || '').toLowerCase())
-              ? String(l.voice).toLowerCase()
+            const rawVoiceInput = String(l.voice || '').trim();
+            const rawVoice = validVoices.has(rawVoiceInput.toLowerCase())
+              ? (getVoiceEntry(rawVoiceInput)?.id ?? rawVoiceInput)
               : explicitGender === 'male'
                 ? 'echo'
                 : 'nova';
@@ -523,9 +527,9 @@ export class GptService {
             `- VOICE CLUSTER RULE: Lines sharing the same "voiceCluster" (e.g. "SPK_1") were acoustically verified by a 512-dim CAM++ speaker embedding model to be the EXACT SAME PERSON. Always assign the exact same speaker name, gender, and voice to all lines with the same "voiceCluster"! ` +
             `- DISTINCT VOICE CLUSTER RULE: Different "voiceCluster" IDs (e.g. "SPK_1" vs "SPK_2" vs "SPK_3") are acoustically DIFFERENT PEOPLE with distinct voices. NEVER assign the same generic speaker name (like "Erkek 1" or "Kadın 1") to two different "voiceCluster" IDs! Give each distinct cluster its own unique character name (actual name if known, or distinct labels like "Erkek 1", "Erkek 2", "Çocuk Erkek 1", "Kadın 1", "Kız Çocuk 1") and vary their voices ("echo" vs "onyx" vs "fable"; "nova" vs "shimmer" vs "alloy"). ` +
             `- If a line includes "matchedVoiceprint" (matched from a previous episode's saved voiceprint), strongly prefer reusing that exact character name. ` +
-            `- FEMALE voices ONLY: "nova" (natural adult female), "shimmer" (young/child/energetic female), "alloy" (calm/soft female). ` +
-            `- MALE voices ONLY: "echo" (warm/standard adult male), "onyx" (deep/authoritative adult male), "fable" (young/boy/expressive male). ` +
-            `- NEVER assign a male voice ("onyx", "echo", "fable") to a female character, and NEVER assign a female voice ("nova", "shimmer", "alloy") to a male character! ` +
+            `- FEMALE voices ONLY: "nova" (natural adult), "shimmer" (young/energetic), "alloy" (calm/neutral), "coral" (warm/friendly), "sage" (mature/wise), "marin" (clear/young), "ballad" (soft/emotional). ` +
+            `- MALE voices ONLY: "echo" (warm adult), "onyx" (deep/authoritative), "fable" (young/boy/expressive), "ash" (raspy/strong), "verse" (dynamic/youthful), "cedar" (grounded/mature). ` +
+            `- NEVER assign a male voice to a female character, and NEVER assign a female voice to a male character! ` +
             `- DO NOT assume high "pitchHz" means female: boys and young male anime/cartoon characters often have high pitch (>=180Hz). Determine gender and age (adult vs child) primarily from dialogue context, names, family terms, and relationships; use "pitchHz" only as a secondary tone clue (e.g., deeper adult male vs younger boy). ` +
             `Assign each distinct character a consistent name (actual character name if mentioned, or "Kadın 1", "Erkek 1", "Doktor", etc.) and reuse the exact same speaker name and voice from knownCharacters. ` +
             `Also write a concise English TTS delivery instruction ("speakingStyle", 2-6 words, e.g. "Speak calmly and warmly", "Speak urgently and tensely", "Whisper nervously"). ` +
@@ -628,7 +632,7 @@ export class GptService {
   ): Promise<void> {
     const ttsProvider: AiProvider =
       ConfigService.get('ttsProvider') || ConfigService.get('aiProvider') || 'openai';
-    const openAiVoices = new Set(['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer']);
+    const openAiVoices = OPENAI_VOICE_SET;
 
     const isOpenRouter = ttsProvider === 'openrouter';
     const endpoint = isOpenRouter
@@ -648,25 +652,21 @@ export class GptService {
     const isGeminiModel = isOpenRouter && model.toLowerCase().includes('gemini');
     let resolvedVoice: string;
     if (!isOpenRouter) {
-      resolvedVoice = openAiVoices.has(voice) ? voice : 'nova';
+      resolvedVoice = resolveOpenAiVoiceForModel(voice, model);
     } else {
       const configuredVoice = (ConfigService.get('openRouterTtsVoice') || '').trim();
       const isOpenAiModelOnOr = model.toLowerCase().startsWith('openai/');
       const segVoice = (voice || '').trim();
 
       if (isGeminiModel) {
-        // Map studio voice slots to distinct Gemini male/female voices so characters sound different
-        if (segVoice && GEMINI_VOICE_MAP[segVoice.toLowerCase()]) {
-          resolvedVoice = GEMINI_VOICE_MAP[segVoice.toLowerCase()];
-        } else if (segVoice && !openAiVoices.has(segVoice.toLowerCase())) {
-          resolvedVoice = segVoice;
-        } else {
-          resolvedVoice = configuredVoice || 'Zephyr';
-        }
+        // Map studio OpenAI or direct Gemini voice IDs to distinct Gemini voices
+        resolvedVoice = resolveGeminiVoice(segVoice, configuredVoice || 'Zephyr');
       } else if (isOpenAiModelOnOr) {
-        resolvedVoice = (segVoice && openAiVoices.has(segVoice) ? segVoice : configuredVoice) || 'nova';
+        resolvedVoice = segVoice
+          ? resolveOpenAiVoiceForModel(segVoice, model)
+          : resolveOpenAiVoiceForModel(configuredVoice || 'nova', model);
       } else {
-        if (segVoice && !openAiVoices.has(segVoice)) {
+        if (segVoice && !openAiVoices.has(segVoice.toLowerCase())) {
           resolvedVoice = segVoice;
         } else if (configuredVoice) {
           resolvedVoice = configuredVoice;

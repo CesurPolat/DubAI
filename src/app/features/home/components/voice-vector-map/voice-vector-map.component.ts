@@ -516,6 +516,13 @@ export class VoiceVectorMapComponent {
   });
 
   constructor() {
+    // Load multi-emotion TTS calibration status once the Vector tab is opened
+    effect(() => {
+      if (this.store.inspectorTab() === 'vectors') {
+        void this.store.loadVoiceCatalogStatus();
+      }
+    });
+
     // Auto-load cached vectors when the user opens the Vector tab for a project that has media + segments
     effect(() => {
       const tab = this.store.inspectorTab();

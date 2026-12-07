@@ -15,6 +15,11 @@ import type {
 } from '../../../../electron/services/dubbing.service';
 import type { AnalyzedLineResult } from '../../../../electron/services/gpt.service';
 import type {
+  ClusterMatchInput,
+  ClusterMatchResult,
+  VoiceCatalogStatus
+} from '../../../../electron/services/voice-calibration.service';
+import type {
   MangaColorizeRequest,
   MangaColorizeResult,
   MangaExportPageItem,
@@ -305,6 +310,21 @@ export class ElectronBridgeService {
   async extractVoiceVectors(req: VoiceVectorRequest): Promise<VoiceVectorMapResult> {
     this.requireElectron('Ses vektör haritası');
     return window.API.ExtractVoiceVectors(req);
+  }
+
+  async getVoiceCatalogStatus(): Promise<VoiceCatalogStatus> {
+    this.requireElectron('Ses kataloğu');
+    return window.API.GetVoiceCatalogStatus();
+  }
+
+  async calibrateVoiceProfiles(force = false): Promise<VoiceCatalogStatus> {
+    this.requireElectron('Ses profili kalibrasyonu');
+    return window.API.CalibrateVoiceProfiles(force);
+  }
+
+  async autoMatchClusterVoices(clusters: ClusterMatchInput[]): Promise<ClusterMatchResult> {
+    this.requireElectron('Otomatik ses eşleştirme');
+    return window.API.AutoMatchClusterVoices(clusters);
   }
 
   onPipelineProgress(cb: (event: PipelineProgressEvent) => void): () => void {

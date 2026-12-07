@@ -29,6 +29,7 @@ export interface VoiceVectorCluster {
   matchedSpeaker: string | null;
   matchedVoice: string | null;
   matchScore: number | null;
+  centroid?: number[];
 }
 
 export interface VoiceVectorMapResult {
@@ -188,13 +189,59 @@ export interface SelectedMediaFile {
   ext: string;
 }
 
-export const AI_VOICES = [
-  { id: 'nova', label: 'Nova / Kore (Doğal Kadın)' },
-  { id: 'shimmer', label: 'Shimmer / Aoede (Genç / Enerjik Kadın)' },
-  { id: 'alloy', label: 'Alloy / Zephyr (Sakin Kadın / Nötr)' },
-  { id: 'onyx', label: 'Onyx / Charon (Derin Erkek)' },
-  { id: 'echo', label: 'Echo / Fenrir (Sıcak Erkek)' },
-  { id: 'fable', label: 'Fable / Puck (Anlatıcı Erkek)' }
+export interface AiVoiceOption {
+  id: string;
+  label: string;
+  gender: 'female' | 'male';
+  provider: 'openai' | 'gemini';
+}
+
+export const AI_VOICES: AiVoiceOption[] = [
+  // OpenAI (13 voices: gpt-4o-mini-tts + tts-1 fallback)
+  { id: 'nova', label: 'Nova / Kore (Doğal Kadın)', gender: 'female', provider: 'openai' },
+  { id: 'shimmer', label: 'Shimmer / Aoede (Genç / Enerjik Kadın)', gender: 'female', provider: 'openai' },
+  { id: 'alloy', label: 'Alloy / Zephyr (Sakin Kadın / Nötr)', gender: 'female', provider: 'openai' },
+  { id: 'coral', label: 'Coral / Callirrhoe (Sıcak / Samimi Kadın)', gender: 'female', provider: 'openai' },
+  { id: 'sage', label: 'Sage / Gacrux (Olgun / Bilge Kadın)', gender: 'female', provider: 'openai' },
+  { id: 'marin', label: 'Marin / Leda (Net / Genç Kadın)', gender: 'female', provider: 'openai' },
+  { id: 'ballad', label: 'Ballad / Despina (Duygusal / Yumuşak Kadın)', gender: 'female', provider: 'openai' },
+  { id: 'echo', label: 'Echo / Fenrir (Sıcak Erkek)', gender: 'male', provider: 'openai' },
+  { id: 'onyx', label: 'Onyx / Charon (Derin / Otoriter Erkek)', gender: 'male', provider: 'openai' },
+  { id: 'fable', label: 'Fable / Puck (Genç / Anlatıcı Erkek)', gender: 'male', provider: 'openai' },
+  { id: 'ash', label: 'Ash / Orus (Sert / Karakterli Erkek)', gender: 'male', provider: 'openai' },
+  { id: 'verse', label: 'Verse / Achird (Dinamik / Genç Erkek)', gender: 'male', provider: 'openai' },
+  { id: 'cedar', label: 'Cedar / Enceladus (Tok / Doğal Erkek)', gender: 'male', provider: 'openai' },
+  // Gemini TTS direct voices (30 voices)
+  { id: 'Kore', label: 'Gemini • Kore (Kararlı Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Aoede', label: 'Gemini • Aoede (Genç / Akıcı Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Zephyr', label: 'Gemini • Zephyr (Parlak / Neşeli Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Leda', label: 'Gemini • Leda (Genç / Canlı Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Callirrhoe', label: 'Gemini • Callirrhoe (Rahat / Sıcak Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Autonoe', label: 'Gemini • Autonoe (Aydınlık / Net Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Despina', label: 'Gemini • Despina (Yumuşak / Pürüzsüz Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Erinome', label: 'Gemini • Erinome (Berrak / Anlatıcı Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Laomedeia', label: 'Gemini • Laomedeia (Enerjik / Hareketli Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Achernar', label: 'Gemini • Achernar (Nazik / Sakin Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Gacrux', label: 'Gemini • Gacrux (Olgun / Ağırbaşlı Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Pulcherrima', label: 'Gemini • Pulcherrima (İddialı / Vurgulu Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Vindemiatrix', label: 'Gemini • Vindemiatrix (Şefkatli / Olgun Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Sulafat', label: 'Gemini • Sulafat (Sıcak / Dostane Kadın)', gender: 'female', provider: 'gemini' },
+  { id: 'Charon', label: 'Gemini • Charon (Derin / Bilgilendirici Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Fenrir', label: 'Gemini • Fenrir (Dinamik / Heyecanlı Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Puck', label: 'Gemini • Puck (Genç / Neşeli Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Orus', label: 'Gemini • Orus (Sert / Kararlı Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Enceladus', label: 'Gemini • Enceladus (Nefesli / Tok Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Iapetus', label: 'Gemini • Iapetus (Net / Doğal Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Umbriel', label: 'Gemini • Umbriel (Rahat / Sakin Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Algieba', label: 'Gemini • Algieba (Pürüzsüz / Sıcak Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Algenib', label: 'Gemini • Algenib (Çatallı / Karakterli Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Rasalgethi', label: 'Gemini • Rasalgethi (Ciddi / Anlatıcı Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Alnilam', label: 'Gemini • Alnilam (Güçlü / Otoriter Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Schedar', label: 'Gemini • Schedar (Dengeli / Düz Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Achird', label: 'Gemini • Achird (Samimi / Genç Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Zubenelgenubi', label: 'Gemini • Zubenelgenubi (Gündelik / Doğal Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Sadachbia', label: 'Gemini • Sadachbia (Canlı / Hızlı Erkek)', gender: 'male', provider: 'gemini' },
+  { id: 'Sadaltager', label: 'Gemini • Sadaltager (Bilge / Olgun Erkek)', gender: 'male', provider: 'gemini' }
 ];
 
 export const LANGUAGE_OPTIONS = [

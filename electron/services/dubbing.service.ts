@@ -12,6 +12,13 @@ import {
   RateLimitError
 } from './gpt.service';
 import { SPEAKER_EMBED_PY } from './speaker-embed-script';
+import { FEMALE_VOICE_SET, MALE_VOICE_SET } from './voice-catalog';
+import {
+  ClusterMatchInput,
+  ClusterMatchResult,
+  VoiceCalibrationService,
+  VoiceCatalogStatus
+} from './voice-calibration.service';
 
 const execFilePromise = promisify(execFile);
 
@@ -158,6 +165,7 @@ export interface VoiceVectorCluster {
   matchedSpeaker: string | null;
   matchedVoice: string | null;
   matchScore: number | null;
+  centroid?: number[];
 }
 
 export interface VoiceVectorMapResult {
@@ -183,6 +191,7 @@ const BROWSER_FRIENDLY_AUDIO = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac'])
 
 export class DubbingService {
   private readonly gptService = new GptService();
+  private readonly voiceCalibrationService: VoiceCalibrationService;
   private readonly webContents: WebContents;
   private activeAbortController: AbortController | null = null;
   private activeChildProcess: ChildProcess | null = null;
@@ -192,6 +201,11 @@ export class DubbingService {
 
   constructor(webContents: WebContents) {
     this.webContents = webContents;
+    this.voiceCalibrationService = new VoiceCalibrationService(
+      this.gptService,
+      () => this.getBaseWorkRoot(),
+      () => this.getSpeakerModelsDir()
+    );
     this.initListeners();
   }
 
@@ -224,6 +238,15 @@ export class DubbingService {
     );
     ipcMain.handle('extractVoiceVectors', (_e, req: VoiceVectorRequest) =>
       this.extractVoiceVectors(req)
+    );
+    ipcMain.handle('getVoiceCatalogStatus', () =>
+      this.voiceCalibrationService.getCatalogStatus()
+    );
+    ipcMain.handle('calibrateVoiceProfiles', (_e, force?: boolean) =>
+      this.calibrateVoiceProfiles(!!force)
+    );
+    ipcMain.handle('autoMatchClusterVoices', (_e, clusters: ClusterMatchInput[]) =>
+      this.autoMatchClusterVoices(clusters)
     );
   }
 
@@ -1219,7 +1242,7 @@ export class DubbingService {
       const threshKey = Math.round(distanceThreshold * 100);
       const key = crypto
         .createHash('md5')
-        .update(`v5:${threshKey}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
+        .update(`v6:${threshKey}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
         .digest('hex')
         .slice(0, 16);
       return path.join(this.getVoiceVectorsCacheDir(), `vec_${key}.json`);
@@ -1268,7 +1291,8 @@ export class DubbingService {
         similarities: c.similarities || {},
         matchedSpeaker: c.matchedSpeaker,
         matchedVoice: c.matchedVoice,
-        matchScore: c.matchScore
+        matchScore: c.matchScore,
+        centroid: c.centroid
       }));
 
     return {
@@ -1278,6 +1302,25 @@ export class DubbingService {
       embeddedSegments: points.length,
       cached
     };
+  }
+
+  async calibrateVoiceProfiles(force = false): Promise<VoiceCatalogStatus> {
+    const controller = this.beginJob();
+    try {
+      return await this.voiceCalibrationService.calibrateActiveProvider({
+        force,
+        signal: controller.signal,
+        onProgress: (message, percent) => {
+          this.emitProgress('calibrate', message, percent);
+        }
+      });
+    } finally {
+      this.endJob(controller);
+    }
+  }
+
+  autoMatchClusterVoices(clusters: ClusterMatchInput[]): ClusterMatchResult {
+    return this.voiceCalibrationService.matchClustersToVoices(clusters);
   }
 
   async extractVoiceVectors(req: VoiceVectorRequest): Promise<VoiceVectorMapResult> {
@@ -1553,8 +1596,8 @@ export class DubbingService {
     const knownCharacters: CharacterProfile[] = [];
     const canonicalBySpeaker = new Map<string, CharacterProfile>();
     const allResults: AnalyzedLineResult[] = [];
-    const femaleVoices = new Set(['nova', 'shimmer', 'alloy']);
-    const maleVoices = new Set(['onyx', 'echo', 'fable']);
+    const femaleVoices = FEMALE_VOICE_SET;
+    const maleVoices = MALE_VOICE_SET;
 
     try {
       // 1. Neural 512-dim CAM++ voice embedding diarization + F0 pitch (falls back to F0-only if Python unavailable)
@@ -1716,8 +1759,6 @@ export class DubbingService {
           return denom > 1e-8 ? dot / denom : 0;
         };
 
-        const maleVoicePool = ['echo', 'onyx', 'fable'];
-        const femaleVoicePool = ['nova', 'shimmer', 'alloy'];
         const usedSpeakerNames = new Set<string>();
         const claimedBySpeaker = new Map<
           string,
@@ -1742,13 +1783,13 @@ export class DubbingService {
           if (!votes || votes.size === 0) continue;
           const winner = Array.from(votes.values()).sort((a, b) => b.count - a.count)[0];
           let finalName = winner.name.trim();
-          let finalVoice = winner.voice;
-          const gender: 'female' | 'male' = femaleVoices.has(finalVoice) ? 'female' : 'male';
+          const finalVoice = winner.voice;
+          const gender: 'female' | 'male' = femaleVoices.has(finalVoice.toLowerCase()) ? 'female' : 'male';
 
           // Acoustic Collision Guard (major clusters only, count >= 3):
           // Centroids are denoised means, so two different adult speakers can have 0.50-0.68 centroid similarity.
           // If GPT lazily assigned the same name to two separate major clusters with centroid sim < 0.72,
-          // split the second cluster into a distinct character & voice!
+          // split the second cluster into a distinct character!
           const existingClaims = claimedBySpeaker.get(finalName.toLowerCase());
           if (cluster.count >= 3 && existingClaims && existingClaims.length > 0 && cluster.centroid?.length) {
             const maxSimToClaimed = existingClaims.reduce(
@@ -1757,12 +1798,6 @@ export class DubbingService {
             );
             if (maxSimToClaimed < 0.72) {
               finalName = allocateUniqueName(finalName);
-              const pool = gender === 'female' ? femaleVoicePool : maleVoicePool;
-              const usedVoices = new Set(existingClaims.map((c) => c.voice));
-              const altVoice = pool.find((v) => !usedVoices.has(v));
-              if (altVoice) {
-                finalVoice = altVoice;
-              }
             }
           }
 
@@ -1780,6 +1815,33 @@ export class DubbingService {
             voice: finalVoice,
             gender
           });
+        }
+
+        // Automatically match all clusters to the acoustically closest unique TTS voices
+        // using multi-emotion calibrated 512D CAM++ profiles + pitch-envelope matching (Hungarian 1-to-1)
+        const clustersToMatch: ClusterMatchInput[] = [];
+        for (const cluster of sortedClusters) {
+          const id = clusterIdentity.get(cluster.clusterId);
+          if (!id) continue;
+          // Preserve cross-episode voiceprint voice if already matched from previous episode
+          if (cluster.matchedSpeaker && cluster.matchedVoice) continue;
+          clustersToMatch.push({
+            clusterId: cluster.clusterId,
+            centroid: cluster.centroid || [],
+            pitchHz: cluster.medianPitchHz ?? undefined,
+            count: cluster.count,
+            gender: id.gender
+          });
+        }
+
+        if (clustersToMatch.length > 0) {
+          const matchResult = this.voiceCalibrationService.matchClustersToVoices(clustersToMatch);
+          for (const [cid, matched] of Object.entries(matchResult.assignments)) {
+            const existing = clusterIdentity.get(cid);
+            if (existing && matched?.voice) {
+              existing.voice = matched.voice;
+            }
+          }
         }
 
         const harmonized: AnalyzedLineResult[] = allResults.map((line) => {

@@ -139,20 +139,59 @@ def project_to_2d(emb_mat: np.ndarray, centroid_mat: np.ndarray):
 
 def main() -> None:
     req = json.loads(sys.stdin.read())
-    audio_path = req["audioPath"]
+    mode = req.get("mode", "cluster")
     model_path = req["modelPath"]
-    voiceprints_path = req.get("voiceprintsPath", "")
-    segments = req.get("segments", [])
 
     ensure_model(model_path)
 
     import onnxruntime as ort
-    from sklearn.cluster import AgglomerativeClustering
 
     # Suppress verbose ORT provider fallback warnings on stderr
     ort.set_default_logger_severity(3)
     sess = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
     input_name = sess.get_inputs()[0].name
+
+    if mode == "embed_files":
+        files = req.get("files", [])
+        results = {}
+        sr = 16000
+        for item in files:
+            fid = item.get("id", "")
+            fpath = item.get("path", "")
+            if not fid or not fpath or not os.path.exists(fpath):
+                continue
+            try:
+                w = decode_audio_16k(fpath)
+                if len(w) < int(0.35 * sr):
+                    continue
+                abs_w = np.abs(w)
+                peak = float(np.max(abs_w)) if len(abs_w) > 0 else 0.0
+                if peak < 0.008:
+                    continue
+                active = np.where(abs_w > peak * 0.04)[0]
+                if len(active) > int(0.35 * sr):
+                    w = w[active[0]:active[-1] + 1]
+                pitch_hz = estimate_pitch_hz(w, sr)
+                fbank = compute_fbank_80(w, sr)
+                feats = fbank[np.newaxis, :, :]
+                emb = sess.run(None, {input_name: feats})[0][0].astype(np.float32)
+                norm = float(np.linalg.norm(emb))
+                if norm > 1e-8:
+                    emb = emb / norm
+                    results[fid] = {
+                        "embedding": [round(float(x), 6) for x in emb],
+                        "pitchHz": round(float(pitch_hz), 1),
+                    }
+            except Exception:
+                continue
+        sys.stdout.write(json.dumps({"embeddings": results}))
+        return
+
+    from sklearn.cluster import AgglomerativeClustering
+
+    audio_path = req["audioPath"]
+    voiceprints_path = req.get("voiceprintsPath", "")
+    segments = req.get("segments", [])
 
     wav = decode_audio_16k(audio_path)
     sr = 16000

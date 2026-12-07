@@ -49,6 +49,48 @@
     </div>
   </div>
 
+  <!-- Multi-Emotion TTS Calibration & Auto-Match Bar -->
+  <div class="px-2.5 py-1.5 border-b border-white/[0.06] bg-white/[0.015] flex items-center justify-between gap-1.5 shrink-0">
+    <div class="flex items-center gap-1.5 min-w-0">
+      @if (store.voiceCatalogStatus(); as cs) {
+        <span
+          class="font-mono-code text-[10px] px-1.5 py-0.5 rounded shrink-0"
+          [ngClass]="cs.calibratedCount === cs.totalVoices
+            ? 'bg-emerald-500/15 text-emerald-300'
+            : cs.calibratedCount > 0
+              ? 'bg-amber-500/15 text-amber-300'
+              : 'bg-white/[0.06] text-slate-400'"
+          [title]="cs.providerGroup.toUpperCase() + ' 4-duygu (nötr, sinirli, üzgün, heyecanlı) kalibre ses profilleri'"
+        >
+          {{ cs.providerGroup === 'gemini' ? 'Gemini' : 'OpenAI' }} {{ cs.calibratedCount }}/{{ cs.totalVoices }}
+        </span>
+      }
+      <button
+        (click)="store.calibrateVoiceProfiles(false)"
+        [disabled]="store.voiceCalibrationLoading()"
+        class="px-2 py-0.5 rounded border border-violet-400/30 bg-violet-500/15 hover:bg-violet-500/25 text-[10px] font-medium text-violet-200 disabled:opacity-40 transition cursor-pointer flex items-center gap-1 shrink-0"
+        title="Tüm aktif TTS seslerini 4 duygu durumunda (nötr, sinirli, üzgün, heyecanlı) CAM++ vektörleri ile kalibre et"
+      >
+        <ng-icon name="matGraphicEq" class="text-xs" [class.animate-pulse]="store.voiceCalibrationLoading()"></ng-icon>
+        <span>{{ store.voiceCalibrationLoading() ? 'Kalibre Ediliyor...' : '4-Duygu Kalibre Et' }}</span>
+      </button>
+    </div>
+
+    @if (store.activeVoiceVectorMap(); as vm) {
+      @if (vm.clusters.length > 0) {
+        <button
+          (click)="store.autoMatchClusterVoices()"
+          [disabled]="store.voiceCalibrationLoading() || store.voiceVectorLoading()"
+          class="px-2 py-0.5 rounded border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 text-[10px] font-medium text-emerald-200 disabled:opacity-40 transition cursor-pointer flex items-center gap-1 shrink-0"
+          title="Her konuşmacı kümesini 4-duygu CAM++ vektör + pitch aralığına göre en yakın benzersiz AI sesine eşleştir"
+        >
+          <ng-icon name="matHub" class="text-xs"></ng-icon>
+          <span>Otomatik Eşleştir</span>
+        </button>
+      }
+    }
+  </div>
+
   <!-- Sub-toolbar: Color classification mode + Vector lines toggle + Zoom -->
   @if (store.activeVoiceVectorMap(); as vm) {
     @if (vm.points.length > 0) {

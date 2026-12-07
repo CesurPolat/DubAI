@@ -25,6 +25,11 @@ import {
 } from './services/dubbing.service';
 import { AnalyzedLineResult } from './services/gpt.service';
 import {
+  ClusterMatchInput,
+  ClusterMatchResult,
+  VoiceCatalogStatus
+} from './services/voice-calibration.service';
+import {
   MangaColorizeRequest,
   MangaColorizeResult,
   MangaExportPageItem,
@@ -78,6 +83,9 @@ export interface IAPIs {
   OpenProjectFolder: (projectId?: string) => Promise<boolean>;
   ExtractWaveform: (filePath: string, maxSamples?: number) => Promise<number[]>;
   ExtractVoiceVectors: (req: VoiceVectorRequest) => Promise<VoiceVectorMapResult>;
+  GetVoiceCatalogStatus: () => Promise<VoiceCatalogStatus>;
+  CalibrateVoiceProfiles: (force?: boolean) => Promise<VoiceCatalogStatus>;
+  AutoMatchClusterVoices: (clusters: ClusterMatchInput[]) => Promise<ClusterMatchResult>;
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => () => void;
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
   OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => () => void;
@@ -150,6 +158,10 @@ const APIs: IAPIs = {
     ipcRenderer.invoke('extractWaveform', filePath, maxSamples),
   ExtractVoiceVectors: (req: VoiceVectorRequest) =>
     ipcRenderer.invoke('extractVoiceVectors', req),
+  GetVoiceCatalogStatus: () => ipcRenderer.invoke('getVoiceCatalogStatus'),
+  CalibrateVoiceProfiles: (force?: boolean) => ipcRenderer.invoke('calibrateVoiceProfiles', force),
+  AutoMatchClusterVoices: (clusters: ClusterMatchInput[]) =>
+    ipcRenderer.invoke('autoMatchClusterVoices', clusters),
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: PipelineProgressEvent) => cb(payload);
     ipcRenderer.on('pipeline:progress', listener);

@@ -1,5 +1,6 @@
 import { Injectable, NgZone, computed, effect, inject, signal } from '@angular/core';
 import {
+  AI_VOICES,
   AudioMixMode,
   InspectorTab,
   MediaAsset,
@@ -13,6 +14,10 @@ import {
 } from '../models/workspace.models';
 import { ElectronBridgeService } from './electron-bridge.service';
 import { Content } from '../../../../electron/DTOs/content';
+import type {
+  ClusterMatchInput,
+  VoiceCatalogStatus
+} from '../../../../electron/services/voice-calibration.service';
 
 const INITIAL_PROJECTS: StudioProject[] = [
   {
@@ -102,6 +107,10 @@ export class WorkspaceStoreService {
     }
     return '';
   });
+
+  // Multi-emotion TTS voice calibration status
+  readonly voiceCatalogStatus = signal<VoiceCatalogStatus | null>(null);
+  readonly voiceCalibrationLoading = signal<boolean>(false);
 
   // Computed selectors
   readonly activeProject = computed<StudioProject>(() => {
@@ -997,6 +1006,133 @@ export class WorkspaceStoreService {
     }
     this.statusMessage.set(`Geri alındı: ${snap.label}`);
     return true;
+  }
+
+  async loadVoiceCatalogStatus(): Promise<void> {
+    if (!this.bridge.isElectron) return;
+    try {
+      const status = await this.bridge.getVoiceCatalogStatus();
+      this.voiceCatalogStatus.set(status);
+    } catch {
+      // ignore
+    }
+  }
+
+  async calibrateVoiceProfiles(force = false): Promise<void> {
+    if (!this.bridge.isElectron || this.voiceCalibrationLoading()) return;
+    this.voiceCalibrationLoading.set(true);
+    this.statusMessage.set('TTS sesleri 4 duygu (nötr, sinirli, üzgün, heyecanlı) ile kalibre ediliyor...');
+    try {
+      const status = await this.bridge.calibrateVoiceProfiles(force);
+      this.voiceCatalogStatus.set(status);
+      this.statusMessage.set(
+        `Ses kalibrasyonu hazır: ${status.calibratedCount}/${status.totalVoices} ${status.providerGroup.toUpperCase()} sesi (4 duygu vektörü).`
+      );
+    } catch (err) {
+      this.statusMessage.set(`Ses kalibrasyonu hatası: ${(err as Error).message}`);
+    } finally {
+      this.voiceCalibrationLoading.set(false);
+    }
+  }
+
+  async autoMatchClusterVoices(): Promise<void> {
+    if (!this.bridge.isElectron) return;
+    const project = this.activeProject();
+    let vecMap = this.activeVoiceVectorMap();
+    if (!vecMap || vecMap.clusters.length === 0) {
+      this.statusMessage.set('Önce Ses Vektör Haritası çıkarılmalıdır.');
+      return;
+    }
+
+    // If cached vector map predates centroid storage, refresh it automatically
+    const hasCentroids = vecMap.clusters.some((c) => Array.isArray(c.centroid) && c.centroid.length > 0);
+    if (!hasCentroids) {
+      await this.loadVoiceVectors(true);
+      vecMap = this.activeVoiceVectorMap();
+      if (!vecMap || vecMap.clusters.length === 0) return;
+    }
+
+    const segById = new Map(project.segments.map((s) => [s.id, s]));
+    const femaleVoiceIds = new Set(
+      AI_VOICES.filter((v) => v.gender === 'female').map((v) => v.id.toLowerCase())
+    );
+
+    const segIdsByCluster = new Map<string, string[]>();
+    for (const pt of vecMap.points) {
+      const list = segIdsByCluster.get(pt.clusterId) ?? [];
+      list.push(pt.segmentId);
+      segIdsByCluster.set(pt.clusterId, list);
+    }
+
+    const inputs: ClusterMatchInput[] = [];
+    for (const cl of vecMap.clusters) {
+      const sids = segIdsByCluster.get(cl.clusterId) ?? [];
+      if (sids.length === 0) continue;
+      let femaleVotes = 0;
+      let maleVotes = 0;
+      for (const sid of sids) {
+        const seg = segById.get(sid);
+        if (!seg?.voice) continue;
+        if (femaleVoiceIds.has(seg.voice.toLowerCase())) femaleVotes++;
+        else maleVotes++;
+      }
+      const gender: 'female' | 'male' =
+        femaleVotes > maleVotes
+          ? 'female'
+          : maleVotes > femaleVotes
+            ? 'male'
+            : (cl.medianPitchHz ?? 160) >= 175
+              ? 'female'
+              : 'male';
+
+      inputs.push({
+        clusterId: cl.clusterId,
+        centroid: cl.centroid ?? [],
+        pitchHz: cl.medianPitchHz ?? undefined,
+        count: cl.count,
+        gender
+      });
+    }
+
+    if (inputs.length === 0) return;
+
+    try {
+      const result = await this.bridge.autoMatchClusterVoices(inputs);
+      this.pushVectorUndoSnapshot('Otomatik akustik ses eşleştirme');
+
+      const voiceBySegId = new Map<string, string>();
+      for (const [cid, match] of Object.entries(result.assignments)) {
+        const sids = segIdsByCluster.get(cid) ?? [];
+        for (const sid of sids) {
+          voiceBySegId.set(sid, match.voice);
+        }
+      }
+
+      if (voiceBySegId.size > 0) {
+        this.projects.update((list) =>
+          list.map((p) => {
+            if (p.id !== project.id) return p;
+            return {
+              ...p,
+              updatedAt: 'Az önce',
+              segments: p.segments.map((s) => {
+                const nextVoice = voiceBySegId.get(s.id);
+                return nextVoice ? { ...s, voice: nextVoice } : s;
+              })
+            };
+          })
+        );
+      }
+
+      const modeLabel = result.usedCalibration
+        ? `4-duygu CAM++ vektör (${result.calibratedCount}/${result.totalVoices} profil)`
+        : 'pitch tahmini (kalibrasyonsuz)';
+      this.statusMessage.set(
+        `${Object.keys(result.assignments).length} küme en yakın benzersiz ${result.providerGroup.toUpperCase()} seslerine eşleştirildi [${modeLabel}].`
+      );
+    } catch (err) {
+      this.statusMessage.set(`Otomatik ses eşleştirme hatası: ${(err as Error).message}`);
+    }
   }
 
   addSegment(atTime?: number): void {
