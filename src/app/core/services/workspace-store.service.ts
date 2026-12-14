@@ -51,8 +51,6 @@ export class WorkspaceStoreService {
   readonly rightPanelCollapsed = signal<boolean>(false);
   readonly inspectorTab = signal<InspectorTab>('segments');
   readonly importModalOpen = signal<boolean>(false);
-  readonly testMode = signal<boolean>(false);
-  readonly testSegmentLimit = signal<number>(5);
 
   // Playback & Preview State
   readonly currentTime = signal<number>(0);
@@ -1280,11 +1278,8 @@ export class WorkspaceStoreService {
       return;
     }
 
-    const isTest = this.testMode();
-    const limit = this.testSegmentLimit();
-
     if (mode === 'analyze') {
-      const allTargets = project.segments
+      const targets = project.segments
         .map((s) => ({
           id: s.id,
           start: s.start,
@@ -1292,7 +1287,6 @@ export class WorkspaceStoreService {
           text: (s.translatedText || s.originalText).trim()
         }))
         .filter((s) => s.text.length > 0);
-      const targets = isTest ? allTargets.slice(0, limit) : allTargets;
 
       if (targets.length === 0) {
         const msg = 'Analiz edilecek dolu altyazı segmenti bulunamadı.';
@@ -1303,9 +1297,7 @@ export class WorkspaceStoreService {
 
       this.jobState.set({
         running: true,
-        label: isTest
-          ? `Test Modu: İlk ${targets.length} segment analiz ediliyor...`
-          : 'Karakterler, sesler ve konuşma tonları teşhis ediliyor...',
+        label: 'Karakterler, sesler ve konuşma tonları teşhis ediliyor...',
         progress: 5,
         paused: false
       });
@@ -1318,7 +1310,7 @@ export class WorkspaceStoreService {
         this.applyAnalysisBatch(results);
         const uniqueSpeakers = new Set(results.map((r) => r.speaker)).size;
         this.statusMessage.set(
-          `${isTest ? '[Test Modu] ' : ''}Karakter analizi tamamlandı: ${uniqueSpeakers} karakter ve ${results.length} satır tonu atandı.`
+          `Karakter analizi tamamlandı: ${uniqueSpeakers} karakter ve ${results.length} satır tonu atandı.`
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Karakter analizi sırasında hata oluştu.';
@@ -1334,12 +1326,11 @@ export class WorkspaceStoreService {
       const pending = project.segments.filter(
         (s) => s.originalText.trim().length > 0 && s.translatedText.trim().length === 0
       );
-      const baseTargets = pending.length > 0 ? pending : project.segments;
-      const targets = isTest ? baseTargets.slice(0, limit) : baseTargets;
+      const targets = pending.length > 0 ? pending : project.segments;
 
       this.jobState.set({
         running: true,
-        label: isTest ? `Test Modu: İlk ${targets.length} segment çevriliyor...` : 'Altyazılar çevriliyor...',
+        label: 'Altyazılar çevriliyor...',
         progress: 5,
         paused: false
       });
@@ -1360,7 +1351,7 @@ export class WorkspaceStoreService {
 
         this.applyTranslatedBatch(results);
         this.statusMessage.set(
-          `${isTest ? '[Test Modu] ' : ''}${results.length} segment ${project.targetLang.toUpperCase()} diline çevrildi.`
+          `${results.length} segment ${project.targetLang.toUpperCase()} diline çevrildi.`
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Çeviri sırasında hata oluştu.';
@@ -1373,7 +1364,7 @@ export class WorkspaceStoreService {
     }
 
     if (mode === 'dub') {
-      const allDubTargets = project.segments
+      const dubTargets = project.segments
         .map((s) => ({
           id: s.id,
           start: s.start,
@@ -1384,7 +1375,6 @@ export class WorkspaceStoreService {
           speakingStyle: s.speakingStyle || ''
         }))
         .filter((s) => s.translatedText.length > 0 && !isKeepOriginalText(s.translatedText));
-      const dubTargets = isTest ? allDubTargets.slice(0, limit) : allDubTargets;
 
       if (dubTargets.length === 0) {
         const msg = 'Dublaj üretmek için en az bir dolu altyazı segmenti gerekir.';
@@ -1395,7 +1385,7 @@ export class WorkspaceStoreService {
 
       this.jobState.set({
         running: true,
-        label: isTest ? `Test Modu: İlk ${dubTargets.length} segment dublajlanıyor...` : 'Dalga formu analiz ediliyor ve dublaj sentezleniyor...',
+        label: 'Dalga formu analiz ediliyor ve dublaj sentezleniyor...',
         progress: 5,
         paused: false
       });

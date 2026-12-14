@@ -6,11 +6,13 @@ import {
   matAdd,
   matChevronLeft,
   matChevronRight,
+  matClose,
   matDelete,
   matHub,
   matMovie,
   matMyLocation,
   matRecordVoiceOver,
+  matSearch,
   matSubtitles
 } from '@ng-icons/material-icons/baseline';
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
@@ -31,11 +33,13 @@ import { VoiceVectorMapComponent } from '../voice-vector-map/voice-vector-map.co
       matAdd,
       matChevronLeft,
       matChevronRight,
+      matClose,
       matDelete,
       matHub,
       matMovie,
       matMyLocation,
       matRecordVoiceOver,
+      matSearch,
       matSubtitles
     })
   ],
@@ -48,8 +52,52 @@ export class DubbingInspectorComponent {
   readonly isKeepOriginalText = isKeepOriginalText;
 
   readonly followPlayhead = signal<boolean>(true);
+  readonly searchQuery = signal<string>('');
+  readonly speakerFilter = signal<string>('all');
+  readonly statusFilter = signal<'all' | SegmentStatus>('all');
   readonly activePlayheadId = computed(() => this.store.activeSegmentAtPlayhead()?.id ?? null);
   readonly segmentsScroll = viewChild<ElementRef<HTMLDivElement>>('segmentsScroll');
+
+  readonly speakerOptions = computed(() => {
+    const counts = new Map<string, number>();
+    for (const seg of this.store.activeProject().segments) {
+      const name = (seg.speaker || '').trim();
+      if (!name) continue;
+      counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+  });
+
+  readonly filteredSegments = computed(() => {
+    const q = this.searchQuery().trim().toLowerCase();
+    const sp = this.speakerFilter();
+    const st = this.statusFilter();
+    const all = this.store.activeProject().segments;
+
+    return all
+      .map((seg, idx) => ({ seg, idx }))
+      .filter(({ seg }) => {
+        if (sp !== 'all' && (seg.speaker || '').trim() !== sp) return false;
+        if (st !== 'all' && seg.status !== st) return false;
+        if (q) {
+          const hay = `${seg.speaker || ''} ${seg.translatedText || ''} ${seg.originalText || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+  });
+
+  readonly hasActiveFilters = computed(
+    () => Boolean(this.searchQuery().trim()) || this.speakerFilter() !== 'all' || this.statusFilter() !== 'all'
+  );
+
+  clearFilters(): void {
+    this.searchQuery.set('');
+    this.speakerFilter.set('all');
+    this.statusFilter.set('all');
+  }
 
   private lastScrolledId: string | null = null;
 

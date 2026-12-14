@@ -1,37 +1,18 @@
 <section
-  class="h-56 shrink-0 bg-[#0b0f19] border-t border-white/[0.08] flex flex-col select-none"
+  class="h-44 shrink-0 bg-[#0b0f19] border-t border-white/[0.08] flex flex-col select-none"
   (window:mouseup)="onPointerUp()"
   (window:mousemove)="onPointerMove($event)"
 >
-  <!-- Timeline Toolbar -->
-  <div class="h-8 px-3 bg-[#0f1524] border-b border-white/[0.06] flex items-center justify-between gap-2 text-xs shrink-0">
+  <!-- Slim Timeline Toolbar -->
+  <div class="h-8 px-3 bg-[#0d1322] border-b border-white/[0.06] flex items-center justify-between gap-2 text-xs shrink-0">
     <div class="flex items-center gap-2.5 min-w-0">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">Dalga Formu</span>
-
-      <!-- Synced Audio & Waveform Mode Switcher (Orijinal / Miks / Dublaj) -->
-      <div class="flex items-center bg-white/[0.04] border border-white/[0.08] rounded-md p-0.5 text-[10px] shrink-0">
-        @for (mode of mixModes; track mode.id) {
-          <button
-            (click)="store.audioMixMode.set(mode.id)"
-            class="px-2 py-0.5 rounded transition cursor-pointer"
-            [ngClass]="store.audioMixMode() === mode.id
-              ? (mode.id === 'original'
-                ? 'bg-lime-400/20 text-lime-300 font-semibold'
-                : mode.id === 'dubbed'
-                  ? 'bg-emerald-400/20 text-emerald-300 font-semibold'
-                  : 'bg-sky-500/20 text-sky-300 font-semibold')
-              : 'text-slate-400 hover:text-slate-200'"
-          >
-            {{ mode.label }}
-          </button>
-        }
-      </div>
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">Ses Dalga Formu</span>
 
       <!-- Compact Audio Mute / Solo Controls -->
-      <div class="hidden md:flex items-center gap-1.5 text-[10px] shrink-0">
+      <div class="flex items-center gap-1.5 text-[10px] shrink-0">
         @if (originalTrack(); as a1) {
           <div class="flex items-center gap-0.5 bg-white/[0.03] border border-white/[0.07] rounded px-1.5 py-0.5">
-            <span class="text-slate-400 mr-0.5">A1</span>
+            <span class="text-slate-400 mr-0.5">Orijinal</span>
             <button
               (click)="store.toggleTrackFlag('originalAudio', 'muted')"
               class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
@@ -48,7 +29,7 @@
         }
         @if (dubTrack(); as a2) {
           <div class="flex items-center gap-0.5 bg-white/[0.03] border border-white/[0.07] rounded px-1.5 py-0.5">
-            <span class="text-emerald-400/80 mr-0.5">A2</span>
+            <span class="text-emerald-400/85 mr-0.5">Dublaj</span>
             <button
               (click)="store.toggleTrackFlag('dubAudio', 'muted')"
               class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
@@ -64,15 +45,6 @@
           </div>
         }
       </div>
-
-      <button
-        (click)="store.addSegment()"
-        class="flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] text-slate-200 transition cursor-pointer shrink-0"
-        title="Playhead konumuna yeni altyazı/dublaj segmenti ekle"
-      >
-        <ng-icon name="matAdd" class="text-sm text-sky-400"></ng-icon>
-        <span>Segment Ekle</span>
-      </button>
     </div>
 
     <div class="flex items-center gap-2.5 shrink-0">

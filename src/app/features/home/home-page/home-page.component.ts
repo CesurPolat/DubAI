@@ -2,7 +2,6 @@ import { Component, HostListener, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { WorkspaceStoreService } from '../../../core/services/workspace-store.service';
 import { StudioTopbarComponent } from '../components/studio-topbar/studio-topbar.component';
-import { MediaBinComponent } from '../components/media-bin/media-bin.component';
 import { PreviewStageComponent } from '../components/preview-stage/preview-stage.component';
 import { DubbingInspectorComponent } from '../components/dubbing-inspector/dubbing-inspector.component';
 import { StudioTimelineComponent } from '../components/studio-timeline/studio-timeline.component';
@@ -14,7 +13,6 @@ import { ImportModalComponent } from '../components/import-modal/import-modal.co
   imports: [
     CommonModule,
     StudioTopbarComponent,
-    MediaBinComponent,
     PreviewStageComponent,
     DubbingInspectorComponent,
     StudioTimelineComponent,

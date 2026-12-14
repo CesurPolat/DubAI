@@ -1,4 +1,4 @@
-import { Component, NgZone, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { Component, HostListener, NgZone, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -6,8 +6,13 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAdd,
   matAutoAwesome,
+  matCheck,
   matClose,
+  matDelete,
   matDownload,
+  matEdit,
+  matExpandMore,
+  matFolderOpen,
   matGraphicEq,
   matHub,
   matPalette,
@@ -33,8 +38,13 @@ import type { McpServerStatus } from '../../../../../../electron/services/mcp-se
     provideIcons({
       matAdd,
       matAutoAwesome,
+      matCheck,
       matClose,
+      matDelete,
       matDownload,
+      matEdit,
+      matExpandMore,
+      matFolderOpen,
       matGraphicEq,
       matHub,
       matPalette,
@@ -58,6 +68,36 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
 
   readonly mcpStatus = signal<McpServerStatus | null>(null);
   readonly mcpCopied = signal<boolean>(false);
+  readonly projectMenuOpen = signal<boolean>(false);
+  readonly exportMenuOpen = signal<boolean>(false);
+  readonly creatingProject = signal<boolean>(false);
+  readonly renamingProjectId = signal<string | null>(null);
+  newProjectName = '';
+  renameProjectValue = '';
+
+  readonly linkedSeriesName = computed(() => {
+    const sid = this.store.activeProject().seriesId;
+    if (!sid) return null;
+    return this.seriesBrain.seriesList().find((s) => s.id === sid)?.name ?? null;
+  });
+
+  readonly isTranslatedComplete = computed(() => {
+    const stats = this.store.completionStats();
+    return stats.total > 0 && stats.translated >= stats.total;
+  });
+
+  readonly hasSpeakersAnalyzed = computed(() => {
+    const segs = this.store.activeProject().segments;
+    return segs.some((s) => s.speaker && s.speaker !== 'Bilinmiyor' && s.speaker !== 'Konuşmacı 1');
+  });
+
+  readonly isUvrReady = computed(() => Boolean(this.store.activeMedia()?.instrumentalUrl));
+
+  readonly isDubReady = computed(() => {
+    const stats = this.store.completionStats();
+    return stats.total > 0 && stats.dubbed > 0;
+  });
+
   private unsubMcpStatus?: () => void;
 
   ngOnInit(): void {
@@ -74,20 +114,77 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
     this.unsubMcpStatus?.();
   }
 
-  async copyMcpUrl(): Promise<void> {
-    const url = this.mcpStatus()?.url;
-    if (!url) return;
-    try {
-      await navigator.clipboard.writeText(url);
-      this.mcpCopied.set(true);
-      setTimeout(() => this.mcpCopied.set(false), 1800);
-    } catch {
-      // Clipboard may be unavailable in non-focused context
-    }
+  @HostListener('document:click')
+  onDocumentClick(): void {
+    if (this.projectMenuOpen()) this.projectMenuOpen.set(false);
+    if (this.exportMenuOpen()) this.exportMenuOpen.set(false);
   }
 
-  onProjectNameChange(name: string): void {
-    this.store.updateActiveProjectMeta({ name });
+  @HostListener('document:keydown.escape')
+  onEscape(): void {
+    this.projectMenuOpen.set(false);
+    this.exportMenuOpen.set(false);
+    this.creatingProject.set(false);
+    this.renamingProjectId.set(null);
+  }
+
+  toggleProjectMenu(event: Event): void {
+    event.stopPropagation();
+    this.exportMenuOpen.set(false);
+    this.projectMenuOpen.set(!this.projectMenuOpen());
+  }
+
+  toggleExportMenu(event: Event): void {
+    event.stopPropagation();
+    this.projectMenuOpen.set(false);
+    this.exportMenuOpen.set(!this.exportMenuOpen());
+  }
+
+  selectProject(projectId: string): void {
+    this.store.selectProject(projectId);
+    this.projectMenuOpen.set(false);
+  }
+
+  startNewProject(event: Event): void {
+    event.stopPropagation();
+    this.renamingProjectId.set(null);
+    this.creatingProject.set(true);
+    this.newProjectName = '';
+  }
+
+  confirmNewProject(): void {
+    const trimmed = this.newProjectName.trim();
+    if (trimmed) {
+      this.store.createProject(trimmed);
+    }
+    this.creatingProject.set(false);
+    this.newProjectName = '';
+  }
+
+  startRenameProject(event: Event, projectId: string, currentName: string): void {
+    event.stopPropagation();
+    this.creatingProject.set(false);
+    this.renamingProjectId.set(projectId);
+    this.renameProjectValue = currentName;
+  }
+
+  confirmRenameProject(projectId: string): void {
+    const trimmed = this.renameProjectValue.trim();
+    if (trimmed) {
+      this.store.renameProject(projectId, trimmed);
+    }
+    this.renamingProjectId.set(null);
+    this.renameProjectValue = '';
+  }
+
+  onDeleteProject(event: Event, projectId: string): void {
+    event.stopPropagation();
+    this.store.deleteProject(projectId);
+  }
+
+  onOpenProjectFolder(event: Event, projectId?: string): void {
+    event.stopPropagation();
+    this.store.openProjectFolder(projectId);
   }
 
   onSourceLangChange(sourceLang: string): void {
@@ -96,5 +193,17 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
 
   onTargetLangChange(targetLang: string): void {
     this.store.updateActiveProjectMeta({ targetLang });
+  }
+
+  async copyMcpUrl(): Promise<void> {
+    const url = this.mcpStatus()?.url;
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      this.mcpCopied.set(true);
+      setTimeout(() => this.mcpCopied.set(false), 1800);
+    } catch {
+      // Ignore clipboard error
+    }
   }
 }
