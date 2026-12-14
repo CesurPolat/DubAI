@@ -1,11 +1,10 @@
 import { Component, inject } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
 import { ElectronBridgeService } from './core/services/electron-bridge.service';
-import { AiAgentDrawerComponent } from './shared/components/ai-agent-drawer/ai-agent-drawer.component';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, AiAgentDrawerComponent],
+  imports: [RouterOutlet],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css'
 })

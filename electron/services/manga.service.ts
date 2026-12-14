@@ -341,7 +341,7 @@ export class MangaService {
     return files?.[0] || null;
   }
 
-  private saveState(json: string): boolean {
+  public saveState(json: string): boolean {
     try {
       fs.writeFileSync(this.getStateFilePath(), json, 'utf-8');
       return true;
@@ -350,7 +350,7 @@ export class MangaService {
     }
   }
 
-  private loadState(): string | null {
+  public loadState(): string | null {
     try {
       const p = this.getStateFilePath();
       if (!fs.existsSync(p)) return null;

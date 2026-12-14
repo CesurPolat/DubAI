@@ -8,7 +8,9 @@ import { WebInstallationService } from './services/webInstallation.service';
 import { DubbingService } from './services/dubbing.service';
 import { MangaService } from './services/manga.service';
 import { SeriesBrainService } from './services/series-brain.service';
-import { AiAgentService } from './services/ai-agent.service';
+import { McpServerService } from './services/mcp-server.service';
+
+let mcpServerService: McpServerService | null = null;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -117,9 +119,14 @@ function createWindow() {
   new SetupService();
   const webInstallationService = new WebInstallationService(win.webContents);
   const seriesBrainService = new SeriesBrainService(win.webContents);
-  new DubbingService(win.webContents, seriesBrainService);
-  new MangaService(win.webContents, seriesBrainService);
-  new AiAgentService(win.webContents, seriesBrainService);
+  const dubbingService = new DubbingService(win.webContents, seriesBrainService);
+  const mangaService = new MangaService(win.webContents, seriesBrainService);
+  mcpServerService = new McpServerService(
+    win.webContents,
+    dubbingService,
+    seriesBrainService,
+    mangaService
+  );
 
   win.setMenuBarVisibility(false);
 
@@ -143,6 +150,10 @@ app.whenReady().then(() => {
       createWindow();
     }
   });
+});
+
+app.on('before-quit', () => {
+  void mcpServerService?.stop();
 });
 
 app.on('window-all-closed', () => {

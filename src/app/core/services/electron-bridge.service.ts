@@ -28,10 +28,9 @@ import type {
   SeriesSummary
 } from '../../../../electron/services/series-brain.service';
 import type {
-  AgentRunRequest,
-  AgentRunResult,
-  AgentStreamEvent
-} from '../../../../electron/services/ai-agent.service';
+  McpServerStatus,
+  McpSyncEvent
+} from '../../../../electron/services/mcp-server.service';
 import type {
   MangaColorizeRequest,
   MangaColorizeResult,
@@ -584,22 +583,24 @@ export class ElectronBridgeService {
     return window.API.SeriesQueryRag(seriesId, query, topK, volumeTag);
   }
 
-  // Internet-enabled AI Research & Translation Revision Agent
-  async agentRun(req: AgentRunRequest): Promise<AgentRunResult> {
-    this.requireElectron('AI Agent');
-    return window.API.AgentRun(req);
-  }
-
-  async agentCancel(): Promise<boolean> {
-    if (this.isElectron && typeof window.API.AgentCancel === 'function') {
-      return window.API.AgentCancel();
+  // Local HTTP MCP Server (127.0.0.1:<port>/mcp)
+  async mcpGetStatus(): Promise<McpServerStatus | null> {
+    if (this.isElectron && typeof window.API.McpGetStatus === 'function') {
+      return window.API.McpGetStatus();
     }
-    return true;
+    return null;
   }
 
-  onAgentEvent(cb: (event: AgentStreamEvent) => void): () => void {
-    if (this.isElectron && typeof window.API.OnAgentEvent === 'function') {
-      return window.API.OnAgentEvent(cb);
+  onMcpStatus(cb: (status: McpServerStatus) => void): () => void {
+    if (this.isElectron && typeof window.API.OnMcpStatus === 'function') {
+      return window.API.OnMcpStatus(cb);
+    }
+    return () => {};
+  }
+
+  onMcpSync(cb: (event: McpSyncEvent) => void): () => void {
+    if (this.isElectron && typeof window.API.OnMcpSync === 'function') {
+      return window.API.OnMcpSync(cb);
     }
     return () => {};
   }

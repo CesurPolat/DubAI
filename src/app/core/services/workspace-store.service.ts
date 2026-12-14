@@ -192,6 +192,13 @@ export class WorkspaceStoreService {
       });
     });
 
+    this.bridge.onMcpSync((evt) => {
+      if (evt.scope !== 'workspace') return;
+      this.zone.run(() => {
+        void this.reloadFromMcpSync(evt.reason);
+      });
+    });
+
     this.hydrateSavedWorkspace();
 
     effect(() => {
@@ -232,6 +239,35 @@ export class WorkspaceStoreService {
       // Ignore corrupted saved state
     } finally {
       this.hydrated = true;
+    }
+  }
+
+  private async reloadFromMcpSync(reason?: string): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.hydrated = false;
+    try {
+      const raw = await this.bridge.loadWorkspaceState();
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          activeProjectId?: string;
+          projects?: StudioProject[];
+        };
+        if (Array.isArray(parsed.projects) && parsed.projects.length > 0) {
+          this.projects.set(parsed.projects);
+          if (reason) {
+            this.statusMessage.set(`MCP senkronize edildi: ${reason}`);
+          }
+        }
+      }
+    } catch {
+      // Ignore transient read error
+    } finally {
+      queueMicrotask(() => {
+        this.hydrated = true;
+      });
     }
   }
 

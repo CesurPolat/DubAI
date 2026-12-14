@@ -37,11 +37,7 @@ import {
   SeriesRagHit,
   SeriesSummary
 } from './services/series-brain.service';
-import {
-  AgentRunRequest,
-  AgentRunResult,
-  AgentStreamEvent
-} from './services/ai-agent.service';
+import { McpServerStatus, McpSyncEvent } from './services/mcp-server.service';
 import {
   MangaColorizeRequest,
   MangaColorizeResult,
@@ -144,10 +140,10 @@ export interface IAPIs {
     volumeTag?: string
   ) => Promise<SeriesRagHit[]>;
 
-  // Internet-enabled AI Research & Translation Revision Agent
-  AgentRun: (req: AgentRunRequest) => Promise<AgentRunResult>;
-  AgentCancel: () => Promise<boolean>;
-  OnAgentEvent: (cb: (event: AgentStreamEvent) => void) => () => void;
+  // Local HTTP MCP Server (127.0.0.1:<port>/mcp)
+  McpGetStatus: () => Promise<McpServerStatus>;
+  OnMcpStatus: (cb: (status: McpServerStatus) => void) => () => void;
+  OnMcpSync: (cb: (event: McpSyncEvent) => void) => () => void;
 }
 
 const APIs: IAPIs = {
@@ -265,13 +261,17 @@ const APIs: IAPIs = {
   SeriesQueryRag: (seriesId: string, query: string, topK?: number, volumeTag?: string) =>
     ipcRenderer.invoke('seriesQueryRag', seriesId, query, topK, volumeTag),
 
-  // Internet-enabled AI Research & Translation Revision Agent
-  AgentRun: (req: AgentRunRequest) => ipcRenderer.invoke('agent:run', req),
-  AgentCancel: () => ipcRenderer.invoke('agent:cancel'),
-  OnAgentEvent: (cb: (event: AgentStreamEvent) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, payload: AgentStreamEvent) => cb(payload);
-    ipcRenderer.on('agent:event', listener);
-    return () => ipcRenderer.removeListener('agent:event', listener);
+  // Local HTTP MCP Server (127.0.0.1:<port>/mcp)
+  McpGetStatus: () => ipcRenderer.invoke('mcp:getStatus'),
+  OnMcpStatus: (cb: (status: McpServerStatus) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: McpServerStatus) => cb(payload);
+    ipcRenderer.on('mcp:status', listener);
+    return () => ipcRenderer.removeListener('mcp:status', listener);
+  },
+  OnMcpSync: (cb: (event: McpSyncEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: McpSyncEvent) => cb(payload);
+    ipcRenderer.on('mcp:sync', listener);
+    return () => ipcRenderer.removeListener('mcp:sync', listener);
   }
 };
 

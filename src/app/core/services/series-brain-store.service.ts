@@ -1,4 +1,4 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, NgZone, inject, signal } from '@angular/core';
 import { ElectronBridgeService } from './electron-bridge.service';
 import type {
   SeriesBible,
@@ -20,6 +20,7 @@ function makeLocalId(prefix: string): string {
 })
 export class SeriesBrainStoreService {
   private readonly bridge = inject(ElectronBridgeService);
+  private readonly zone = inject(NgZone);
 
   readonly seriesList = signal<SeriesSummary[]>([]);
   readonly activeSeries = signal<SeriesBible | null>(null);
@@ -32,6 +33,22 @@ export class SeriesBrainStoreService {
   readonly ragSearching = signal<boolean>(false);
 
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    this.bridge.onMcpSync((evt) => {
+      if (evt.scope !== 'series') return;
+      this.zone.run(() => {
+        void this.refreshList(false);
+        const targetId = evt.seriesId || this.activeSeries()?.id;
+        if (targetId && (!this.activeSeries() || this.activeSeries()?.id === targetId)) {
+          void this.selectSeries(targetId);
+        }
+        if (evt.reason) {
+          this.statusMessage.set(`MCP: ${evt.reason}`);
+        }
+      });
+    });
+  }
 
   getMediaUrl(filePath: string): string {
     return this.bridge.getMediaUrl(filePath);
