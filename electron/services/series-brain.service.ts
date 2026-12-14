@@ -5,52 +5,6 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { ConfigService } from './config.service';
 
-export interface SeriesCharacterRelation {
-  targetName: string;
-  formality: 'sen' | 'siz';
-  note?: string;
-}
-
-export interface SeriesCharacterVisual {
-  hairColor?: string;
-  eyeColor?: string;
-  outfitColor?: string;
-  skinTone?: string;
-  auraColor?: string;
-  notes?: string;
-}
-
-export interface SeriesCharacter {
-  id: string;
-  name: string;
-  aliases: string[];
-  gender: 'female' | 'male' | 'unknown';
-  ageGroup: 'child' | 'young' | 'adult' | 'mature';
-  personality?: string;
-  speechStyle?: string;
-  relations: SeriesCharacterRelation[];
-  visual: SeriesCharacterVisual;
-  preferredVoice?: string;
-  refImagePaths: string[];
-  volumeTag?: string;
-}
-
-export interface SeriesGlossaryItem {
-  id: string;
-  sourceTerm: string;
-  targetTerm: string;
-  category: 'skill' | 'place' | 'title' | 'item' | 'other';
-  note?: string;
-}
-
-export interface SeriesLocation {
-  id: string;
-  name: string;
-  visualAtmosphere: string;
-  paletteNotes?: string;
-  refImagePath?: string;
-}
-
 export interface SeriesDocumentMeta {
   id: string;
   fileName: string;
@@ -69,26 +23,48 @@ export interface SeriesVisualCatalogConfig {
   wikiJsonlPath?: string;
 }
 
-export interface SeriesBible {
+export interface SeriesProfile {
   id: string;
   name: string;
   description?: string;
   createdAt: number;
   updatedAt: number;
-  characters: SeriesCharacter[];
-  glossary: SeriesGlossaryItem[];
-  locations: SeriesLocation[];
   documents: SeriesDocumentMeta[];
   visualCatalog?: SeriesVisualCatalogConfig;
+}
+
+export interface WikiNodeSummary {
+  title: string;
+  aliases: string[];
+  gender: 'female' | 'male' | 'unknown';
+  isCharacter: boolean;
+  isLocation: boolean;
+  appearance: string;
+  personality: string;
+  summary: string;
+  relations: Array<{ targetTitle: string; relationLabel: string }>;
+}
+
+export interface WikiSearchHit {
+  title: string;
+  aliases: string[];
+  gender: 'female' | 'male' | 'unknown';
+  type: 'character' | 'location' | 'other';
+  appearance: string;
+  personality: string;
+  summary: string;
+  relations: Array<{ targetTitle: string; relationLabel: string }>;
+  refImagePath?: string;
 }
 
 export interface SeriesSummary {
   id: string;
   name: string;
   description?: string;
-  characterCount: number;
-  glossaryCount: number;
-  locationCount: number;
+  wikiCharacterCount: number;
+  wikiLocationCount: number;
+  hasWiki: boolean;
+  hasVisualCatalog: boolean;
   documentCount: number;
   totalChunks: number;
   embeddedChunks: number;
@@ -121,10 +97,9 @@ export interface SeriesAnimeTranslationContext {
     name: string;
     gender: string;
     personality?: string;
-    speechStyle?: string;
-    relations?: SeriesCharacterRelation[];
+    summary?: string;
+    relations?: Array<{ targetName: string; relation: string }>;
   }>;
-  glossary: Array<{ sourceTerm: string; targetTerm: string; note?: string }>;
   ragPassages: Array<{ docTitle: string; volumeTag?: string; text: string }>;
 }
 
@@ -172,14 +147,6 @@ export interface SeriesMangaContext {
   wikiGraphHops: WikiGraphHopTrace[];
   ragPassages: Array<{ docTitle: string; volumeTag?: string; text: string }>;
   promptBlock: string;
-}
-
-export interface SeriesExtractResult {
-  addedCharacters: number;
-  updatedCharacters: number;
-  addedGlossary: number;
-  addedLocations: number;
-  bible: SeriesBible;
 }
 
 const EPUB_PDF_EXTRACT_PY = String.raw`import sys
@@ -345,17 +312,7 @@ export class SeriesBrainService {
     string,
     {
       wikiJsonlPath: string;
-      nodesByLowerTitle: Map<
-        string,
-        {
-          title: string;
-          isCharacter: boolean;
-          isLocation: boolean;
-          appearance: string;
-          summary: string;
-          relations: Array<{ targetTitle: string; relationLabel: string }>;
-        }
-      >;
+      nodesByLowerTitle: Map<string, WikiNodeSummary>;
     }
   >();
 
@@ -385,18 +342,16 @@ export class SeriesBrainService {
     return dir;
   }
 
-  private getBiblePath(seriesId: string): string {
+  private getSeriesPath(seriesId: string): string {
+    return path.join(this.getSeriesDir(seriesId), 'series.json');
+  }
+
+  private getLegacyBiblePath(seriesId: string): string {
     return path.join(this.getSeriesDir(seriesId), 'bible.json');
   }
 
   private getRagIndexPath(seriesId: string): string {
     return path.join(this.getSeriesDir(seriesId), 'rag_index.json');
-  }
-
-  private getRefsDir(seriesId: string): string {
-    const dir = path.join(this.getSeriesDir(seriesId), 'refs');
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
   }
 
   private emitProgress(stage: string, label: string, progress: number): void {
@@ -413,10 +368,18 @@ export class SeriesBrainService {
     ipcMain.handle('seriesCreate', (_e, name: string, description?: string) =>
       this.createSeries(name, description)
     );
-    ipcMain.handle('seriesUpdate', (_e, bible: SeriesBible) => this.saveSeries(bible));
+    ipcMain.handle('seriesUpdate', (_e, series: SeriesProfile) => this.saveSeries(series));
     ipcMain.handle('seriesDelete', (_e, seriesId: string) => this.deleteSeries(seriesId));
-    ipcMain.handle('seriesImportRefImage', (_e, seriesId: string) =>
-      this.importRefImage(seriesId)
+    ipcMain.handle('seriesSelectWikiFile', (_e, seriesId: string) =>
+      this.selectWikiFile(seriesId)
+    );
+    ipcMain.handle('seriesSelectVisualCatalogDir', (_e, seriesId: string) =>
+      this.selectVisualCatalogDir(seriesId)
+    );
+    ipcMain.handle(
+      'seriesSearchWiki',
+      (_e, seriesId: string, query?: string, type?: 'all' | 'character' | 'location', limit?: number) =>
+        this.searchWiki(seriesId, query || '', type || 'all', limit ?? 24)
     );
     ipcMain.handle(
       'seriesImportDocument',
@@ -428,14 +391,49 @@ export class SeriesBrainService {
     );
     ipcMain.handle('seriesEmbedIndex', (_e, seriesId: string) => this.embedSeriesIndex(seriesId));
     ipcMain.handle(
-      'seriesExtractBibleFromLn',
-      (_e, seriesId: string, docId?: string) => this.extractBibleFromLn(seriesId, docId)
-    );
-    ipcMain.handle(
       'seriesQueryRag',
       (_e, seriesId: string, query: string, topK?: number, volumeTag?: string) =>
         this.queryRag(seriesId, query, topK ?? 5, volumeTag)
     );
+  }
+
+  private normalizeSeriesProfile(raw: Partial<SeriesProfile>): SeriesProfile {
+    const now = Date.now();
+    return {
+      id: raw.id || makeId('ser'),
+      name: (raw.name || '').trim() || 'Yeni Seri',
+      description: (raw.description || '').trim() || undefined,
+      createdAt: raw.createdAt || now,
+      updatedAt: raw.updatedAt || raw.createdAt || now,
+      documents: Array.isArray(raw.documents) ? raw.documents : [],
+      ...(raw.visualCatalog ? { visualCatalog: raw.visualCatalog } : {})
+    };
+  }
+
+  private readSeriesFromDir(dirPath: string): SeriesProfile | null {
+    const seriesPath = path.join(dirPath, 'series.json');
+    if (fs.existsSync(seriesPath)) {
+      try {
+        return this.normalizeSeriesProfile(
+          JSON.parse(fs.readFileSync(seriesPath, 'utf-8')) as Partial<SeriesProfile>
+        );
+      } catch {
+        return null;
+      }
+    }
+    const legacyPath = path.join(dirPath, 'bible.json');
+    if (fs.existsSync(legacyPath)) {
+      try {
+        const migrated = this.normalizeSeriesProfile(
+          JSON.parse(fs.readFileSync(legacyPath, 'utf-8')) as Partial<SeriesProfile>
+        );
+        fs.writeFileSync(seriesPath, JSON.stringify(migrated, null, 2), 'utf-8');
+        return migrated;
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 
   listSeries(): SeriesSummary[] {
@@ -445,26 +443,37 @@ export class SeriesBrainService {
 
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
-      const biblePath = path.join(root, ent.name, 'bible.json');
-      if (!fs.existsSync(biblePath)) continue;
+      const series = this.readSeriesFromDir(path.join(root, ent.name));
+      if (!series) continue;
       try {
-        const bible = JSON.parse(fs.readFileSync(biblePath, 'utf-8')) as SeriesBible;
-        const totalChunks = (bible.documents || []).reduce((sum, d) => sum + (d.chunkCount || 0), 0);
-        const embeddedChunks = (bible.documents || []).reduce(
+        const wikiNodes = this.loadWikiGraph(series);
+        let wikiCharacterCount = 0;
+        let wikiLocationCount = 0;
+        for (const node of wikiNodes.values()) {
+          if (node.isCharacter) wikiCharacterCount++;
+          else if (node.isLocation) wikiLocationCount++;
+        }
+        const totalChunks = (series.documents || []).reduce((sum, d) => sum + (d.chunkCount || 0), 0);
+        const embeddedChunks = (series.documents || []).reduce(
           (sum, d) => sum + (d.embeddedCount || 0),
           0
         );
         list.push({
-          id: bible.id,
-          name: bible.name,
-          description: bible.description,
-          characterCount: bible.characters?.length || 0,
-          glossaryCount: bible.glossary?.length || 0,
-          locationCount: bible.locations?.length || 0,
-          documentCount: bible.documents?.length || 0,
+          id: series.id,
+          name: series.name,
+          description: series.description,
+          wikiCharacterCount,
+          wikiLocationCount,
+          hasWiki: Boolean(series.visualCatalog?.wikiJsonlPath && fs.existsSync(series.visualCatalog.wikiJsonlPath)),
+          hasVisualCatalog: Boolean(
+            series.visualCatalog?.manifestPath &&
+              series.visualCatalog?.rootDir &&
+              fs.existsSync(series.visualCatalog.manifestPath)
+          ),
+          documentCount: series.documents?.length || 0,
           totalChunks,
           embeddedChunks,
-          updatedAt: bible.updatedAt || bible.createdAt || 0
+          updatedAt: series.updatedAt || series.createdAt || 0
         });
       } catch {
         // skip corrupted entry
@@ -474,45 +483,36 @@ export class SeriesBrainService {
     return list.sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  getSeries(seriesId: string): SeriesBible | null {
+  getSeries(seriesId: string): SeriesProfile | null {
     if (!seriesId) return null;
-    const biblePath = this.getBiblePath(seriesId);
-    if (!fs.existsSync(biblePath)) return null;
-    try {
-      return JSON.parse(fs.readFileSync(biblePath, 'utf-8')) as SeriesBible;
-    } catch {
-      return null;
-    }
+    const dir = path.join(this.getRootDir(), seriesId.replace(/[^a-zA-Z0-9_-]/g, '_'));
+    if (!fs.existsSync(dir)) return null;
+    return this.readSeriesFromDir(dir);
   }
 
-  createSeries(name: string, description?: string): SeriesBible {
+  createSeries(name: string, description?: string): SeriesProfile {
     const cleanName = (name || '').trim() || 'Yeni Seri';
     const now = Date.now();
-    const bible: SeriesBible = {
+    const series: SeriesProfile = {
       id: makeId('ser'),
       name: cleanName,
-      description: (description || '').trim(),
+      description: (description || '').trim() || undefined,
       createdAt: now,
       updatedAt: now,
-      characters: [],
-      glossary: [],
-      locations: [],
       documents: []
     };
-    this.saveSeries(bible);
-    return bible;
+    this.saveSeries(series);
+    return series;
   }
 
-  saveSeries(bible: SeriesBible): SeriesBible {
-    const next: SeriesBible = {
-      ...bible,
-      updatedAt: Date.now(),
-      characters: Array.isArray(bible.characters) ? bible.characters : [],
-      glossary: Array.isArray(bible.glossary) ? bible.glossary : [],
-      locations: Array.isArray(bible.locations) ? bible.locations : [],
-      documents: Array.isArray(bible.documents) ? bible.documents : []
+  saveSeries(series: SeriesProfile): SeriesProfile {
+    const next: SeriesProfile = {
+      ...this.normalizeSeriesProfile(series),
+      updatedAt: Date.now()
     };
-    fs.writeFileSync(this.getBiblePath(next.id), JSON.stringify(next, null, 2), 'utf-8');
+    fs.writeFileSync(this.getSeriesPath(next.id), JSON.stringify(next, null, 2), 'utf-8');
+    this.wikiGraphCache.delete(next.id);
+    this.visualCatalogCache.delete(next.id);
     return next;
   }
 
@@ -521,9 +521,113 @@ export class SeriesBrainService {
     const dir = this.getSeriesDir(seriesId);
     if (fs.existsSync(dir)) {
       fs.rmSync(dir, { recursive: true, force: true });
+      this.wikiGraphCache.delete(seriesId);
+      this.visualCatalogCache.delete(seriesId);
       return true;
     }
     return false;
+  }
+
+  async selectWikiFile(seriesId: string): Promise<SeriesProfile | null> {
+    const series = this.getSeries(seriesId);
+    if (!series) return null;
+    const res = await dialog.showOpenDialog({
+      title: 'Wiki JSONL Dosyası Seç (.jsonl)',
+      properties: ['openFile'],
+      filters: [{ name: 'Wiki JSONL', extensions: ['jsonl', 'json'] }]
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    series.visualCatalog = {
+      rootDir: series.visualCatalog?.rootDir || '',
+      manifestPath: series.visualCatalog?.manifestPath || '',
+      wikiJsonlPath: res.filePaths[0]
+    };
+    return this.saveSeries(series);
+  }
+
+  async selectVisualCatalogDir(seriesId: string): Promise<SeriesProfile | null> {
+    const series = this.getSeries(seriesId);
+    if (!series) return null;
+    const res = await dialog.showOpenDialog({
+      title: 'Görsel Katalog Klasörünü Seç',
+      properties: ['openDirectory']
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    const rootDir = res.filePaths[0];
+    const candidates = ['indirme-kaydi.json', 'manifest.json', 'catalog.json'];
+    let manifestPath = '';
+    for (const c of candidates) {
+      const p = path.join(rootDir, c);
+      if (fs.existsSync(p)) {
+        manifestPath = p;
+        break;
+      }
+    }
+    series.visualCatalog = {
+      rootDir,
+      manifestPath,
+      wikiJsonlPath: series.visualCatalog?.wikiJsonlPath
+    };
+    return this.saveSeries(series);
+  }
+
+  searchWiki(
+    seriesId: string,
+    query = '',
+    type: 'all' | 'character' | 'location' = 'all',
+    limit = 24
+  ): WikiSearchHit[] {
+    const series = this.getSeries(seriesId);
+    if (!series) return [];
+    const nodes = this.loadWikiGraph(series);
+    if (nodes.size === 0) return [];
+
+    const q = (query || '').trim().toLowerCase();
+    const scored: Array<{ node: WikiNodeSummary; score: number }> = [];
+
+    for (const node of nodes.values()) {
+      if (type === 'character' && !node.isCharacter) continue;
+      if (type === 'location' && !node.isLocation) continue;
+
+      let score = 0;
+      if (!q) {
+        score =
+          (node.isCharacter ? 10 : node.isLocation ? 6 : 2) +
+          (node.appearance ? 5 : 0) +
+          (node.personality ? 4 : 0) +
+          Math.min(node.relations.length, 6);
+      } else {
+        const lt = node.title.toLowerCase();
+        const aliasHit = node.aliases.some((a) => a.toLowerCase().includes(q));
+        if (lt === q) score += 30;
+        else if (lt.startsWith(q)) score += 20;
+        else if (lt.includes(q)) score += 14;
+        else if (aliasHit) score += 12;
+        else if (node.summary.toLowerCase().includes(q) || node.appearance.toLowerCase().includes(q)) {
+          score += 5;
+        }
+      }
+      if (score <= 0) continue;
+      scored.push({ node, score });
+    }
+
+    scored.sort((a, b) => b.score - a.score || a.node.title.localeCompare(b.node.title));
+
+    return scored.slice(0, limit).map(({ node }) => {
+      const kind = node.isLocation && !node.isCharacter ? 'location' : 'portrait';
+      const catHit = this.searchVisualCatalog(seriesId, [node.title, ...node.aliases.slice(0, 2)], 1, kind)[0];
+      return {
+        title: node.title,
+        aliases: node.aliases,
+        gender: node.gender,
+        type: node.isCharacter ? 'character' : node.isLocation ? 'location' : 'other',
+        appearance: node.appearance,
+        personality: node.personality,
+        summary: node.summary,
+        relations: node.relations.slice(0, 8),
+        refImagePath: catHit?.path
+      };
+    });
   }
 
   private loadRagChunks(seriesId: string): SeriesRagChunk[] {
@@ -540,30 +644,6 @@ export class SeriesBrainService {
   private saveRagChunks(seriesId: string, chunks: SeriesRagChunk[]): void {
     const p = this.getRagIndexPath(seriesId);
     fs.writeFileSync(p, JSON.stringify({ version: 1, updatedAt: Date.now(), chunks }), 'utf-8');
-  }
-
-  async importRefImage(seriesId: string): Promise<string | null> {
-    const res = await dialog.showOpenDialog({
-      title: 'Karakter / Mekan Referans Görseli Seç',
-      properties: ['openFile'],
-      filters: [{ name: 'Görseller', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }]
-    });
-    if (res.canceled || !res.filePaths[0]) return null;
-
-    const src = res.filePaths[0];
-    const ext = path.extname(src).toLowerCase() || '.png';
-    const base = path.basename(src, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
-    const dst = path.join(this.getRefsDir(seriesId), `${base}_${Date.now()}${ext}`);
-    fs.copyFileSync(src, dst);
-    return dst;
-  }
-
-  saveRefImageBuffer(seriesId: string, baseName: string, ext: string, buffer: Buffer): string {
-    const safeExt = /^\.[a-z0-9]{2,5}$/i.test(ext) ? ext.toLowerCase() : '.jpg';
-    const base = (baseName || 'ref').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || 'ref';
-    const dst = path.join(this.getRefsDir(seriesId), `${base}_${Date.now()}${safeExt}`);
-    fs.writeFileSync(dst, buffer);
-    return dst;
   }
 
   private async extractDocumentText(filePath: string): Promise<string> {
@@ -680,9 +760,9 @@ export class SeriesBrainService {
     seriesId: string,
     volumeTag?: string,
     providedPath?: string
-  ): Promise<SeriesBible | null> {
-    const bible = this.getSeries(seriesId);
-    if (!bible) throw new Error('Seri bulunamadı.');
+  ): Promise<SeriesProfile | null> {
+    const series = this.getSeries(seriesId);
+    if (!series) throw new Error('Seri bulunamadı.');
 
     let filePath = providedPath;
     if (!filePath) {
@@ -723,8 +803,8 @@ export class SeriesBrainService {
       addedAt: Date.now()
     };
 
-    bible.documents = [...(bible.documents || []), docMeta];
-    const saved = this.saveSeries(bible);
+    series.documents = [...(series.documents || []), docMeta];
+    const saved = this.saveSeries(series);
     this.emitProgress(
       'series',
       `"${fileName}" indekslendi (${newChunks.length} parça hazır).`,
@@ -733,13 +813,13 @@ export class SeriesBrainService {
     return saved;
   }
 
-  deleteDocument(seriesId: string, docId: string): SeriesBible | null {
-    const bible = this.getSeries(seriesId);
-    if (!bible) return null;
-    bible.documents = (bible.documents || []).filter((d) => d.id !== docId);
+  deleteDocument(seriesId: string, docId: string): SeriesProfile | null {
+    const series = this.getSeries(seriesId);
+    if (!series) return null;
+    series.documents = (series.documents || []).filter((d) => d.id !== docId);
     const remaining = this.loadRagChunks(seriesId).filter((c) => c.docId !== docId);
     this.saveRagChunks(seriesId, remaining);
-    return this.saveSeries(bible);
+    return this.saveSeries(series);
   }
 
   private getEmbeddingConfig(): {
@@ -813,15 +893,15 @@ export class SeriesBrainService {
     return rows.map((r) => (r.embedding || []).map((v) => Math.round(v * 1e5) / 1e5));
   }
 
-  async embedSeriesIndex(seriesId: string): Promise<SeriesBible> {
-    const bible = this.getSeries(seriesId);
-    if (!bible) throw new Error('Seri bulunamadı.');
+  async embedSeriesIndex(seriesId: string): Promise<SeriesProfile> {
+    const series = this.getSeries(seriesId);
+    if (!series) throw new Error('Seri bulunamadı.');
 
     const chunks = this.loadRagChunks(seriesId);
     const pending = chunks.filter((c) => !c.embedding || c.embedding.length === 0);
     if (pending.length === 0) {
       this.emitProgress('series', 'Tüm LN parçalarının vektör indeksi zaten güncel.', 100);
-      return bible;
+      return series;
     }
 
     const batchSize = 32;
@@ -852,11 +932,11 @@ export class SeriesBrainService {
         countByDoc.set(c.docId, (countByDoc.get(c.docId) || 0) + 1);
       }
     }
-    bible.documents = (bible.documents || []).map((d) => ({
+    series.documents = (series.documents || []).map((d) => ({
       ...d,
       embeddedCount: countByDoc.get(d.id) || 0
     }));
-    const saved = this.saveSeries(bible);
+    const saved = this.saveSeries(series);
     this.emitProgress('series', `Vektör indeksi hazır (${done} yeni parça eklendi).`, 100);
     return saved;
   }
@@ -973,259 +1053,8 @@ export class SeriesBrainService {
     });
   }
 
-  private getLlmConfig(): {
-    provider: 'openai' | 'openrouter';
-    endpoint: string;
-    apiKey: string;
-    model: string;
-    extraHeaders: Record<string, string>;
-  } {
-    const provider = ConfigService.get('aiProvider') || 'openai';
-    if (provider === 'openrouter') {
-      const apiKey = (ConfigService.get('openRouterToken') || '').trim();
-      if (!apiKey) throw new Error('OpenRouter API anahtarı tanımlı değil.');
-      return {
-        provider: 'openrouter',
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-        apiKey,
-        model: (ConfigService.get('openRouterModel') || 'openai/gpt-4o-mini').trim(),
-        extraHeaders: {
-          'HTTP-Referer': 'https://dubai.local',
-          'X-Title': 'DubAI Studio'
-        }
-      };
-    }
-    const apiKey = (ConfigService.get('gptToken') || '').trim();
-    if (!apiKey) throw new Error('OpenAI API anahtarı tanımlı değil.');
-    return {
-      provider: 'openai',
-      endpoint: 'https://api.openai.com/v1/chat/completions',
-      apiKey,
-      model: 'gpt-4o-mini',
-      extraHeaders: {}
-    };
-  }
-
   /**
-   * Uses the active LLM to automatically extract structured character profiles (colors, personality,
-   * speech style, sen/siz relations), glossary terms, and locations from uploaded Light Novel chunks,
-   * merging non-destructively into bible.json.
-   */
-  async extractBibleFromLn(seriesId: string, docId?: string): Promise<SeriesExtractResult> {
-    const bible = this.getSeries(seriesId);
-    if (!bible) throw new Error('Seri bulunamadı.');
-
-    const allChunks = this.loadRagChunks(seriesId);
-    const targetChunks = docId ? allChunks.filter((c) => c.docId === docId) : allChunks;
-    if (targetChunks.length === 0) {
-      throw new Error('Önce bu seriye en az bir Light Novel (.epub / .txt / .pdf) belgesi yükleyin.');
-    }
-
-    // Sample up to 20 representative chunks evenly across the document (~20k chars)
-    const maxSamples = 20;
-    const sampled: SeriesRagChunk[] = [];
-    if (targetChunks.length <= maxSamples) {
-      sampled.push(...targetChunks);
-    } else {
-      for (let i = 0; i < maxSamples; i++) {
-        const idx = Math.floor((i * (targetChunks.length - 1)) / (maxSamples - 1));
-        sampled.push(targetChunks[idx]);
-      }
-    }
-
-    const excerptText = sampled
-      .map((c, i) => `--- EXCERPT ${i + 1} (${c.docTitle}${c.volumeTag ? ' / ' + c.volumeTag : ''}) ---\n${c.text}`)
-      .join('\n\n')
-      .slice(0, 24000);
-
-    this.emitProgress('series', 'Light Novel analiz ediliyor: karakterler, renkler ve sözlük çıkarılıyor...', 35);
-
-    const cfg = this.getLlmConfig();
-    const body: Record<string, unknown> = {
-      model: cfg.model,
-      temperature: 0.2,
-      messages: [
-        {
-          role: 'system',
-          content:
-            `You are an expert anime/manga localization director and visual art bible builder. ` +
-            `Analyze the provided Light Novel excerpts for the series "${bible.name}" and extract a structured Series Bible in Turkish (for notes/descriptions/targetTerm) + English/original names. ` +
-            `Extract ONLY facts clearly supported by the text (do not invent random colors if not mentioned). ` +
-            `Return ONLY raw valid JSON (no markdown fences) in this exact schema: ` +
-            `{` +
-            `"characters":[{"name":"...","aliases":["..."],"gender":"female|male|unknown","ageGroup":"child|young|adult|mature","personality":"kısa kişilik","speechStyle":"konuşma tarzı (ör. kibar, alaycı, soğukkanlı)","relations":[{"targetName":"...","formality":"sen|siz","note":"..."}],"visual":{"hairColor":"...","eyeColor":"...","outfitColor":"...","skinTone":"...","auraColor":"...","notes":"..."}}],` +
-            `"glossary":[{"sourceTerm":"...","targetTerm":"Türkçe karşılık","category":"skill|place|title|item|other","note":"..."}],` +
-            `"locations":[{"name":"...","visualAtmosphere":"ışık/atmosfer tarifi","paletteNotes":"renk tonları"}]` +
-            `}`
-        },
-        {
-          role: 'user',
-          content: excerptText
-        }
-      ]
-    };
-    if (cfg.provider === 'openai') {
-      body['response_format'] = { type: 'json_object' };
-    }
-
-    const response = await fetch(cfg.endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${cfg.apiKey}`,
-        'Content-Type': 'application/json',
-        ...cfg.extraHeaders
-      },
-      body: JSON.stringify(body)
-    });
-
-    if (!response.ok) {
-      const errText = await response.text().catch(() => response.statusText);
-      throw new Error(`LN analiz hatası (${response.status}): ${errText.slice(0, 220)}`);
-    }
-
-    const data = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const raw = (data.choices?.[0]?.message?.content || '')
-      .trim()
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-
-    const firstBrace = raw.indexOf('{');
-    const lastBrace = raw.lastIndexOf('}');
-    const jsonStr = firstBrace !== -1 && lastBrace > firstBrace ? raw.slice(firstBrace, lastBrace + 1) : raw;
-    const parsed = JSON.parse(jsonStr) as {
-      characters?: Array<Partial<SeriesCharacter>>;
-      glossary?: Array<Partial<SeriesGlossaryItem>>;
-      locations?: Array<Partial<SeriesLocation>>;
-    };
-
-    let addedCharacters = 0;
-    let updatedCharacters = 0;
-    let addedGlossary = 0;
-    let addedLocations = 0;
-
-    // Non-destructive merge for characters
-    for (const c of parsed.characters || []) {
-      const name = (c.name || '').trim();
-      if (!name) continue;
-      const existing = bible.characters.find(
-        (x) =>
-          x.name.toLowerCase() === name.toLowerCase() ||
-          x.aliases.some((a) => a.toLowerCase() === name.toLowerCase())
-      );
-
-      if (existing) {
-        let changed = false;
-        if (!existing.personality && c.personality) {
-          existing.personality = c.personality;
-          changed = true;
-        }
-        if (!existing.speechStyle && c.speechStyle) {
-          existing.speechStyle = c.speechStyle;
-          changed = true;
-        }
-        if (c.visual) {
-          existing.visual = {
-            hairColor: existing.visual.hairColor || c.visual.hairColor,
-            eyeColor: existing.visual.eyeColor || c.visual.eyeColor,
-            outfitColor: existing.visual.outfitColor || c.visual.outfitColor,
-            skinTone: existing.visual.skinTone || c.visual.skinTone,
-            auraColor: existing.visual.auraColor || c.visual.auraColor,
-            notes: existing.visual.notes || c.visual.notes
-          };
-          changed = true;
-        }
-        if (changed) updatedCharacters++;
-      } else {
-        bible.characters.push({
-          id: makeId('chr'),
-          name,
-          aliases: Array.isArray(c.aliases) ? c.aliases.filter((a) => typeof a === 'string' && a.trim()) : [],
-          gender: c.gender === 'female' || c.gender === 'male' ? c.gender : 'unknown',
-          ageGroup:
-            c.ageGroup === 'child' || c.ageGroup === 'young' || c.ageGroup === 'mature'
-              ? c.ageGroup
-              : 'adult',
-          personality: (c.personality || '').trim() || undefined,
-          speechStyle: (c.speechStyle || '').trim() || undefined,
-          relations: Array.isArray(c.relations)
-            ? c.relations
-                .filter((r) => r && r.targetName)
-                .map((r) => ({
-                  targetName: String(r.targetName).trim(),
-                  formality: r.formality === 'siz' ? 'siz' : 'sen',
-                  note: r.note ? String(r.note).trim() : undefined
-                }))
-            : [],
-          visual: {
-            hairColor: c.visual?.hairColor || undefined,
-            eyeColor: c.visual?.eyeColor || undefined,
-            outfitColor: c.visual?.outfitColor || undefined,
-            skinTone: c.visual?.skinTone || undefined,
-            auraColor: c.visual?.auraColor || undefined,
-            notes: c.visual?.notes || undefined
-          },
-          refImagePaths: []
-        });
-        addedCharacters++;
-      }
-    }
-
-    // Non-destructive merge for glossary
-    for (const g of parsed.glossary || []) {
-      const src = (g.sourceTerm || '').trim();
-      const tgt = (g.targetTerm || '').trim();
-      if (!src || !tgt) continue;
-      if (bible.glossary.some((x) => x.sourceTerm.toLowerCase() === src.toLowerCase())) continue;
-      bible.glossary.push({
-        id: makeId('gls'),
-        sourceTerm: src,
-        targetTerm: tgt,
-        category:
-          g.category === 'skill' ||
-          g.category === 'place' ||
-          g.category === 'title' ||
-          g.category === 'item'
-            ? g.category
-            : 'other',
-        note: (g.note || '').trim() || undefined
-      });
-      addedGlossary++;
-    }
-
-    // Non-destructive merge for locations
-    for (const loc of parsed.locations || []) {
-      const name = (loc.name || '').trim();
-      if (!name) continue;
-      if (bible.locations.some((x) => x.name.toLowerCase() === name.toLowerCase())) continue;
-      bible.locations.push({
-        id: makeId('loc'),
-        name,
-        visualAtmosphere: (loc.visualAtmosphere || '').trim(),
-        paletteNotes: (loc.paletteNotes || '').trim() || undefined
-      });
-      addedLocations++;
-    }
-
-    const saved = this.saveSeries(bible);
-    this.emitProgress(
-      'series',
-      `LN analizi tamamlandı: +${addedCharacters} karakter, +${addedGlossary} terim, +${addedLocations} mekan.`,
-      100
-    );
-    return {
-      addedCharacters,
-      updatedCharacters,
-      addedGlossary,
-      addedLocations,
-      bible: saved
-    };
-  }
-
-  /**
-   * Builds canonical cast list for Anime character analysis (analyzeCharacters).
+   * Builds canonical cast list directly from Wiki characters for Anime character analysis.
    */
   buildAnimeCastContext(seriesId: string): Array<{
     name: string;
@@ -1236,23 +1065,89 @@ export class SeriesBrainService {
     speechStyle?: string;
     preferredVoice?: string;
   }> {
-    const bible = this.getSeries(seriesId);
-    if (!bible) return [];
-    return bible.characters.map((c) => ({
-      name: c.name,
-      aliases: c.aliases,
-      gender: c.gender,
-      ageGroup: c.ageGroup,
-      personality: c.personality,
-      speechStyle: c.speechStyle,
-      preferredVoice: c.preferredVoice
+    const series = this.getSeries(seriesId);
+    if (!series) return [];
+    const wikiNodes = this.loadWikiGraph(series);
+    if (wikiNodes.size === 0) return [];
+
+    const chars = Array.from(wikiNodes.values())
+      .filter((n) => n.isCharacter)
+      .map((n) => ({
+        node: n,
+        richness:
+          (n.appearance ? 3 : 0) +
+          (n.personality ? 3 : 0) +
+          (n.gender !== 'unknown' ? 2 : 0) +
+          Math.min(n.relations.length, 6) +
+          Math.min(n.aliases.length, 4)
+      }))
+      .sort((a, b) => b.richness - a.richness || a.node.title.localeCompare(b.node.title))
+      .slice(0, 60);
+
+    return chars.map(({ node }) => ({
+      name: node.title,
+      aliases: node.aliases,
+      gender: node.gender,
+      ageGroup: 'adult',
+      ...(node.personality ? { personality: node.personality } : {})
     }));
   }
 
   /**
-   * Builds a compact, token-budgeted Series Context for a single Anime translation batch:
-   * - Only active speakers/mentioned characters' speech styles & sen/siz relations
-   * - Only glossary terms appearing in the batch text (plus top terms)
+   * Builds compact cast + location hints directly from Wiki for Manga VLM scene analyzer.
+   */
+  buildMangaSceneHints(seriesId: string): {
+    seriesName: string;
+    castList: string;
+    locList: string;
+  } | null {
+    const series = this.getSeries(seriesId);
+    if (!series) return null;
+    const wikiNodes = this.loadWikiGraph(series);
+
+    const topChars = Array.from(wikiNodes.values())
+      .filter((n) => n.isCharacter)
+      .map((n) => ({
+        node: n,
+        richness:
+          (n.appearance ? 5 : 0) +
+          (n.gender !== 'unknown' ? 2 : 0) +
+          Math.min(n.relations.length, 6) +
+          Math.min(n.aliases.length, 4)
+      }))
+      .sort((a, b) => b.richness - a.richness || a.node.title.localeCompare(b.node.title))
+      .slice(0, 35);
+
+    const castList = topChars
+      .map(({ node }) => {
+        const aliasPart = node.aliases.length > 0 ? ` [${node.aliases.slice(0, 2).join('/')}]` : '';
+        const traits = [
+          node.gender !== 'unknown' ? node.gender : '',
+          node.appearance ? node.appearance.slice(0, 90) : node.summary.slice(0, 70)
+        ]
+          .filter(Boolean)
+          .join(', ');
+        return `- ${node.title}${aliasPart}${traits ? `: ${traits}` : ''}`;
+      })
+      .join('\n');
+
+    const topLocs = Array.from(wikiNodes.values())
+      .filter((n) => n.isLocation && !n.isCharacter)
+      .sort((a, b) => b.summary.length - a.summary.length)
+      .slice(0, 20)
+      .map((n) => n.title)
+      .join(', ');
+
+    return {
+      seriesName: series.name,
+      castList,
+      locList: topLocs
+    };
+  }
+
+  /**
+   * Builds a compact, token-budgeted Wiki-First Series Context for a single Anime translation batch:
+   * - Active speakers / mentioned characters resolved directly from Wiki (gender, personality, relations)
    * - Top-3 LN RAG passages matching the batch dialogue
    */
   async buildAnimeTranslationContext(
@@ -1261,34 +1156,58 @@ export class SeriesBrainService {
     speakerNames: string[],
     volumeTag?: string
   ): Promise<SeriesAnimeTranslationContext | null> {
-    const bible = this.getSeries(seriesId);
-    if (!bible) return null;
+    const series = this.getSeries(seriesId);
+    if (!series) return null;
 
+    const wikiNodes = this.loadWikiGraph(series);
     const lowerText = batchText.toLowerCase();
     const speakerSet = new Set(speakerNames.map((s) => s.trim().toLowerCase()).filter(Boolean));
 
-    const matchedChars = bible.characters
-      .filter((c) => {
-        const names = [c.name, ...c.aliases].map((n) => n.toLowerCase());
-        return names.some((n) => speakerSet.has(n) || (n.length >= 3 && lowerText.includes(n)));
-      })
-      .slice(0, 10)
-      .map((c) => ({
-        name: c.name,
-        gender: c.gender,
-        ...(c.personality ? { personality: c.personality } : {}),
-        ...(c.speechStyle ? { speechStyle: c.speechStyle } : {}),
-        ...(c.relations.length > 0 ? { relations: c.relations.slice(0, 6) } : {})
-      }));
+    const matchedNodes: WikiNodeSummary[] = [];
+    const seenTitles = new Set<string>();
 
-    const matchedGlossary = bible.glossary
-      .filter((g) => lowerText.includes(g.sourceTerm.toLowerCase()))
-      .slice(0, 20)
-      .map((g) => ({
-        sourceTerm: g.sourceTerm,
-        targetTerm: g.targetTerm,
-        ...(g.note ? { note: g.note } : {})
-      }));
+    // First resolve explicit speakers via findWikiNode
+    for (const sp of speakerNames) {
+      const clean = (sp || '').trim();
+      if (!clean) continue;
+      const node = this.findWikiNode(wikiNodes, clean, 'character');
+      if (node && node.isCharacter && !seenTitles.has(node.title.toLowerCase())) {
+        seenTitles.add(node.title.toLowerCase());
+        matchedNodes.push(node);
+      }
+    }
+
+    // Then match any Wiki characters mentioned in the dialogue batch
+    if (matchedNodes.length < 10 && wikiNodes.size > 0) {
+      for (const node of wikiNodes.values()) {
+        if (!node.isCharacter) continue;
+        const lt = node.title.toLowerCase();
+        if (seenTitles.has(lt)) continue;
+        const firstWord = lt.split(/\s+/)[0];
+        const names = [lt, ...(firstWord.length >= 4 ? [firstWord] : []), ...node.aliases.map((a) => a.toLowerCase())];
+        const hit = names.some((n) => n.length >= 3 && (speakerSet.has(n) || lowerText.includes(n)));
+        if (hit) {
+          seenTitles.add(lt);
+          matchedNodes.push(node);
+          if (matchedNodes.length >= 10) break;
+        }
+      }
+    }
+
+    const matchedChars = matchedNodes.slice(0, 10).map((n) => ({
+      name: n.title,
+      gender: n.gender,
+      ...(n.personality ? { personality: n.personality.slice(0, 220) } : {}),
+      ...(!n.personality && n.summary ? { summary: n.summary.slice(0, 200) } : {}),
+      ...(n.relations.length > 0
+        ? {
+            relations: n.relations.slice(0, 6).map((r) => ({
+              targetName: r.targetTitle,
+              relation: r.relationLabel
+            }))
+          }
+        : {})
+    }));
 
     const ragHits = await this.queryRag(seriesId, batchText.slice(0, 1200), 3, volumeTag);
     const ragPassages = ragHits.map((h) => ({
@@ -1297,30 +1216,29 @@ export class SeriesBrainService {
       text: h.text.slice(0, 600)
     }));
 
-    if (matchedChars.length === 0 && matchedGlossary.length === 0 && ragPassages.length === 0) {
+    if (matchedChars.length === 0 && ragPassages.length === 0) {
       return null;
     }
 
     return {
-      seriesName: bible.name,
+      seriesName: series.name,
       characters: matchedChars,
-      glossary: matchedGlossary,
       ragPassages
     };
   }
 
-  private loadVisualCatalogEntries(bible: SeriesBible): Array<{
+  private loadVisualCatalogEntries(series: SeriesProfile): Array<{
     name: string;
     group: string;
     relPath: string;
     wikiPages: string[];
     searchHaystack: string;
   }> {
-    const cfg = bible.visualCatalog;
+    const cfg = series.visualCatalog;
     if (!cfg?.manifestPath || !cfg?.rootDir || !fs.existsSync(cfg.manifestPath)) {
       return [];
     }
-    const cached = this.visualCatalogCache.get(bible.id);
+    const cached = this.visualCatalogCache.get(series.id);
     if (cached && cached.manifestPath === cfg.manifestPath && cached.rootDir === cfg.rootDir) {
       return cached.entries;
     }
@@ -1369,7 +1287,7 @@ export class SeriesBrainService {
         entries.push({ name, group, relPath, wikiPages, searchHaystack });
       }
 
-      this.visualCatalogCache.set(bible.id, {
+      this.visualCatalogCache.set(series.id, {
         manifestPath: cfg.manifestPath,
         rootDir: cfg.rootDir,
         entries
@@ -1390,9 +1308,9 @@ export class SeriesBrainService {
     maxResults = 3,
     preferGroup?: 'portrait' | 'location' | 'scene'
   ): SeriesVisualCatalogHit[] {
-    const bible = this.getSeries(seriesId);
-    if (!bible?.visualCatalog) return [];
-    const entries = this.loadVisualCatalogEntries(bible);
+    const series = this.getSeries(seriesId);
+    if (!series?.visualCatalog) return [];
+    const entries = this.loadVisualCatalogEntries(series);
     if (entries.length === 0) return [];
 
     const cleanedTerms = Array.from(
@@ -1449,7 +1367,7 @@ export class SeriesBrainService {
         else if (lowerGroup.includes('light novel')) score += 1.5;
       }
 
-      const fullPath = path.join(bible.visualCatalog.rootDir, ent.relPath);
+      const fullPath = path.join(series.visualCatalog.rootDir, ent.relPath);
       if (!fs.existsSync(fullPath)) continue;
 
       scored.push({
@@ -1491,37 +1409,47 @@ export class SeriesBrainService {
       .trim();
   }
 
-  private loadWikiGraph(bible: SeriesBible): Map<
-    string,
-    {
-      title: string;
-      isCharacter: boolean;
-      isLocation: boolean;
-      appearance: string;
-      summary: string;
-      relations: Array<{ targetTitle: string; relationLabel: string }>;
+  private parseWikiAliases(wt: string): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const fieldMatches = wt.matchAll(
+      /^\|\s*(?:nickname|epithet|alias|aliases)\s*=\s*([\s\S]*?)(?=\n\||\n\}\}|$)/gim
+    );
+    for (const fm of fieldMatches) {
+      const cleaned = this.cleanWikiText(fm[1]);
+      for (const rawPart of cleaned.split(/,|;|\/|\n/)) {
+        const part = rawPart.replace(/\([^)]*\)/g, '').trim();
+        if (part.length < 2 || part.length > 42) continue;
+        const lower = part.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        out.push(part);
+        if (out.length >= 8) return out;
+      }
     }
-  > {
-    const wikiPath = bible.visualCatalog?.wikiJsonlPath;
+    return out;
+  }
+
+  private parseWikiGender(wt: string): 'female' | 'male' | 'unknown' {
+    const m = wt.match(/^\|\s*gender\s*=\s*([^\n|]+)/im);
+    if (!m) return 'unknown';
+    const val = this.cleanWikiText(m[1]).toLowerCase();
+    if (/\bfemale\b/.test(val)) return 'female';
+    if (/\bmale\b/.test(val)) return 'male';
+    return 'unknown';
+  }
+
+  private loadWikiGraph(series: SeriesProfile): Map<string, WikiNodeSummary> {
+    const wikiPath = series.visualCatalog?.wikiJsonlPath;
     if (!wikiPath || !fs.existsSync(wikiPath)) {
       return new Map();
     }
-    const cached = this.wikiGraphCache.get(bible.id);
+    const cached = this.wikiGraphCache.get(series.id);
     if (cached && cached.wikiJsonlPath === wikiPath) {
       return cached.nodesByLowerTitle;
     }
 
-    const nodes = new Map<
-      string,
-      {
-        title: string;
-        isCharacter: boolean;
-        isLocation: boolean;
-        appearance: string;
-        summary: string;
-        relations: Array<{ targetTitle: string; relationLabel: string }>;
-      }
-    >();
+    const nodes = new Map<string, WikiNodeSummary>();
 
     try {
       const lines = fs.readFileSync(wikiPath, 'utf-8').split(/\r?\n/);
@@ -1551,9 +1479,16 @@ export class SeriesBrainService {
           cats.includes('cities') ||
           cats.includes('villages');
 
+        const aliases = isCharacter ? this.parseWikiAliases(wt) : [];
+        const gender = isCharacter ? this.parseWikiGender(wt) : 'unknown';
+
         // Extract Appearance section
         const appMatch = wt.match(/==\s*Appearance\s*==([\s\S]*?)(?=\n==[^=]|$)/i);
         const appearance = appMatch ? this.cleanWikiText(appMatch[1]).slice(0, 480) : '';
+
+        // Extract Personality section
+        const persMatch = wt.match(/==\s*Personality\s*==([\s\S]*?)(?=\n==[^=]|$)/i);
+        const personality = persMatch ? this.cleanWikiText(persMatch[1]).slice(0, 420) : '';
 
         // Extract intro summary
         const introRaw = wt.split(/\n==/)[0] || '';
@@ -1581,15 +1516,18 @@ export class SeriesBrainService {
 
         nodes.set(title.toLowerCase(), {
           title,
+          aliases,
+          gender,
           isCharacter,
           isLocation,
           appearance,
+          personality,
           summary,
           relations
         });
       }
 
-      this.wikiGraphCache.set(bible.id, { wikiJsonlPath: wikiPath, nodesByLowerTitle: nodes });
+      this.wikiGraphCache.set(series.id, { wikiJsonlPath: wikiPath, nodesByLowerTitle: nodes });
     } catch {
       // ignore malformed wiki file
     }
@@ -1597,36 +1535,16 @@ export class SeriesBrainService {
   }
 
   private findWikiNode(
-    nodes: Map<
-      string,
-      {
-        title: string;
-        isCharacter: boolean;
-        isLocation: boolean;
-        appearance: string;
-        summary: string;
-        relations: Array<{ targetTitle: string; relationLabel: string }>;
-      }
-    >,
+    nodes: Map<string, WikiNodeSummary>,
     query: string,
     preferType?: 'character' | 'location'
-  ) {
+  ): WikiNodeSummary | null {
     const q = (query || '').trim().toLowerCase();
     if (q.length < 2) return null;
     const exact = nodes.get(q);
     if (exact) return exact;
 
-    let best: {
-      node: {
-        title: string;
-        isCharacter: boolean;
-        isLocation: boolean;
-        appearance: string;
-        summary: string;
-        relations: Array<{ targetTitle: string; relationLabel: string }>;
-      };
-      score: number;
-    } | null = null;
+    let best: { node: WikiNodeSummary; score: number } | null = null;
 
     const qTokens = tokenizeText(q).filter((t) => t.length >= 3);
     for (const [lt, node] of nodes.entries()) {
@@ -1634,7 +1552,10 @@ export class SeriesBrainService {
       if (lt.startsWith(q + ' ') || lt.endsWith(' ' + q)) score += 12;
       else if (lt.includes(q)) score += 8;
       else if (q.includes(lt) && lt.length >= 4) score += 7;
-      else if (qTokens.length > 0) {
+      else if (node.aliases.some((a) => a.toLowerCase() === q)) score += 11;
+      else if (node.aliases.some((a) => a.toLowerCase().includes(q) || (a.length >= 4 && q.includes(a.toLowerCase())))) {
+        score += 7;
+      } else if (qTokens.length > 0) {
         const hits = qTokens.filter((t) => lt.includes(t)).length;
         if (hits === qTokens.length) score += 6;
         else if (hits > 0 && hits / qTokens.length >= 0.6) score += 3.5;
@@ -1672,9 +1593,9 @@ export class SeriesBrainService {
 
   /**
    * Builds visual character specs, ref image paths, locations, color visual catalog refs,
-   * and LN/Wiki visual/atmosphere excerpts for Manga Colorization.
-   * Dynamically prioritizes characters & locations detected on the page (via VLM scene analysis
-   * or user customPrompt) instead of blindly taking the first N characters.
+   * and LN/Wiki visual/atmosphere excerpts for Manga Colorization (100% Wiki-First).
+   * Dynamically resolves detected characters, locations, and 2-hop Wiki relations from
+   * the linked Wiki JSONL + Visual Catalog + LN RAG.
    */
   async buildMangaColorizeContext(
     seriesId: string,
@@ -1683,131 +1604,57 @@ export class SeriesBrainService {
     volumeTag?: string,
     detectedScene?: MangaDetectedSceneHint | null
   ): Promise<SeriesMangaContext | null> {
-    const bible = this.getSeries(seriesId);
-    if (!bible) return null;
+    const series = this.getSeries(seriesId);
+    if (!series) return null;
 
     const existingLower = new Set(existingChapterCharNames.map((n) => n.trim().toLowerCase()));
     const lowerHint = (queryHint || '').toLowerCase();
-    const detectedCharTerms = (detectedScene?.characters || [])
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-    const detectedLocLower = (detectedScene?.location || '').trim().toLowerCase();
-    const visualKeywords = (detectedScene?.visualKeywords || [])
-      .map((s) => s.trim())
-      .filter(Boolean);
 
-    // Score and strictly filter characters matching detectedScene or queryHint.
-    // NEVER pad with unrelated priority=0 characters!
-    const scoredChars = bible.characters
-      .filter((c) => !existingLower.has(c.name.toLowerCase()))
-      .map((c, idx) => {
-        const allNames = [c.name, ...c.aliases]
-          .map((n) => n.trim().toLowerCase())
-          .filter((n) => n.length >= 2);
-        const firstWord = c.name.trim().toLowerCase().split(/\s+/)[0];
-
-        let priority = 0;
-        for (const dt of detectedCharTerms) {
-          if (allNames.some((n) => n === dt)) {
-            priority += 20;
-          } else if (allNames.some((n) => n.includes(dt) || dt.includes(n))) {
-            priority += 12;
-          } else if (firstWord.length >= 3 && (dt === firstWord || dt.includes(firstWord))) {
-            priority += 8;
-          }
-        }
-        if (lowerHint && allNames.some((n) => n.length >= 3 && lowerHint.includes(n))) {
-          priority += 10;
-        }
-        return { c, idx, priority };
-      })
-      .filter((x) => x.priority > 0)
-      .sort((a, b) => b.priority - a.priority || a.idx - b.idx);
-
-    const prioritizedChars: SeriesMangaContext['characters'] = scoredChars.slice(0, 6).map(({ c }) => {
-      let validRef = c.refImagePaths.find((p) => p && fs.existsSync(p));
-      if (!validRef && bible.visualCatalog) {
-        const catHit = this.searchVisualCatalog(
-          seriesId,
-          [c.name, ...c.aliases.slice(0, 2)],
-          1,
-          'portrait'
-        )[0];
-        if (catHit) validRef = catHit.path;
-      }
-      const extraNotes = [
-        c.visual.auraColor ? `Aura/Magic: ${c.visual.auraColor}` : '',
-        c.visual.notes || ''
-      ]
-        .filter(Boolean)
-        .join('; ');
-      return {
-        name: c.name,
-        hairColor: c.visual.hairColor,
-        eyeColor: c.visual.eyeColor,
-        outfitColor: c.visual.outfitColor,
-        skinTone: c.visual.skinTone,
-        notes: extraNotes || undefined,
-        referenceImagePath: validRef
-      };
-    });
-
-    // Strictly match locations against detectedScene.location + queryHint.
-    // NEVER send unrelated fallback locations!
-    const locHaystack = `${detectedLocLower} ${lowerHint}`.trim();
-    const scoredLocations = bible.locations
-      .map((l, idx) => {
-        const ln = l.name.toLowerCase();
-        const locTokens = tokenizeText(ln).filter((t) => t.length >= 4);
-        let score = 0;
-        if (locHaystack) {
-          if (locHaystack.includes(ln)) score += 15;
-          for (const t of locTokens) {
-            if (locHaystack.includes(t)) score += 4;
-          }
-        }
-        return { l, idx, score };
-      })
-      .filter((x) => x.score >= 4)
-      .sort((a, b) => b.score - a.score || a.idx - b.idx);
-
-    const matchedLocations = scoredLocations.slice(0, 2).map(({ l }) => ({
-      name: l.name,
-      visualAtmosphere: l.visualAtmosphere,
-      paletteNotes: l.paletteNotes,
-      refImagePath: l.refImagePath && fs.existsSync(l.refImagePath) ? l.refImagePath : undefined
-    }));
-
-    // Collect color scene/location reference images ONLY if a location was actually matched
+    const prioritizedChars: SeriesMangaContext['characters'] = [];
+    const matchedLocations: SeriesMangaContext['locations'] = [];
     const sceneRefImages: Array<{ label: string; path: string }> = [];
     const wikiGraphHops: WikiGraphHopTrace[] = [];
-    const usedRefPaths = new Set(
-      prioritizedChars.map((c) => c.referenceImagePath).filter((p): p is string => !!p)
-    );
+    const usedRefPaths = new Set<string>();
 
-    // --- 2-HOP WIKI KNOWLEDGE GRAPH & VISUAL RESOLUTION ---
-    // Don't limit to bible.json! Directly resolve any detected character, location,
-    // or character's parents/family from the full Wiki JSONL + 3,006-image catalog.
-    const wikiNodes = this.loadWikiGraph(bible);
+    // --- WIKI-FIRST 2-HOP KNOWLEDGE GRAPH & VISUAL RESOLUTION ---
+    const wikiNodes = this.loadWikiGraph(series);
     if (wikiNodes.size > 0) {
-      const includedCharNames = new Set(prioritizedChars.map((c) => c.name.toLowerCase()));
-      const matchedWikiCharNodes: Array<{
-        title: string;
-        isCharacter: boolean;
-        isLocation: boolean;
-        appearance: string;
-        summary: string;
-        relations: Array<{ targetTitle: string; relationLabel: string }>;
-      }> = [];
+      const includedCharNames = new Set<string>();
+      const matchedWikiCharNodes: WikiNodeSummary[] = [];
 
-      // Hop 1A: Resolve ALL detected characters directly in the full Wiki
-      for (const rawChar of detectedScene?.characters || []) {
+      const candidateCharTerms = [...(detectedScene?.characters || [])];
+      if (lowerHint) {
+        for (const node of wikiNodes.values()) {
+          if (!node.isCharacter) continue;
+          const lt = node.title.toLowerCase();
+          if (
+            (lt.length >= 4 && lowerHint.includes(lt)) ||
+            node.aliases.some((a) => a.length >= 4 && lowerHint.includes(a.toLowerCase()))
+          ) {
+            candidateCharTerms.push(node.title);
+          }
+        }
+      }
+
+      // Hop 1A: Resolve ALL detected / hinted characters directly in the full Wiki
+      for (const rawChar of candidateCharTerms) {
         const node = this.findWikiNode(wikiNodes, rawChar, 'character');
         if (!node) continue;
-        matchedWikiCharNodes.push(node);
+        if (!matchedWikiCharNodes.some((n) => n.title.toLowerCase() === node.title.toLowerCase())) {
+          matchedWikiCharNodes.push(node);
+        }
 
-        if (!includedCharNames.has(node.title.toLowerCase()) && !existingLower.has(node.title.toLowerCase())) {
-          const catHit = this.searchVisualCatalog(seriesId, [node.title], 1, 'portrait')[0];
+        if (
+          !includedCharNames.has(node.title.toLowerCase()) &&
+          !existingLower.has(node.title.toLowerCase()) &&
+          prioritizedChars.length < 6
+        ) {
+          const catHit = this.searchVisualCatalog(
+            seriesId,
+            [node.title, ...node.aliases.slice(0, 2)],
+            1,
+            'portrait'
+          )[0];
           const refPath = catHit && !usedRefPaths.has(catHit.path) ? catHit.path : undefined;
           if (refPath) usedRefPaths.add(refPath);
           prioritizedChars.push({
@@ -1826,26 +1673,19 @@ export class SeriesBrainService {
         }
       }
 
-      // Hop 1B: Resolve detected location directly in the full Wiki (even if not in bible.locations!)
+      // Hop 1B: Resolve detected location directly in the full Wiki
       const rawLoc = (detectedScene?.location || '').trim();
       if (rawLoc) {
         const locNode = this.findWikiNode(wikiNodes, rawLoc, 'location');
         if (locNode) {
-          const alreadyHasLoc = matchedLocations.some(
-            (l) => l.name.toLowerCase().includes(locNode.title.toLowerCase()) || locNode.title.toLowerCase().includes(l.name.toLowerCase())
-          );
           const locImgHit = this.searchVisualCatalog(seriesId, [locNode.title, rawLoc], 1, 'location')[0];
           const locRefPath = locImgHit && !usedRefPaths.has(locImgHit.path) ? locImgHit.path : undefined;
-          if (!alreadyHasLoc) {
-            matchedLocations.unshift({
-              name: locNode.title,
-              visualAtmosphere: (locNode.appearance || locNode.summary).slice(0, 260) || locNode.title,
-              paletteNotes: undefined,
-              refImagePath: locRefPath
-            });
-          } else if (locRefPath && !matchedLocations[0].refImagePath) {
-            matchedLocations[0].refImagePath = locRefPath;
-          }
+          matchedLocations.push({
+            name: locNode.title,
+            visualAtmosphere: (locNode.appearance || locNode.summary).slice(0, 260) || locNode.title,
+            paletteNotes: undefined,
+            refImagePath: locRefPath
+          });
           wikiGraphHops.push({
             source: rawLoc,
             target: locNode.title,
@@ -1865,7 +1705,7 @@ export class SeriesBrainService {
         .join(' ')
         .trim();
 
-      if (clueText && matchedWikiCharNodes.length > 0) {
+      if (clueText && matchedWikiCharNodes.length > 0 && prioritizedChars.length < 6) {
         for (const baseNode of matchedWikiCharNodes.slice(0, 2)) {
           for (const rel of baseNode.relations) {
             if (!this.relationMatchesClue(rel.relationLabel, clueText)) continue;
@@ -1873,25 +1713,19 @@ export class SeriesBrainService {
             if (!relNode) continue;
             if (includedCharNames.has(relNode.title.toLowerCase())) continue;
 
-            // Check if bible has this relative first, else pull directly from Wiki + visual catalog
-            const bibleMatch = bible.characters.find(
-              (c) => c.name.toLowerCase() === relNode.title.toLowerCase()
-            );
-            let refPath = bibleMatch?.refImagePaths.find((p) => p && fs.existsSync(p));
-            if (!refPath) {
-              const catHit = this.searchVisualCatalog(seriesId, [relNode.title], 1, 'portrait')[0];
-              if (catHit) refPath = catHit.path;
-            }
+            const catHit = this.searchVisualCatalog(
+              seriesId,
+              [relNode.title, ...relNode.aliases.slice(0, 2)],
+              1,
+              'portrait'
+            )[0];
+            let refPath: string | undefined = catHit?.path;
             if (refPath && usedRefPaths.has(refPath)) refPath = undefined;
             if (refPath) usedRefPaths.add(refPath);
 
             prioritizedChars.push({
               name: relNode.title,
-              hairColor: bibleMatch?.visual.hairColor,
-              eyeColor: bibleMatch?.visual.eyeColor,
-              outfitColor: bibleMatch?.visual.outfitColor,
-              skinTone: bibleMatch?.visual.skinTone,
-              notes: (bibleMatch?.visual.notes || relNode.appearance || relNode.summary).slice(0, 240) || undefined,
+              notes: (relNode.appearance || relNode.summary).slice(0, 240) || undefined,
               referenceImagePath: refPath
             });
             includedCharNames.add(relNode.title.toLowerCase());
@@ -1917,7 +1751,7 @@ export class SeriesBrainService {
       }
     }
 
-    if (bible.visualCatalog && sceneRefImages.length === 0 && (detectedScene?.location || matchedLocations.length > 0)) {
+    if (series.visualCatalog && sceneRefImages.length === 0 && (detectedScene?.location || matchedLocations.length > 0)) {
       const catalogTerms = [
         ...(detectedScene?.location ? [detectedScene.location] : []),
         ...matchedLocations.map((l) => l.name)
@@ -1934,7 +1768,6 @@ export class SeriesBrainService {
     }
 
     // Query RAG ONLY when we actually have matched characters, location, or explicit user prompt.
-    // Prefer the structured Wiki lore document (visual/appearance entries) over random LN dialogue.
     const ragQueryTerms = [
       ...prioritizedChars.slice(0, 3).map((c) => c.name),
       ...(detectedScene?.location ? [detectedScene.location] : []),
@@ -1944,14 +1777,13 @@ export class SeriesBrainService {
 
     let ragPassages: Array<{ docTitle: string; volumeTag?: string; text: string }> = [];
     if (ragQueryTerms.length > 0) {
-      const hasWikiDoc = (bible.documents || []).some(
+      const hasWikiDoc = (series.documents || []).some(
         (d) => (d.volumeTag || '').toLowerCase() === 'wiki'
       );
       const targetVol = volumeTag || (hasWikiDoc ? 'Wiki' : undefined);
       const ragQuery = `${ragQueryTerms.join(' ')} appearance hair eyes outfit color`;
       const rawHits = await this.queryRag(seriesId, ragQuery, 3, targetVol);
 
-      // Verify hit actually mentions at least one matched character/location token
       const verifyTokens = tokenizeText(ragQueryTerms.join(' ')).filter((t) => t.length >= 3);
       const filteredHits = rawHits.filter((h) => {
         const lt = h.text.toLowerCase();
@@ -1970,7 +1802,7 @@ export class SeriesBrainService {
     }
     if (matchedLocations.length > 0) {
       promptParts.push(
-        `Series "${bible.name}" Location & Lighting Reference: ` +
+        `Series "${series.name}" Location & Lighting Reference: ` +
           matchedLocations
             .map(
               (l) =>
@@ -1987,7 +1819,7 @@ export class SeriesBrainService {
     }
 
     return {
-      seriesName: bible.name,
+      seriesName: series.name,
       characters: prioritizedChars,
       locations: matchedLocations,
       sceneRefImages,

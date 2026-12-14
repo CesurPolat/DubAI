@@ -32,10 +32,10 @@ import {
   VoiceCatalogStatus
 } from './services/voice-calibration.service';
 import {
-  SeriesBible,
-  SeriesExtractResult,
+  SeriesProfile,
   SeriesRagHit,
-  SeriesSummary
+  SeriesSummary,
+  WikiSearchHit
 } from './services/series-brain.service';
 import { McpServerStatus, McpSyncEvent } from './services/mcp-server.service';
 import {
@@ -118,21 +118,27 @@ export interface IAPIs {
   MangaGetOpenRouterCredits: () => Promise<OpenRouterCreditsSummary>;
   OnMangaProgress: (cb: (event: MangaProgressEvent) => void) => () => void;
 
-  // Series Brain (Shared Manga + Anime Lore & LN RAG)
+  // Series Brain (Wiki-First Shared Manga + Anime Lore & LN RAG)
   SeriesList: () => Promise<SeriesSummary[]>;
-  SeriesGet: (seriesId: string) => Promise<SeriesBible | null>;
-  SeriesCreate: (name: string, description?: string) => Promise<SeriesBible>;
-  SeriesUpdate: (bible: SeriesBible) => Promise<SeriesBible>;
+  SeriesGet: (seriesId: string) => Promise<SeriesProfile | null>;
+  SeriesCreate: (name: string, description?: string) => Promise<SeriesProfile>;
+  SeriesUpdate: (series: SeriesProfile) => Promise<SeriesProfile>;
   SeriesDelete: (seriesId: string) => Promise<boolean>;
-  SeriesImportRefImage: (seriesId: string) => Promise<string | null>;
+  SeriesSelectWikiFile: (seriesId: string) => Promise<SeriesProfile | null>;
+  SeriesSelectVisualCatalogDir: (seriesId: string) => Promise<SeriesProfile | null>;
+  SeriesSearchWiki: (
+    seriesId: string,
+    query?: string,
+    type?: 'all' | 'character' | 'location',
+    limit?: number
+  ) => Promise<WikiSearchHit[]>;
   SeriesImportDocument: (
     seriesId: string,
     volumeTag?: string,
     filePath?: string
-  ) => Promise<SeriesBible | null>;
-  SeriesDeleteDocument: (seriesId: string, docId: string) => Promise<SeriesBible | null>;
-  SeriesEmbedIndex: (seriesId: string) => Promise<SeriesBible>;
-  SeriesExtractBibleFromLn: (seriesId: string, docId?: string) => Promise<SeriesExtractResult>;
+  ) => Promise<SeriesProfile | null>;
+  SeriesDeleteDocument: (seriesId: string, docId: string) => Promise<SeriesProfile | null>;
+  SeriesEmbedIndex: (seriesId: string) => Promise<SeriesProfile>;
   SeriesQueryRag: (
     seriesId: string,
     query: string,
@@ -243,21 +249,27 @@ const APIs: IAPIs = {
     return () => ipcRenderer.removeListener('manga:progress', listener);
   },
 
-  // Series Brain (Shared Manga + Anime Lore & LN RAG)
+  // Series Brain (Wiki-First Shared Manga + Anime Lore & LN RAG)
   SeriesList: () => ipcRenderer.invoke('seriesList'),
   SeriesGet: (seriesId: string) => ipcRenderer.invoke('seriesGet', seriesId),
   SeriesCreate: (name: string, description?: string) =>
     ipcRenderer.invoke('seriesCreate', name, description),
-  SeriesUpdate: (bible: SeriesBible) => ipcRenderer.invoke('seriesUpdate', bible),
+  SeriesUpdate: (series: SeriesProfile) => ipcRenderer.invoke('seriesUpdate', series),
   SeriesDelete: (seriesId: string) => ipcRenderer.invoke('seriesDelete', seriesId),
-  SeriesImportRefImage: (seriesId: string) => ipcRenderer.invoke('seriesImportRefImage', seriesId),
+  SeriesSelectWikiFile: (seriesId: string) => ipcRenderer.invoke('seriesSelectWikiFile', seriesId),
+  SeriesSelectVisualCatalogDir: (seriesId: string) =>
+    ipcRenderer.invoke('seriesSelectVisualCatalogDir', seriesId),
+  SeriesSearchWiki: (
+    seriesId: string,
+    query?: string,
+    type?: 'all' | 'character' | 'location',
+    limit?: number
+  ) => ipcRenderer.invoke('seriesSearchWiki', seriesId, query, type, limit),
   SeriesImportDocument: (seriesId: string, volumeTag?: string, filePath?: string) =>
     ipcRenderer.invoke('seriesImportDocument', seriesId, volumeTag, filePath),
   SeriesDeleteDocument: (seriesId: string, docId: string) =>
     ipcRenderer.invoke('seriesDeleteDocument', seriesId, docId),
   SeriesEmbedIndex: (seriesId: string) => ipcRenderer.invoke('seriesEmbedIndex', seriesId),
-  SeriesExtractBibleFromLn: (seriesId: string, docId?: string) =>
-    ipcRenderer.invoke('seriesExtractBibleFromLn', seriesId, docId),
   SeriesQueryRag: (seriesId: string, query: string, topK?: number, volumeTag?: string) =>
     ipcRenderer.invoke('seriesQueryRag', seriesId, query, topK, volumeTag),
 

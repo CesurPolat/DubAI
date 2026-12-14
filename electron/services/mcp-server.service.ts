@@ -2,13 +2,7 @@ import * as http from 'http';
 import * as crypto from 'crypto';
 import { ipcMain, WebContents } from 'electron';
 import { DubbingService } from './dubbing.service';
-import {
-  SeriesBrainService,
-  SeriesCharacter,
-  SeriesCharacterRelation,
-  SeriesGlossaryItem,
-  SeriesLocation
-} from './series-brain.service';
+import { SeriesBrainService } from './series-brain.service';
 import { MangaService } from './manga.service';
 import {
   GEMINI_VOICE_CATALOG,
@@ -252,16 +246,16 @@ const MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'list_series',
     description:
-      'List all Series Brain bibles (shared anime/manga lore, character visual profiles, glossary, locations, LN RAG docs).',
+      'List all Series Brain profiles (Wiki-first anime/manga knowledge graph, visual catalog, and LN RAG docs).',
     inputSchema: {
       type: 'object',
       properties: {}
     }
   },
   {
-    name: 'get_series_bible',
+    name: 'get_series',
     description:
-      'Read the full Series Bible (characters, sen/siz relations, visual specs, glossary, locations, LN documents) for a series.',
+      'Read a Series Brain profile (Wiki JSONL path, visual catalog config, and indexed LN documents).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -272,7 +266,7 @@ const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'create_series',
-    description: 'Create a new Series Brain bible and live-sync the UI.',
+    description: 'Create a new Wiki-first Series Brain profile and live-sync the UI.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -283,122 +277,24 @@ const MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
-    name: 'upsert_series_characters',
+    name: 'search_series_wiki',
     description:
-      'Insert or merge-update characters in a Series Bible (matched by name/aliases). Updates visual traits, speechStyle, sen/siz relations, and preferredVoice.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        seriesId: { type: 'string', description: 'Target Series ID.' },
-        characters: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string' },
-              aliases: { type: 'array', items: { type: 'string' } },
-              gender: { type: 'string', enum: ['female', 'male', 'unknown'] },
-              ageGroup: { type: 'string', enum: ['child', 'young', 'adult', 'mature'] },
-              personality: { type: 'string' },
-              speechStyle: { type: 'string' },
-              preferredVoice: { type: 'string' },
-              volumeTag: { type: 'string' },
-              relations: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    targetName: { type: 'string' },
-                    formality: { type: 'string', enum: ['sen', 'siz'] },
-                    note: { type: 'string' }
-                  },
-                  required: ['targetName', 'formality']
-                }
-              },
-              visual: {
-                type: 'object',
-                properties: {
-                  hairColor: { type: 'string' },
-                  eyeColor: { type: 'string' },
-                  outfitColor: { type: 'string' },
-                  skinTone: { type: 'string' },
-                  auraColor: { type: 'string' },
-                  notes: { type: 'string' }
-                }
-              }
-            },
-            required: ['name']
-          }
-        }
-      },
-      required: ['seriesId', 'characters']
-    }
-  },
-  {
-    name: 'add_series_glossary',
-    description: 'Add or update terminology entries in a Series Bible glossary.',
+      'Search characters and locations directly in the series linked Wiki JSONL (returns gender, appearance, personality, relations, and visual catalog ref image).',
     inputSchema: {
       type: 'object',
       properties: {
         seriesId: { type: 'string' },
-        items: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              sourceTerm: { type: 'string' },
-              targetTerm: { type: 'string' },
-              category: { type: 'string', enum: ['skill', 'place', 'title', 'item', 'other'] },
-              note: { type: 'string' }
-            },
-            required: ['sourceTerm', 'targetTerm']
-          }
-        }
+        query: { type: 'string', description: 'Optional search term (empty returns top characters/locations).' },
+        type: { type: 'string', enum: ['all', 'character', 'location'] },
+        limit: { type: 'number', description: 'Max hits (1-50, default 15).' }
       },
-      required: ['seriesId', 'items']
-    }
-  },
-  {
-    name: 'add_series_locations',
-    description: 'Add or update locations (visual atmosphere and palette notes) in a Series Bible.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        seriesId: { type: 'string' },
-        locations: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string' },
-              visualAtmosphere: { type: 'string' },
-              paletteNotes: { type: 'string' }
-            },
-            required: ['name', 'visualAtmosphere']
-          }
-        }
-      },
-      required: ['seriesId', 'locations']
-    }
-  },
-  {
-    name: 'download_character_ref_image',
-    description:
-      'Download a character reference image from an http(s) URL and attach it to a character in a Series Bible.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        seriesId: { type: 'string' },
-        characterName: { type: 'string' },
-        imageUrl: { type: 'string' }
-      },
-      required: ['seriesId', 'characterName', 'imageUrl']
+      required: ['seriesId']
     }
   },
   {
     name: 'search_series_rag',
     description:
-      'Search indexed Light Novel documents in a Series Bible using hybrid/BM25 RAG.',
+      'Search indexed Light Novel documents in a Series Brain using hybrid/BM25 RAG.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -841,21 +737,15 @@ export class McpServerService {
         return this.toolTranslateSegments(args);
       case 'list_series':
         return this.seriesBrainService.listSeries();
-      case 'get_series_bible':
-        return this.toolGetSeriesBible(String(args['seriesId'] || ''));
+      case 'get_series':
+        return this.toolGetSeries(String(args['seriesId'] || ''));
       case 'create_series':
         return this.toolCreateSeries(
           String(args['name'] || ''),
           typeof args['description'] === 'string' ? args['description'] : ''
         );
-      case 'upsert_series_characters':
-        return this.toolUpsertSeriesCharacters(args);
-      case 'add_series_glossary':
-        return this.toolAddSeriesGlossary(args);
-      case 'add_series_locations':
-        return this.toolAddSeriesLocations(args);
-      case 'download_character_ref_image':
-        return this.toolDownloadCharacterRefImage(args);
+      case 'search_series_wiki':
+        return this.toolSearchSeriesWiki(args);
       case 'search_series_rag':
         return this.toolSearchSeriesRag(args);
       case 'get_manga_state':
@@ -1180,10 +1070,10 @@ export class McpServerService {
     return { projectId: proj.id, translatedCount: count };
   }
 
-  private toolGetSeriesBible(seriesId: string): unknown {
-    const bible = this.seriesBrainService.getSeries(seriesId);
-    if (!bible) throw new Error(`Seri bulunamadı: ${seriesId}`);
-    return bible;
+  private toolGetSeries(seriesId: string): unknown {
+    const series = this.seriesBrainService.getSeries(seriesId);
+    if (!series) throw new Error(`Seri bulunamadı: ${seriesId}`);
+    return series;
   }
 
   private toolCreateSeries(name: string, description = ''): unknown {
@@ -1194,267 +1084,15 @@ export class McpServerService {
     return created;
   }
 
-  private toolUpsertSeriesCharacters(args: Record<string, unknown>): unknown {
+  private toolSearchSeriesWiki(args: Record<string, unknown>): unknown {
     const seriesId = String(args['seriesId'] || '').trim();
-    const bible = this.seriesBrainService.getSeries(seriesId);
-    if (!bible) throw new Error(`Seri bulunamadı: ${seriesId}`);
-
-    const incomingList = Array.isArray(args['characters'])
-      ? (args['characters'] as Array<Record<string, unknown>>)
-      : [];
-    if (incomingList.length === 0) throw new Error('characters dizisi boş olamaz.');
-
-    let added = 0;
-    let updated = 0;
-
-    for (const raw of incomingList) {
-      const name = String(raw['name'] || '').trim();
-      if (!name) continue;
-      const nameLower = name.toLowerCase();
-      const incomingAliases = Array.isArray(raw['aliases'])
-        ? raw['aliases'].map((a) => String(a).trim()).filter(Boolean)
-        : [];
-
-      const existing = bible.characters.find(
-        (c) =>
-          c.name.toLowerCase() === nameLower ||
-          c.aliases.some((a) => a.toLowerCase() === nameLower) ||
-          incomingAliases.some((a) => a.toLowerCase() === c.name.toLowerCase())
-      );
-
-      const visualRaw = (raw['visual'] as Record<string, unknown>) || {};
-      const relationsRaw = Array.isArray(raw['relations'])
-        ? (raw['relations'] as SeriesCharacterRelation[])
-        : [];
-
-      if (existing) {
-        const aliasSet = new Set([...existing.aliases, ...incomingAliases]);
-        aliasSet.delete(existing.name);
-        existing.aliases = Array.from(aliasSet);
-        if (raw['gender'] === 'female' || raw['gender'] === 'male' || raw['gender'] === 'unknown') {
-          existing.gender = raw['gender'];
-        }
-        if (
-          raw['ageGroup'] === 'child' ||
-          raw['ageGroup'] === 'young' ||
-          raw['ageGroup'] === 'adult' ||
-          raw['ageGroup'] === 'mature'
-        ) {
-          existing.ageGroup = raw['ageGroup'];
-        }
-        if (typeof raw['personality'] === 'string' && raw['personality'].trim()) {
-          existing.personality = raw['personality'].trim();
-        }
-        if (typeof raw['speechStyle'] === 'string' && raw['speechStyle'].trim()) {
-          existing.speechStyle = raw['speechStyle'].trim();
-        }
-        if (typeof raw['preferredVoice'] === 'string' && raw['preferredVoice'].trim()) {
-          existing.preferredVoice = raw['preferredVoice'].trim();
-        }
-        if (typeof raw['volumeTag'] === 'string' && raw['volumeTag'].trim()) {
-          existing.volumeTag = raw['volumeTag'].trim();
-        }
-        existing.visual = {
-          ...existing.visual,
-          ...(typeof visualRaw['hairColor'] === 'string' ? { hairColor: visualRaw['hairColor'] } : {}),
-          ...(typeof visualRaw['eyeColor'] === 'string' ? { eyeColor: visualRaw['eyeColor'] } : {}),
-          ...(typeof visualRaw['outfitColor'] === 'string' ? { outfitColor: visualRaw['outfitColor'] } : {}),
-          ...(typeof visualRaw['skinTone'] === 'string' ? { skinTone: visualRaw['skinTone'] } : {}),
-          ...(typeof visualRaw['auraColor'] === 'string' ? { auraColor: visualRaw['auraColor'] } : {}),
-          ...(typeof visualRaw['notes'] === 'string' ? { notes: visualRaw['notes'] } : {})
-        };
-        for (const rel of relationsRaw) {
-          if (!rel?.targetName) continue;
-          const idx = existing.relations.findIndex(
-            (r) => r.targetName.toLowerCase() === rel.targetName.toLowerCase()
-          );
-          if (idx >= 0) existing.relations[idx] = rel;
-          else existing.relations.push(rel);
-        }
-        updated++;
-      } else {
-        const created: SeriesCharacter = {
-          id: makeId('char'),
-          name,
-          aliases: incomingAliases,
-          gender:
-            raw['gender'] === 'female' || raw['gender'] === 'male' ? raw['gender'] : 'unknown',
-          ageGroup:
-            raw['ageGroup'] === 'child' ||
-            raw['ageGroup'] === 'young' ||
-            raw['ageGroup'] === 'adult' ||
-            raw['ageGroup'] === 'mature'
-              ? raw['ageGroup']
-              : 'young',
-          personality: typeof raw['personality'] === 'string' ? raw['personality'] : undefined,
-          speechStyle: typeof raw['speechStyle'] === 'string' ? raw['speechStyle'] : undefined,
-          preferredVoice:
-            typeof raw['preferredVoice'] === 'string' ? raw['preferredVoice'] : undefined,
-          volumeTag: typeof raw['volumeTag'] === 'string' ? raw['volumeTag'] : undefined,
-          relations: relationsRaw,
-          visual: {
-            hairColor: typeof visualRaw['hairColor'] === 'string' ? visualRaw['hairColor'] : undefined,
-            eyeColor: typeof visualRaw['eyeColor'] === 'string' ? visualRaw['eyeColor'] : undefined,
-            outfitColor:
-              typeof visualRaw['outfitColor'] === 'string' ? visualRaw['outfitColor'] : undefined,
-            skinTone: typeof visualRaw['skinTone'] === 'string' ? visualRaw['skinTone'] : undefined,
-            auraColor: typeof visualRaw['auraColor'] === 'string' ? visualRaw['auraColor'] : undefined,
-            notes: typeof visualRaw['notes'] === 'string' ? visualRaw['notes'] : undefined
-          },
-          refImagePaths: []
-        };
-        bible.characters.push(created);
-        added++;
-      }
-    }
-
-    this.seriesBrainService.saveSeries(bible);
-    this.emitSync({
-      scope: 'series',
-      seriesId: bible.id,
-      reason: `MCP upserted characters (+${added}, ~${updated})`
-    });
-
-    return { seriesId: bible.id, added, updated, totalCharacters: bible.characters.length };
-  }
-
-  private toolAddSeriesGlossary(args: Record<string, unknown>): unknown {
-    const seriesId = String(args['seriesId'] || '').trim();
-    const bible = this.seriesBrainService.getSeries(seriesId);
-    if (!bible) throw new Error(`Seri bulunamadı: ${seriesId}`);
-
-    const items = Array.isArray(args['items'])
-      ? (args['items'] as Array<Record<string, unknown>>)
-      : [];
-    let added = 0;
-    let updated = 0;
-
-    for (const raw of items) {
-      const sourceTerm = String(raw['sourceTerm'] || '').trim();
-      const targetTerm = String(raw['targetTerm'] || '').trim();
-      if (!sourceTerm || !targetTerm) continue;
-      const category =
-        raw['category'] === 'skill' ||
-        raw['category'] === 'place' ||
-        raw['category'] === 'title' ||
-        raw['category'] === 'item'
-          ? raw['category']
-          : 'other';
-      const note = typeof raw['note'] === 'string' ? raw['note'] : undefined;
-
-      const existing = bible.glossary.find(
-        (g) => g.sourceTerm.toLowerCase() === sourceTerm.toLowerCase()
-      );
-      if (existing) {
-        existing.targetTerm = targetTerm;
-        existing.category = category;
-        if (note !== undefined) existing.note = note;
-        updated++;
-      } else {
-        const entry: SeriesGlossaryItem = {
-          id: makeId('gloss'),
-          sourceTerm,
-          targetTerm,
-          category,
-          note
-        };
-        bible.glossary.push(entry);
-        added++;
-      }
-    }
-
-    this.seriesBrainService.saveSeries(bible);
-    this.emitSync({ scope: 'series', seriesId: bible.id, reason: 'MCP updated glossary' });
-    return { seriesId: bible.id, added, updated, totalGlossary: bible.glossary.length };
-  }
-
-  private toolAddSeriesLocations(args: Record<string, unknown>): unknown {
-    const seriesId = String(args['seriesId'] || '').trim();
-    const bible = this.seriesBrainService.getSeries(seriesId);
-    if (!bible) throw new Error(`Seri bulunamadı: ${seriesId}`);
-
-    const locations = Array.isArray(args['locations'])
-      ? (args['locations'] as Array<Record<string, unknown>>)
-      : [];
-    let added = 0;
-    let updated = 0;
-
-    for (const raw of locations) {
-      const name = String(raw['name'] || '').trim();
-      const visualAtmosphere = String(raw['visualAtmosphere'] || '').trim();
-      if (!name || !visualAtmosphere) continue;
-      const paletteNotes = typeof raw['paletteNotes'] === 'string' ? raw['paletteNotes'] : undefined;
-
-      const existing = bible.locations.find((l) => l.name.toLowerCase() === name.toLowerCase());
-      if (existing) {
-        existing.visualAtmosphere = visualAtmosphere;
-        if (paletteNotes !== undefined) existing.paletteNotes = paletteNotes;
-        updated++;
-      } else {
-        const loc: SeriesLocation = {
-          id: makeId('loc'),
-          name,
-          visualAtmosphere,
-          paletteNotes
-        };
-        bible.locations.push(loc);
-        added++;
-      }
-    }
-
-    this.seriesBrainService.saveSeries(bible);
-    this.emitSync({ scope: 'series', seriesId: bible.id, reason: 'MCP updated locations' });
-    return { seriesId: bible.id, added, updated, totalLocations: bible.locations.length };
-  }
-
-  private async toolDownloadCharacterRefImage(args: Record<string, unknown>): Promise<unknown> {
-    const seriesId = String(args['seriesId'] || '').trim();
-    const characterName = String(args['characterName'] || '').trim();
-    const imageUrl = String(args['imageUrl'] || '').trim();
-
-    if (!seriesId || !characterName || !imageUrl) {
-      throw new Error('seriesId, characterName ve imageUrl zorunludur.');
-    }
-
-    const bible = this.seriesBrainService.getSeries(seriesId);
-    if (!bible) throw new Error(`Seri bulunamadı: ${seriesId}`);
-
-    const charLower = characterName.toLowerCase();
-    const char = bible.characters.find(
-      (c) =>
-        c.name.toLowerCase() === charLower ||
-        c.aliases.some((a) => a.toLowerCase() === charLower)
-    );
-    if (!char) throw new Error(`Karakter bulunamadı: ${characterName}`);
-
-    const resp = await fetch(imageUrl);
-    if (!resp.ok) {
-      throw new Error(`Görsel indirilemedi (HTTP ${resp.status})`);
-    }
-    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-    let ext = '.jpg';
-    if (contentType.includes('png') || imageUrl.toLowerCase().endsWith('.png')) ext = '.png';
-    else if (contentType.includes('webp') || imageUrl.toLowerCase().endsWith('.webp')) ext = '.webp';
-
-    const buffer = Buffer.from(await resp.arrayBuffer());
-    const savedPath = this.seriesBrainService.saveRefImageBuffer(
-      bible.id,
-      char.name.replace(/[^a-zA-Z0-9_-]/g, '_'),
-      ext,
-      buffer
-    );
-
-    if (!char.refImagePaths.includes(savedPath)) {
-      char.refImagePaths.push(savedPath);
-      this.seriesBrainService.saveSeries(bible);
-      this.emitSync({
-        scope: 'series',
-        seriesId: bible.id,
-        reason: `MCP downloaded ref image for ${char.name}`
-      });
-    }
-
-    return { seriesId: bible.id, characterName: char.name, savedPath };
+    if (!seriesId) throw new Error('seriesId zorunludur.');
+    const query = typeof args['query'] === 'string' ? args['query'] : '';
+    const type =
+      args['type'] === 'character' || args['type'] === 'location' ? args['type'] : 'all';
+    const limit = Math.max(1, Math.min(50, Number(args['limit']) || 15));
+    const hits = this.seriesBrainService.searchWiki(seriesId, query, type, limit);
+    return { seriesId, query, type, count: hits.length, hits };
   }
 
   private async toolSearchSeriesRag(args: Record<string, unknown>): Promise<unknown> {

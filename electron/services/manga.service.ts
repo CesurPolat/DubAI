@@ -742,8 +742,8 @@ export class MangaService {
     customPrompt?: string
   ): Promise<{ scene: MangaDetectedSceneHint | null; modelUsed?: string; error?: string }> {
     if (!this.seriesBrainService) return { scene: null, error: 'SeriesBrainService yok' };
-    const bible = this.seriesBrainService.getSeries(seriesId);
-    if (!bible) return { scene: null, error: 'Seri bulunamadı' };
+    const hints = this.seriesBrainService.buildMangaSceneHints(seriesId);
+    if (!hints) return { scene: null, error: 'Seri bulunamadı' };
 
     const provider = ConfigService.get('aiProvider') || 'openai';
     const openRouterKey = (ConfigService.get('openRouterToken') || '').trim();
@@ -778,23 +778,8 @@ export class MangaService {
       return { scene: null, error: 'OpenAI veya OpenRouter API anahtarı tanımlı değil' };
     }
 
-    // Give the VLM visual cues (gender, age, hair/outfit/distinctive notes) so it can recognize characters in B&W lineart
-    const castList = bible.characters
-      .slice(0, 35)
-      .map((c) => {
-        const aliasPart = c.aliases.length > 0 ? ` [${c.aliases.slice(0, 2).join('/')}]` : '';
-        const traits = [
-          c.gender !== 'unknown' ? c.gender : '',
-          c.visual.hairColor ? `hair:${c.visual.hairColor}` : '',
-          c.visual.outfitColor ? `outfit:${c.visual.outfitColor}` : '',
-          c.visual.notes ? c.visual.notes.slice(0, 70) : ''
-        ]
-          .filter(Boolean)
-          .join(', ');
-        return `- ${c.name}${aliasPart}${traits ? `: ${traits}` : ''}`;
-      })
-      .join('\n');
-    const locList = bible.locations.slice(0, 18).map((l) => l.name).join(', ');
+    const castList = hints.castList;
+    const locList = hints.locList;
 
     const pageDataUrl = this.fileToDataUrl(sourcePath, 896);
     const controller = new AbortController();
@@ -817,9 +802,9 @@ export class MangaService {
             {
               role: 'system',
               content:
-                `You are a strict, high-precision manga page scene analyzer for the series "${bible.name}". ` +
+                `You are a strict, high-precision manga page scene analyzer for the series "${hints.seriesName}". ` +
                 `Inspect the B&W manga page carefully: read any visible speech bubbles/dialogue/names AND examine character visual features (hairstyle, twin braids, ponytail, elf/beast ears, eye patch, forehead gem, glasses, robe, hat, age, gender). ` +
-                `You are NOT restricted to the known list below: if you recognize ANY character or ANY location/building/village/mansion from "${bible.name}" (even if not in the list), include its canonical English Wiki name! ` +
+                `You are NOT restricted to the known list below: if you recognize ANY character or ANY location/building/village/mansion from "${hints.seriesName}" (even if not in the list), include its canonical English Wiki name! ` +
                 `Also, if an unnamed relative/parent/family member appears or is addressed in speech bubbles (e.g. "father", "mother", "parents", "grandfather", "sister"), add that clue to "relationClues" so our Wiki Graph can automatically resolve that character's parents/family and their color reference images! ` +
                 `STRICT RULE: ONLY include characters/locations you are genuinely confident about. NEVER guess random names! If unsure, return []. ` +
                 `Return ONLY raw valid JSON (no markdown) with this exact schema: ` +

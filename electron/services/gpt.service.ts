@@ -350,9 +350,8 @@ export class GptService {
     }
 
     const seriesBrainRule = context?.seriesContext
-      ? `6) SERIES BIBLE & LIGHT NOVEL LORE RULE: When "seriesContext" is provided: ` +
-        `- STRICTLY use "seriesContext.glossary" targetTerm mappings for every matching skill, place, title, or item. ` +
-        `- Follow "seriesContext.characters" speechStyle and "relations" (exact sen/siz formality between specific characters). ` +
+      ? `6) SERIES WIKI & LIGHT NOVEL LORE RULE: When "seriesContext" is provided: ` +
+        `- Use "seriesContext.characters" (Wiki gender, personality, summary, and family/master relations) to choose natural Turkish tone, register, and sen/siz formality between characters. ` +
         `- Read "seriesContext.ragPassages" (Light Novel excerpts) to understand emotional subtext, inner thoughts, and true intent before adapting dialogue! `
       : '';
 
