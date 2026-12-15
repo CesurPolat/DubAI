@@ -692,11 +692,18 @@ export class DubbingService {
     );
   }
 
+  private isInFlightBudgetError(err: unknown): boolean {
+    if (!(err instanceof Error)) return false;
+    const msg = `${err.message} ${String((err as { cause?: unknown }).cause ?? '')}`.toLowerCase();
+    return msg.includes('in_flight_budget') || msg.includes('in-flight requests');
+  }
+
   private isTransientNetworkError(err: unknown): boolean {
     if (!(err instanceof Error)) return false;
     const msg = `${err.message} ${String((err as { cause?: unknown }).cause ?? '')}`.toLowerCase();
     return (
-      msg.includes('in_flight_budget_exhausted') ||
+      msg.includes('in_flight_budget') ||
+      msg.includes('in-flight requests') ||
       msg.includes('econnreset') ||
       msg.includes('etimedout') ||
       msg.includes('epipe') ||
@@ -741,11 +748,14 @@ export class DubbingService {
           continue;
         }
         if (this.isTransientNetworkError(err) && attempt < maxRetries) {
+          const isBudget = this.isInFlightBudgetError(err);
           let remainingSec = Math.min(15, 3 * (attempt + 1));
           while (remainingSec > 0) {
             this.emitProgress(
               stage,
-              `Bağlantı koptu (ECONNRESET) — ${remainingSec} sn sonra yeniden deneniyor (${attempt + 1}/${maxRetries})...`,
+              isBudget
+                ? `OpenRouter eşzamanlı kredi rezervasyonu bekleniyor — ${remainingSec} sn sonra yeniden deneniyor (${attempt + 1}/${maxRetries})...`
+                : `Bağlantı koptu (ECONNRESET) — ${remainingSec} sn sonra yeniden deneniyor (${attempt + 1}/${maxRetries})...`,
               baseProgress
             );
             await this.sleepCancellable(1000, signal);
@@ -806,16 +816,16 @@ export class DubbingService {
     return dir;
   }
 
-  async extractWaveform(filePath: string, maxSamples = 24000): Promise<number[]> {
+  async extractWaveform(filePath: string, maxSamples = 120000): Promise<number[]> {
     if (!filePath || !fs.existsSync(filePath)) {
       return [];
     }
 
     const stat = fs.statSync(filePath);
-    const clampedMax = Math.max(400, Math.min(48000, Math.round(maxSamples)));
+    const clampedMax = Math.max(400, Math.min(180000, Math.round(maxSamples)));
     const cacheKey = crypto
       .createHash('sha1')
-      .update(`${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}|${clampedMax}`)
+      .update(`v2|${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}|${clampedMax}`)
       .digest('hex');
     const cachePath = path.join(this.getWaveformCacheDir(), `${cacheKey}.json`);
 
@@ -830,9 +840,9 @@ export class DubbingService {
       }
     }
 
-    // Stream mono 8kHz signed 16-bit PCM from FFmpeg and compute 25ms peak buckets on the fly
+    // Stream mono 8kHz signed 16-bit PCM from FFmpeg and compute 10ms peak buckets on the fly
     const sampleRate = 8000;
-    const samplesPerChunk = 200; // 25ms per raw peak bucket
+    const samplesPerChunk = 80; // 10ms per raw peak bucket
     const rawPeaks: number[] = [];
 
     await new Promise<void>((resolve, reject) => {
@@ -1726,7 +1736,10 @@ export class DubbingService {
           throw new Error('İşlem kullanıcı tarafından iptal edildi.');
         }
 
-        const slice = enriched.slice(i * batchSize, (i + 1) * batchSize);
+        const slice = enriched.slice(i * batchSize, (i + 1) * batchSize).map((s) => ({
+          ...s,
+          text: this.cleanSubtitleText(s.text) || s.text
+        }));
         const pct = Math.round((i / totalBatches) * 82) + 10;
         this.emitProgress(
           'analyze',
@@ -1734,8 +1747,28 @@ export class DubbingService {
           pct
         );
 
+        const ragCtx =
+          req.seriesId && this.seriesBrainService
+            ? await this.seriesBrainService
+                .buildAnimeTranslationContext(
+                  req.seriesId,
+                  slice.map((s) => s.text).join(' '),
+                  knownCharacters.map((c) => c.name),
+                  req.volumeTag
+                )
+                .catch(() => null)
+            : null;
+        const previousLines = allResults.slice(-6).map((r) => ({
+          speaker: r.speaker,
+          text: this.cleanSubtitleText(enrichedById.get(r.id)?.text || '')
+        }));
+
         const res = await this.runWithRateLimitRetry(
-          () => this.gptService.analyzeCharactersBatch(slice, knownCharacters, signal, seriesCast),
+          () =>
+            this.gptService.analyzeCharactersBatch(slice, knownCharacters, signal, seriesCast, {
+              ragPassages: ragCtx?.ragPassages,
+              previousLines
+            }),
           'analyze',
           pct,
           signal
@@ -2079,7 +2112,7 @@ export class DubbingService {
                 );
                 return {
                   id: s.id,
-                  text: s.originalText,
+                  text: this.cleanSubtitleText(s.originalText) || s.originalText,
                   start: s.start,
                   end: s.end,
                   spokenDurationSec,
@@ -2160,8 +2193,8 @@ export class DubbingService {
     const workDir = this.getProjectSubDir(req.projectId, 'dubs');
     const cacheDir = this.getSharedTtsCacheDir();
 
-    const { isFreeModel, cacheSalt } = this.gptService.getActiveTtsSignature();
-    const concurrency = isFreeModel ? 1 : 2;
+    const { isFreeModel, isOpenRouter, cacheSalt } = this.gptService.getActiveTtsSignature();
+    const concurrency = isFreeModel || isOpenRouter ? 1 : 2;
     const paceDelayMs = isFreeModel ? 3200 : 0;
 
     // 1. Extract/load original audio waveform to detect real speech pauses & silence room
@@ -3795,12 +3828,21 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
     });
   }
 
+  private cleanSubtitleText(raw: string): string {
+    return (raw || '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\\\{\{\}[^}]*\}/g, '')
+      .replace(/\{[^}]*\}/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   private parseSrt(raw: string): SubtitleSegmentDTO[] {
     const normalized = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
     if (!normalized) return [];
 
     const blocks = normalized.split(/\n{2,}/);
-    const segments: SubtitleSegmentDTO[] = [];
+    const rawSegments: SubtitleSegmentDTO[] = [];
 
     for (const block of blocks) {
       const lines = block
@@ -3819,18 +3861,12 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
 
       const start = this.parseSrtTime(timeMatch[1]);
       const end = this.parseSrtTime(timeMatch[2]);
-      const text = lines
-        .slice(timeLineIdx + 1)
-        .join(' ')
-        .replace(/<[^>]+>/g, '')
-        .replace(/\{\\[^}]+\}/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const text = this.cleanSubtitleText(lines.slice(timeLineIdx + 1).join(' '));
 
       if (!text) continue;
 
-      segments.push({
-        id: `seg-${segments.length + 1}-${Date.now()}`,
+      rawSegments.push({
+        id: `seg-${rawSegments.length + 1}-${Date.now()}`,
         start: Math.round(start * 100) / 100,
         end: Math.round(Math.max(end, start + 0.4) * 100) / 100,
         speaker: 'Konuşmacı 1',
@@ -3841,7 +3877,23 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
       });
     }
 
-    return segments;
+    // Filter out letter-by-letter ASS karaoke / title-card animation runs (>= 4 consecutive 1-char lines)
+    const dropIndices = new Set<number>();
+    let runStart = -1;
+    for (let i = 0; i <= rawSegments.length; i++) {
+      const isSingleChar = i < rawSegments.length && rawSegments[i].originalText.length <= 1;
+      if (isSingleChar) {
+        if (runStart === -1) runStart = i;
+      } else {
+        if (runStart !== -1 && i - runStart >= 4) {
+          for (let j = runStart; j < i; j++) dropIndices.add(j);
+        }
+        runStart = -1;
+      }
+    }
+
+    const segments = rawSegments.filter((_s, idx) => !dropIndices.has(idx));
+    return segments.map((s, idx) => ({ ...s, id: `seg-${idx + 1}-${Date.now()}` }));
   }
 
   private parseSrtTime(ts: string): number {

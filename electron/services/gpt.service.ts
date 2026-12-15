@@ -205,7 +205,7 @@ export class GptService {
     return 15_000;
   }
 
-  getActiveTtsSignature(): { isFreeModel: boolean; cacheSalt: string } {
+  getActiveTtsSignature(): { isFreeModel: boolean; isOpenRouter: boolean; cacheSalt: string } {
     const ttsProvider: AiProvider =
       ConfigService.get('ttsProvider') || ConfigService.get('aiProvider') || 'openai';
     const isOpenRouter = ttsProvider === 'openrouter';
@@ -218,6 +218,7 @@ export class GptService {
       : '';
     return {
       isFreeModel: isOpenRouter && model.toLowerCase().includes(':free'),
+      isOpenRouter,
       cacheSalt: `${ttsProvider}|${model}|${voice}|${instructions}`
     };
   }
@@ -319,24 +320,30 @@ export class GptService {
         ? ` TURKISH DUBBING ADAPTATION RULES (CRITICAL — NEVER SOUND LIKE A LITERAL TRANSLATION): ` +
           `Adapt every line the way a real Turkish native actor in a professional studio dubbing booth would actually say it in that exact situation and emotion — NEVER word-for-word "translate-ese"! ` +
           `Ask yourself: "Bir Türk oyuncu bu sahnede, bu duyguyla bunu gerçek hayatta nasıl söylerdi?" ` +
-          `Use natural Turkish idioms, everyday spoken patterns, contractions, and conversational word order instead of English calques: ` +
-          `• "I'm home" / "I'm back" -> "Ben geldim!" (NEVER "Evdeyim") ` +
-          `• "Or so I say" / ironic self-undercut -> "Dermişim..." (NEVER "Ya da ben öyle diyorum") ` +
-          `• "No way!" -> "Yok artık!" / "Hadi canım!" (NEVER "Hiçbir yolu yok") ` +
-          `• "I see" -> "Anladım" / "Haa, tamam" (NEVER "Görüyorum") ` +
-          `• "What's wrong?" / "What's the matter?" -> "Neyin var?" / "Ne oldu?" (NEVER "Sorun ne?" when personal) ` +
-          `• "Leave it to me" -> "Bana bırak" / "Bende o iş" ` +
-          `• "Good grief" / "Oh boy" -> "Hay Allah" / "Al işte" ` +
-          `• "Thank goodness" -> "Çok şükür" / "İyi ki" ` +
-          `• "You've got to be kidding me" -> "Şaka yapıyor olmalısın" / "Ciddi olamazsın" ` +
-          `• "Never mind" -> "Boş ver" / "Neyse, önemli değil" ` +
-          `• "Long time no see" -> "Ne zamandır görüşmüyoruz" ` +
-          `Keep "sen/siz" formality strictly consistent between the same characters across all lines and with previousContext. `
+          `Rewrite the underlying meaning in natural Turkish rather than mirroring English grammar/modals (like "won't have to", "be going to", "make sure to"): ` +
+          `• Emotional tone (-emem/-amam vs -meyeceğim): In warm, protective, or emotional lines, prefer natural Turkish "-emem/-amam" over stiff/harsh "-meyeceğim" (e.g. "I won't let you go off on your own" -> "Tek başına gitmene izin veremem", NOT "izin vermeyeceğim"). ` +
+          `• Vocatives & honorifics: "Dear!" / "Honey!" -> "Canım!" / "Hayatım!" / "Sevgilim!" (NEVER adjective-only "Sevgili!"). NEVER keep Japanese suffixes (-chan, -kun, -san, -sama) in Turkish dubbing (e.g. "Rudy-chan" -> "Rudy"). For maids/servants, translate "Master / Young Master" as "Efendim / Genç Efendi" (NOT "Usta", which is for martial/magic masters). ` +
+          `• Register & relationships: Match intimacy strictly — a husband apologizing to his wife says "Özür dilerim" (NEVER formal "Affedersiniz"); blunt/stoic characters use short natural replies ("Aynen", "Öyle", "Hı") instead of robotic "Evet". Keep "sen/siz" strictly consistent across lines and previousContext. ` +
+          `• Idioms & calques (NEVER translate literally): ` +
+          `"Now you won't have to feel lonely anymore" -> "Artık hiç yalnız kalmayacaksın" (NEVER "yalnız olmak zorunda değilsin" or stiff "yalnız hissetmene gerek kalmadı"); ` +
+          `"There, there" -> "Geçti, geçti" / "Şşş, tamam" (NEVER "Orada, orada"); ` +
+          `"Way to go!" -> "Helal sana!" / "Harikasın!" (avoid corporate "Harika iş çıkardın" in family scenes); ` +
+          `"Keep your mouth shut!" -> "Çeneni kapa!" / "Sesini kes!" (NEVER "Ağzını kapalı tut!"); ` +
+          `"Stop taking it out on me!" -> "Hıncını benden çıkarma!" (NEVER "Bunu benden alma!"); ` +
+          `"Money doesn't grow on trees" -> "Parayı sokaktan toplamıyoruz" (NEVER "ağaçta yetişmiyor"); ` +
+          `"What a good-for-nothing" -> "Ne işe yaramaz herif" (NEVER flip meaning to "işe yarar"); ` +
+          `"I'm home / I'm back" -> "Ben geldim!"; "No way!" -> "Yok artık!"; "I see" -> "Anladım"; "Never mind" -> "Boş ver"; "Long time no see" -> "Ne zamandır görüşmüyoruz"; "Thank goodness" -> "Çok şükür / İyi ki"; "Good grief" -> "Hay Allah". ` +
+          `• Stutters & cut-off words: Adapt stutters onto the Turkish word ("A-A beast-person!" -> "B-Bir hayvan-insan!", NEVER "A-A bir..."). For interrupted English words (like "more than I can mana—" = "manage"), infer the full intended word before adapting — never mistranslate a cut-off syllable literally! ` +
+          `• Terminology consistency: Keep recurring fantasy/world terms strictly consistent across the whole episode (e.g., always "büyü" instead of mixing "sihir" and "büyü"; always "Su Tanrısı Stili" instead of mixing "Stili" and "Tarzı"). ` +
+          `• Strip notes: If any inline fansub/editor comment inside braces (like {note} or \\{{}note}) appears, IGNORE it completely and never include it in translatedText. `
         : '';
 
     const nonVerbalRule =
-      `5) NON-VERBAL / KEEP ORIGINAL AUDIO RULE: If a line is PURELY a short non-verbal vocalization, grunt, gasp, sigh, laugh, or universal reaction sound that sounds robotic when dubbed by AI TTS (such as "Huh?", "Eh?", "Uh...", "Hmm", "Hmph!", "Tch", "Ugh", "Agh", "Whoa", "Haha", "Hehe", "[sighs]", "(gasps)", "..."), return literally "${KEEP_ORIGINAL_MARKER}" as translatedText so the original actor's authentic audio is heard untouched! ` +
-      `IMPORTANT: Do NOT use "${KEEP_ORIGINAL_MARKER}" for actual meaningful words like "No!", "Wait!", "Why?", "What?!", "Stop!", "Hey!" — always adapt meaningful words naturally into ${dstName}. `;
+      `5) KEEP ORIGINAL AUDIO RULE (NON-VERBAL, SONGS & PREVIEWS): Return literally "${KEEP_ORIGINAL_MARKER}" as translatedText (so the original audio plays untouched without AI TTS) in ALL of these cases: ` +
+      `(a) PURELY short non-verbal vocalizations, grunts, gasps, sighs, laughs, or universal reactions ("Huh?", "Eh?", "Uh...", "Hmm", "Hmph!", "Tch", "Ugh", "Agh", "Whoa", "Haha", "Hehe", "[sighs]", "(gasps)", "..."). ` +
+      `(b) SONG LYRICS — Opening (OP), Ending (ED), insert songs, or any line whose speaker is "OP" or "ED". NEVER translate song lyrics! ` +
+      `(c) NEXT-EPISODE PREVIEW / META MARKERS — lines like "Preview", "Next time", "ED START", "OP START", or episode preview title cards. Keep them as "${KEEP_ORIGINAL_MARKER}"! ` +
+      `IMPORTANT: Do NOT use "${KEEP_ORIGINAL_MARKER}" for actual meaningful dialogue words like "No!", "Wait!", "Why?", "What?!", "Stop!", "Hey!" — always adapt meaningful dialogue naturally into ${dstName}. `;
 
     const userPayload: Record<string, unknown> = { items: payload };
     if (context?.previous && context.previous.length > 0) {
@@ -404,7 +411,7 @@ export class GptService {
           this.parseRetryAfterMs(response, errText)
         );
       }
-      throw new Error(`${label} çeviri hatası (${response.status}): ${errText.slice(0, 220)}`);
+      throw new Error(`${label} çeviri hatası (${response.status}): ${errText.slice(0, 500)}`);
     }
 
     const data = (await response.json()) as {
@@ -587,20 +594,35 @@ export class GptService {
     items: CharacterAnalysisItem[],
     knownCharacters: CharacterProfile[],
     signal?: AbortSignal,
-    seriesCast?: SeriesCastHint[]
+    seriesCast?: SeriesCastHint[],
+    ragContext?: {
+      ragPassages?: Array<{ docTitle: string; text: string }>;
+      previousLines?: Array<{ speaker: string; text: string }>;
+    }
   ): Promise<{ characters: CharacterProfile[]; lines: AnalyzedLineResult[] }> {
     if (items.length === 0) return { characters: knownCharacters, lines: [] };
 
     const itemsById = new Map(items.map((i) => [i.id, i]));
     const cfg = this.getTranslationConfig();
+    const hasRag = !!(ragContext?.ragPassages && ragContext.ragPassages.length > 0);
+    const hasPrev = !!(ragContext?.previousLines && ragContext.previousLines.length > 0);
     const seriesCastRule =
       seriesCast && seriesCast.length > 0
-        ? `- SERIES BIBLE CAST RULE: "seriesCast" lists the canonical characters of this series (with aliases, gender, ageGroup, personality, speechStyle, preferredVoice). Strongly prefer matching speakers to their canonical name in "seriesCast" (and reuse their preferredVoice and personality-appropriate speakingStyle) instead of inventing generic labels! `
+        ? `- SERIES WIKI CAST & LN RAG RULE (CRITICAL): "seriesCast" lists the canonical characters of this series (with aliases, gender, ageGroup, personality, speechStyle, preferredVoice). ` +
+          (hasRag
+            ? `"ragPassages" contains matching Light Novel excerpts from the exact scene being analyzed — READ THEM CAREFULLY to identify who says each line, who is speaking in flashbacks/letters, and which lines are inner monologue vs spoken dialogue! `
+            : '') +
+          `ALWAYS match speakers to their canonical name in "seriesCast" (or concise canonical first name consistent with "knownCharacters", e.g. "Paul", "Zenith", "Lilia", "Sylphie", "Roxy", "Ghislaine", "Adult Rudeus", "Child Rudeus") instead of generic labels like "Erkek 1" or "Kadın 1" whenever the character can be inferred from dialogue, names, relationships, or LN RAG! `
         : '';
+    const nonDialogueRule =
+      `- SONGS & META LINES RULE: Label opening/ending song lyrics as "OP" or "ED", and episode title / next-episode preview lines as "Anlatıcı" — never misattribute songs or previews to a story character. ` +
+      `- DUAL-VOICE PROTAGONIST RULE: If a protagonist has a distinct adult inner monologue voice vs child spoken voice (different voiceCluster/pitchHz and reflective narration vs direct dialogue), distinguish them cleanly (e.g. "Adult Rudeus" vs "Child Rudeus"). `;
 
     const userAnalysisPayload: Record<string, unknown> = {
       knownCharacters,
       ...(seriesCast && seriesCast.length > 0 ? { seriesCast } : {}),
+      ...(hasRag ? { ragPassages: ragContext!.ragPassages } : {}),
+      ...(hasPrev ? { previousLines: ragContext!.previousLines } : {}),
       lines: items.map((i) => ({
         id: i.id,
         start: i.start,
@@ -626,11 +648,12 @@ export class GptService {
             `- DISTINCT VOICE CLUSTER RULE: Different "voiceCluster" IDs (e.g. "SPK_1" vs "SPK_2" vs "SPK_3") are acoustically DIFFERENT PEOPLE with distinct voices. NEVER assign the same generic speaker name (like "Erkek 1" or "Kadın 1") to two different "voiceCluster" IDs! Give each distinct cluster its own unique character name (actual name if known, or distinct labels like "Erkek 1", "Erkek 2", "Çocuk Erkek 1", "Kadın 1", "Kız Çocuk 1") and vary their voices ("echo" vs "onyx" vs "fable"; "nova" vs "shimmer" vs "alloy"). ` +
             `- If a line includes "matchedVoiceprint" (matched from a previous episode's saved voiceprint), strongly prefer reusing that exact character name. ` +
             seriesCastRule +
+            nonDialogueRule +
             `- FEMALE voices ONLY: "nova" (natural adult), "shimmer" (young/energetic), "alloy" (calm/neutral), "coral" (warm/friendly), "sage" (mature/wise), "marin" (clear/young), "ballad" (soft/emotional). ` +
             `- MALE voices ONLY: "echo" (warm adult), "onyx" (deep/authoritative), "fable" (young/boy/expressive), "ash" (raspy/strong), "verse" (dynamic/youthful), "cedar" (grounded/mature). ` +
             `- NEVER assign a male voice to a female character, and NEVER assign a female voice to a male character! ` +
             `- DO NOT assume high "pitchHz" means female: boys and young male anime/cartoon characters often have high pitch (>=180Hz). Determine gender and age (adult vs child) primarily from dialogue context, names, family terms, and relationships; use "pitchHz" only as a secondary tone clue (e.g., deeper adult male vs younger boy). ` +
-            `Assign each distinct character a consistent name (actual character name if mentioned, or "Kadın 1", "Erkek 1", "Doktor", etc.) and reuse the exact same speaker name and voice from knownCharacters. ` +
+            `Assign each distinct character a consistent name (actual character name if mentioned or inferred from Wiki/RAG, or "Kadın 1", "Erkek 1", "Doktor", etc. only for truly unnamed extras) and reuse the exact same speaker name and voice from knownCharacters. ` +
             `Also write a concise English TTS delivery instruction ("speakingStyle", 2-6 words, e.g. "Speak calmly and warmly", "Speak urgently and tensely", "Whisper nervously"). ` +
             `Return ONLY raw valid JSON (no markdown fences) in this exact shape: ` +
             `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova","speakingStyle":"Speak urgently"}]}.`
@@ -666,7 +689,7 @@ export class GptService {
           this.parseRetryAfterMs(response, errText)
         );
       }
-      throw new Error(`${label} karakter analizi hatası (${response.status}): ${errText.slice(0, 220)}`);
+      throw new Error(`${label} karakter analizi hatası (${response.status}): ${errText.slice(0, 500)}`);
     }
 
     const data = (await response.json()) as {
@@ -684,14 +707,14 @@ export class GptService {
 
     if (items.length > 1) {
       const mid = Math.ceil(items.length / 2);
-      const left = await this.analyzeCharactersBatch(items.slice(0, mid), knownCharacters, signal, seriesCast);
+      const left = await this.analyzeCharactersBatch(items.slice(0, mid), knownCharacters, signal, seriesCast, ragContext);
       const mergedKnown = [...knownCharacters];
       for (const c of left.characters) {
         if (!mergedKnown.some((k) => k.name.toLowerCase() === c.name.toLowerCase())) {
           mergedKnown.push(c);
         }
       }
-      const right = await this.analyzeCharactersBatch(items.slice(mid), mergedKnown, signal, seriesCast);
+      const right = await this.analyzeCharactersBatch(items.slice(mid), mergedKnown, signal, seriesCast, ragContext);
       return {
         characters: [...mergedKnown, ...right.characters],
         lines: [...left.lines, ...right.lines]
@@ -809,7 +832,7 @@ export class GptService {
           this.parseRetryAfterMs(response, errText)
         );
       }
-      throw new Error(`${label} hatası (${response.status}): ${errText.slice(0, 220)}`);
+      throw new Error(`${label} hatası (${response.status}): ${errText.slice(0, 500)}`);
     }
 
     const contentType = (response.headers.get('content-type') || '').toLowerCase();

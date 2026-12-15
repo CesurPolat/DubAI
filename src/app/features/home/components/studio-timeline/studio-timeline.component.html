@@ -129,7 +129,7 @@
             [title]="'#' + item.index + ' (' + formatShortTime(item.seg.start) + '–' + formatShortTime(item.seg.end) + ') ' + (item.seg.translatedText || item.seg.originalText)"
           >
             <!-- Top: Subtitle Text -->
-            <span class="text-[11px] font-medium text-slate-100/95 truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] leading-tight">
+            <span class="text-[11px] font-medium text-slate-100/95 line-clamp-3 break-words drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] leading-normal">
               {{ item.seg.translatedText || item.seg.originalText || 'Boş segment' }}
             </span>
 

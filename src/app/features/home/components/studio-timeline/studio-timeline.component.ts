@@ -150,63 +150,112 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
       .map((seg, origIdx) => ({ seg, origIdx }))
       .sort((a, b) => a.seg.start - b.seg.start || a.seg.end - b.seg.end);
 
-    const laneEnds: number[] = [];
-    const assigned: { seg: SubtitleSegment; index: number; lane: number; visualEnd: number }[] = [];
     const tolerance = 0.05;
+    const maxLanes = 2;
+
+    // Group into local overlapping clusters so one overlapping sign in an episode
+    // never squishes every other non-overlapping dialogue segment on the timeline.
+    const clusters: Array<Array<{ seg: SubtitleSegment; index: number; start: number; end: number }>> = [];
+    let currentCluster: Array<{ seg: SubtitleSegment; index: number; start: number; end: number }> = [];
+    let clusterEnd = -1;
 
     for (let i = 0; i < sorted.length; i++) {
       const { seg } = sorted[i];
       const start = Math.max(0, Math.min(total, seg.start));
       const end = Math.max(start, Math.min(total, seg.end));
+      const item = { seg, index: i + 1, start, end };
 
-      let chosenLane = -1;
-      for (let l = 0; l < laneEnds.length; l++) {
-        if (laneEnds[l] <= start + tolerance) {
-          chosenLane = l;
-          break;
-        }
-      }
-      if (chosenLane === -1) {
-        chosenLane = laneEnds.length;
-        laneEnds.push(end);
+      if (currentCluster.length === 0 || start < clusterEnd - tolerance) {
+        currentCluster.push(item);
+        clusterEnd = Math.max(clusterEnd, end);
       } else {
-        laneEnds[chosenLane] = Math.max(laneEnds[chosenLane], end);
+        clusters.push(currentCluster);
+        currentCluster = [item];
+        clusterEnd = end;
+      }
+    }
+    if (currentCluster.length > 0) {
+      clusters.push(currentCluster);
+    }
+
+    const result: TimelineSegmentLayout[] = [];
+
+    for (const cluster of clusters) {
+      const laneEnds: number[] = [];
+      const assigned: Array<{
+        seg: SubtitleSegment;
+        index: number;
+        lane: number;
+        start: number;
+        visualEnd: number;
+      }> = [];
+
+      for (const item of cluster) {
+        let chosenLane = -1;
+        for (let l = 0; l < laneEnds.length; l++) {
+          if (laneEnds[l] <= item.start + tolerance) {
+            chosenLane = l;
+            break;
+          }
+        }
+        if (chosenLane === -1) {
+          if (laneEnds.length < maxLanes) {
+            chosenLane = laneEnds.length;
+            laneEnds.push(item.end);
+          } else {
+            // Pick the lane that finishes earliest so we stay within maxLanes
+            chosenLane = 0;
+            for (let l = 1; l < laneEnds.length; l++) {
+              if (laneEnds[l] < laneEnds[chosenLane]) chosenLane = l;
+            }
+            laneEnds[chosenLane] = Math.max(laneEnds[chosenLane], item.end);
+          }
+        } else {
+          laneEnds[chosenLane] = Math.max(laneEnds[chosenLane], item.end);
+        }
+
+        assigned.push({
+          seg: item.seg,
+          index: item.index,
+          lane: chosenLane,
+          start: item.start,
+          visualEnd: item.end
+        });
       }
 
-      assigned.push({ seg, index: i + 1, lane: chosenLane, visualEnd: end });
-    }
+      const laneCount = Math.max(1, Math.min(maxLanes, laneEnds.length));
 
-    const laneCount = Math.max(1, laneEnds.length);
-
-    const byLane = new Map<number, typeof assigned>();
-    for (const item of assigned) {
-      const list = byLane.get(item.lane) ?? [];
-      list.push(item);
-      byLane.set(item.lane, list);
-    }
-    for (const list of byLane.values()) {
-      for (let i = 0; i < list.length - 1; i++) {
-        const nextStart = Math.max(0, list[i + 1].seg.start);
-        if (list[i].visualEnd > nextStart) {
-          list[i].visualEnd = nextStart;
+      const byLane = new Map<number, typeof assigned>();
+      for (const item of assigned) {
+        const list = byLane.get(item.lane) ?? [];
+        list.push(item);
+        byLane.set(item.lane, list);
+      }
+      for (const list of byLane.values()) {
+        for (let i = 0; i < list.length - 1; i++) {
+          const nextStart = list[i + 1].start;
+          if (list[i].visualEnd > nextStart) {
+            list[i].visualEnd = nextStart;
+          }
         }
       }
+
+      for (const { seg, index, lane, start, visualEnd } of assigned) {
+        const dur = Math.max(0, visualEnd - start);
+        const realDur = Math.max(0, seg.end - seg.start);
+        result.push({
+          seg,
+          index,
+          durationLabel: `${realDur.toFixed(2).replace('.', ',')}s`,
+          leftPct: (start / total) * 100,
+          widthPct: (dur / total) * 100,
+          lane,
+          laneCount
+        });
+      }
     }
 
-    return assigned.map(({ seg, index, lane, visualEnd }) => {
-      const start = Math.max(0, Math.min(total, seg.start));
-      const dur = Math.max(0, visualEnd - start);
-      const realDur = Math.max(0, seg.end - seg.start);
-      return {
-        seg,
-        index,
-        durationLabel: `${realDur.toFixed(2).replace('.', ',')}s`,
-        leftPct: (start / total) * 100,
-        widthPct: (dur / total) * 100,
-        lane,
-        laneCount
-      };
-    });
+    return result;
   });
 
   readonly visibleLayoutSegments = computed<TimelineSegmentLayout[]>(() => {
@@ -337,7 +386,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     try {
       let peaks: number[] = [];
       if (localFilePath && this.bridge.isElectron) {
-        peaks = await this.bridge.extractWaveform(localFilePath, 24000);
+        peaks = await this.bridge.extractWaveform(localFilePath, 120000);
       } else if (fallbackUrl) {
         peaks = await this.decodeWaveformInBrowser(fallbackUrl, 4000);
       }
@@ -363,7 +412,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     try {
       let peaks: number[] = [];
       if (dubTrackPath && this.bridge.isElectron) {
-        peaks = await this.bridge.extractWaveform(dubTrackPath, 24000);
+        peaks = await this.bridge.extractWaveform(dubTrackPath, 120000);
       } else if (dubTrackUrl) {
         peaks = await this.decodeWaveformInBrowser(dubTrackUrl, 4000);
       }
@@ -566,25 +615,46 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     endFrac: number,
     color: string
   ): void {
-    ctx.fillStyle = color;
     const span = endFrac - startFrac;
     const len = peaks.length;
+    if (len === 0 || viewW <= 0 || span <= 0) return;
+
+    const bucketsPerPx = (span * len) / viewW;
+    const amps = new Float32Array(viewW);
 
     for (let x = 0; x < viewW; x++) {
-      const f0 = startFrac + (x / viewW) * span;
-      const f1 = startFrac + ((x + 1) / viewW) * span;
-      const idx0 = Math.max(0, Math.min(len - 1, Math.floor(f0 * len)));
-      const idx1 = Math.max(idx0 + 1, Math.min(len, Math.ceil(f1 * len)));
-
       let peak = 0;
-      for (let j = idx0; j < idx1; j++) {
-        if (peaks[j] > peak) peak = peaks[j];
+      if (bucketsPerPx < 1) {
+        // Zoomed in: smoothly interpolate between neighboring buckets to avoid blocky stair-steps
+        const exactIdx = (startFrac + ((x + 0.5) / viewW) * span) * (len - 1);
+        const i0 = Math.max(0, Math.min(len - 1, Math.floor(exactIdx)));
+        const i1 = Math.max(0, Math.min(len - 1, i0 + 1));
+        const frac = exactIdx - i0;
+        peak = peaks[i0] * (1 - frac) + peaks[i1] * frac;
+      } else {
+        const f0 = startFrac + (x / viewW) * span;
+        const f1 = startFrac + ((x + 1) / viewW) * span;
+        const idx0 = Math.max(0, Math.min(len - 1, Math.floor(f0 * len)));
+        const idx1 = Math.max(idx0 + 1, Math.min(len, Math.ceil(f1 * len)));
+        for (let j = idx0; j < idx1; j++) {
+          if (peaks[j] > peak) peak = peaks[j];
+        }
       }
-
-      const shaped = peak < 0.02 ? 0.02 : Math.pow(peak, 0.72);
-      const h = Math.max(2, shaped * maxAmp * 2);
-      ctx.fillRect(x, midY - h / 2, 1, h);
+      const shaped = peak < 0.012 ? 0.012 : Math.pow(peak, 0.72);
+      amps[x] = Math.max(1, shaped * maxAmp);
     }
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, midY - amps[0]);
+    for (let x = 1; x < viewW; x++) {
+      ctx.lineTo(x, midY - amps[x]);
+    }
+    for (let x = viewW - 1; x >= 0; x--) {
+      ctx.lineTo(x, midY + amps[x]);
+    }
+    ctx.closePath();
+    ctx.fill();
   }
 
   onTimelineWheel(event: WheelEvent): void {
