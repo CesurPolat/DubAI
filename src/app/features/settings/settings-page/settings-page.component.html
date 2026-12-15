@@ -173,72 +173,302 @@
           </button>
         </div>
 
-        <!-- Model Selection -->
-        <div class="space-y-2 pt-1 border-t border-white/[0.06]">
-          <label class="block text-[11px] text-slate-400">OpenRouter Çeviri Modeli (Hazır seçim veya özel model kimliği)</label>
-          <div class="flex flex-wrap gap-1.5">
-            @for (m of openRouterModels; track m.id) {
-              <button
-                (click)="saveOpenRouterModel(m.id)"
-                class="px-2.5 py-1 rounded-lg text-[11px] border transition cursor-pointer"
-                [ngClass]="config()?.openRouterModel === m.id
-                  ? 'bg-violet-500/20 border-violet-400/50 text-violet-200 font-medium'
-                  : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
-              >
-                {{ m.label }}
-              </button>
-            }
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              type="text"
-              [(ngModel)]="openRouterModelInput"
-              (keydown.enter)="saveOpenRouterModel()"
-              placeholder="ör. google/gemini-2.5-flash"
-              class="flex-1 font-mono-code bg-black/35 border border-white/[0.1] focus:border-violet-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
-            />
+        <!-- LLM Model Selection (Compact Searchable Picker) -->
+        <div class="space-y-2 pt-2 border-t border-white/[0.06]">
+          <div class="flex items-center justify-between gap-2">
+            <label class="block text-[11px] text-slate-400">
+              OpenRouter Çeviri (LLM) Modeli
+              @if (liveLlmModels().length > 0) {
+                <span class="text-slate-500">({{ liveLlmModels().length }} canlı model)</span>
+              }
+            </label>
             <button
-              (click)="saveOpenRouterModel()"
-              [disabled]="!openRouterModelInput.trim()"
-              class="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-45 text-slate-100 text-xs font-medium transition cursor-pointer"
+              (click)="loadLiveLlmModels()"
+              class="text-[11px] text-violet-400 hover:text-violet-300 cursor-pointer"
             >
-              Modeli Uygula
+              {{ isLoadingLlms() ? 'Yükleniyor...' : 'Yenile' }}
             </button>
           </div>
+
+          <!-- Compact Active Model Trigger Bar -->
+          <div
+            (click)="toggleLlmPicker()"
+            class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-black/35 border transition cursor-pointer"
+            [ngClass]="llmPickerOpen()
+              ? 'border-violet-400/60 bg-violet-500/[0.06]'
+              : 'border-white/[0.1] hover:border-white/[0.2]'"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-semibold text-white truncate">
+                  {{ activeLiveLlmModel()?.name || config()?.openRouterModel || openRouterModelInput }}
+                </span>
+                @if (activeLiveLlmModel()?.isFree) {
+                  <span class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
+                    Ücretsiz
+                  </span>
+                } @else if (activeLiveLlmModel()?.promptPricePerM !== null && activeLiveLlmModel()?.promptPricePerM !== undefined) {
+                  <span class="px-1.5 py-0.2 rounded bg-white/[0.06] text-slate-300 border border-white/[0.1] text-[9px] font-mono-code">
+                    ${{ activeLiveLlmModel()?.promptPricePerM }}/M
+                  </span>
+                }
+                @if (activeLiveLlmModel()?.contextLength) {
+                  <span class="px-1.5 py-0.2 rounded bg-violet-500/15 text-violet-300 border border-violet-400/25 text-[9px] font-mono-code">
+                    {{ formatContextLength(activeLiveLlmModel()!.contextLength) }} ctx
+                  </span>
+                }
+              </div>
+              <div class="text-[10px] font-mono-code text-slate-400 truncate mt-0.5">
+                {{ config()?.openRouterModel || openRouterModelInput }}
+              </div>
+            </div>
+            <span class="text-[11px] font-medium text-violet-300 shrink-0 px-2.5 py-1 rounded-lg bg-violet-500/15 border border-violet-400/25">
+              {{ llmPickerOpen() ? 'Kapat ▴' : 'Değiştir ▾' }}
+            </span>
+          </div>
+
+          <!-- Collapsible Searchable Picker Panel -->
+          @if (llmPickerOpen()) {
+            <div class="p-3 rounded-xl bg-black/50 border border-violet-400/25 space-y-2.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="text"
+                  [ngModel]="llmModelSearch()"
+                  (ngModelChange)="llmModelSearch.set($event)"
+                  placeholder="LLM ara... (ör. gemini, claude, gpt, deepseek, qwen)"
+                  class="flex-1 min-w-[180px] bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
+                />
+                <div class="flex flex-wrap items-center gap-1">
+                  @for (f of [
+                    { id: 'all', label: 'Tümü' },
+                    { id: 'free', label: 'Ücretsiz' },
+                    { id: 'google', label: 'Google' },
+                    { id: 'openai', label: 'OpenAI' },
+                    { id: 'anthropic', label: 'Anthropic' },
+                    { id: 'deepseek', label: 'DeepSeek' }
+                  ]; track f.id) {
+                    <button
+                      (click)="llmModelFilter.set($any(f.id))"
+                      class="px-2 py-1 rounded-md text-[10px] border transition cursor-pointer"
+                      [ngClass]="llmModelFilter() === f.id
+                        ? 'bg-violet-500/25 border-violet-400/50 text-violet-200 font-medium'
+                        : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                    >
+                      {{ f.label }}
+                    </button>
+                  }
+                </div>
+              </div>
+
+              <div class="max-h-56 overflow-y-auto divide-y divide-white/[0.05] rounded-lg border border-white/[0.06] bg-black/25">
+                @for (m of visibleLlmModels(); track m.id) {
+                  <button
+                    (click)="saveOpenRouterModel(m.id)"
+                    class="w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition cursor-pointer"
+                    [ngClass]="config()?.openRouterModel === m.id
+                      ? 'bg-violet-500/15 text-violet-100'
+                      : 'hover:bg-white/[0.05] text-slate-300'"
+                  >
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[11px] font-medium truncate">{{ m.name }}</div>
+                      <div class="text-[10px] font-mono-code text-slate-500 truncate">{{ m.id }}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      @if (m.contextLength) {
+                        <span class="px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-400 text-[9px] font-mono-code">
+                          {{ formatContextLength(m.contextLength) }}
+                        </span>
+                      }
+                      @if (m.isFree) {
+                        <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
+                          Ücretsiz
+                        </span>
+                      } @else if (m.promptPricePerM !== null) {
+                        <span class="px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-300 text-[9px] font-mono-code">
+                          ${{ m.promptPricePerM }}/M
+                        </span>
+                      }
+                    </div>
+                  </button>
+                } @empty {
+                  <div class="px-3 py-4 text-center text-[11px] text-slate-500">Eşleşen çeviri modeli bulunamadı.</div>
+                }
+              </div>
+
+              @if (filteredLlmModels().length > 40) {
+                <div class="text-[10px] text-slate-500 text-right">
+                  İlk 40 sonuç gösteriliyor (+{{ filteredLlmModels().length - 40 }} model daha — arama ile daraltabilirsiniz)
+                </div>
+              }
+
+              <div class="flex items-center gap-2 pt-1 border-t border-white/[0.06]">
+                <input
+                  type="text"
+                  [(ngModel)]="openRouterModelInput"
+                  (keydown.enter)="saveOpenRouterModel()"
+                  placeholder="Özel model ID gir... (ör. google/gemini-2.5-flash)"
+                  class="flex-1 font-mono-code bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
+                />
+                <button
+                  (click)="saveOpenRouterModel()"
+                  [disabled]="!openRouterModelInput.trim()"
+                  class="px-3 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 disabled:opacity-45 text-violet-100 text-[11px] font-medium transition cursor-pointer"
+                >
+                  Uygula
+                </button>
+              </div>
+            </div>
+          }
         </div>
 
-        <!-- TTS Model Selection -->
+        <!-- TTS Model Selection (Compact Searchable Picker) -->
         <div class="space-y-2 pt-2 border-t border-white/[0.06]">
-          <label class="block text-[11px] text-slate-400">OpenRouter Dublaj (TTS) Modeli</label>
-          <div class="flex flex-wrap gap-1.5">
-            @for (m of openRouterTtsModels; track m.id) {
-              <button
-                (click)="saveOpenRouterTtsModel(m.id)"
-                class="px-2.5 py-1 rounded-lg text-[11px] border transition cursor-pointer"
-                [ngClass]="config()?.openRouterTtsModel === m.id
-                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-medium'
-                  : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
-              >
-                {{ m.label }}
-              </button>
-            }
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              type="text"
-              [(ngModel)]="openRouterTtsModelInput"
-              (keydown.enter)="saveOpenRouterTtsModel()"
-              placeholder="ör. fish-audio/s2.1-pro-free:free"
-              class="flex-1 font-mono-code bg-black/35 border border-white/[0.1] focus:border-emerald-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
-            />
+          <div class="flex items-center justify-between gap-2">
+            <label class="block text-[11px] text-slate-400">
+              OpenRouter Dublaj (TTS) Modeli
+              @if (liveTtsModels().length > 0) {
+                <span class="text-slate-500">({{ liveTtsModels().length }} canlı model · {{ cloneModelCount() }} Ref Ses)</span>
+              }
+            </label>
             <button
-              (click)="saveOpenRouterTtsModel()"
-              [disabled]="!openRouterTtsModelInput.trim()"
-              class="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-45 text-slate-100 text-xs font-medium transition cursor-pointer"
+              (click)="loadLiveTtsModels()"
+              class="text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
             >
-              TTS Modelini Uygula
+              {{ isLoadingVoices() ? 'Yükleniyor...' : 'Yenile' }}
             </button>
           </div>
+
+          <!-- Compact Active TTS Model Trigger Bar -->
+          <div
+            (click)="toggleTtsPicker()"
+            class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-black/35 border transition cursor-pointer"
+            [ngClass]="ttsPickerOpen()
+              ? 'border-emerald-400/60 bg-emerald-500/[0.06]'
+              : 'border-white/[0.1] hover:border-white/[0.2]'"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-semibold text-white truncate">
+                  {{ activeLiveTtsModel()?.name || config()?.openRouterTtsModel || openRouterTtsModelInput }}
+                </span>
+                @if (activeLiveTtsModel()?.supportsAudioReference) {
+                  <span class="px-1.5 py-0.2 rounded bg-violet-500/20 text-violet-300 border border-violet-400/30 text-[9px] font-semibold">
+                    Ref Ses{{ (activeLiveTtsModel()?.maxAudioReferences || 0) > 1 ? ' ×' + activeLiveTtsModel()?.maxAudioReferences : '' }}
+                  </span>
+                }
+                @if (activeLiveTtsModel()?.isFree) {
+                  <span class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
+                    Ücretsiz
+                  </span>
+                }
+              </div>
+              <div class="text-[10px] font-mono-code text-slate-400 truncate mt-0.5">
+                {{ config()?.openRouterTtsModel || openRouterTtsModelInput }}
+              </div>
+            </div>
+            <span class="text-[11px] font-medium text-emerald-300 shrink-0 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/25">
+              {{ ttsPickerOpen() ? 'Kapat ▴' : 'Değiştir ▾' }}
+            </span>
+          </div>
+
+          @if (activeLiveTtsModel()?.supportsAudioReference) {
+            <div class="px-3 py-2 rounded-lg bg-violet-500/10 border border-violet-400/25 text-[11px] text-violet-200">
+              <strong>Stateless Ses Klonlama Aktif:</strong> Bu model en fazla
+              <strong>{{ activeLiveTtsModel()?.maxAudioReferences }}</strong> referans ses klibi destekler. Dublajda her konuşmacının orijinal ses örneği otomatik gönderilir.
+            </div>
+          }
+
+          <!-- Collapsible Searchable TTS Picker Panel -->
+          @if (ttsPickerOpen()) {
+            <div class="p-3 rounded-xl bg-black/50 border border-emerald-400/25 space-y-2.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="text"
+                  [ngModel]="ttsModelSearch()"
+                  (ngModelChange)="ttsModelSearch.set($event)"
+                  placeholder="TTS ara... (ör. fish, drama, qwen, gemini, eleven)"
+                  class="flex-1 min-w-[180px] bg-black/40 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
+                />
+                <div class="flex items-center gap-1">
+                  <button
+                    (click)="ttsModelFilter.set('all')"
+                    class="px-2 py-1 rounded-md text-[10px] border transition cursor-pointer"
+                    [ngClass]="ttsModelFilter() === 'all'
+                      ? 'bg-white/[0.12] border-white/25 text-white font-medium'
+                      : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                  >
+                    Tümü
+                  </button>
+                  <button
+                    (click)="ttsModelFilter.set('clone')"
+                    class="px-2 py-1 rounded-md text-[10px] border transition cursor-pointer"
+                    [ngClass]="ttsModelFilter() === 'clone'
+                      ? 'bg-violet-500/25 border-violet-400/50 text-violet-200 font-medium'
+                      : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                  >
+                    Ref Ses ({{ cloneModelCount() }})
+                  </button>
+                  <button
+                    (click)="ttsModelFilter.set('free')"
+                    class="px-2 py-1 rounded-md text-[10px] border transition cursor-pointer"
+                    [ngClass]="ttsModelFilter() === 'free'
+                      ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200 font-medium'
+                      : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                  >
+                    Ücretsiz ({{ freeModelCount() }})
+                  </button>
+                </div>
+              </div>
+
+              <div class="max-h-56 overflow-y-auto divide-y divide-white/[0.05] rounded-lg border border-white/[0.06] bg-black/25">
+                @for (m of displayTtsModels(); track m.id) {
+                  <button
+                    (click)="saveOpenRouterTtsModel(m.id)"
+                    class="w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition cursor-pointer"
+                    [ngClass]="config()?.openRouterTtsModel === m.id
+                      ? 'bg-emerald-500/15 text-emerald-100'
+                      : 'hover:bg-white/[0.05] text-slate-300'"
+                  >
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[11px] font-medium truncate">{{ m.name }}</div>
+                      <div class="text-[10px] font-mono-code text-slate-500 truncate">{{ m.id }}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      @if (m.supportsAudioReference) {
+                        <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-400/30 text-[9px] font-semibold">
+                          Ref Ses{{ m.maxAudioReferences > 1 ? ' ×' + m.maxAudioReferences : '' }}
+                        </span>
+                      }
+                      @if (m.isFree) {
+                        <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
+                          Ücretsiz
+                        </span>
+                      }
+                    </div>
+                  </button>
+                } @empty {
+                  <div class="px-3 py-4 text-center text-[11px] text-slate-500">Eşleşen TTS modeli bulunamadı.</div>
+                }
+              </div>
+
+              <div class="flex items-center gap-2 pt-1 border-t border-white/[0.06]">
+                <input
+                  type="text"
+                  [(ngModel)]="openRouterTtsModelInput"
+                  (keydown.enter)="saveOpenRouterTtsModel()"
+                  placeholder="Özel TTS model ID gir... (ör. fish-audio/drama-3)"
+                  class="flex-1 font-mono-code bg-black/40 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
+                />
+                <button
+                  (click)="saveOpenRouterTtsModel()"
+                  [disabled]="!openRouterTtsModelInput.trim()"
+                  class="px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/40 disabled:opacity-45 text-emerald-100 text-[11px] font-medium transition cursor-pointer"
+                >
+                  Uygula
+                </button>
+              </div>
+            </div>
+          }
         </div>
 
         <!-- TTS Voice / Reference ID Selection -->

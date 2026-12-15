@@ -384,7 +384,7 @@ export class DubbingService {
 
   private getProjectSubDir(
     projectId: string,
-    sub: 'preview' | 'dubs' | 'uvr' | 'exports'
+    sub: 'preview' | 'dubs' | 'uvr' | 'exports' | 'refs'
   ): string {
     const projectDir = this.ensureProjectStructure(projectId);
     const dir = path.join(projectDir, sub);
@@ -2180,6 +2180,105 @@ export class DubbingService {
     }
   }
 
+  private async prepareSpeakerReferenceClips(
+    projectId: string,
+    sourceFilePath: string | undefined,
+    segments: Array<{ start: number; end: number; speaker?: string; originalText?: string; translatedText: string }>,
+    maxRefsPerSpeaker: number
+  ): Promise<Map<string, string[]>> {
+    type RefCandidateSeg = { start: number; end: number; speaker?: string; originalText?: string; translatedText: string };
+    const result = new Map<string, string[]>();
+    if (!sourceFilePath || !fs.existsSync(sourceFilePath) || maxRefsPerSpeaker <= 0) {
+      return result;
+    }
+
+    const refsDir = this.getProjectSubDir(projectId, 'refs');
+    const bySpeaker = new Map<string, RefCandidateSeg[]>();
+    for (const seg of segments) {
+      const dur = Math.max(0, (seg.end || 0) - (seg.start || 0));
+      if (dur < 0.4 || isKeepOriginalText(seg.translatedText)) continue;
+      const key = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
+      const arr = bySpeaker.get(key) || [];
+      arr.push(seg);
+      bySpeaker.set(key, arr);
+    }
+
+    for (const [speakerKey, segs] of bySpeaker.entries()) {
+      // Score segments: prefer clean mid-length dialogue (3.0s - 8.5s) for best voice cloning quality
+      const scored = segs
+        .map((s) => {
+          const dur = Math.max(0, s.end - s.start);
+          const idealDist = Math.abs(dur - 5.5);
+          const textLen = (s.originalText || s.translatedText || '').trim().length;
+          const score = 10 - idealDist + Math.min(textLen / 40, 2);
+          return { seg: s, dur, score };
+        })
+        .sort((a, b) => b.score - a.score);
+
+      const chosen: Array<{ seg: RefCandidateSeg; dur: number }> = [];
+      for (const item of scored) {
+        if (chosen.length >= maxRefsPerSpeaker) break;
+        // Spread multi-clip samples at least 5 seconds apart for richer tonal coverage
+        const tooClose = chosen.some((c) => Math.abs(c.seg.start - item.seg.start) < 5);
+        if (!tooClose || chosen.length === 0) {
+          chosen.push({ seg: item.seg, dur: item.dur });
+        }
+      }
+
+      const speakerHash = crypto.createHash('md5').update(speakerKey).digest('hex').slice(0, 10);
+      const clipPaths: string[] = [];
+
+      for (let i = 0; i < chosen.length; i++) {
+        const { seg, dur } = chosen[i];
+        const clipDuration = Math.min(9.0, Math.max(1.2, dur));
+        const clipHash = crypto
+          .createHash('md5')
+          .update(`${sourceFilePath}|${seg.start.toFixed(2)}|${clipDuration.toFixed(2)}`)
+          .digest('hex')
+          .slice(0, 8);
+        const outWav = path.join(refsDir, `ref_${speakerHash}_${i}_${clipHash}.wav`);
+
+        if (!fs.existsSync(outWav) || fs.statSync(outWav).size === 0) {
+          try {
+            await execFilePromise(
+              'ffmpeg',
+              [
+                '-y',
+                '-ss',
+                Math.max(0, seg.start).toFixed(3),
+                '-i',
+                sourceFilePath,
+                '-t',
+                clipDuration.toFixed(3),
+                '-vn',
+                '-ar',
+                '24000',
+                '-ac',
+                '1',
+                '-c:a',
+                'pcm_s16le',
+                outWav
+              ],
+              { maxBuffer: 10 * 1024 * 1024 }
+            );
+          } catch {
+            continue;
+          }
+        }
+
+        if (fs.existsSync(outWav) && fs.statSync(outWav).size > 0) {
+          clipPaths.push(outWav);
+        }
+      }
+
+      if (clipPaths.length > 0) {
+        result.set(speakerKey, clipPaths);
+      }
+    }
+
+    return result;
+  }
+
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
     const rawTargets = req.segments
       .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
@@ -2194,6 +2293,16 @@ export class DubbingService {
     const cacheDir = this.getSharedTtsCacheDir();
 
     const { isFreeModel, isOpenRouter, cacheSalt } = this.gptService.getActiveTtsSignature();
+    const refCap = await this.gptService.getActiveTtsReferenceCapability();
+    const speakerRefMap =
+      refCap.supportsAudioReference && refCap.maxAudioReferences > 0
+        ? await this.prepareSpeakerReferenceClips(
+            req.projectId,
+            req.sourceFilePath,
+            req.segments,
+            refCap.maxAudioReferences
+          )
+        : new Map<string, string[]>();
     const concurrency = isFreeModel || isOpenRouter ? 1 : 2;
     const paceDelayMs = isFreeModel ? 3200 : 0;
 
@@ -2271,20 +2380,23 @@ export class DubbingService {
           if (!grp) break;
           const text = grp.text;
           const style = grp.speakingStyle;
+          const speakerKey = (grp.speaker || 'konuşmacı 1').trim().toLowerCase();
+          const refPaths = speakerRefMap.get(speakerKey) || [];
+          const refSalt = refPaths.length > 0 ? `|ref:${speakerKey}:${refPaths.length}` : '';
 
           const exactHash = crypto
             .createHash('md5')
-            .update(`${cacheSalt}|${grp.voice}|${style}|${text}`)
+            .update(`${cacheSalt}${refSalt}|${grp.voice}|${style}|${text}`)
             .digest('hex')
             .slice(0, 16);
           const legacyHash = crypto
             .createHash('md5')
-            .update(`${cacheSalt}|${grp.voice}|${text}`)
+            .update(`${cacheSalt}${refSalt}|${grp.voice}|${text}`)
             .digest('hex')
             .slice(0, 16);
           const textKey = crypto
             .createHash('md5')
-            .update(`${grp.voice}|${text}`)
+            .update(`${grp.voice}${refSalt}|${text}`)
             .digest('hex')
             .slice(0, 16);
 
@@ -2313,7 +2425,7 @@ export class DubbingService {
             let synthesizedOk = false;
             try {
               await this.runWithRateLimitRetry(
-                () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, style),
+                () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, style, refPaths),
                 'dub',
                 pctBefore,
                 signal
@@ -2324,7 +2436,7 @@ export class DubbingService {
                 if (style) {
                   try {
                     await this.runWithRateLimitRetry(
-                      () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, ''),
+                      () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, '', refPaths),
                       'dub',
                       pctBefore,
                       signal
@@ -2437,6 +2549,16 @@ export class DubbingService {
     const workDir = this.getProjectSubDir(req.projectId, 'dubs');
     const cacheDir = this.getSharedTtsCacheDir();
     const { isFreeModel, cacheSalt } = this.gptService.getActiveTtsSignature();
+    const refCap = await this.gptService.getActiveTtsReferenceCapability();
+    const speakerRefMap =
+      refCap.supportsAudioReference && refCap.maxAudioReferences > 0
+        ? await this.prepareSpeakerReferenceClips(
+            req.projectId,
+            req.sourceFilePath,
+            req.segments,
+            refCap.maxAudioReferences
+          )
+        : new Map<string, string[]>();
     const forceRegenerate = req.forceRegenerate !== false;
 
     const indexPath = path.join(cacheDir, 'text_index.json');
@@ -2476,6 +2598,9 @@ export class DubbingService {
         const text = seg.translatedText.trim();
         const style = (seg.speakingStyle || '').trim();
         const voice = (seg.voice || 'nova').trim();
+        const speakerKey = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
+        const refPaths = speakerRefMap.get(speakerKey) || [];
+        const refSalt = refPaths.length > 0 ? `|ref:${speakerKey}:${refPaths.length}` : '';
 
         const pct = Math.round(10 + (i / targets.length) * 65);
         this.emitProgress(
@@ -2488,12 +2613,12 @@ export class DubbingService {
 
         const exactHash = crypto
           .createHash('md5')
-          .update(`${cacheSalt}|${voice}|${style}|${text}`)
+          .update(`${cacheSalt}${refSalt}|${voice}|${style}|${text}`)
           .digest('hex')
           .slice(0, 16);
         const textKey = crypto
           .createHash('md5')
-          .update(`${voice}|${text}`)
+          .update(`${voice}${refSalt}|${text}`)
           .digest('hex')
           .slice(0, 16);
 
@@ -2504,7 +2629,7 @@ export class DubbingService {
           let synthesizedOk = false;
           try {
             await this.runWithRateLimitRetry(
-              () => this.gptService.synthesizeSpeech(text, voice, outFile, signal, style),
+              () => this.gptService.synthesizeSpeech(text, voice, outFile, signal, style, refPaths),
               'dub',
               pct,
               signal
@@ -2513,7 +2638,7 @@ export class DubbingService {
           } catch (err) {
             if (this.isModerationError(err) && style) {
               await this.runWithRateLimitRetry(
-                () => this.gptService.synthesizeSpeech(text, voice, outFile, signal, ''),
+                () => this.gptService.synthesizeSpeech(text, voice, outFile, signal, '', refPaths),
                 'dub',
                 pct,
                 signal

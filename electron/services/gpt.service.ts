@@ -1,7 +1,9 @@
 import * as fs from 'fs';
+import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { AiProvider, ConfigService } from './config.service';
+import { fetchOpenRouterTtsCatalog } from './setup.service';
 import {
   ALL_VOICE_CATALOG,
   FEMALE_VOICE_SET,
@@ -221,6 +223,46 @@ export class GptService {
       isOpenRouter,
       cacheSalt: `${ttsProvider}|${model}|${voice}|${instructions}`
     };
+  }
+
+  async getActiveTtsReferenceCapability(): Promise<{
+    supportsAudioReference: boolean;
+    maxAudioReferences: number;
+    model: string;
+  }> {
+    const ttsProvider: AiProvider =
+      ConfigService.get('ttsProvider') || ConfigService.get('aiProvider') || 'openai';
+    if (ttsProvider !== 'openrouter') {
+      return { supportsAudioReference: false, maxAudioReferences: 0, model: 'tts-1' };
+    }
+    const model = (ConfigService.get('openRouterTtsModel') || 'openai/gpt-4o-mini-tts-2025-12-15').trim();
+    try {
+      const catalog = await fetchOpenRouterTtsCatalog(false);
+      const found = catalog.find((m) => m.id === model);
+      if (found) {
+        return {
+          supportsAudioReference: found.supportsAudioReference,
+          maxAudioReferences: found.maxAudioReferences,
+          model
+        };
+      }
+    } catch {
+      // Offline fallback: infer known stateless audio-reference model families
+      const lower = model.toLowerCase();
+      if (
+        lower.startsWith('fish-audio/') ||
+        lower.includes('qwen-audio-3.1-tts-next') ||
+        lower.startsWith('bytedance-seed/seed-audio') ||
+        lower.startsWith('heygen/heygen-voice')
+      ) {
+        return {
+          supportsAudioReference: true,
+          maxAudioReferences: lower.includes('qwen-audio-3.1-tts-next') || lower.includes('seed-audio') ? 3 : 1,
+          model
+        };
+      }
+    }
+    return { supportsAudioReference: false, maxAudioReferences: 0, model };
   }
 
   private parseTranslationJson(rawContent: string): Record<string, string> | null {
@@ -739,7 +781,8 @@ export class GptService {
     voice: string,
     outputPath: string,
     signal?: AbortSignal,
-    segmentInstructions?: string
+    segmentInstructions?: string,
+    referenceAudioPaths?: string[]
   ): Promise<void> {
     const ttsProvider: AiProvider =
       ConfigService.get('ttsProvider') || ConfigService.get('aiProvider') || 'openai';
@@ -760,8 +803,33 @@ export class GptService {
       ? (ConfigService.get('openRouterTtsModel') || 'openai/gpt-4o-mini-tts-2025-12-15').trim()
       : 'tts-1';
 
+    // Check dynamic reference-audio (stateless voice cloning) capability
+    const refCap = isOpenRouter ? await this.getActiveTtsReferenceCapability() : { supportsAudioReference: false, maxAudioReferences: 0, model };
+    let inputReferences: Array<
+      | { type: 'input_audio'; input_audio: { data: string; format: string } }
+      | { type: 'text'; text: string }
+    > = [];
+    if (isOpenRouter && referenceAudioPaths && referenceAudioPaths.length > 0 && refCap.supportsAudioReference && refCap.maxAudioReferences > 0) {
+      const usablePaths = referenceAudioPaths
+        .filter((p) => p && fs.existsSync(p) && fs.statSync(p).size > 0)
+        .slice(0, refCap.maxAudioReferences);
+      for (const refPath of usablePaths) {
+        const ext = path.extname(refPath).toLowerCase();
+        const format = ext === '.mp3' ? 'mp3' : ext === '.ogg' ? 'ogg' : 'wav';
+        const b64 = fs.readFileSync(refPath).toString('base64');
+        inputReferences.push({
+          type: 'input_audio',
+          input_audio: { data: `data:audio/${format === 'mp3' ? 'mpeg' : format};base64,${b64}`, format }
+        });
+      }
+    }
+
     const isGeminiModel = isOpenRouter && model.toLowerCase().includes('gemini');
-    let resolvedVoice: string;
+    const isKnownStudioVoice = (v: string): boolean => {
+      const low = v.toLowerCase();
+      return openAiVoices.has(low) || ALL_VOICE_CATALOG.some((e) => e.id.toLowerCase() === low);
+    };
+    let resolvedVoice: string | undefined;
     if (!isOpenRouter) {
       resolvedVoice = resolveOpenAiVoiceForModel(voice, model);
     } else {
@@ -776,6 +844,17 @@ export class GptService {
         resolvedVoice = segVoice
           ? resolveOpenAiVoiceForModel(segVoice, model)
           : resolveOpenAiVoiceForModel(configuredVoice || 'nova', model);
+      } else if (inputReferences.length > 0) {
+        // OpenRouter stateless voice cloning: voice and input_references are mutually exclusive.
+        resolvedVoice = undefined;
+      } else if (refCap.supportsAudioReference) {
+        // Fish Audio / Qwen Next / Seed Audio / HeyGen accept requests without voice.
+        // Never forward OpenAI/Gemini preset names (like 'Zephyr' or 'fable') as Fish Audio reference_id!
+        if (configuredVoice && !isKnownStudioVoice(configuredVoice)) {
+          resolvedVoice = configuredVoice;
+        } else {
+          resolvedVoice = undefined;
+        }
       } else {
         if (segVoice && !openAiVoices.has(segVoice.toLowerCase())) {
           resolvedVoice = segVoice;
@@ -783,7 +862,7 @@ export class GptService {
           resolvedVoice = configuredVoice;
         } else {
           throw new Error(
-            `"${model}" modeli OpenAI ses adlarını (${segVoice || 'nova'}) kabul etmiyor. Lütfen Ayarlar > OpenRouter TTS Voice ID alanına bu model için geçerli bir ses/reference ID girin.`
+            `"${model}" modeli OpenAI ses adlarını (${segVoice || 'nova'}) kabul etmiyor. Lütfen Ayarlar > OpenRouter TTS Voice ID alanına bu model için geçerli bir ses/reference ID girin veya referans ses klibi içeren bir video kullanın.`
           );
         }
       }
@@ -808,12 +887,23 @@ export class GptService {
 
     const payload: Record<string, unknown> = {
       model,
-      voice: resolvedVoice,
       input: text,
       response_format: responseFormat
     };
+    if (resolvedVoice) {
+      payload['voice'] = resolvedVoice;
+    }
+    if (inputReferences.length > 0) {
+      payload['input_references'] = inputReferences;
+    }
     if (combinedInstructions) {
       payload['instructions'] = combinedInstructions;
+    }
+
+    if (isOpenRouter) {
+      console.log(
+        `[DubAI TTS] model=${model} voice=${resolvedVoice ?? '(none)'} refs=${inputReferences.length} refCap=${refCap.supportsAudioReference}`
+      );
     }
 
     const response = await fetch(endpoint, {

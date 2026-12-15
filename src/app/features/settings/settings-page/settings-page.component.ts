@@ -18,6 +18,7 @@ import {
   AppConfigSummary,
   OPENROUTER_MODELS,
   OPENROUTER_TTS_MODELS,
+  OpenRouterLlmModelInfo,
   OpenRouterTtsModelInfo,
   UVR_MODELS
 } from '../../../core/models/workspace.models';
@@ -52,16 +53,103 @@ export class SettingsPageComponent implements OnInit {
   readonly openRouterModels = OPENROUTER_MODELS;
   readonly openRouterTtsModels = OPENROUTER_TTS_MODELS;
   readonly uvrModels = UVR_MODELS;
+  readonly liveLlmModels = signal<OpenRouterLlmModelInfo[]>([]);
+  readonly isLoadingLlms = signal<boolean>(false);
+  readonly llmPickerOpen = signal<boolean>(false);
+  readonly llmModelFilter = signal<'all' | 'free' | 'google' | 'openai' | 'anthropic' | 'deepseek'>('all');
+  readonly llmModelSearch = signal<string>('');
+
   readonly liveTtsModels = signal<OpenRouterTtsModelInfo[]>([]);
   readonly isLoadingVoices = signal<boolean>(false);
+  readonly ttsPickerOpen = signal<boolean>(false);
+  readonly ttsModelFilter = signal<'all' | 'clone' | 'free'>('all');
+  readonly ttsModelSearch = signal<string>('');
   readonly isInstallingUvr = signal<boolean>(false);
   readonly uvrInstallStatus = signal<string>('');
   readonly uvrInstallError = signal<string>('');
 
-  readonly activeModelVoices = computed<string[]>(() => {
+  readonly filteredLlmModels = computed<OpenRouterLlmModelInfo[]>(() => {
+    const live = this.liveLlmModels();
+    const base: OpenRouterLlmModelInfo[] =
+      live.length > 0
+        ? live
+        : this.openRouterModels.map((m) => ({
+            id: m.id,
+            name: m.label,
+            provider: m.id.split('/')[0] || 'other',
+            contextLength: 0,
+            promptPricePerM: null,
+            isFree: m.id.includes(':free')
+          }));
+
+    const filter = this.llmModelFilter();
+    const q = this.llmModelSearch().trim().toLowerCase();
+    return base.filter((m) => {
+      if (filter === 'free' && !m.isFree) return false;
+      if (filter !== 'all' && filter !== 'free' && m.provider.toLowerCase() !== filter) return false;
+      if (q && !`${m.id} ${m.name}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  });
+
+  readonly visibleLlmModels = computed<OpenRouterLlmModelInfo[]>(() =>
+    this.filteredLlmModels().slice(0, 40)
+  );
+
+  readonly activeLiveLlmModel = computed<OpenRouterLlmModelInfo | null>(() => {
+    const activeId = (this.config()?.openRouterModel || this.openRouterModelInput).trim();
+    return this.liveLlmModels().find((m) => m.id === activeId) ?? null;
+  });
+
+  readonly llmFreeCount = computed<number>(() =>
+    this.liveLlmModels().filter((m) => m.isFree).length
+  );
+
+  readonly displayTtsModels = computed<OpenRouterTtsModelInfo[]>(() => {
+    const live = this.liveTtsModels();
+    const base: OpenRouterTtsModelInfo[] =
+      live.length > 0
+        ? live
+        : this.openRouterTtsModels.map((m) => ({
+            id: m.id,
+            name: m.label,
+            supportedVoices: m.defaultVoice ? [m.defaultVoice] : [],
+            supportsAudioReference: m.supportsAudioReference,
+            maxAudioReferences: m.supportsAudioReference ? 1 : 0,
+            isFree: m.isFree
+          }));
+
+    const filter = this.ttsModelFilter();
+    const q = this.ttsModelSearch().trim().toLowerCase();
+    return base.filter((m) => {
+      if (filter === 'clone' && !m.supportsAudioReference) return false;
+      if (filter === 'free' && !m.isFree) return false;
+      if (q && !`${m.id} ${m.name}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  });
+
+  readonly cloneModelCount = computed<number>(() => {
+    const live = this.liveTtsModels();
+    return live.length > 0
+      ? live.filter((m) => m.supportsAudioReference).length
+      : this.openRouterTtsModels.filter((m) => m.supportsAudioReference).length;
+  });
+
+  readonly freeModelCount = computed<number>(() => {
+    const live = this.liveTtsModels();
+    return live.length > 0
+      ? live.filter((m) => m.isFree).length
+      : this.openRouterTtsModels.filter((m) => m.isFree).length;
+  });
+
+  readonly activeLiveTtsModel = computed<OpenRouterTtsModelInfo | null>(() => {
     const activeId = (this.config()?.openRouterTtsModel || this.openRouterTtsModelInput).trim();
-    const found = this.liveTtsModels().find((m) => m.id === activeId);
-    return found?.supportedVoices ?? [];
+    return this.liveTtsModels().find((m) => m.id === activeId) ?? null;
+  });
+
+  readonly activeModelVoices = computed<string[]>(() => {
+    return this.activeLiveTtsModel()?.supportedVoices ?? [];
   });
 
   newToken = '';
@@ -73,6 +161,7 @@ export class SettingsPageComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     await this.loadConfig();
+    this.loadLiveLlmModels();
     this.loadLiveTtsModels();
   }
 
@@ -88,6 +177,37 @@ export class SettingsPageComponent implements OnInit {
     } finally {
       this.isLoading.set(false);
     }
+  }
+
+  async loadLiveLlmModels(): Promise<void> {
+    this.isLoadingLlms.set(true);
+    try {
+      const models = await this.bridge.getOpenRouterLlmModels();
+      this.liveLlmModels.set(models);
+    } catch {
+      // Non-blocking: user can still enter any model ID manually
+    } finally {
+      this.isLoadingLlms.set(false);
+    }
+  }
+
+  toggleLlmPicker(): void {
+    const next = !this.llmPickerOpen();
+    this.llmPickerOpen.set(next);
+    if (next) this.ttsPickerOpen.set(false);
+  }
+
+  toggleTtsPicker(): void {
+    const next = !this.ttsPickerOpen();
+    this.ttsPickerOpen.set(next);
+    if (next) this.llmPickerOpen.set(false);
+  }
+
+  formatContextLength(ctx: number): string {
+    if (!ctx || ctx <= 0) return '';
+    if (ctx >= 1_000_000) return `${(ctx / 1_000_000).toFixed(ctx % 1_000_000 === 0 ? 0 : 1)}M`;
+    if (ctx >= 1_000) return `${Math.round(ctx / 1_000)}K`;
+    return String(ctx);
   }
 
   async loadLiveTtsModels(): Promise<void> {
@@ -162,6 +282,7 @@ export class SettingsPageComponent implements OnInit {
     this.openRouterModelInput = target;
     await this.bridge.setOpenRouterModel(target);
     await this.loadConfig();
+    this.llmPickerOpen.set(false);
     this.showFeedback(`OpenRouter çeviri modeli güncellendi: ${target}`);
   }
 
@@ -182,8 +303,14 @@ export class SettingsPageComponent implements OnInit {
       this.openRouterTtsVoiceInput = suggestedVoice;
       await this.bridge.setOpenRouterTtsVoice(suggestedVoice);
       await this.loadConfig();
+    } else if (liveMatch?.supportsAudioReference) {
+      // Stateless reference-audio cloning model: clear stale voice IDs like 'Zephyr'
+      this.openRouterTtsVoiceInput = '';
+      await this.bridge.setOpenRouterTtsVoice('');
+      await this.loadConfig();
     }
 
+    this.ttsPickerOpen.set(false);
     this.showFeedback(`OpenRouter dublaj (TTS) modeli güncellendi: ${target}`);
   }
 

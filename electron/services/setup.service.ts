@@ -14,7 +14,147 @@ export enum SetupStatus {
 export interface OpenRouterTtsModelInfo {
   id: string;
   name: string;
+  description?: string;
   supportedVoices: string[];
+  supportsAudioReference: boolean;
+  maxAudioReferences: number;
+  isFree: boolean;
+}
+
+export interface OpenRouterLlmModelInfo {
+  id: string;
+  name: string;
+  provider: string;
+  contextLength: number;
+  promptPricePerM: number | null;
+  isFree: boolean;
+}
+
+let cachedLlmModels: { fetchedAt: number; models: OpenRouterLlmModelInfo[] } | null = null;
+const LLM_CATALOG_TTL_MS = 10 * 60 * 1000;
+
+export async function fetchOpenRouterLlmCatalog(forceRefresh = false): Promise<OpenRouterLlmModelInfo[]> {
+  if (!forceRefresh && cachedLlmModels && Date.now() - cachedLlmModels.fetchedAt < LLM_CATALOG_TTL_MS) {
+    return cachedLlmModels.models;
+  }
+
+  const response = await fetch('https://openrouter.ai/api/v1/models', {
+    headers: {
+      'HTTP-Referer': 'https://dubai.local',
+      'X-Title': 'DubAI Studio'
+    }
+  });
+  if (!response.ok) {
+    throw new Error(`OpenRouter LLM modelleri alınamadı (${response.status}).`);
+  }
+
+  const payload = (await response.json()) as {
+    data?: Array<{
+      id?: string;
+      name?: string;
+      context_length?: number;
+      pricing?: { prompt?: string | number; completion?: string | number };
+      architecture?: { output_modalities?: string[] };
+    }>;
+  };
+
+  const list = payload.data || [];
+  const models: OpenRouterLlmModelInfo[] = list
+    .filter((m) => {
+      if (!m.id) return false;
+      const outMods = m.architecture?.output_modalities;
+      if (Array.isArray(outMods) && outMods.length > 0 && !outMods.includes('text')) return false;
+      return true;
+    })
+    .map((m) => {
+      const id = m.id!;
+      const provider = id.includes('/') ? id.split('/')[0] : 'other';
+      const rawPrompt = m.pricing?.prompt;
+      const promptNum = rawPrompt !== undefined && rawPrompt !== null ? Number(rawPrompt) : NaN;
+      const promptPricePerM = Number.isFinite(promptNum) && promptNum >= 0 ? Math.round(promptNum * 1_000_000 * 100) / 100 : null;
+      const isFree = id.toLowerCase().includes(':free') || promptPricePerM === 0;
+      return {
+        id,
+        name: m.name || id,
+        provider,
+        contextLength: Number(m.context_length || 0),
+        promptPricePerM,
+        isFree
+      };
+    });
+
+  cachedLlmModels = { fetchedAt: Date.now(), models };
+  return models;
+}
+
+let cachedTtsModels: { fetchedAt: number; models: OpenRouterTtsModelInfo[] } | null = null;
+const TTS_CATALOG_TTL_MS = 10 * 60 * 1000;
+
+export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<OpenRouterTtsModelInfo[]> {
+  if (!forceRefresh && cachedTtsModels && Date.now() - cachedTtsModels.fetchedAt < TTS_CATALOG_TTL_MS) {
+    return cachedTtsModels.models;
+  }
+
+  const response = await fetch('https://openrouter.ai/api/v1/audio/speech/models', {
+    headers: {
+      'HTTP-Referer': 'https://dubai.local',
+      'X-Title': 'DubAI Studio'
+    }
+  });
+  if (!response.ok) {
+    throw new Error(`OpenRouter TTS modelleri alınamadı (${response.status}).`);
+  }
+
+  const payload = (await response.json()) as {
+    data?: Array<{
+      id?: string;
+      name?: string;
+      description?: string;
+      supported_voices?: Array<string | { id?: string; voice_id?: string; name?: string }>;
+      input_modalities?: Array<{
+        type?: string;
+        supported_inputs?: {
+          references?: { type?: string; min?: number; max?: number };
+        };
+      }>;
+      output_modalities?: Array<{
+        type?: string;
+        supported_parameters?: {
+          voice?: { type?: string; values?: string[] };
+        };
+      }>;
+    }>;
+  };
+
+  const list = payload.data || [];
+  const models: OpenRouterTtsModelInfo[] = list
+    .filter((m) => Boolean(m.id))
+    .map((m) => {
+      const id = m.id!;
+      const speechOut = (m.output_modalities || []).find((o) => o.type === 'speech');
+      const enumVoices = speechOut?.supported_parameters?.voice?.values || [];
+      const legacyVoices = (m.supported_voices || [])
+        .map((v) => (typeof v === 'string' ? v : v.id || v.voice_id || v.name || ''))
+        .filter(Boolean);
+      const supportedVoices = Array.from(new Set([...enumVoices, ...legacyVoices]));
+
+      const audioIn = (m.input_modalities || []).find((i) => i.type === 'audio');
+      const refMax = Number(audioIn?.supported_inputs?.references?.max || 0);
+      const supportsAudioReference = Boolean(audioIn && refMax > 0);
+
+      return {
+        id,
+        name: m.name || id,
+        description: m.description || '',
+        supportedVoices,
+        supportsAudioReference,
+        maxAudioReferences: supportsAudioReference ? refMax : 0,
+        isFree: id.toLowerCase().includes(':free')
+      };
+    });
+
+  cachedTtsModels = { fetchedAt: Date.now(), models };
+  return models;
 }
 
 export interface AppConfigSummary {
@@ -66,6 +206,7 @@ export class SetupService {
     ipcMain.handle('setUseGpu', (event, enabled: boolean) => this.setUseGpu(enabled));
     ipcMain.handle('installUvrCli', async (_event, gpu?: boolean) => this.installUvrCli(gpu));
     ipcMain.handle('getOpenRouterTtsModels', async () => this.getOpenRouterTtsModels());
+    ipcMain.handle('getOpenRouterLlmModels', async () => this.getOpenRouterLlmModels());
     ipcMain.handle('setupChecker', async () => this.setupChecker());
     ipcMain.handle('getConfig', async () => this.getConfig());
     ipcMain.handle('selectMediaFile', () => this.selectMediaFile());
@@ -303,41 +444,11 @@ export class SetupService {
   }
 
   async getOpenRouterTtsModels(): Promise<OpenRouterTtsModelInfo[]> {
-    const response = await fetch('https://openrouter.ai/api/v1/models?output_modalities=speech', {
-      headers: {
-        'HTTP-Referer': 'https://dubai.local',
-        'X-Title': 'DubAI Studio'
-      }
-    });
-    if (!response.ok) {
-      throw new Error(`OpenRouter TTS modelleri alınamadı (${response.status}).`);
-    }
+    return fetchOpenRouterTtsCatalog(true);
+  }
 
-    const payload = (await response.json()) as {
-      data?: Array<{
-        id?: string;
-        name?: string;
-        supported_voices?: Array<string | { id?: string; voice_id?: string; name?: string }>;
-        architecture?: {
-          supported_voices?: Array<string | { id?: string; voice_id?: string; name?: string }>;
-        };
-      }>;
-    };
-
-    const list = payload.data || [];
-    return list
-      .filter((m) => Boolean(m.id))
-      .map((m) => {
-        const rawVoices = m.supported_voices || m.architecture?.supported_voices || [];
-        const supportedVoices = rawVoices
-          .map((v) => (typeof v === 'string' ? v : v.id || v.voice_id || v.name || ''))
-          .filter(Boolean);
-        return {
-          id: m.id!,
-          name: m.name || m.id!,
-          supportedVoices
-        };
-      });
+  async getOpenRouterLlmModels(): Promise<OpenRouterLlmModelInfo[]> {
+    return fetchOpenRouterLlmCatalog(true);
   }
 
   private maskToken(token: string): string {

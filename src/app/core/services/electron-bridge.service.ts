@@ -44,6 +44,7 @@ import type {
   AiProvider,
   AppConfigSummary,
   MediaProbeResult,
+  OpenRouterLlmModelInfo,
   OpenRouterTtsModelInfo,
   PipelineProgressEvent,
   SelectedMediaFile,
@@ -150,6 +151,13 @@ export class ElectronBridgeService {
   async getOpenRouterTtsModels(): Promise<OpenRouterTtsModelInfo[]> {
     if (this.isElectron && typeof window.API.GetOpenRouterTtsModels === 'function') {
       return window.API.GetOpenRouterTtsModels();
+    }
+    return [];
+  }
+
+  async getOpenRouterLlmModels(): Promise<OpenRouterLlmModelInfo[]> {
+    if (this.isElectron && typeof window.API.GetOpenRouterLlmModels === 'function') {
+      return window.API.GetOpenRouterLlmModels();
     }
     return [];
   }

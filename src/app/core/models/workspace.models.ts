@@ -138,7 +138,20 @@ export type AiProvider = 'openai' | 'openrouter';
 export interface OpenRouterTtsModelInfo {
   id: string;
   name: string;
+  description?: string;
   supportedVoices: string[];
+  supportsAudioReference: boolean;
+  maxAudioReferences: number;
+  isFree: boolean;
+}
+
+export interface OpenRouterLlmModelInfo {
+  id: string;
+  name: string;
+  provider: string;
+  contextLength: number;
+  promptPricePerM: number | null;
+  isFree: boolean;
 }
 
 export interface AppConfigSummary {
@@ -176,11 +189,12 @@ export const OPENROUTER_MODELS = [
 ];
 
 export const OPENROUTER_TTS_MODELS = [
-  { id: 'google/gemini-3.8-flash-lite-tts', label: 'Google Gemini 3.8 Flash Lite TTS', defaultVoice: 'Zephyr' },
-  { id: 'fish-audio/s2.1-pro-free:free', label: 'Fish Audio S2.1 Pro (Ücretsiz)', defaultVoice: 'b347db033a6549378b48d00acb0d06cd' },
-  { id: 'openai/gpt-4o-mini-tts-2025-12-15', label: 'OpenAI GPT-4o Mini TTS', defaultVoice: 'nova' },
-  { id: 'openai/tts-1', label: 'OpenAI TTS-1', defaultVoice: 'nova' },
-  { id: 'mistralai/voxtral-mini-tts-2603', label: 'Mistral Voxtral Mini TTS', defaultVoice: '' }
+  { id: 'google/gemini-3.8-flash-lite-tts', label: 'Google Gemini 3.8 Flash Lite TTS', defaultVoice: 'Zephyr', supportsAudioReference: false, isFree: false },
+  { id: 'fish-audio/s3-pro:free', label: 'Fish Audio S3 Pro (Ücretsiz)', defaultVoice: '', supportsAudioReference: true, isFree: true },
+  { id: 'fish-audio/drama-3', label: 'Fish Audio Drama 3 (Dublaj)', defaultVoice: '', supportsAudioReference: true, isFree: false },
+  { id: 'qwen/qwen-audio-3.1-tts-next', label: 'Qwen Audio 3.1 TTS Next', defaultVoice: '', supportsAudioReference: true, isFree: false },
+  { id: 'fish-audio/s2.1-pro-free:free', label: 'Fish Audio S2.1 Pro (Ücretsiz)', defaultVoice: '', supportsAudioReference: true, isFree: true },
+  { id: 'openai/gpt-4o-mini-tts-2025-12-15', label: 'OpenAI GPT-4o Mini TTS', defaultVoice: 'nova', supportsAudioReference: false, isFree: false }
 ];
 
 export interface SelectedMediaFile {

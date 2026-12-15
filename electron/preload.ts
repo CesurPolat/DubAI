@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { AiProvider } from './services/config.service';
 import {
   AppConfigSummary,
+  OpenRouterLlmModelInfo,
   OpenRouterTtsModelInfo,
   SelectedMediaFile,
   SetupStatus
@@ -63,6 +64,7 @@ export interface IAPIs {
   SetUseGpu: (enabled: boolean) => Promise<boolean>;
   InstallUvrCli: (gpu?: boolean) => Promise<{ ok: boolean; message: string }>;
   GetOpenRouterTtsModels: () => Promise<OpenRouterTtsModelInfo[]>;
+  GetOpenRouterLlmModels: () => Promise<OpenRouterLlmModelInfo[]>;
   SetupChecker: () => Promise<SetupStatus>;
   GetConfig: () => Promise<AppConfigSummary>;
   SelectMediaFile: () => Promise<SelectedMediaFile | null>;
@@ -168,6 +170,7 @@ const APIs: IAPIs = {
   SetUseGpu: (enabled: boolean) => ipcRenderer.invoke('setUseGpu', enabled),
   InstallUvrCli: (gpu?: boolean) => ipcRenderer.invoke('installUvrCli', gpu),
   GetOpenRouterTtsModels: () => ipcRenderer.invoke('getOpenRouterTtsModels'),
+  GetOpenRouterLlmModels: () => ipcRenderer.invoke('getOpenRouterLlmModels'),
   SetupChecker: () => ipcRenderer.invoke('setupChecker'),
   GetConfig: () => ipcRenderer.invoke('getConfig'),
   SelectMediaFile: () => ipcRenderer.invoke('selectMediaFile'),
