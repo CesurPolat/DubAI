@@ -40,6 +40,11 @@ import {
 } from './services/series-brain.service';
 import { McpServerStatus, McpSyncEvent } from './services/mcp-server.service';
 import {
+  GlobalUsageSummary,
+  UsageLedgerEntry,
+  UsageQueryFilter
+} from './services/usage-ledger.service';
+import {
   MangaColorizeRequest,
   MangaColorizeResult,
   MangaExportPageItem,
@@ -152,6 +157,12 @@ export interface IAPIs {
   McpGetStatus: () => Promise<McpServerStatus>;
   OnMcpStatus: (cb: (status: McpServerStatus) => void) => () => void;
   OnMcpSync: (cb: (event: McpSyncEvent) => void) => () => void;
+
+  // Global Usage & Cost Ledger (Dubbing + Manga + Series Brain)
+  UsageGetSummary: (filter?: UsageQueryFilter) => Promise<GlobalUsageSummary>;
+  UsageClear: (filter?: UsageQueryFilter) => Promise<boolean>;
+  UsageGetCredits: () => Promise<OpenRouterCreditsSummary>;
+  OnUsageUpdated: (cb: (entry: UsageLedgerEntry | null) => void) => () => void;
 }
 
 const APIs: IAPIs = {
@@ -287,6 +298,17 @@ const APIs: IAPIs = {
     const listener = (_event: Electron.IpcRendererEvent, payload: McpSyncEvent) => cb(payload);
     ipcRenderer.on('mcp:sync', listener);
     return () => ipcRenderer.removeListener('mcp:sync', listener);
+  },
+
+  // Global Usage & Cost Ledger
+  UsageGetSummary: (filter?: UsageQueryFilter) => ipcRenderer.invoke('usage:getSummary', filter),
+  UsageClear: (filter?: UsageQueryFilter) => ipcRenderer.invoke('usage:clear', filter),
+  UsageGetCredits: () => ipcRenderer.invoke('usage:getCredits'),
+  OnUsageUpdated: (cb: (entry: UsageLedgerEntry | null) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: UsageLedgerEntry | null) =>
+      cb(payload);
+    ipcRenderer.on('usage:updated', listener);
+    return () => ipcRenderer.removeListener('usage:updated', listener);
   }
 };
 

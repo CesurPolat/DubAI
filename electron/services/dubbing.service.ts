@@ -60,6 +60,8 @@ export interface SubtitleSegmentDTO {
 }
 
 export interface AnalyzeCharactersRequest {
+  projectId?: string;
+  projectName?: string;
   sourceFilePath?: string;
   seriesId?: string;
   volumeTag?: string;
@@ -67,6 +69,8 @@ export interface AnalyzeCharactersRequest {
 }
 
 export interface TranslateRequest {
+  projectId?: string;
+  projectName?: string;
   sourceFilePath?: string;
   seriesId?: string;
   volumeTag?: string;
@@ -88,6 +92,7 @@ export interface TranslatedSegmentDTO {
 
 export interface SynthesizeDubRequest {
   projectId: string;
+  projectName?: string;
   sourceFilePath?: string;
   segments: Array<{
     id: string;
@@ -110,6 +115,7 @@ export interface SynthesizeDubResult {
 
 export interface PartialDubRequest {
   projectId: string;
+  projectName?: string;
   sourceFilePath?: string;
   existingDubTrackPath?: string;
   targetSegmentIds: string[];
@@ -1345,6 +1351,7 @@ export class DubbingService {
 
   async calibrateVoiceProfiles(force = false): Promise<VoiceCatalogStatus> {
     const controller = this.beginJob();
+    this.gptService.setActiveUsageContext({ ttsOpOverride: 'calibrate' });
     try {
       return await this.voiceCalibrationService.calibrateActiveProvider({
         force,
@@ -1354,6 +1361,7 @@ export class DubbingService {
         }
       });
     } finally {
+      this.gptService.setActiveUsageContext({});
       this.endJob(controller);
     }
   }
@@ -1630,6 +1638,10 @@ export class DubbingService {
 
     const controller = this.beginJob();
     const { signal } = controller;
+    this.gptService.setActiveUsageContext({
+      projectId: req.projectId,
+      projectName: req.projectName
+    });
     const batchSize = 30;
     const totalBatches = Math.ceil(valid.length / batchSize);
     const knownCharacters: CharacterProfile[] = [];
@@ -1934,6 +1946,11 @@ export class DubbingService {
                 92
               );
               try {
+                this.gptService.setActiveUsageContext({
+                  projectId: req.projectId,
+                  projectName: req.projectName,
+                  ttsOpOverride: 'calibrate'
+                });
                 await this.voiceCalibrationService.calibrateActiveProvider({
                   force: false,
                   signal,
@@ -1948,6 +1965,11 @@ export class DubbingService {
               } catch (err) {
                 if (signal.aborted) throw err;
                 console.warn('[DubAI] Auto 4-emotion voice calibration skipped:', err);
+              } finally {
+                this.gptService.setActiveUsageContext({
+                  projectId: req.projectId,
+                  projectName: req.projectName
+                });
               }
             }
 
@@ -2033,6 +2055,10 @@ export class DubbingService {
 
     const controller = this.beginJob();
     const { signal } = controller;
+    this.gptService.setActiveUsageContext({
+      projectId: req.projectId,
+      projectName: req.projectName
+    });
 
     // Load cached original audio waveform to measure real spoken duration (stripping SRT reader-padding)
     let origPeaks: number[] = [];
@@ -2324,6 +2350,11 @@ export class DubbingService {
 
     const controller = this.beginJob();
     const { signal } = controller;
+    this.gptService.setActiveUsageContext({
+      projectId: req.projectId,
+      projectName: req.projectName,
+      ttsOpOverride: 'tts'
+    });
     const workDir = this.getProjectSubDir(req.projectId, 'dubs');
     const cacheDir = this.getSharedTtsCacheDir();
 
@@ -2581,6 +2612,11 @@ export class DubbingService {
 
     const controller = this.beginJob();
     const { signal } = controller;
+    this.gptService.setActiveUsageContext({
+      projectId: req.projectId,
+      projectName: req.projectName,
+      ttsOpOverride: 'tts'
+    });
     const workDir = this.getProjectSubDir(req.projectId, 'dubs');
     const cacheDir = this.getSharedTtsCacheDir();
     const { isFreeModel, cacheSalt } = this.gptService.getActiveTtsSignature();

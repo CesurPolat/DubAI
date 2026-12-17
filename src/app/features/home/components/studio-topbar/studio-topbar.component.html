@@ -313,8 +313,13 @@
     }
   </div>
 
-  <!-- RIGHT: MCP Pill + Export Menu + Settings -->
+  <!-- RIGHT: Usage Pill + MCP Pill + Export Menu + Settings -->
   <div class="flex items-center gap-1.5 shrink-0">
+    <app-usage-pill
+      [projectId]="store.activeProject().id"
+      [projectName]="store.activeProject().name"
+    ></app-usage-pill>
+
     @if (mcpStatus(); as mcp) {
       <button
         (click)="copyMcpUrl()"

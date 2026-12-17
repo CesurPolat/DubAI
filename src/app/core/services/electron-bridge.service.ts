@@ -32,6 +32,11 @@ import type {
   McpSyncEvent
 } from '../../../../electron/services/mcp-server.service';
 import type {
+  GlobalUsageSummary,
+  UsageLedgerEntry,
+  UsageQueryFilter
+} from '../../../../electron/services/usage-ledger.service';
+import type {
   MangaColorizeRequest,
   MangaColorizeResult,
   MangaExportPageItem,
@@ -616,6 +621,35 @@ export class ElectronBridgeService {
   onMcpSync(cb: (event: McpSyncEvent) => void): () => void {
     if (this.isElectron && typeof window.API.OnMcpSync === 'function') {
       return window.API.OnMcpSync(cb);
+    }
+    return () => {};
+  }
+
+  // Global Usage & Cost Ledger
+  async usageGetSummary(filter?: UsageQueryFilter): Promise<GlobalUsageSummary | null> {
+    if (this.isElectron && typeof window.API.UsageGetSummary === 'function') {
+      return window.API.UsageGetSummary(filter);
+    }
+    return null;
+  }
+
+  async usageClear(filter?: UsageQueryFilter): Promise<boolean> {
+    if (this.isElectron && typeof window.API.UsageClear === 'function') {
+      return window.API.UsageClear(filter);
+    }
+    return false;
+  }
+
+  async usageGetCredits(): Promise<OpenRouterCreditsSummary | null> {
+    if (this.isElectron && typeof window.API.UsageGetCredits === 'function') {
+      return window.API.UsageGetCredits();
+    }
+    return null;
+  }
+
+  onUsageUpdated(cb: (entry: UsageLedgerEntry | null) => void): () => void {
+    if (this.isElectron && typeof window.API.OnUsageUpdated === 'function') {
+      return window.API.OnUsageUpdated(cb);
     }
     return () => {};
   }

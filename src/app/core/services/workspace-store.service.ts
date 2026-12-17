@@ -1303,6 +1303,8 @@ export class WorkspaceStoreService {
       });
       try {
         const results = await this.bridge.analyzeCharacters({
+          projectId: project.id,
+          projectName: project.name,
           sourceFilePath: this.activeMedia()?.localFilePath,
           seriesId: project.seriesId,
           segments: targets
@@ -1336,6 +1338,8 @@ export class WorkspaceStoreService {
       });
       try {
         const results = await this.bridge.translateSegments({
+          projectId: project.id,
+          projectName: project.name,
           sourceFilePath: this.activeMedia()?.localFilePath,
           seriesId: project.seriesId,
           segments: targets.map((s) => ({

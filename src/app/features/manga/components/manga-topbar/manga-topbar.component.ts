@@ -20,11 +20,12 @@ import {
 } from '@ng-icons/material-icons/baseline';
 import { MangaStoreService } from '../../../../core/services/manga-store.service';
 import { SeriesBrainStoreService } from '../../../../core/services/series-brain-store.service';
+import { UsagePillComponent } from '../../../../shared/components/usage-pill/usage-pill.component';
 
 @Component({
   selector: 'app-manga-topbar',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, NgIcon],
+  imports: [CommonModule, FormsModule, RouterLink, NgIcon, UsagePillComponent],
   providers: [
     provideIcons({
       matAddPhotoAlternate,

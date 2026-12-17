@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { ConfigService } from './config.service';
+import { estimateLlmCostUsd, usageLedger } from './usage-ledger.service';
 
 export interface SeriesDocumentMeta {
   id: string;
@@ -888,7 +889,29 @@ export class SeriesBrainService {
     }
     const data = (await response.json()) as {
       data?: Array<{ embedding?: number[]; index?: number }>;
+      usage?: { prompt_tokens?: number; total_tokens?: number; cost?: number };
     };
+    const promptTokens = Number(data.usage?.prompt_tokens || data.usage?.total_tokens || 0);
+    let costUsd = Number(data.usage?.cost ?? NaN);
+    let isEstimated = false;
+    if (!Number.isFinite(costUsd) || costUsd < 0) {
+      const est = estimateLlmCostUsd(cfg.model, promptTokens, 0);
+      costUsd = est.costUsd;
+      isEstimated = est.isEstimated;
+    }
+    usageLedger.record({
+      area: 'series-brain',
+      op: 'embedding',
+      provider: cfg.endpoint.includes('openrouter.ai') ? 'openrouter' : 'openai',
+      model: cfg.model,
+      promptTokens,
+      completionTokens: 0,
+      totalTokens: promptTokens,
+      units: texts.length,
+      unitLabel: 'chunk',
+      costUsd,
+      isEstimated
+    });
     const rows = (data.data || []).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
     return rows.map((r) => (r.embedding || []).map((v) => Math.round(v * 1e5) / 1e5));
   }

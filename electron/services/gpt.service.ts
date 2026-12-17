@@ -14,6 +14,11 @@ import {
   resolveOpenAiVoiceForModel
 } from './voice-catalog';
 import type { SeriesAnimeTranslationContext } from './series-brain.service';
+import {
+  estimateLlmCostUsd,
+  estimateTtsCostUsd,
+  usageLedger
+} from './usage-ledger.service';
 
 const execFilePromise = promisify(execFile);
 
@@ -124,7 +129,67 @@ const LANG_NAMES: Record<string, string> = {
   ja: 'Japanese'
 };
 
+export interface GptUsageContext {
+  projectId?: string;
+  projectName?: string;
+  ttsOpOverride?: 'tts' | 'calibrate';
+}
+
+interface ChatCompletionUsagePayload {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cost?: number;
+  completion_tokens_details?: {
+    reasoning_tokens?: number;
+  };
+}
+
 export class GptService {
+  private usageContext: GptUsageContext = {};
+
+  setActiveUsageContext(ctx: GptUsageContext): void {
+    this.usageContext = { ...ctx };
+  }
+
+  private recordChatUsage(
+    op: 'translate' | 'analyze',
+    provider: AiProvider,
+    model: string,
+    units: number,
+    usage?: ChatCompletionUsagePayload
+  ): void {
+    const promptTokens = Number(usage?.prompt_tokens || 0);
+    const completionTokens = Number(usage?.completion_tokens || 0);
+    const reasoningTokens = Number(usage?.completion_tokens_details?.reasoning_tokens || 0);
+    const totalTokens = Number(usage?.total_tokens || promptTokens + completionTokens);
+
+    let costUsd = Number(usage?.cost ?? NaN);
+    let isEstimated = false;
+    if (!Number.isFinite(costUsd) || costUsd < 0) {
+      const est = estimateLlmCostUsd(model, promptTokens, completionTokens);
+      costUsd = est.costUsd;
+      isEstimated = est.isEstimated;
+    }
+
+    usageLedger.record({
+      area: 'dubbing',
+      op,
+      projectId: this.usageContext.projectId,
+      projectName: this.usageContext.projectName,
+      provider,
+      model,
+      promptTokens,
+      completionTokens,
+      reasoningTokens,
+      totalTokens,
+      units,
+      unitLabel: 'replik',
+      costUsd,
+      isEstimated
+    });
+  }
+
   private validateAsciiKey(rawKey: string | undefined, label: string, prefixHint: string): string {
     const key = (rawKey || '').trim();
     if (!key) {
@@ -431,6 +496,8 @@ export class GptService {
 
     if (cfg.provider === 'openai') {
       body['response_format'] = { type: 'json_object' };
+    } else if (cfg.provider === 'openrouter') {
+      body['usage'] = { include: true };
     }
 
     const response = await fetch(cfg.endpoint, {
@@ -458,7 +525,9 @@ export class GptService {
 
     const data = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: ChatCompletionUsagePayload;
     };
+    this.recordChatUsage('translate', cfg.provider, cfg.model, items.length, data.usage);
     const rawContent = data.choices?.[0]?.message?.content;
     if (!rawContent) {
       throw new Error('Çeviri yanıtı boş döndü.');
@@ -709,6 +778,8 @@ export class GptService {
 
     if (cfg.provider === 'openai') {
       body['response_format'] = { type: 'json_object' };
+    } else if (cfg.provider === 'openrouter') {
+      body['usage'] = { include: true };
     }
 
     const response = await fetch(cfg.endpoint, {
@@ -736,7 +807,9 @@ export class GptService {
 
     const data = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: ChatCompletionUsagePayload;
     };
+    this.recordChatUsage('analyze', cfg.provider, cfg.model, items.length, data.usage);
     const rawContent = data.choices?.[0]?.message?.content;
     if (!rawContent) {
       throw new Error('Karakter analizi yanıtı boş döndü.');
@@ -945,5 +1018,21 @@ export class GptService {
     } else {
       fs.writeFileSync(outputPath, audioBuffer);
     }
+
+    const ttsOp = this.usageContext.ttsOpOverride || 'tts';
+    const est = estimateTtsCostUsd(model, text.length);
+    usageLedger.record({
+      area: 'dubbing',
+      op: ttsOp,
+      projectId: this.usageContext.projectId,
+      projectName: this.usageContext.projectName,
+      provider: isOpenRouter ? 'openrouter' : 'openai',
+      model,
+      units: 1,
+      unitLabel: ttsOp === 'calibrate' ? 'ses' : 'replik',
+      chars: text.length,
+      costUsd: est.costUsd,
+      isEstimated: est.isEstimated
+    });
   }
 }

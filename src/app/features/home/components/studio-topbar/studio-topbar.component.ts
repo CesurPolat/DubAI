@@ -28,12 +28,13 @@ import { WorkspaceStoreService } from '../../../../core/services/workspace-store
 import { SeriesBrainStoreService } from '../../../../core/services/series-brain-store.service';
 import { ElectronBridgeService } from '../../../../core/services/electron-bridge.service';
 import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
+import { UsagePillComponent } from '../../../../shared/components/usage-pill/usage-pill.component';
 import type { McpServerStatus } from '../../../../../../electron/services/mcp-server.service';
 
 @Component({
   selector: 'app-studio-topbar',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, NgIcon],
+  imports: [CommonModule, FormsModule, RouterLink, NgIcon, UsagePillComponent],
   providers: [
     provideIcons({
       matAdd,

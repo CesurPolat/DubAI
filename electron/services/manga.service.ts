@@ -10,6 +10,7 @@ import type {
   SeriesBrainService,
   WikiGraphHopTrace
 } from './series-brain.service';
+import { estimateLlmCostUsd, usageLedger } from './usage-ledger.service';
 
 const execFilePromise = promisify(execFile);
 
@@ -798,6 +799,7 @@ export class MangaService {
           model,
           temperature: 0.1,
           max_tokens: 360,
+          ...(endpoint.includes('openrouter.ai') ? { usage: { include: true } } : {}),
           messages: [
             {
               role: 'system',
@@ -837,7 +839,42 @@ export class MangaService {
       }
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+          cost?: number;
+          completion_tokens_details?: { reasoning_tokens?: number };
+        };
       };
+      if (data.usage) {
+        const promptTokens = Number(data.usage.prompt_tokens || 0);
+        const completionTokens = Number(data.usage.completion_tokens || 0);
+        const reasoningTokens = Number(data.usage.completion_tokens_details?.reasoning_tokens || 0);
+        const totalTokens = Number(data.usage.total_tokens || promptTokens + completionTokens);
+        let costUsd = Number(data.usage.cost ?? NaN);
+        let isEstimated = false;
+        if (!Number.isFinite(costUsd) || costUsd < 0) {
+          const est = estimateLlmCostUsd(model, promptTokens, completionTokens);
+          costUsd = est.costUsd;
+          isEstimated = est.isEstimated;
+        }
+        usageLedger.record({
+          area: 'manga',
+          op: 'manga-vlm',
+          projectName: hints.seriesName,
+          provider: endpoint.includes('openrouter.ai') ? 'openrouter' : 'openai',
+          model,
+          promptTokens,
+          completionTokens,
+          reasoningTokens,
+          totalTokens,
+          units: 1,
+          unitLabel: 'sayfa',
+          costUsd,
+          isEstimated
+        });
+      }
       const raw = (data.choices?.[0]?.message?.content || '')
         .trim()
         .replace(/^```(?:json)?\s*/i, '')
@@ -1011,6 +1048,21 @@ export class MangaService {
     } else {
       result = await this.colorizeViaLocal(effectiveReq, prompt, outputPath);
     }
+    usageLedger.record({
+      area: 'manga',
+      op: 'manga-colorize',
+      projectId: effectiveReq.chapterId,
+      projectName: seriesName || effectiveReq.chapterId,
+      provider: result.providerUsed,
+      model: result.modelUsed,
+      promptTokens: result.usage.promptTokens,
+      completionTokens: result.usage.completionTokens,
+      totalTokens: result.usage.totalTokens,
+      units: 1,
+      unitLabel: 'sayfa',
+      costUsd: result.usage.costUsd,
+      isEstimated: Boolean(result.usage.isEstimated)
+    });
     return { ...result, ragTrace };
   }
 

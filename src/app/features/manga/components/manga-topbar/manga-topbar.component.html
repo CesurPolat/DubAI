@@ -117,23 +117,12 @@
     }
   </div>
 
-  <!-- Right: Usage Pill, Import, Export, Settings -->
+  <!-- Right: Global Usage Pill, Import, Export, Settings -->
   <div class="flex items-center gap-1.5">
-    @if (store.chapterUsage().requestCount > 0 || store.credits()?.ok) {
-      <button
-        (click)="store.inspectorTab.set('engine')"
-        class="hidden 2xl:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/25 font-mono-code text-[11px] text-amber-200 transition cursor-pointer"
-        title="Token tüketimi ve OpenRouter bakiye detaylarını gör"
-      >
-        <span>${{ store.chapterUsage().costUsd | number: '1.4-4' }}</span>
-        @if (store.credits()?.ok) {
-          <span class="text-amber-400/60">|</span>
-          <span class="text-emerald-300">
-            Kalan: ${{ (store.credits()!.keyLimitRemaining ?? store.credits()!.remainingCredits) | number: '1.2-2' }}
-          </span>
-        }
-      </button>
-    }
+    <app-usage-pill
+      [projectId]="store.activeChapter().id"
+      [projectName]="store.activeChapter().name"
+    ></app-usage-pill>
 
     <button
       (click)="store.importPdfDialog()"
