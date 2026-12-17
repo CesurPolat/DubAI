@@ -147,6 +147,10 @@
                 <option value="draft" class="bg-[#0f1524]">Taslak</option>
                 <option value="translated" class="bg-[#0f1524]">Çevrildi</option>
                 <option value="dubbed" class="bg-[#0f1524]">Dublaj</option>
+                <option value="ducked" class="bg-[#0f1524]">🔉 Kısık / Arka Plan</option>
+                <option value="overlapping" class="bg-[#0f1524]">⇄ Çakışanlar</option>
+                <option value="tight" class="bg-[#0f1524]">⚡ Hızlanan / Sıkışan</option>
+                <option value="clipped" class="bg-[#0f1524]">✂️ Kesilenler</option>
               </select>
             </div>
           }
@@ -219,6 +223,33 @@
                           [class.animate-pulse]="isPartialDubbing(seg.id)"
                         ></ng-icon>
                       </button>
+                    }
+
+                    @if (isCustomVolume(seg.volume)) {
+                      <span
+                        class="font-mono-code text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-400/25 shrink-0"
+                        [title]="'Segment ses seviyesi: ' + formatVolumePct(seg.volume) + ' (' + formatVolumeDb(seg.volume) + ')'"
+                      >
+                        {{ formatVolumePct(seg.volume) }}
+                      </span>
+                    }
+
+                    @if (seg.dubFit; as fit) {
+                      @if (fit.status === 'clipped') {
+                        <span
+                          class="font-mono-code text-[9px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-400/30 shrink-0"
+                          [title]="'Dublaj süre sınırından kesildi (' + fit.tempo + '×' + (fit.trimmedSec ? ', -' + fit.trimmedSec + 's' : '') + ') — metni kısaltıp yenileyebilirsin'"
+                        >
+                          ✂️ Kesildi
+                        </span>
+                      } @else if (fit.status === 'sped') {
+                        <span
+                          class="font-mono-code text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/25 shrink-0"
+                          [title]="'Dublaj sığması için ' + fit.tempo + '× hızlandırıldı'"
+                        >
+                          ⚡ {{ fit.tempo }}×
+                        </span>
+                      }
                     }
 
                     @if (isKeepOriginalText(seg.translatedText)) {
@@ -296,6 +327,50 @@
                         (ngModelChange)="store.updateSegment(seg.id, { speakingStyle: $event })"
                         placeholder="ör. Speak urgently and tensely, Whisper nervously..."
                         class="w-full bg-amber-950/20 border border-amber-400/25 focus:border-amber-400/60 rounded-md px-2 py-1 text-xs text-amber-100 placeholder:text-slate-500 outline-none"
+                      />
+                    </div>
+
+                    <!-- Per-Segment Volume Control (% / dB) -->
+                    <div class="rounded-lg bg-black/25 border border-white/[0.06] px-2 py-1.5 space-y-1">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-[10px] uppercase tracking-wider text-cyan-300/85">
+                          Ses Seviyesi
+                        </span>
+                        <div class="flex items-center gap-1.5">
+                          <span class="font-mono-code text-[10px] text-cyan-200">
+                            {{ formatVolumePct(seg.volume) }} ({{ formatVolumeDb(seg.volume) }})
+                          </span>
+                          <button
+                            (click)="store.updateSegment(seg.id, { volume: 0.45 })"
+                            class="px-1.5 py-0.2 rounded text-[9px] border transition cursor-pointer"
+                            [ngClass]="(seg.volume ?? 1) <= 0.55
+                              ? 'bg-cyan-500/25 border-cyan-400/45 text-cyan-100'
+                              : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-cyan-200'"
+                            title="Arka plan / üst üste konuşma seviyesi (%45 / -6.9 dB)"
+                          >
+                            Arka Plan %45
+                          </button>
+                          <button
+                            (click)="store.updateSegment(seg.id, { volume: 1.0 })"
+                            class="px-1.5 py-0.2 rounded text-[9px] border transition cursor-pointer"
+                            [ngClass]="!isCustomVolume(seg.volume)
+                              ? 'bg-white/[0.12] border-white/25 text-white'
+                              : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'"
+                            title="Normal ana konuşma seviyesi (%100 / 0 dB)"
+                          >
+                            %100
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.15"
+                        max="1.50"
+                        step="0.05"
+                        [ngModel]="seg.volume ?? 1.0"
+                        (ngModelChange)="store.updateSegment(seg.id, { volume: +$event })"
+                        aria-label="Segment Ses Seviyesi"
+                        class="w-full h-1 accent-cyan-400 cursor-pointer"
                       />
                     </div>
 

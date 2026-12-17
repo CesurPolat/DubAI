@@ -68,6 +68,14 @@ export interface PipelineProgressEvent {
   paused?: boolean;
 }
 
+export interface DubFitInfo {
+  status: 'fit' | 'sped' | 'clipped';
+  tempo: number;
+  trimmedSec?: number;
+  snappedStartDelta?: number;
+  snappedEndDelta?: number;
+}
+
 export interface SubtitleSegment {
   id: string;
   start: number; // seconds
@@ -77,6 +85,8 @@ export interface SubtitleSegment {
   translatedText: string;
   voice: string;
   speakingStyle?: string;
+  volume?: number; // 0.15..1.50 (1.0 = 100% / 0 dB)
+  dubFit?: DubFitInfo;
   status: SegmentStatus;
 }
 

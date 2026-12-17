@@ -291,7 +291,7 @@ export class WorkspaceStoreService {
   }
 
   private applyAnalysisBatch(
-    batch: Array<{ id: string; speaker: string; voice: string; speakingStyle: string }>
+    batch: Array<{ id: string; speaker: string; voice: string; speakingStyle: string; volume?: number }>
   ): void {
     if (!batch.length) return;
     const byId = new Map(batch.map((r) => [r.id, r]));
@@ -309,7 +309,8 @@ export class WorkspaceStoreService {
               ...s,
               speaker: info.speaker,
               voice: info.voice,
-              speakingStyle: info.speakingStyle
+              speakingStyle: info.speakingStyle,
+              ...(typeof info.volume === 'number' ? { volume: info.volume } : {})
             };
           })
         };
@@ -1377,7 +1378,8 @@ export class WorkspaceStoreService {
           speaker: s.speaker || '',
           translatedText: (s.translatedText || s.originalText).trim(),
           voice: s.voice,
-          speakingStyle: s.speakingStyle || ''
+          speakingStyle: s.speakingStyle || '',
+          volume: s.volume
         }))
         .filter((s) => s.translatedText.length > 0 && !isKeepOriginalText(s.translatedText));
 
@@ -1398,12 +1400,14 @@ export class WorkspaceStoreService {
         const media = this.activeMedia();
         const res = await this.bridge.synthesizeDub({
           projectId: project.id,
+          projectName: project.name,
           sourceFilePath: media?.localFilePath,
           duration: this.duration(),
           segments: dubTargets
         });
 
         const dubbedSet = new Set(res.synthesizedIds);
+        const fitMap = res.fitBySegmentId || {};
         const activeId = project.id;
         this.projects.update((list) =>
           list.map((p) => {
@@ -1412,7 +1416,9 @@ export class WorkspaceStoreService {
               ...p,
               updatedAt: 'Az önce',
               segments: p.segments.map((s) =>
-                dubbedSet.has(s.id) ? { ...s, status: 'dubbed' } : s
+                dubbedSet.has(s.id)
+                  ? { ...s, status: 'dubbed', ...(fitMap[s.id] ? { dubFit: fitMap[s.id] } : {}) }
+                  : s
               )
             };
           })
@@ -1495,6 +1501,7 @@ export class WorkspaceStoreService {
       const media = this.activeMedia();
       const res = await this.bridge.synthesizePartialDub({
         projectId: project.id,
+        projectName: project.name,
         sourceFilePath: media?.localFilePath,
         existingDubTrackPath: media?.dubTrackPath,
         targetSegmentIds: validTargets.map((s) => s.id),
@@ -1509,11 +1516,13 @@ export class WorkspaceStoreService {
             speaker: s.speaker,
             translatedText: s.translatedText,
             voice: s.voice,
-            speakingStyle: s.speakingStyle
+            speakingStyle: s.speakingStyle,
+            volume: s.volume
           }))
       });
 
       const dubbedSet = new Set(res.synthesizedIds);
+      const fitMap = res.fitBySegmentId || {};
       const activeId = project.id;
       this.projects.update((list) =>
         list.map((p) => {
@@ -1522,7 +1531,9 @@ export class WorkspaceStoreService {
             ...p,
             updatedAt: 'Az önce',
             segments: p.segments.map((s) =>
-              dubbedSet.has(s.id) ? { ...s, status: 'dubbed' } : s
+              dubbedSet.has(s.id)
+                ? { ...s, status: 'dubbed', ...(fitMap[s.id] ? { dubFit: fitMap[s.id] } : {}) }
+                : s
             )
           };
         })

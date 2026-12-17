@@ -70,6 +70,7 @@ export interface AnalyzedLineResult {
   speaker: string;
   voice: string;
   speakingStyle: string;
+  volume?: number;
 }
 
 export const KEEP_ORIGINAL_MARKER = '[ORİJİNAL]';

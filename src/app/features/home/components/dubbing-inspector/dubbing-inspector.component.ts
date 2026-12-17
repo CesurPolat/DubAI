@@ -54,9 +54,28 @@ export class DubbingInspectorComponent {
   readonly followPlayhead = signal<boolean>(true);
   readonly searchQuery = signal<string>('');
   readonly speakerFilter = signal<string>('all');
-  readonly statusFilter = signal<'all' | SegmentStatus>('all');
+  readonly statusFilter = signal<
+    'all' | SegmentStatus | 'ducked' | 'overlapping' | 'tight' | 'clipped'
+  >('all');
   readonly activePlayheadId = computed(() => this.store.activeSegmentAtPlayhead()?.id ?? null);
   readonly segmentsScroll = viewChild<ElementRef<HTMLDivElement>>('segmentsScroll');
+
+  readonly overlappingIds = computed<Set<string>>(() => {
+    const segs = [...this.store.activeProject().segments].sort(
+      (a, b) => a.start - b.start || a.end - b.end
+    );
+    const ids = new Set<string>();
+    for (let i = 0; i < segs.length - 1; i++) {
+      const a = segs[i];
+      for (let j = i + 1; j < segs.length; j++) {
+        const b = segs[j];
+        if (b.start >= a.end - 0.05) break;
+        ids.add(a.id);
+        ids.add(b.id);
+      }
+    }
+    return ids;
+  });
 
   readonly speakerOptions = computed(() => {
     const counts = new Map<string, number>();
@@ -75,12 +94,23 @@ export class DubbingInspectorComponent {
     const sp = this.speakerFilter();
     const st = this.statusFilter();
     const all = this.store.activeProject().segments;
+    const overlapSet = st === 'overlapping' ? this.overlappingIds() : null;
 
     return all
       .map((seg, idx) => ({ seg, idx }))
       .filter(({ seg }) => {
         if (sp !== 'all' && (seg.speaker || '').trim() !== sp) return false;
-        if (st !== 'all' && seg.status !== st) return false;
+        if (st === 'ducked') {
+          if ((seg.volume ?? 1) >= 0.98) return false;
+        } else if (st === 'overlapping') {
+          if (!overlapSet?.has(seg.id)) return false;
+        } else if (st === 'tight') {
+          if (seg.dubFit?.status !== 'sped' && seg.dubFit?.status !== 'clipped') return false;
+        } else if (st === 'clipped') {
+          if (seg.dubFit?.status !== 'clipped') return false;
+        } else if (st !== 'all' && seg.status !== st) {
+          return false;
+        }
         if (q) {
           const hay = `${seg.speaker || ''} ${seg.translatedText || ''} ${seg.originalText || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -88,6 +118,22 @@ export class DubbingInspectorComponent {
         return true;
       });
   });
+
+  formatVolumePct(vol?: number): string {
+    const v = typeof vol === 'number' && Number.isFinite(vol) ? vol : 1;
+    return `${Math.round(v * 100)}%`;
+  }
+
+  formatVolumeDb(vol?: number): string {
+    const v = typeof vol === 'number' && Number.isFinite(vol) ? Math.max(0.05, vol) : 1;
+    const db = 20 * Math.log10(v);
+    if (Math.abs(db) < 0.1) return '0 dB';
+    return `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
+  }
+
+  isCustomVolume(vol?: number): boolean {
+    return typeof vol === 'number' && Number.isFinite(vol) && Math.abs(vol - 1) > 0.02;
+  }
 
   readonly hasActiveFilters = computed(
     () => Boolean(this.searchQuery().trim()) || this.speakerFilter() !== 'all' || this.statusFilter() !== 'all'

@@ -90,6 +90,14 @@ export interface TranslatedSegmentDTO {
   translatedText: string;
 }
 
+export interface DubFitInfo {
+  status: 'fit' | 'sped' | 'clipped';
+  tempo: number;
+  trimmedSec?: number;
+  snappedStartDelta?: number;
+  snappedEndDelta?: number;
+}
+
 export interface SynthesizeDubRequest {
   projectId: string;
   projectName?: string;
@@ -102,6 +110,7 @@ export interface SynthesizeDubRequest {
     translatedText: string;
     voice: string;
     speakingStyle?: string;
+    volume?: number;
   }>;
   duration: number;
 }
@@ -111,6 +120,8 @@ export interface SynthesizeDubResult {
   synthesizedIds: string[];
   groupCount?: number;
   backgroundDuckCount?: number;
+  snappedCount?: number;
+  fitBySegmentId?: Record<string, DubFitInfo>;
 }
 
 export interface PartialDubRequest {
@@ -128,6 +139,7 @@ export interface PartialDubResult {
   dubTrackPath: string;
   synthesizedIds: string[];
   patchedExisting: boolean;
+  fitBySegmentId?: Record<string, DubFitInfo>;
 }
 
 export interface SeparateVocalsRequest {
@@ -2010,12 +2022,13 @@ export class DubbingService {
           }
         }
 
-        const harmonized: AnalyzedLineResult[] = allResults.map((line) => {
+        const harmonizedBase: AnalyzedLineResult[] = allResults.map((line) => {
           const cid = enrichedById.get(line.id)?.clusterId;
           const id = cid ? clusterIdentity.get(cid) : undefined;
           if (!id) return line;
           return { ...line, speaker: id.name, voice: id.voice };
         });
+        const harmonized = this.assignOverlapVolumes(harmonizedBase, valid);
 
         this.saveClusterVoiceprints(
           diarization.clusters,
@@ -2034,15 +2047,72 @@ export class DubbingService {
         return harmonized;
       }
 
+      const withOverlapVol = this.assignOverlapVolumes(allResults, valid);
+      this.emitAnalysisBatch(withOverlapVol);
       this.emitProgress(
         'analyze',
-        `${knownCharacters.length} karakter ve ${allResults.length} satır tonu belirlendi.`,
+        `${knownCharacters.length} karakter ve ${withOverlapVol.length} satır tonu belirlendi.`,
         100
       );
-      return allResults;
+      return withOverlapVol;
     } finally {
       this.endJob(controller);
     }
+  }
+
+  private assignOverlapVolumes(
+    lines: AnalyzedLineResult[],
+    segments: Array<{ id: string; start: number; end: number }>
+  ): AnalyzedLineResult[] {
+    const segById = new Map(segments.map((s) => [s.id, s]));
+    const speakerCounts = new Map<string, number>();
+    for (const l of lines) {
+      const k = (l.speaker || '').trim().toLowerCase();
+      if (k) speakerCounts.set(k, (speakerCounts.get(k) || 0) + 1);
+    }
+
+    const sorted = [...lines]
+      .filter((l) => segById.has(l.id))
+      .sort((a, b) => {
+        const sa = segById.get(a.id)!;
+        const sb = segById.get(b.id)!;
+        return sa.start - sb.start || sa.end - sb.end;
+      });
+
+    const duckedIds = new Set<string>();
+    for (let i = 0; i < sorted.length; i++) {
+      const a = sorted[i];
+      const sa = segById.get(a.id)!;
+      const durA = Math.max(0.1, sa.end - sa.start);
+      for (let j = i + 1; j < sorted.length; j++) {
+        const b = sorted[j];
+        const sb = segById.get(b.id)!;
+        if (sb.start >= sa.end - 0.15) break;
+        const overlap = Math.min(sa.end, sb.end) - sb.start;
+        if (overlap < 0.25) continue;
+
+        const durB = Math.max(0.1, sb.end - sb.start);
+        const spA = (a.speaker || '').trim().toLowerCase();
+        const spB = (b.speaker || '').trim().toLowerCase();
+        const cntA = speakerCounts.get(spA) || 1;
+        const cntB = speakerCounts.get(spB) || 1;
+
+        if (cntA > cntB) {
+          duckedIds.add(b.id);
+        } else if (cntB > cntA) {
+          duckedIds.add(a.id);
+        } else if (durB <= durA) {
+          duckedIds.add(b.id);
+        } else {
+          duckedIds.add(a.id);
+        }
+      }
+    }
+
+    return lines.map((l) => ({
+      ...l,
+      volume: duckedIds.has(l.id) ? 0.45 : 1.0
+    }));
   }
 
   private measureActiveSpeechDuration(
@@ -2404,7 +2474,7 @@ export class DubbingService {
     const concurrency = isFreeModel || isOpenRouter ? 1 : 2;
     const paceDelayMs = isFreeModel ? 3200 : 0;
 
-    // 1. Extract/load original audio waveform to detect real speech pauses & silence room
+    // 1. Extract/load clean vocal (if UVR exists) or original audio waveform
     let origPeaks: number[] = [];
     let speechThreshold = 0.12;
     const totalDuration = Math.max(
@@ -2412,10 +2482,20 @@ export class DubbingService {
       rawTargets[rawTargets.length - 1]?.end || 0
     );
 
-    if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
-      this.emitProgress('dub', 'Orijinal ses dalga formu analiz ediliyor...', 3);
+    const uvrVocalPath = this.findCachedUvrVocalPath(req.projectId);
+    const waveSourcePath =
+      uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
+
+    if (waveSourcePath && fs.existsSync(waveSourcePath)) {
+      this.emitProgress(
+        'dub',
+        uvrVocalPath
+          ? 'UVR vokal dalga formu analiz ediliyor ve SRT hizalanıyor...'
+          : 'Orijinal ses dalga formu analiz ediliyor ve SRT hizalanıyor...',
+        3
+      );
       try {
-        origPeaks = await this.extractWaveform(req.sourceFilePath, 24000);
+        origPeaks = await this.extractWaveform(waveSourcePath, 24000);
         if (origPeaks.length > 0) {
           speechThreshold = this.computeSpeechThreshold(origPeaks);
         }
@@ -2424,10 +2504,19 @@ export class DubbingService {
       }
     }
 
+    // 1b. Pre-dub vocal waveform SRT snap: strip inflated SRT reading padding without breaking real overlaps
+    const snapResult = this.snapSegmentsToSpeechEnvelope(
+      rawTargets,
+      origPeaks,
+      totalDuration,
+      speechThreshold
+    );
+    const alignedTargets = snapResult.segments;
+
     // 2. Smart waveform-aware SRT merging: merge consecutive same-speaker lines ONLY when
     // there is no real speech pause/silence gap in the original waveform between them.
     const groups = this.buildWaveformAwareUtteranceGroups(
-      rawTargets,
+      alignedTargets,
       origPeaks,
       totalDuration,
       speechThreshold
@@ -2457,6 +2546,7 @@ export class DubbingService {
       end: number;
       speaker: string;
       speakingStyle: string;
+      explicitVolume?: number;
       text: string;
       filePath: string;
       rawDurationSec: number;
@@ -2577,6 +2667,7 @@ export class DubbingService {
             end: grp.end,
             speaker: grp.speaker,
             speakingStyle: grp.speakingStyle,
+            explicitVolume: grp.explicitVolume,
             text: grp.text,
             filePath: outFile,
             rawDurationSec
@@ -2608,7 +2699,19 @@ export class DubbingService {
         totalDuration,
         speechThreshold
       );
-      const backgroundDuckCount = scheduledClips.filter((c) => c.isBackground).length;
+      const backgroundDuckCount = scheduledClips.filter(
+        (c) => c.isBackground || c.volume < 0.95
+      ).length;
+      const fitBySegmentId: Record<string, DubFitInfo> = {};
+      for (const clip of scheduledClips) {
+        for (const sid of clip.segmentIds) {
+          const snapDelta = snapResult.deltasById.get(sid);
+          fitBySegmentId[sid] = {
+            ...clip.fit,
+            ...(snapDelta ? snapDelta : {})
+          };
+        }
+      }
 
       this.emitProgress('dub', 'Dublaj kanalı zaman kodlarına miksleniyor...', 85);
       const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}.mp3`);
@@ -2619,7 +2722,9 @@ export class DubbingService {
         dubTrackPath,
         synthesizedIds: synthesizedGroups.flatMap((g) => g.segmentIds),
         groupCount: synthesizedGroups.length,
-        backgroundDuckCount
+        backgroundDuckCount,
+        snappedCount: snapResult.snappedCount,
+        fitBySegmentId
       };
     } finally {
       this.endJob(controller);
@@ -2682,8 +2787,12 @@ export class DubbingService {
       filePath: string;
       tempo: number;
       maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
       volume: number;
       isBackground: boolean;
+      fit: DubFitInfo;
     }> = [];
 
     try {
@@ -2786,6 +2895,21 @@ export class DubbingService {
         }
 
         const fittedDur = maxDurationSec ?? effectiveDur / tempo;
+        const segVolume =
+          typeof seg.volume === 'number' && Number.isFinite(seg.volume)
+            ? Math.min(1.5, Math.max(0.15, seg.volume))
+            : 1.0;
+        const tightNext = Boolean(nextSeg && nextSeg.start - (seg.start + fittedDur) < 0.16);
+        const fadeOutSec = maxDurationSec || tightNext ? 0.14 : 0.045;
+        const trimmedSec = maxDurationSec
+          ? Math.max(0, Math.round((effectiveDur / tempo - maxDurationSec) * 100) / 100)
+          : undefined;
+        const fitStatus: DubFitInfo['status'] = maxDurationSec
+          ? 'clipped'
+          : tempo > 1.25
+            ? 'sped'
+            : 'fit';
+
         const muteStartSec = Math.max(0, seg.start - 0.03);
         const muteEndSec = Math.max(
           seg.end + 0.04,
@@ -2803,8 +2927,12 @@ export class DubbingService {
           filePath: outFile,
           tempo,
           maxDurationSec,
-          volume: 1.0,
-          isBackground: false
+          effectiveDurSec: fittedDur,
+          fadeInSec: 0.02,
+          fadeOutSec,
+          volume: segVolume,
+          isBackground: segVolume <= 0.65,
+          fit: { status: fitStatus, tempo: Math.round(tempo * 100) / 100, trimmedSec }
         });
       }
 
@@ -2834,10 +2962,15 @@ export class DubbingService {
       }
 
       this.emitProgress('dub', 'Kısmi dublaj tamamlandı.', 100);
+      const fitBySegmentId: Record<string, DubFitInfo> = {};
+      for (const c of scheduledClips) {
+        fitBySegmentId[c.segmentId] = c.fit;
+      }
       return {
         dubTrackPath,
         synthesizedIds: scheduledClips.map((c) => c.segmentId),
-        patchedExisting: canPatchExisting
+        patchedExisting: canPatchExisting,
+        fitBySegmentId
       };
     } finally {
       this.endJob(controller);
@@ -2853,6 +2986,9 @@ export class DubbingService {
       filePath: string;
       tempo?: number;
       maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
       volume?: number;
     }>,
     outputPath: string,
@@ -2874,7 +3010,10 @@ export class DubbingService {
       args.push('-i', clip.filePath);
 
       const chain: string[] = [
-        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB'
+        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
+        'areverse',
+        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
+        'areverse'
       ];
       if (clip.tempo && clip.tempo > 1.01) {
         const clampedTempo = Math.min(2.0, Math.max(0.5, clip.tempo));
@@ -2882,9 +3021,19 @@ export class DubbingService {
       }
       if (clip.maxDurationSec && clip.maxDurationSec > 0.15) {
         const dur = clip.maxDurationSec;
-        const fadeStart = Math.max(0, dur - 0.05);
         chain.push(`atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS`);
-        chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=0.05`);
+      }
+      const clipDur = clip.maxDurationSec ?? clip.effectiveDurSec ?? 0;
+      const fadeIn = Math.min(clip.fadeInSec ?? 0.018, clipDur > 0 ? clipDur * 0.2 : 0.025);
+      if (fadeIn >= 0.008) {
+        chain.push(`afade=t=in:st=0:d=${fadeIn.toFixed(3)}:curve=qsin`);
+      }
+      if (clipDur > 0.18) {
+        const fadeOut = Math.min(clip.fadeOutSec ?? 0.045, clipDur * 0.25);
+        const fadeStart = Math.max(0, clipDur - fadeOut);
+        if (fadeOut >= 0.012) {
+          chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeOut.toFixed(3)}:curve=qsin`);
+        }
       }
       if (clip.volume !== undefined && Math.abs(clip.volume - 1) > 0.02) {
         chain.push(`volume=${clip.volume.toFixed(2)}`);
@@ -2988,6 +3137,84 @@ export class DubbingService {
     return hardLimitSec;
   }
 
+  private findCachedUvrVocalPath(projectId: string): string | null {
+    try {
+      const uvrDir = this.getProjectSubDir(projectId, 'uvr');
+      if (!fs.existsSync(uvrDir)) return null;
+      const files = fs.readdirSync(uvrDir);
+      const vocal = files.find((f) => /vocal/i.test(f) && /\.(wav|mp3|flac)$/i.test(f));
+      return vocal ? path.join(uvrDir, vocal) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private snapSegmentsToSpeechEnvelope(
+    segments: SynthesizeDubRequest['segments'],
+    peaks: number[],
+    totalDuration: number,
+    threshold: number
+  ): {
+    segments: SynthesizeDubRequest['segments'];
+    snappedCount: number;
+    deltasById: Map<string, { snappedStartDelta?: number; snappedEndDelta?: number }>;
+  } {
+    const deltasById = new Map<string, { snappedStartDelta?: number; snappedEndDelta?: number }>();
+    if (!peaks.length || totalDuration <= 0) {
+      return { segments, snappedCount: 0, deltasById };
+    }
+
+    const secPerBucket = totalDuration / peaks.length;
+    let snappedCount = 0;
+    const snapped = segments.map((seg) => {
+      const rawDur = seg.end - seg.start;
+      if (rawDur < 0.7) return seg;
+
+      const sIdx = Math.max(0, Math.min(peaks.length - 1, Math.floor((seg.start / totalDuration) * peaks.length)));
+      const eIdx = Math.max(sIdx, Math.min(peaks.length - 1, Math.ceil((seg.end / totalDuration) * peaks.length)));
+
+      let firstActive = -1;
+      let lastActive = -1;
+      for (let i = sIdx; i <= eIdx; i++) {
+        if (peaks[i] >= threshold) {
+          if (firstActive === -1) firstActive = i;
+          lastActive = i;
+        }
+      }
+      if (firstActive === -1 || lastActive <= firstActive) return seg;
+
+      const speechStartSec = firstActive * secPerBucket;
+      const speechEndSec = (lastActive + 1) * secPerBucket;
+
+      let newStart = seg.start;
+      let newEnd = seg.end;
+
+      const leadSilence = speechStartSec - seg.start;
+      if (leadSilence > 0.14 && leadSilence <= 0.65) {
+        newStart = Math.min(seg.end - 0.45, Math.max(seg.start, speechStartSec - 0.05));
+      }
+
+      const tailSilence = seg.end - speechEndSec;
+      if (tailSilence > 0.22) {
+        newEnd = Math.max(newStart + 0.45, Math.min(seg.end, speechEndSec + 0.1));
+      }
+
+      const startDelta = Math.round((newStart - seg.start) * 100) / 100;
+      const endDelta = Math.round((newEnd - seg.end) * 100) / 100;
+      if (Math.abs(startDelta) >= 0.08 || Math.abs(endDelta) >= 0.12) {
+        snappedCount++;
+        deltasById.set(seg.id, {
+          ...(Math.abs(startDelta) >= 0.08 ? { snappedStartDelta: startDelta } : {}),
+          ...(Math.abs(endDelta) >= 0.12 ? { snappedEndDelta: endDelta } : {})
+        });
+        return { ...seg, start: newStart, end: newEnd };
+      }
+      return seg;
+    });
+
+    return { segments: snapped, snappedCount, deltasById };
+  }
+
   private buildWaveformAwareUtteranceGroups(
     segments: SynthesizeDubRequest['segments'],
     peaks: number[],
@@ -3000,6 +3227,7 @@ export class DubbingService {
     speaker: string;
     voice: string;
     speakingStyle: string;
+    explicitVolume?: number;
     text: string;
   }> {
     const groups: Array<{
@@ -3010,6 +3238,7 @@ export class DubbingService {
       speakerKey: string;
       voice: string;
       speakingStyle: string;
+      explicitVolume?: number;
       text: string;
     }> = [];
 
@@ -3039,8 +3268,12 @@ export class DubbingService {
         const speakerAllowsMerge = sameIdentifiedSpeaker || (isGenericSpeaker && !prevEndsSentence);
 
         const maxGap = prevEndsSentence ? 0.3 : 0.65;
+        const prevVol = prev.explicitVolume ?? 1.0;
+        const curVol = typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0;
+        const sameVolume = Math.abs(prevVol - curVol) <= 0.08;
         if (
           sameVoice &&
+          sameVolume &&
           speakerAllowsMerge &&
           !startsWithDialogueDash &&
           gap >= -0.05 &&
@@ -3079,6 +3312,10 @@ export class DubbingService {
           speakerKey,
           voice: seg.voice,
           speakingStyle: style,
+          explicitVolume:
+            typeof seg.volume === 'number' && Number.isFinite(seg.volume)
+              ? Math.min(1.5, Math.max(0.15, seg.volume))
+              : undefined,
           text
         });
       }
@@ -3136,6 +3373,7 @@ export class DubbingService {
       end: number;
       speaker: string;
       speakingStyle: string;
+      explicitVolume?: number;
       text: string;
       filePath: string;
       rawDurationSec: number;
@@ -3144,12 +3382,17 @@ export class DubbingService {
     totalDuration: number,
     threshold: number
   ): Array<{
+    segmentIds: string[];
     startMs: number;
     filePath: string;
     tempo: number;
     maxDurationSec?: number;
+    effectiveDurSec: number;
+    fadeInSec: number;
+    fadeOutSec: number;
     volume: number;
     isBackground: boolean;
+    fit: DubFitInfo;
   }> {
     // 1. Count speaker prominence across the project so main characters are prioritized over one-off background voices
     const speakerCounts = new Map<string, number>();
@@ -3201,12 +3444,17 @@ export class DubbingService {
     }
 
     const scheduled: Array<{
+      segmentIds: string[];
       startMs: number;
       filePath: string;
       tempo: number;
       maxDurationSec?: number;
+      effectiveDurSec: number;
+      fadeInSec: number;
+      fadeOutSec: number;
       volume: number;
       isBackground: boolean;
+      fit: DubFitInfo;
     }> = [];
 
     let prevForegroundEndSec = 0;
@@ -3233,13 +3481,27 @@ export class DubbingService {
             maxDurationSec = slotDur + 0.1;
           }
         }
+        const bgVol = grp.explicitVolume !== undefined ? grp.explicitVolume : 0.42;
+        const bgFinalDur = maxDurationSec ?? effectiveTtsDur / tempo;
+        const bgTrimmed = maxDurationSec
+          ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
+          : undefined;
         scheduled.push({
+          segmentIds: grp.segmentIds,
           startMs: Math.max(0, Math.round(grp.start * 1000)),
           filePath: grp.filePath,
           tempo: Math.round(tempo * 1000) / 1000,
           maxDurationSec,
-          volume: 0.42,
-          isBackground: true
+          effectiveDurSec: bgFinalDur,
+          fadeInSec: 0.025,
+          fadeOutSec: maxDurationSec ? 0.14 : 0.06,
+          volume: bgVol,
+          isBackground: true,
+          fit: {
+            status: maxDurationSec ? 'clipped' : tempo > 1.25 ? 'sped' : 'fit',
+            tempo: Math.round(tempo * 100) / 100,
+            trimmedSec: bgTrimmed
+          }
         });
         continue;
       }
@@ -3292,13 +3554,37 @@ export class DubbingService {
         }
       }
 
+      const tightPrev = prevForegroundEndSec > 0 && startSec - prevForegroundEndSec < 0.15;
+      const tightNext = Boolean(nextFgGrp && nextFgGrp.start - (startSec + finalDur) < 0.16);
+      const fadeInSec = tightPrev ? 0.025 : 0.018;
+      const fadeOutSec = maxDurationSec || tightNext ? 0.14 : 0.045;
+      const finalVol =
+        grp.explicitVolume !== undefined ? grp.explicitVolume : cueBackground ? 0.68 : 1.0;
+      const trimmedSec = maxDurationSec
+        ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
+        : undefined;
+      const fitStatus: DubFitInfo['status'] = maxDurationSec
+        ? 'clipped'
+        : tempo > 1.25
+          ? 'sped'
+          : 'fit';
+
       scheduled.push({
+        segmentIds: grp.segmentIds,
         startMs: Math.max(0, Math.round(startSec * 1000)),
         filePath: grp.filePath,
         tempo: Math.round(tempo * 1000) / 1000,
         maxDurationSec,
-        volume: cueBackground ? 0.68 : 1.0,
-        isBackground: cueBackground
+        effectiveDurSec: finalDur,
+        fadeInSec,
+        fadeOutSec,
+        volume: finalVol,
+        isBackground: cueBackground || finalVol <= 0.65,
+        fit: {
+          status: fitStatus,
+          tempo: Math.round(tempo * 100) / 100,
+          trimmedSec
+        }
       });
 
       prevForegroundEndSec = startSec + finalDur;
@@ -3823,6 +4109,9 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
       filePath: string;
       tempo?: number;
       maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
       volume?: number;
       isBackground?: boolean;
     }>,
@@ -3847,6 +4136,9 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
       filePath: string;
       tempo?: number;
       maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
       volume?: number;
       isBackground?: boolean;
     }> = [];
@@ -3867,6 +4159,9 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
         filePath: c.filePath,
         tempo: c.tempo,
         maxDurationSec: c.maxDurationSec,
+        effectiveDurSec: c.effectiveDurSec,
+        fadeInSec: c.fadeInSec,
+        fadeOutSec: c.fadeOutSec,
         volume: c.volume,
         isBackground: c.isBackground
       }));
@@ -3894,6 +4189,9 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
       filePath: string;
       tempo?: number;
       maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
       volume?: number;
       isBackground?: boolean;
     }>,
@@ -3912,9 +4210,14 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
       args.push('-i', clip.filePath);
       const chain: string[] = [];
 
-      // Trim dead leading silence from individual TTS clips (not merged WAV chunks)
+      // Trim dead leading & trailing silence from individual TTS clips (not merged WAV chunks)
       if (!isFinalMerge) {
-        chain.push('silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB');
+        chain.push(
+          'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
+          'areverse',
+          'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
+          'areverse'
+        );
       }
 
       if (clip.tempo && clip.tempo > 1.01) {
@@ -3924,9 +4227,22 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
 
       if (clip.maxDurationSec && clip.maxDurationSec > 0.15) {
         const dur = clip.maxDurationSec;
-        const fadeStart = Math.max(0, dur - 0.05);
         chain.push(`atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS`);
-        chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=0.05`);
+      }
+
+      if (!isFinalMerge) {
+        const clipDur = clip.maxDurationSec ?? clip.effectiveDurSec ?? 0;
+        const fadeIn = Math.min(clip.fadeInSec ?? 0.018, clipDur > 0 ? clipDur * 0.2 : 0.025);
+        if (fadeIn >= 0.008) {
+          chain.push(`afade=t=in:st=0:d=${fadeIn.toFixed(3)}:curve=qsin`);
+        }
+        if (clipDur > 0.18) {
+          const fadeOut = Math.min(clip.fadeOutSec ?? 0.045, clipDur * 0.25);
+          const fadeStart = Math.max(0, clipDur - fadeOut);
+          if (fadeOut >= 0.012) {
+            chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeOut.toFixed(3)}:curve=qsin`);
+          }
+        }
       }
 
       if (clip.isBackground && !isFinalMerge) {
