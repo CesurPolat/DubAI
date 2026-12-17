@@ -471,53 +471,55 @@
           }
         </div>
 
-        <!-- TTS Voice / Reference ID Selection -->
-        <div class="space-y-2 pt-2 border-t border-white/[0.06]">
-          <div class="flex items-center justify-between">
-            <label class="block text-[11px] text-slate-400">
-              OpenRouter TTS Voice / Reference ID
-              <span class="text-slate-500">(Fish Audio, Mistral vb. için modele özel ses ID)</span>
-            </label>
-            <button
-              (click)="loadLiveTtsModels()"
-              class="text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
-            >
-              {{ isLoadingVoices() ? 'Yükleniyor...' : 'Sesleri Yenile' }}
-            </button>
-          </div>
-
-          @if (activeModelVoices().length > 0) {
-            <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-              @for (v of activeModelVoices(); track v) {
-                <button
-                  (click)="saveOpenRouterTtsVoice(v)"
-                  class="px-2 py-0.5 rounded-md font-mono-code text-[11px] border transition cursor-pointer"
-                  [ngClass]="config()?.openRouterTtsVoice === v
-                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-medium'
-                    : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
-                >
-                  {{ v }}
-                </button>
-              }
+        <!-- TTS Voice / Reference ID Selection (only for non-cloning, non-Gemini/OpenAI models) -->
+        @if (needsCustomTtsVoiceId()) {
+          <div class="space-y-2 pt-2 border-t border-white/[0.06]">
+            <div class="flex items-center justify-between">
+              <label class="block text-[11px] text-slate-400">
+                OpenRouter TTS Voice / Reference ID
+                <span class="text-slate-500">(Özel sabit sesli modeller için)</span>
+              </label>
+              <button
+                (click)="loadLiveTtsModels()"
+                class="text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
+              >
+                {{ isLoadingVoices() ? 'Yükleniyor...' : 'Sesleri Yenile' }}
+              </button>
             </div>
-          }
 
-          <div class="flex items-center gap-2">
-            <input
-              type="text"
-              [(ngModel)]="openRouterTtsVoiceInput"
-              (keydown.enter)="saveOpenRouterTtsVoice()"
-              placeholder="ör. Zephyr, b347db033a6549378b48d00acb0d06cd veya nova"
-              class="flex-1 font-mono-code bg-black/35 border border-white/[0.1] focus:border-emerald-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
-            />
-            <button
-              (click)="saveOpenRouterTtsVoice()"
-              class="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 text-xs font-medium transition cursor-pointer"
-            >
-              Voice ID Kaydet
-            </button>
+            @if (activeModelVoices().length > 0) {
+              <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                @for (v of activeModelVoices(); track v) {
+                  <button
+                    (click)="saveOpenRouterTtsVoice(v)"
+                    class="px-2 py-0.5 rounded-md font-mono-code text-[11px] border transition cursor-pointer"
+                    [ngClass]="config()?.openRouterTtsVoice === v
+                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-medium'
+                      : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                  >
+                    {{ v }}
+                  </button>
+                }
+              </div>
+            }
+
+            <div class="flex items-center gap-2">
+              <input
+                type="text"
+                [(ngModel)]="openRouterTtsVoiceInput"
+                (keydown.enter)="saveOpenRouterTtsVoice()"
+                placeholder="Modelin desteklediği ses ID'si..."
+                class="flex-1 font-mono-code bg-black/35 border border-white/[0.1] focus:border-emerald-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+              />
+              <button
+                (click)="saveOpenRouterTtsVoice()"
+                class="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 text-xs font-medium transition cursor-pointer"
+              >
+                Voice ID Kaydet
+              </button>
+            </div>
           </div>
-        </div>
+        }
 
         <!-- Optional TTS Style / Instructions -->
         <div class="space-y-2 pt-2 border-t border-white/[0.06]">

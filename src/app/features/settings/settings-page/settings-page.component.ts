@@ -152,6 +152,19 @@ export class SettingsPageComponent implements OnInit {
     return this.activeLiveTtsModel()?.supportedVoices ?? [];
   });
 
+  readonly needsCustomTtsVoiceId = computed<boolean>(() => {
+    const activeId = (this.config()?.openRouterTtsModel || this.openRouterTtsModelInput || '')
+      .trim()
+      .toLowerCase();
+    if (!activeId) return false;
+    const live = this.activeLiveTtsModel();
+    if (live?.supportsAudioReference) return false;
+    const preset = this.openRouterTtsModels.find((m) => m.id.toLowerCase() === activeId);
+    if (preset?.supportsAudioReference) return false;
+    if (activeId.includes('gemini') || activeId.startsWith('openai/')) return false;
+    return true;
+  });
+
   newToken = '';
   newOpenRouterToken = '';
   openRouterModelInput = 'openai/gpt-4o-mini';

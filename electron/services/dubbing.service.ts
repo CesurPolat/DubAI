@@ -1893,35 +1893,70 @@ export class DubbingService {
           });
         }
 
-        // Automatically match all clusters to the acoustically closest unique TTS voices
-        // using multi-emotion calibrated 512D CAM++ profiles + pitch-envelope matching (Hungarian 1-to-1)
-        const clustersToMatch: ClusterMatchInput[] = [];
-        for (const cluster of sortedClusters) {
-          const id = clusterIdentity.get(cluster.clusterId);
-          if (!id) continue;
-          // Preserve explicit Series Bible preferredVoice if configured for this canonical character
-          const seriesPrefVoice = preferredVoiceByChar.get(id.name.toLowerCase());
-          if (seriesPrefVoice) {
-            id.voice = seriesPrefVoice;
-            continue;
-          }
-          // Preserve cross-episode voiceprint voice if already matched from previous episode
-          if (cluster.matchedSpeaker && cluster.matchedVoice) continue;
-          clustersToMatch.push({
-            clusterId: cluster.clusterId,
-            centroid: cluster.centroid || [],
-            pitchHz: cluster.medianPitchHz ?? undefined,
-            count: cluster.count,
-            gender: id.gender
-          });
-        }
+        // Automatically calibrate (if missing) & match all clusters to the acoustically closest unique TTS voices
+        // using multi-emotion calibrated 512D CAM++ profiles + pitch-envelope matching (Hungarian 1-to-1).
+        // Skip entirely when the active TTS model uses stateless reference-audio cloning (Fish Audio, Qwen Next, etc.).
+        const refCap = await this.gptService.getActiveTtsReferenceCapability();
+        const usesAudioReferenceCloning =
+          refCap.supportsAudioReference && refCap.maxAudioReferences > 0;
 
-        if (clustersToMatch.length > 0) {
-          const matchResult = this.voiceCalibrationService.matchClustersToVoices(clustersToMatch);
-          for (const [cid, matched] of Object.entries(matchResult.assignments)) {
-            const existing = clusterIdentity.get(cid);
-            if (existing && matched?.voice) {
-              existing.voice = matched.voice;
+        if (!usesAudioReferenceCloning) {
+          const clustersToMatch: ClusterMatchInput[] = [];
+          for (const cluster of sortedClusters) {
+            const id = clusterIdentity.get(cluster.clusterId);
+            if (!id) continue;
+            // Preserve explicit Series Bible preferredVoice if configured for this canonical character
+            const seriesPrefVoice = preferredVoiceByChar.get(id.name.toLowerCase());
+            if (seriesPrefVoice) {
+              id.voice = seriesPrefVoice;
+              continue;
+            }
+            // Preserve cross-episode voiceprint voice if already matched from previous episode
+            if (cluster.matchedSpeaker && cluster.matchedVoice) continue;
+            clustersToMatch.push({
+              clusterId: cluster.clusterId,
+              centroid: cluster.centroid || [],
+              pitchHz: cluster.medianPitchHz ?? undefined,
+              count: cluster.count,
+              gender: id.gender
+            });
+          }
+
+          if (clustersToMatch.length > 0) {
+            const catalogStatus = this.voiceCalibrationService.getCatalogStatus();
+            if (
+              catalogStatus.totalVoices > 0 &&
+              catalogStatus.calibratedCount < catalogStatus.totalVoices
+            ) {
+              this.emitProgress(
+                'analyze',
+                `${catalogStatus.providerGroup.toUpperCase()} sesleri 4 duygu ile kalibre ediliyor...`,
+                92
+              );
+              try {
+                await this.voiceCalibrationService.calibrateActiveProvider({
+                  force: false,
+                  signal,
+                  onProgress: (message, percent) => {
+                    this.emitProgress(
+                      'analyze',
+                      message,
+                      Math.min(97, 92 + Math.round((percent / 100) * 5))
+                    );
+                  }
+                });
+              } catch (err) {
+                if (signal.aborted) throw err;
+                console.warn('[DubAI] Auto 4-emotion voice calibration skipped:', err);
+              }
+            }
+
+            const matchResult = this.voiceCalibrationService.matchClustersToVoices(clustersToMatch);
+            for (const [cid, matched] of Object.entries(matchResult.assignments)) {
+              const existing = clusterIdentity.get(cid);
+              if (existing && matched?.voice) {
+                existing.voice = matched.voice;
+              }
             }
           }
         }
