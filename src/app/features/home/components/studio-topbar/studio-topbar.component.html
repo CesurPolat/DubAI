@@ -33,6 +33,22 @@
       </a>
     </nav>
 
+    <!-- Linked Series Brain Selector (matches Manga topbar) -->
+    @if (seriesBrain.seriesList().length > 0) {
+      <select
+        [ngModel]="store.activeProject().seriesId || ''"
+        (ngModelChange)="store.setActiveProjectSeries($event || null)"
+        aria-label="Bağlı Seri Hafızası"
+        title="Bu dublaj projesini bir Seri Hafızasına bağla (Wiki karakterleri, LN RAG ve seri ses parmak izleri otomatik kullanılır)"
+        class="bg-violet-500/10 border border-violet-400/25 focus:border-violet-400/55 rounded-lg px-2 py-1 text-[11px] text-violet-200 outline-none cursor-pointer max-w-36 truncate shrink-0"
+      >
+        <option value="" class="bg-[#0f1524] text-slate-400">Seri: Yok</option>
+        @for (s of seriesBrain.seriesList(); track s.id) {
+          <option [value]="s.id" class="bg-[#0f1524] text-slate-100">🧠 {{ s.name }}</option>
+        }
+      </select>
+    }
+
     <!-- Project & Media Switcher Popover Trigger -->
     <div class="relative min-w-0">
       <button
@@ -102,21 +118,6 @@
                 }
               </select>
             </div>
-
-            <!-- Linked Series Brain -->
-            @if (seriesBrain.seriesList().length > 0) {
-              <select
-                [ngModel]="store.activeProject().seriesId || ''"
-                (ngModelChange)="store.setActiveProjectSeries($event || null)"
-                aria-label="Bağlı Seri Hafızası"
-                class="w-full bg-violet-500/10 border border-violet-400/25 focus:border-violet-400/55 rounded-lg px-2 py-1 text-xs text-violet-200 outline-none cursor-pointer"
-              >
-                <option value="" class="bg-[#0f1524] text-slate-400">Seri Hafızası: Bağlı Değil</option>
-                @for (s of seriesBrain.seriesList(); track s.id) {
-                  <option [value]="s.id" class="bg-[#0f1524] text-slate-100">🧠 {{ s.name }}</option>
-                }
-              </select>
-            }
           </div>
 
           <!-- Projects List -->

@@ -166,6 +166,7 @@ export interface PipelineProgressEvent {
 
 export interface VoiceVectorRequest {
   projectId: string;
+  seriesId?: string;
   sourceFilePath: string;
   segments: Array<{ id: string; start: number; end: number }>;
   distanceThreshold?: number;
@@ -1264,8 +1265,21 @@ export class DubbingService {
     return dir;
   }
 
-  private getVoiceprintsPath(): string {
-    return path.join(this.getVideosRoot(), 'voiceprints.json');
+  private getVoiceprintsPath(seriesId?: string, projectId?: string): string {
+    const root = this.getVideosRoot();
+    if (seriesId && seriesId.trim()) {
+      const safeSeries = seriesId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+      const dir = path.join(root, '.dubai-work', '_series_brain', safeSeries);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      return path.join(dir, 'voiceprints.json');
+    }
+    if (projectId && projectId.trim()) {
+      const safeProj = projectId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+      const dir = path.join(root, '.dubai-work', 'projects', safeProj);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      return path.join(dir, 'voiceprints.json');
+    }
+    return path.join(root, 'voiceprints.json');
   }
 
   private getVoiceVectorsCacheDir(): string {
@@ -1410,7 +1424,9 @@ export class DubbingService {
         req.sourceFilePath,
         valid,
         signal,
-        distanceThreshold
+        distanceThreshold,
+        req.seriesId,
+        req.projectId
       );
       if (signal.aborted) {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
@@ -1439,7 +1455,9 @@ export class DubbingService {
     audioPath: string,
     segments: Array<{ id: string; start: number; end: number }>,
     signal?: AbortSignal,
-    distanceThreshold = 0.5
+    distanceThreshold = 0.5,
+    seriesId?: string,
+    projectId?: string
   ): Promise<{
     segments: Record<
       string,
@@ -1473,7 +1491,7 @@ export class DubbingService {
     const modelsDir = this.getSpeakerModelsDir();
     const scriptPath = path.join(modelsDir, 'speaker_embed.py');
     const modelPath = path.join(modelsDir, 'voxceleb_CAM++.onnx');
-    const voiceprintsPath = this.getVoiceprintsPath();
+    const voiceprintsPath = this.getVoiceprintsPath(seriesId, projectId);
     fs.writeFileSync(scriptPath, SPEAKER_EMBED_PY, 'utf-8');
 
     const runWithPython = (pyCmd: string) =>
@@ -1566,10 +1584,12 @@ export class DubbingService {
 
   private saveClusterVoiceprints(
     clusters: Array<{ clusterId: string; count: number; centroid: number[] }>,
-    clusterIdentity: Map<string, { name: string; voice: string; gender: 'female' | 'male' }>
+    clusterIdentity: Map<string, { name: string; voice: string; gender: 'female' | 'male' }>,
+    seriesId?: string,
+    projectId?: string
   ): void {
     try {
-      const vpPath = this.getVoiceprintsPath();
+      const vpPath = this.getVoiceprintsPath(seriesId, projectId);
       let existing: Array<{
         name: string;
         voice: string;
@@ -1661,7 +1681,14 @@ export class DubbingService {
           'Ses parmak izi (CAM++ Voice Embedding) ile konuşmacılar kümeleniyor...',
           4
         );
-        diarization = await this.runSpeakerEmbeddingDiarization(req.sourceFilePath, valid, signal);
+        diarization = await this.runSpeakerEmbeddingDiarization(
+          req.sourceFilePath,
+          valid,
+          signal,
+          0.5,
+          req.seriesId,
+          req.projectId
+        );
         if (diarization) {
           const vecCachePath = this.getVoiceVectorCachePath(req.sourceFilePath, valid);
           if (vecCachePath) {
@@ -1990,7 +2017,12 @@ export class DubbingService {
           return { ...line, speaker: id.name, voice: id.voice };
         });
 
-        this.saveClusterVoiceprints(diarization.clusters, clusterIdentity);
+        this.saveClusterVoiceprints(
+          diarization.clusters,
+          clusterIdentity,
+          req.seriesId,
+          req.projectId
+        );
         this.emitAnalysisBatch(harmonized);
 
         const uniqueSpeakers = new Set(harmonized.map((h) => h.speaker)).size;
