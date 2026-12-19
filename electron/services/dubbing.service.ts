@@ -167,7 +167,8 @@ export interface ExportVideoRequest {
   sourceFilePath: string;
   dubTrackPath: string;
   instrumentalPath?: string;
-  mixMode: 'original' | 'instrumental' | 'mix' | 'dubbed';
+  vocalPath?: string;
+  mixMode: 'original' | 'vocal' | 'instrumental' | 'mix' | 'dubbed';
   defaultFileName: string;
 }
 
@@ -4495,6 +4496,10 @@ if out_vocal is not None and req.get('outVocal'):
       if (!req.instrumentalPath || !fs.existsSync(req.instrumentalPath)) {
         throw new Error('Arka plan müziği dışa aktarımı için önce UVR adımını çalıştırmalısınız.');
       }
+    } else if (req.mixMode === 'vocal') {
+      if (!req.vocalPath || !fs.existsSync(req.vocalPath)) {
+        throw new Error('Vokal kanalı dışa aktarımı için önce UVR adımını çalıştırmalısınız.');
+      }
     } else if (req.mixMode !== 'original' && (!req.dubTrackPath || !fs.existsSync(req.dubTrackPath))) {
       throw new Error('Dışa aktarmak için önce dublaj kanalını üretmelisiniz.');
     }
@@ -4535,6 +4540,32 @@ if out_vocal is not None and req.get('outVocal'):
         'aac',
         '-b:a',
         '192k',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        outPath
+      ];
+    } else if (req.mixMode === 'vocal') {
+      args = [
+        '-y',
+        '-i',
+        req.sourceFilePath,
+        '-i',
+        req.vocalPath!,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        ...videoArgs,
+        '-af',
+        'apad',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-shortest',
         '-movflags',
         '+faststart',
         '-progress',

@@ -46,6 +46,7 @@ export class PreviewStageComponent {
 
   readonly mixModes: { id: AudioMixMode; label: string }[] = [
     { id: 'original', label: 'Orijinal' },
+    { id: 'vocal', label: 'Vokal' },
     { id: 'instrumental', label: 'Arka Plan' },
     { id: 'mix', label: 'Miks' },
     { id: 'dubbed', label: 'Dublaj' }
@@ -63,6 +64,7 @@ export class PreviewStageComponent {
   readonly videoPlayer = viewChild<ElementRef<HTMLVideoElement>>('videoPlayer');
   readonly dubPlayer = viewChild<ElementRef<HTMLAudioElement>>('dubPlayer');
   readonly instPlayer = viewChild<ElementRef<HTMLAudioElement>>('instPlayer');
+  readonly vocalPlayer = viewChild<ElementRef<HTMLAudioElement>>('vocalPlayer');
 
   constructor() {
     effect(() => {
@@ -74,10 +76,12 @@ export class PreviewStageComponent {
       const tracks = this.store.tracks();
       const hasDub = Boolean(media?.dubTrackUrl);
       const hasInst = Boolean(media?.instrumentalUrl);
+      const hasVocal = Boolean(media?.vocalUrl);
 
       const videoEl = this.videoPlayer()?.nativeElement;
       const dubEl = this.dubPlayer()?.nativeElement;
       const instEl = this.instPlayer()?.nativeElement;
+      const vocalEl = this.vocalPlayer()?.nativeElement;
 
       const a1Track = tracks.find((t) => t.id === 'originalAudio');
       const a2Track = tracks.find((t) => t.id === 'dubAudio');
@@ -87,6 +91,7 @@ export class PreviewStageComponent {
 
       let videoVol = 0;
       let instVol = 0;
+      let vocalVol = 0;
       let dubVol = 0;
 
       if (anyAudioSolo) {
@@ -114,9 +119,15 @@ export class PreviewStageComponent {
           }
         }
       } else {
-        if (mixMode === 'instrumental') {
+        if (mixMode === 'vocal') {
+          videoVol = 0;
+          instVol = 0;
+          vocalVol = hasVocal ? 1 : 0;
+          dubVol = 0;
+        } else if (mixMode === 'instrumental') {
           videoVol = 0;
           instVol = hasInst ? 1 : 0;
+          vocalVol = 0;
           dubVol = 0;
         } else if (mixMode === 'original' || (!hasDub && !hasInst)) {
           videoVol = 1;
@@ -142,6 +153,7 @@ export class PreviewStageComponent {
         if (a1Track?.muted) {
           videoVol = 0;
           instVol = 0;
+          vocalVol = 0;
         }
         if (a2Track?.muted) {
           dubVol = 0;
@@ -184,6 +196,23 @@ export class PreviewStageComponent {
           instEl.play().catch(() => {});
         } else if (!playing && !instEl.paused) {
           instEl.pause();
+        }
+      }
+
+      if (vocalEl) {
+        vocalEl.playbackRate = rate;
+        const vocalTarget = Number.isFinite(vocalEl.duration) ? Math.min(refTime, vocalEl.duration) : refTime;
+        if (Math.abs(vocalEl.currentTime - vocalTarget) > audioDriftThreshold) {
+          vocalEl.currentTime = vocalTarget;
+        }
+
+        vocalEl.muted = vocalVol === 0;
+        vocalEl.volume = vocalVol;
+
+        if (playing && vocalEl.paused && refTime < (vocalEl.duration || Infinity)) {
+          vocalEl.play().catch(() => {});
+        } else if (!playing && !vocalEl.paused) {
+          vocalEl.pause();
         }
       }
 

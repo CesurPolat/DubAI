@@ -1250,10 +1250,13 @@ export class WorkspaceStoreService {
           sourceFilePath: media.localFilePath,
           speechRanges: speechRanges.length > 0 ? speechRanges : undefined
         });
-        const instrumentalUrl = `${this.bridge.getMediaUrl(res.instrumentalPath)}&v=${Date.now()}`;
+        const ts = Date.now();
+        const instrumentalUrl = `${this.bridge.getMediaUrl(res.instrumentalPath)}&v=${ts}`;
+        const vocalUrl = res.vocalPath ? `${this.bridge.getMediaUrl(res.vocalPath)}&v=${ts}` : undefined;
         this.patchMediaAsset(media.id, {
           instrumentalPath: res.instrumentalPath,
-          instrumentalUrl
+          instrumentalUrl,
+          ...(res.vocalPath ? { vocalPath: res.vocalPath, vocalUrl } : {})
         });
         if (media.dubTrackUrl) {
           this.audioMixMode.set('mix');
@@ -1697,7 +1700,14 @@ export class WorkspaceStoreService {
       return;
     }
 
-    if (mode !== 'original' && mode !== 'instrumental' && !media.dubTrackPath) {
+    if (mode === 'vocal' && !media.vocalPath) {
+      const msg = 'Vokal kanalı dışa aktarımı için önce "UVR" adımını çalıştırın.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+      return;
+    }
+
+    if (mode !== 'original' && mode !== 'instrumental' && mode !== 'vocal' && !media.dubTrackPath) {
       const msg = 'Dublajlı dışa aktarım için önce "Dublaj Üret" adımını çalıştırın.';
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
@@ -1711,6 +1721,7 @@ export class WorkspaceStoreService {
         sourceFilePath: media.localFilePath,
         dubTrackPath: media.dubTrackPath || '',
         instrumentalPath: media.instrumentalPath,
+        vocalPath: media.vocalPath,
         mixMode: this.audioMixMode(),
         defaultFileName: this.activeProject().name
       });

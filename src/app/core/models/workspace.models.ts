@@ -1,6 +1,6 @@
 export type SegmentStatus = 'draft' | 'translated' | 'dubbed';
 
-export type AudioMixMode = 'original' | 'instrumental' | 'mix' | 'dubbed';
+export type AudioMixMode = 'original' | 'vocal' | 'instrumental' | 'mix' | 'dubbed';
 
 export type SubtitleOverlayMode = 'both' | 'translated' | 'original' | 'off';
 
@@ -102,6 +102,8 @@ export interface MediaAsset {
   dubTrackUrl?: string;
   instrumentalPath?: string;
   instrumentalUrl?: string;
+  vocalPath?: string;
+  vocalUrl?: string;
   thumbnailUrl?: string;
   duration: number; // seconds
   resolution?: string;

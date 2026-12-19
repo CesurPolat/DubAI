@@ -50,6 +50,9 @@
         @if (media.instrumentalUrl) {
           <audio #instPlayer [src]="media.instrumentalUrl" preload="auto" class="hidden"></audio>
         }
+        @if (media.vocalUrl) {
+          <audio #vocalPlayer [src]="media.vocalUrl" preload="auto" class="hidden"></audio>
+        }
 
         <!-- Live Synced Subtitle Overlay -->
         @if (store.subtitleOverlayMode() !== 'off' && !store.isTrackEffectivelyMuted('subtitles') && store.activeSegmentAtPlayhead(); as seg) {
