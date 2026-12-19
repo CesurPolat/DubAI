@@ -13,6 +13,7 @@ import {
   matVisibilityOff
 } from '@ng-icons/material-icons/baseline';
 import { ElectronBridgeService } from '../../../core/services/electron-bridge.service';
+import type { TranslationRule } from '../../../../../electron/services/config.service';
 import {
   AiProvider,
   AppConfigSummary,
@@ -67,6 +68,17 @@ export class SettingsPageComponent implements OnInit {
   readonly isInstallingUvr = signal<boolean>(false);
   readonly uvrInstallStatus = signal<string>('');
   readonly uvrInstallError = signal<string>('');
+
+  readonly translationRules = signal<TranslationRule[]>([]);
+  readonly expandedRuleId = signal<string | null>(null);
+  readonly addingRule = signal<boolean>(false);
+  newRuleTitle = '';
+  newRuleDescription = '';
+  newRulePrompt = '';
+
+  readonly enabledRulesCount = computed<number>(
+    () => this.translationRules().filter((r) => r.enabled).length
+  );
 
   readonly filteredLlmModels = computed<OpenRouterLlmModelInfo[]>(() => {
     const live = this.liveLlmModels();
@@ -174,8 +186,88 @@ export class SettingsPageComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     await this.loadConfig();
+    void this.loadTranslationRules();
     this.loadLiveLlmModels();
     this.loadLiveTtsModels();
+  }
+
+  async loadTranslationRules(): Promise<void> {
+    try {
+      const rules = await this.bridge.getTranslationRules();
+      this.translationRules.set(rules);
+    } catch {
+      // ignore
+    }
+  }
+
+  async toggleTranslationRule(ruleId: string): Promise<void> {
+    const next = this.translationRules().map((r) =>
+      r.id === ruleId ? { ...r, enabled: !r.enabled } : r
+    );
+    const saved = await this.bridge.saveTranslationRules(next);
+    this.translationRules.set(saved);
+    const toggled = saved.find((r) => r.id === ruleId);
+    if (toggled) {
+      this.showFeedback(`"${toggled.title}" ${toggled.enabled ? 'etkinleştirildi' : 'kapatıldı'}.`);
+    }
+  }
+
+  toggleRuleEditor(ruleId: string): void {
+    this.expandedRuleId.set(this.expandedRuleId() === ruleId ? null : ruleId);
+  }
+
+  async saveRuleEdit(ruleId: string, promptText: string): Promise<void> {
+    const trimmed = promptText.trim();
+    if (!trimmed) {
+      this.showError('Kural metni boş olamaz.');
+      return;
+    }
+    const next = this.translationRules().map((r) =>
+      r.id === ruleId ? { ...r, promptText: trimmed } : r
+    );
+    const saved = await this.bridge.saveTranslationRules(next);
+    this.translationRules.set(saved);
+    this.expandedRuleId.set(null);
+    this.showFeedback('Çeviri kuralı güncellendi.');
+  }
+
+  async addCustomRule(): Promise<void> {
+    const title = this.newRuleTitle.trim();
+    const promptText = this.newRulePrompt.trim();
+    if (!title || !promptText) {
+      this.showError('Kural başlığı ve talimat metni zorunludur.');
+      return;
+    }
+    const newRule: TranslationRule = {
+      id: `custom-${Date.now()}`,
+      title,
+      description: this.newRuleDescription.trim() || 'Özel kullanıcı çeviri kuralı.',
+      promptText,
+      enabled: true,
+      builtIn: false
+    };
+    const saved = await this.bridge.saveTranslationRules([...this.translationRules(), newRule]);
+    this.translationRules.set(saved);
+    this.newRuleTitle = '';
+    this.newRuleDescription = '';
+    this.newRulePrompt = '';
+    this.addingRule.set(false);
+    this.showFeedback(`Yeni kural eklendi: ${title}`);
+  }
+
+  async deleteCustomRule(ruleId: string): Promise<void> {
+    const next = this.translationRules().filter((r) => r.id !== ruleId);
+    const saved = await this.bridge.saveTranslationRules(next);
+    this.translationRules.set(saved);
+    if (this.expandedRuleId() === ruleId) this.expandedRuleId.set(null);
+    this.showFeedback('Özel kural silindi.');
+  }
+
+  async resetRulesToDefault(): Promise<void> {
+    const defaults = await this.bridge.resetTranslationRules();
+    this.translationRules.set(defaults);
+    this.expandedRuleId.set(null);
+    this.showFeedback('Çeviri kuralları varsayılana sıfırlandı.');
   }
 
   async loadConfig(): Promise<void> {

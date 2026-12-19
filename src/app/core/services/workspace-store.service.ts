@@ -1586,6 +1586,79 @@ export class WorkspaceStoreService {
     await this.synthesizePartialDub(ids, { forceRegenerate: true, seekToFirst: true });
   }
 
+  async shortenClippedSegments(redubAfter = false): Promise<void> {
+    if (this.jobState().running) return;
+    const project = this.activeProject();
+    const clipped = project.segments.filter(
+      (s) =>
+        s.dubFit?.status === 'clipped' &&
+        s.translatedText.trim().length > 0 &&
+        !isKeepOriginalText(s.translatedText)
+    );
+    if (clipped.length === 0) {
+      this.statusMessage.set('Kısaltılacak kesilen replik bulunamadı.');
+      return;
+    }
+
+    this.errorMessage.set('');
+    this.jobState.set({
+      running: true,
+      label: `${clipped.length} kesilen replik AI ile kısaltılıyor...`,
+      progress: 5,
+      paused: false
+    });
+
+    let updatedIds: string[] = [];
+    try {
+      const shortened = await this.bridge.shortenClippedSegments({
+        projectId: project.id,
+        projectName: project.name,
+        targetLang: project.targetLang,
+        segments: clipped.map((s) => ({
+          id: s.id,
+          start: s.start,
+          end: s.end,
+          originalText: s.originalText,
+          translatedText: s.translatedText,
+          speaker: s.speaker,
+          trimmedSec: s.dubFit?.trimmedSec,
+          tempo: s.dubFit?.tempo
+        }))
+      });
+
+      const byId = new Map(shortened.map((r) => [r.id, r.translatedText]));
+      updatedIds = shortened.map((r) => r.id);
+      const activeId = project.id;
+      if (byId.size > 0) {
+        this.projects.update((list) =>
+          list.map((p) => {
+            if (p.id !== activeId) return p;
+            return {
+              ...p,
+              updatedAt: 'Az önce',
+              segments: p.segments.map((s) =>
+                byId.has(s.id)
+                  ? { ...s, translatedText: byId.get(s.id)!, status: 'translated' as const }
+                  : s
+              )
+            };
+          })
+        );
+      }
+      this.statusMessage.set(`${byId.size} kesilen replik kısaltıldı.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Replikler kısaltılırken hata oluştu.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+    } finally {
+      this.jobState.set({ running: false, label: '', progress: 0 });
+    }
+
+    if (redubAfter && updatedIds.length > 0) {
+      await this.synthesizePartialDub(updatedIds, { forceRegenerate: true, seekToFirst: true });
+    }
+  }
+
   setActiveProjectSeries(seriesId: string | null): void {
     const id = this.activeProjectId();
     const clean = seriesId?.trim() || undefined;

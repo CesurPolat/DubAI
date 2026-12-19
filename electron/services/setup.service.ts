@@ -2,7 +2,7 @@ import { ipcMain, dialog } from "electron";
 import { exec } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { AiProvider, ConfigService } from "./config.service";
+import { AiProvider, ConfigService, TranslationRule } from "./config.service";
 
 export enum SetupStatus {
   OK = 0,
@@ -227,6 +227,11 @@ export class SetupService {
     ipcMain.handle('setupChecker', async () => this.setupChecker());
     ipcMain.handle('getConfig', async () => this.getConfig());
     ipcMain.handle('selectMediaFile', () => this.selectMediaFile());
+    ipcMain.handle('getTranslationRules', () => ConfigService.getTranslationRules());
+    ipcMain.handle('saveTranslationRules', (_e, rules: TranslationRule[]) =>
+      ConfigService.setTranslationRules(rules)
+    );
+    ipcMain.handle('resetTranslationRules', () => ConfigService.resetTranslationRules());
   }
 
   selectVideosDirectory(): string {

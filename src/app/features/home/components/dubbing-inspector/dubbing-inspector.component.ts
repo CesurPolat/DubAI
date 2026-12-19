@@ -58,6 +58,9 @@ export class DubbingInspectorComponent {
     'all' | SegmentStatus | 'ducked' | 'overlapping' | 'tight' | 'clipped'
   >('all');
   readonly activePlayheadId = computed(() => this.store.activeSegmentAtPlayhead()?.id ?? null);
+  readonly clippedCount = computed(
+    () => this.store.activeProject().segments.filter((s) => s.dubFit?.status === 'clipped').length
+  );
   readonly segmentsScroll = viewChild<ElementRef<HTMLDivElement>>('segmentsScroll');
 
   readonly overlappingIds = computed<Set<string>>(() => {

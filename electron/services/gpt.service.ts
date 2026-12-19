@@ -407,15 +407,20 @@ export class GptService {
     const srcName = LANG_NAMES[sourceLang] || sourceLang;
     const dstName = LANG_NAMES[targetLang] || targetLang;
 
+    const activeRules = ConfigService.getTranslationRules().filter((r) => r.enabled);
+    const hasDurationBudget = activeRules.some((r) => r.id === 'duration-budget');
+
     const payload = items.map((item) => {
       const effectiveDur =
         item.spokenDurationSec && item.spokenDurationSec > 0
           ? item.spokenDurationSec
           : item.end - item.start;
+      const durationSec = Math.max(0.5, Math.round(effectiveDur * 10) / 10);
       return {
         id: item.id,
         ...(item.speaker ? { speaker: item.speaker } : {}),
-        durationSec: Math.max(0.5, Math.round(effectiveDur * 10) / 10),
+        durationSec,
+        ...(hasDurationBudget ? { maxChars: Math.max(8, Math.round(durationSec * 13.5)) } : {}),
         ...(item.gapAfterSec !== undefined && item.gapAfterSec <= 0.65
           ? { continuesNext: true }
           : {}),
@@ -423,35 +428,13 @@ export class GptService {
       };
     });
 
-    const turkishStyleGuidance =
-      targetLang === 'tr'
-        ? ` TURKISH DUBBING ADAPTATION RULES (CRITICAL — NEVER SOUND LIKE A LITERAL TRANSLATION): ` +
-          `Adapt every line the way a real Turkish native actor in a professional studio dubbing booth would actually say it in that exact situation and emotion — NEVER word-for-word "translate-ese"! ` +
-          `Ask yourself: "Bir Türk oyuncu bu sahnede, bu duyguyla bunu gerçek hayatta nasıl söylerdi?" ` +
-          `Rewrite the underlying meaning in natural Turkish rather than mirroring English grammar/modals (like "won't have to", "be going to", "make sure to"): ` +
-          `• Emotional tone (-emem/-amam vs -meyeceğim): In warm, protective, or emotional lines, prefer natural Turkish "-emem/-amam" over stiff/harsh "-meyeceğim" (e.g. "I won't let you go off on your own" -> "Tek başına gitmene izin veremem", NOT "izin vermeyeceğim"). ` +
-          `• Vocatives & honorifics: "Dear!" / "Honey!" -> "Canım!" / "Hayatım!" / "Sevgilim!" (NEVER adjective-only "Sevgili!"). NEVER keep Japanese suffixes (-chan, -kun, -san, -sama) in Turkish dubbing (e.g. "Rudy-chan" -> "Rudy"). For maids/servants, translate "Master / Young Master" as "Efendim / Genç Efendi" (NOT "Usta", which is for martial/magic masters). ` +
-          `• Register & relationships: Match intimacy strictly — a husband apologizing to his wife says "Özür dilerim" (NEVER formal "Affedersiniz"); blunt/stoic characters use short natural replies ("Aynen", "Öyle", "Hı") instead of robotic "Evet". Keep "sen/siz" strictly consistent across lines and previousContext. ` +
-          `• Idioms & calques (NEVER translate literally): ` +
-          `"Now you won't have to feel lonely anymore" -> "Artık hiç yalnız kalmayacaksın" (NEVER "yalnız olmak zorunda değilsin" or stiff "yalnız hissetmene gerek kalmadı"); ` +
-          `"There, there" -> "Geçti, geçti" / "Şşş, tamam" (NEVER "Orada, orada"); ` +
-          `"Way to go!" -> "Helal sana!" / "Harikasın!" (avoid corporate "Harika iş çıkardın" in family scenes); ` +
-          `"Keep your mouth shut!" -> "Çeneni kapa!" / "Sesini kes!" (NEVER "Ağzını kapalı tut!"); ` +
-          `"Stop taking it out on me!" -> "Hıncını benden çıkarma!" (NEVER "Bunu benden alma!"); ` +
-          `"Money doesn't grow on trees" -> "Parayı sokaktan toplamıyoruz" (NEVER "ağaçta yetişmiyor"); ` +
-          `"What a good-for-nothing" -> "Ne işe yaramaz herif" (NEVER flip meaning to "işe yarar"); ` +
-          `"I'm home / I'm back" -> "Ben geldim!"; "No way!" -> "Yok artık!"; "I see" -> "Anladım"; "Never mind" -> "Boş ver"; "Long time no see" -> "Ne zamandır görüşmüyoruz"; "Thank goodness" -> "Çok şükür / İyi ki"; "Good grief" -> "Hay Allah". ` +
-          `• Stutters & cut-off words: Adapt stutters onto the Turkish word ("A-A beast-person!" -> "B-Bir hayvan-insan!", NEVER "A-A bir..."). For interrupted English words (like "more than I can mana—" = "manage"), infer the full intended word before adapting — never mistranslate a cut-off syllable literally! ` +
-          `• Terminology consistency: Keep recurring fantasy/world terms strictly consistent across the whole episode (e.g., always "büyü" instead of mixing "sihir" and "büyü"; always "Su Tanrısı Stili" instead of mixing "Stili" and "Tarzı"). ` +
-          `• Strip notes: If any inline fansub/editor comment inside braces (like {note} or \\{{}note}) appears, IGNORE it completely and never include it in translatedText. `
-        : '';
-
-    const nonVerbalRule =
-      `5) KEEP ORIGINAL AUDIO RULE (NON-VERBAL, SONGS & PREVIEWS): Return literally "${KEEP_ORIGINAL_MARKER}" as translatedText (so the original audio plays untouched without AI TTS) in ALL of these cases: ` +
-      `(a) PURELY short non-verbal vocalizations, grunts, gasps, sighs, laughs, or universal reactions ("Huh?", "Eh?", "Uh...", "Hmm", "Hmph!", "Tch", "Ugh", "Agh", "Whoa", "Haha", "Hehe", "[sighs]", "(gasps)", "..."). ` +
-      `(b) SONG LYRICS — Opening (OP), Ending (ED), insert songs, or any line whose speaker is "OP" or "ED". NEVER translate song lyrics! ` +
-      `(c) NEXT-EPISODE PREVIEW / META MARKERS — lines like "Preview", "Next time", "ED START", "OP START", or episode preview title cards. Keep them as "${KEEP_ORIGINAL_MARKER}"! ` +
-      `IMPORTANT: Do NOT use "${KEEP_ORIGINAL_MARKER}" for actual meaningful dialogue words like "No!", "Wait!", "Why?", "What?!", "Stop!", "Hey!" — always adapt meaningful dialogue naturally into ${dstName}. `;
+    const trOnlyRuleIds = new Set(['tr-natural-dub', 'honorifics-strip']);
+    const applicableRules = activeRules.filter(
+      (r) => targetLang === 'tr' || !trOnlyRuleIds.has(r.id)
+    );
+    const customRulesBlock = applicableRules
+      .map((r, idx) => `${idx + 2}) [${r.title.toUpperCase()}]: ${r.promptText}`)
+      .join(' ');
 
     const userPayload: Record<string, unknown> = { items: payload };
     if (context?.previous && context.previous.length > 0) {
@@ -465,9 +448,7 @@ export class GptService {
     }
 
     const seriesBrainRule = context?.seriesContext
-      ? `6) SERIES WIKI & LIGHT NOVEL LORE RULE: When "seriesContext" is provided: ` +
-        `- Use "seriesContext.characters" (Wiki gender, personality, summary, and family/master relations) to choose natural Turkish tone, register, and sen/siz formality between characters. ` +
-        `- Read "seriesContext.ragPassages" (Light Novel excerpts) to understand emotional subtext, inner thoughts, and true intent before adapting dialogue! `
+      ? ` SERIES WIKI & LIGHT NOVEL LORE RULE: When "seriesContext" is provided, use "seriesContext.characters" (Wiki gender, personality, summary, and relations) to choose natural tone, register, and formality, and read "seriesContext.ragPassages" for emotional subtext.`
       : '';
 
     const body: Record<string, unknown> = {
@@ -479,14 +460,10 @@ export class GptService {
           content:
             `You are a senior audiovisual dubbing dialogue director and script adapter adapting from ${srcName} into genuinely natural, idiomatic spoken ${dstName} for professional voice acting. ` +
             `Rules: ` +
-            `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, emotional subtext, sarcasm/irony, recurring names/terms, tone, and register before adapting. ` +
-            `2) When consecutive lines by the same speaker form one continuous sentence (especially when "continuesNext": true), adapt the FULL sentence naturally in ${dstName} word order first, then split it smoothly across those line IDs so it flows seamlessly when spoken aloud. ` +
-            `3) Keep each line's spoken length natural for its durationSec so voice actors do not have to rush or clip words. ` +
-            turkishStyleGuidance +
-            `4) Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. ` +
-            nonVerbalRule +
+            `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, emotional subtext, sarcasm/irony, recurring names/terms, tone, and register before adapting. Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. ` +
+            (customRulesBlock ? `${customRulesBlock} ` : '') +
             seriesBrainRule +
-            `Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`
+            ` Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`
         },
         {
           role: 'user',
@@ -566,6 +543,102 @@ export class GptService {
       .replace(/^[\s"{}[]+|[\s"{}\]]+$/g, '')
       .trim();
     return { [items[0].id]: fallbackText || items[0].text };
+  }
+
+  async shortenClippedBatch(
+    items: Array<{
+      id: string;
+      originalText: string;
+      currentText: string;
+      durationSec: number;
+      trimmedSec: number;
+      tempo: number;
+      targetMaxChars: number;
+      speaker?: string;
+    }>,
+    targetLang: string,
+    signal?: AbortSignal
+  ): Promise<Record<string, string>> {
+    if (items.length === 0) return {};
+
+    const cfg = this.getTranslationConfig();
+    const dstName = LANG_NAMES[targetLang] || targetLang;
+
+    const payload = items.map((it) => ({
+      id: it.id,
+      ...(it.speaker ? { speaker: it.speaker } : {}),
+      original: it.originalText,
+      currentDub: it.currentText,
+      currentChars: it.currentText.length,
+      targetMaxChars: it.targetMaxChars,
+      overflowSec: it.trimmedSec
+    }));
+
+    const body: Record<string, unknown> = {
+      model: cfg.model,
+      temperature: 0.3,
+      messages: [
+        {
+          role: 'system',
+          content:
+            `You are a senior ${dstName} dubbing script editor tightening lines that were clipped during TTS playback. ` +
+            `Each item's "currentDub" exceeded its time slot by "overflowSec" seconds even at 1.42x speed. ` +
+            `Rewrite each "currentDub" into a SHORTER, punchier, completely natural spoken ${dstName} line that fits at or below "targetMaxChars" characters while preserving the exact core meaning, emotion, and sen/siz register. ` +
+            `Drop redundant pronouns, filler words, and verbose phrasing. Never leave a line longer than "currentChars". ` +
+            `Return ONLY raw valid JSON (no markdown fences) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`
+        },
+        {
+          role: 'user',
+          content: JSON.stringify({ items: payload })
+        }
+      ]
+    };
+
+    if (cfg.provider === 'openai') {
+      body['response_format'] = { type: 'json_object' };
+    } else if (cfg.provider === 'openrouter') {
+      body['usage'] = { include: true };
+    }
+
+    const response = await fetch(cfg.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        'Content-Type': 'application/json',
+        ...cfg.extraHeaders
+      },
+      body: JSON.stringify(body),
+      signal
+    });
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => response.statusText);
+      const label = cfg.provider === 'openrouter' ? 'OpenRouter' : 'OpenAI';
+      if (response.status === 429) {
+        throw new RateLimitError(
+          `${label} hız sınırı (429): ${errText.slice(0, 180)}`,
+          this.parseRetryAfterMs(response, errText)
+        );
+      }
+      throw new Error(`${label} kısaltma hatası (${response.status}): ${errText.slice(0, 220)}`);
+    }
+
+    const json = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        cost?: number;
+        completion_tokens_details?: { reasoning_tokens?: number };
+      };
+    };
+
+    this.recordChatUsage('translate', cfg.provider, cfg.model, items.length, json.usage);
+
+    const rawContent = json.choices?.[0]?.message?.content || '';
+    const parsed = this.parseTranslationJson(rawContent);
+    return parsed || {};
   }
 
   private readonly femaleVoices = FEMALE_VOICE_SET;

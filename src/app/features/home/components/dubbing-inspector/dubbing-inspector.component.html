@@ -154,6 +154,36 @@
               </select>
             </div>
           }
+
+          @if (clippedCount() > 0) {
+            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-400/25">
+              <button
+                (click)="statusFilter.set('clipped')"
+                class="text-[11px] text-rose-200 hover:text-white font-medium cursor-pointer truncate"
+                title="Kesilen replikleri filtrele"
+              >
+                ✂️ {{ clippedCount() }} replik kesildi
+              </button>
+              <div class="flex items-center gap-1 shrink-0">
+                <button
+                  (click)="store.shortenClippedSegments(false)"
+                  [disabled]="store.jobState().running"
+                  class="px-2 py-0.5 rounded bg-white/[0.07] hover:bg-white/[0.14] text-[10px] text-slate-200 font-medium transition cursor-pointer disabled:opacity-45"
+                  title="Sadece kesilen repliklerin Türkçe metnini AI ile kısalt"
+                >
+                  AI Kısalt
+                </button>
+                <button
+                  (click)="store.shortenClippedSegments(true)"
+                  [disabled]="store.jobState().running"
+                  class="px-2 py-0.5 rounded bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/35 text-[10px] text-rose-100 font-semibold transition cursor-pointer disabled:opacity-45"
+                  title="Kesilen replikleri AI ile kısaltıp hemen kısmi dublajla yenile"
+                >
+                  Kısalt + Dublajla
+                </button>
+              </div>
+            </div>
+          }
         </div>
 
         <!-- Segments List -->

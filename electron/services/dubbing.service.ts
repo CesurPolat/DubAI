@@ -177,6 +177,22 @@ export interface ExportSrtRequest {
   defaultFileName: string;
 }
 
+export interface ShortenClippedRequest {
+  projectId?: string;
+  projectName?: string;
+  targetLang: string;
+  segments: Array<{
+    id: string;
+    start: number;
+    end: number;
+    originalText: string;
+    translatedText: string;
+    speaker?: string;
+    trimmedSec?: number;
+    tempo?: number;
+  }>;
+}
+
 export interface EstimateStudioActionRequest {
   mode: 'translate' | 'analyze' | 'dub';
   projectId: string;
@@ -344,6 +360,9 @@ export class DubbingService {
     );
     ipcMain.handle('estimateStudioActionCost', (_e, req: EstimateStudioActionRequest) =>
       this.estimateStudioActionCost(req)
+    );
+    ipcMain.handle('shortenClippedSegments', (_e, req: ShortenClippedRequest) =>
+      this.shortenClippedSegments(req)
     );
   }
 
@@ -2494,6 +2513,80 @@ export class DubbingService {
       isReasoningRisk,
       warning
     };
+  }
+
+  async shortenClippedSegments(req: ShortenClippedRequest): Promise<TranslatedSegmentDTO[]> {
+    const valid = req.segments.filter((s) => (s.translatedText || '').trim().length > 0);
+    if (valid.length === 0) return [];
+
+    const controller = this.beginJob();
+    const { signal } = controller;
+    this.gptService.setActiveUsageContext({
+      projectId: req.projectId,
+      projectName: req.projectName
+    });
+
+    const results: TranslatedSegmentDTO[] = [];
+    const batchSize = 40;
+    try {
+      for (let i = 0; i < valid.length; i += batchSize) {
+        await this.waitIfPaused(signal);
+        if (signal.aborted) {
+          throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+        }
+        const slice = valid.slice(i, i + batchSize);
+        const pct = Math.min(95, Math.round((i / valid.length) * 90) + 5);
+        this.emitProgress(
+          'translate',
+          `Kesilen replikler AI ile kısaltılıyor (${i + 1}–${Math.min(i + slice.length, valid.length)} / ${valid.length})...`,
+          pct
+        );
+
+        const items = slice.map((s) => {
+          const dur = Math.max(0.5, s.end - s.start);
+          const trimmedSec = Math.max(0.1, Number(s.trimmedSec || 0.35));
+          const tempo = Math.max(1, Number(s.tempo || 1.42));
+          const curLen = s.translatedText.trim().length;
+          // Reduce proportional to overflow + 15% breathing room
+          const keepRatio = Math.max(0.45, Math.min(0.82, dur / (dur + trimmedSec * tempo) * 0.92));
+          const targetMaxChars = Math.max(8, Math.round(curLen * keepRatio));
+          return {
+            id: s.id,
+            originalText: s.originalText,
+            currentText: s.translatedText.trim(),
+            durationSec: Math.round(dur * 10) / 10,
+            trimmedSec: Math.round(trimmedSec * 100) / 100,
+            tempo: Math.round(tempo * 100) / 100,
+            targetMaxChars,
+            speaker: s.speaker
+          };
+        });
+
+        const map = await this.runWithRateLimitRetry(
+          () => this.gptService.shortenClippedBatch(items, req.targetLang, signal),
+          'translate',
+          pct,
+          signal
+        );
+
+        const batchOut: TranslatedSegmentDTO[] = [];
+        for (const seg of slice) {
+          const nextText = (map[seg.id] || '').trim();
+          if (nextText) {
+            const dto = { id: seg.id, translatedText: nextText };
+            results.push(dto);
+            batchOut.push(dto);
+          }
+        }
+        if (batchOut.length > 0) {
+          this.emitTranslationBatch(batchOut);
+        }
+      }
+      this.emitProgress('translate', `${results.length} kesilen replik kısaltıldı.`, 100);
+      return results;
+    } finally {
+      this.endJob(controller);
+    }
   }
 
   async translateSegments(req: TranslateRequest): Promise<TranslatedSegmentDTO[]> {

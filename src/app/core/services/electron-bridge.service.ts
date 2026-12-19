@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import type { TranslationRule } from '../../../../electron/services/config.service';
 import type { Content } from '../../../../electron/DTOs/content';
 import type {
   AnalyzeCharactersRequest,
@@ -9,6 +10,7 @@ import type {
   PartialDubResult,
   SeparateVocalsRequest,
   SeparateVocalsResult,
+  ShortenClippedRequest,
   StudioActionCostEstimate,
   SynthesizeDubRequest,
   SynthesizeDubResult,
@@ -271,6 +273,32 @@ export class ElectronBridgeService {
       return window.API.EstimateStudioActionCost(req);
     }
     return null;
+  }
+
+  async shortenClippedSegments(req: ShortenClippedRequest): Promise<TranslatedSegmentDTO[]> {
+    this.requireElectron('Kesilen replikleri kısaltma');
+    return window.API.ShortenClippedSegments(req);
+  }
+
+  async getTranslationRules(): Promise<TranslationRule[]> {
+    if (this.isElectron && typeof window.API.GetTranslationRules === 'function') {
+      return window.API.GetTranslationRules();
+    }
+    return [];
+  }
+
+  async saveTranslationRules(rules: TranslationRule[]): Promise<TranslationRule[]> {
+    if (this.isElectron && typeof window.API.SaveTranslationRules === 'function') {
+      return window.API.SaveTranslationRules(rules);
+    }
+    return rules;
+  }
+
+  async resetTranslationRules(): Promise<TranslationRule[]> {
+    if (this.isElectron && typeof window.API.ResetTranslationRules === 'function') {
+      return window.API.ResetTranslationRules();
+    }
+    return [];
   }
 
   async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {

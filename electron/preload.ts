@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { AiProvider } from './services/config.service';
+import { AiProvider, TranslationRule } from './services/config.service';
 import {
   AppConfigSummary,
   OpenRouterLlmModelInfo,
@@ -19,6 +19,7 @@ import {
   PipelineProgressEvent,
   SeparateVocalsRequest,
   SeparateVocalsResult,
+  ShortenClippedRequest,
   StudioActionCostEstimate,
   SubtitleSegmentDTO,
   SynthesizeDubRequest,
@@ -75,6 +76,9 @@ export interface IAPIs {
   SetupChecker: () => Promise<SetupStatus>;
   GetConfig: () => Promise<AppConfigSummary>;
   SelectMediaFile: () => Promise<SelectedMediaFile | null>;
+  GetTranslationRules: () => Promise<TranslationRule[]>;
+  SaveTranslationRules: (rules: TranslationRule[]) => Promise<TranslationRule[]>;
+  ResetTranslationRules: () => Promise<TranslationRule[]>;
 
   // Web Installation Service
   GetContent: (url: string) => Promise<Content>;
@@ -106,6 +110,7 @@ export interface IAPIs {
   CalibrateVoiceProfiles: (force?: boolean) => Promise<VoiceCatalogStatus>;
   AutoMatchClusterVoices: (clusters: ClusterMatchInput[]) => Promise<ClusterMatchResult>;
   EstimateStudioActionCost: (req: EstimateStudioActionRequest) => Promise<StudioActionCostEstimate>;
+  ShortenClippedSegments: (req: ShortenClippedRequest) => Promise<TranslatedSegmentDTO[]>;
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => () => void;
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
   OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => () => void;
@@ -188,6 +193,9 @@ const APIs: IAPIs = {
   SetupChecker: () => ipcRenderer.invoke('setupChecker'),
   GetConfig: () => ipcRenderer.invoke('getConfig'),
   SelectMediaFile: () => ipcRenderer.invoke('selectMediaFile'),
+  GetTranslationRules: () => ipcRenderer.invoke('getTranslationRules'),
+  SaveTranslationRules: (rules: TranslationRule[]) => ipcRenderer.invoke('saveTranslationRules', rules),
+  ResetTranslationRules: () => ipcRenderer.invoke('resetTranslationRules'),
 
   // Web Installation Service
   GetContent: (url: string) => ipcRenderer.invoke('getContent', url),
@@ -226,6 +234,8 @@ const APIs: IAPIs = {
     ipcRenderer.invoke('autoMatchClusterVoices', clusters),
   EstimateStudioActionCost: (req: EstimateStudioActionRequest) =>
     ipcRenderer.invoke('estimateStudioActionCost', req),
+  ShortenClippedSegments: (req: ShortenClippedRequest) =>
+    ipcRenderer.invoke('shortenClippedSegments', req),
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: PipelineProgressEvent) => cb(payload);
     ipcRenderer.on('pipeline:progress', listener);

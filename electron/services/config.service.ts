@@ -4,6 +4,89 @@ import Store from 'electron-store';
 export type AiProvider = 'openai' | 'openrouter';
 export type MangaProvider = 'openrouter' | 'openai' | 'local';
 
+export interface TranslationRule {
+    id: string;
+    title: string;
+    description: string;
+    promptText: string;
+    enabled: boolean;
+    builtIn: boolean;
+}
+
+export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
+    {
+        id: 'tr-natural-dub',
+        title: 'Doğal Türkçe Dublaj Adaptasyonu',
+        description: 'Çeviri kokan kalıplar yerine gerçek oyuncu ağzıyla doğal Türkçe, deyimler ve sen/siz tutarlılığı.',
+        enabled: true,
+        builtIn: true,
+        promptText:
+            `Adapt every line the way a real Turkish native actor in a professional studio dubbing booth would actually say it in that exact situation and emotion — NEVER word-for-word "translate-ese"! ` +
+            `Rewrite the underlying meaning in natural Turkish rather than mirroring English grammar/modals (like "won't have to", "be going to", "make sure to"). ` +
+            `Prefer natural "-emem/-amam" over stiff "-meyeceğim" in emotional/protective lines; match intimacy ("Özür dilerim" vs "Affedersiniz", consistent "sen/siz"); use natural Turkish idioms ("Geçti, geçti", "Helal sana!", "Çeneni kapa!", "Hıncını benden çıkarma!", "Ben geldim!", "Yok artık!", "Boş ver", "Hay Allah"); keep recurring world/fantasy terms strictly consistent; ignore inline fansub/editor comments inside {braces}.`
+    },
+    {
+        id: 'duration-budget',
+        title: 'Süre Bütçesine Göre Sıkı Çeviri (maxChars)',
+        description: 'Kısa sürelerde gereksiz kelime/zamirleri atarak Türkçe metni maxChars hedefine sığdırır, kesilmeyi önler.',
+        enabled: true,
+        builtIn: true,
+        promptText:
+            `STRICT DUBBING LENGTH BUDGET: Each item includes a target "maxChars" derived from its real spoken duration (~13.5 Turkish chars/sec). ` +
+            `NEVER exceed "maxChars" by more than ~10% on tight lines (< 2.8s). Drop redundant pronouns ("ben/sen/biz/o" when already in the verb suffix) and filler words, and choose punchy, concise spoken Turkish phrases so the voice actor NEVER rushes or gets clipped at the end.`
+    },
+    {
+        id: 'prosody-pauses',
+        title: 'Ritim, Duraklama & Kekeleme (...)',
+        description: 'Kekelemeleri Türkçeye uyarlar; yavaş/tereddütlü veya uzun süreli kısa repliklerde TTS için "..." duraklamaları ekler.',
+        enabled: true,
+        builtIn: true,
+        promptText:
+            `PROSODY, PAUSES & STUTTERS FOR TTS: Adapt stutters onto the Turkish word ("A-A beast-person!" -> "B-Bir hayvan-insan!", NEVER "A-A bir..."). For interrupted English words ("more than I can mana—"), infer the full intended word before adapting. ` +
+            `When a line is hesitant, stuttering, trailing off, OR has very few words stretched over a long durationSec (slow/spaced delivery), insert natural "..." pause markers (e.g. "B-Ben... şey... gerçekten bilmiyorum...") so TTS paces the line slowly with natural breaths instead of rushing it.`
+    },
+    {
+        id: 'keep-nonverbal',
+        title: 'Sözsüz Sesler & Şarkıları [ORİJİNAL] Bırak',
+        description: 'OP/ED şarkı sözleri, gülüş, nefes, inleme ve bölüm önizleme kartlarını orijinal seste bırakır.',
+        enabled: true,
+        builtIn: true,
+        promptText:
+            `KEEP ORIGINAL AUDIO (NON-VERBAL, SONGS & PREVIEWS): Return literally "[ORİJİNAL]" as translatedText in ALL of these cases: ` +
+            `(a) PURELY short non-verbal vocalizations, grunts, gasps, sighs, laughs ("Huh?", "Eh?", "Uh...", "Hmm", "Hmph!", "Tch", "Ugh", "Agh", "Whoa", "Haha", "Hehe", "[sighs]", "(gasps)", "..."). ` +
+            `(b) SONG LYRICS — Opening (OP), Ending (ED), insert songs, or speaker "OP"/"ED". NEVER translate song lyrics! ` +
+            `(c) NEXT-EPISODE PREVIEW / META MARKERS ("Preview", "Next time", "ED START", "OP START"). ` +
+            `Do NOT use "[ORİJİNAL]" for meaningful dialogue words like "No!", "Wait!", "Why?", "What?!", "Stop!", "Hey!".`
+    },
+    {
+        id: 'keep-long-shouts',
+        title: 'Uzun İsim & Çığlıkları [ORİJİNAL] Bırak',
+        description: '2+ sn süren tek kelimelik isim veya çığlık bağırmalarını ("Eriiiiiis!", "Rudy!") orijinal oyuncunun sesiyle bırakır.',
+        enabled: true,
+        builtIn: true,
+        promptText:
+            `LONG DRAWN-OUT NAME CALLS & SCREAMS: If a line consists ONLY of a character's name or a single drawn-out scream/exclamation (1-2 words, e.g. "Eris!", "Rudy!", "Paul!", "Gaaaah!") AND its durationSec is >= 2.0 seconds (meaning the original actor is holding a long emotional yell like "Eriiiiiiiis!"), return "[ORİJİNAL]" so the authentic original scream plays untouched instead of a flat TTS reading.`
+    },
+    {
+        id: 'honorifics-strip',
+        title: 'Japonca Ekleri Temizle',
+        description: '-chan, -kun, -san, -sama eklerini kaldırır; hizmetçi/usta hitaplarını doğal Türkçeye çevirir.',
+        enabled: true,
+        builtIn: true,
+        promptText:
+            `VOCATIVES & HONORIFICS: NEVER keep Japanese suffixes (-chan, -kun, -san, -sama) in Turkish dubbing (e.g. "Rudy-chan" -> "Rudy"). "Dear!" / "Honey!" -> "Canım!" / "Hayatım!" (NEVER adjective-only "Sevgili!"). For maids/servants, translate "Master / Young Master" as "Efendim / Genç Efendi" (NOT "Usta", which is for martial/magic masters).`
+    },
+    {
+        id: 'continuous-split',
+        title: 'Bölünmüş Cümleleri Akıcı Dağıt',
+        description: 'Aynı konuşmacının arka arkaya bölünmüş cümlelerini (continuesNext) önce tam Türkçe kurup akıcı böler.',
+        enabled: true,
+        builtIn: true,
+        promptText:
+            `CONTINUOUS SENTENCES: When consecutive lines by the same speaker form one continuous sentence (especially when "continuesNext": true), adapt the FULL sentence naturally in Turkish word order first, then split it smoothly across those line IDs so it flows seamlessly when spoken aloud.`
+    }
+];
+
 interface ConfigSchema {
     videosDirectory?: string;
     gptToken?: string;
@@ -20,6 +103,7 @@ interface ConfigSchema {
     mangaOpenRouterModel?: string;
     mangaLocalEndpoint?: string;
     mangaLocalScriptPath?: string;
+    translationRules?: TranslationRule[];
 }
 
 // Default configuration values
@@ -229,6 +313,60 @@ export class ConfigService {
         } catch (error) {
             throw new Error('Invalid configuration JSON');
         }
+    }
+
+    static getTranslationRules(): TranslationRule[] {
+        const saved = this.get('translationRules');
+        if (!Array.isArray(saved) || saved.length === 0) {
+            return DEFAULT_TRANSLATION_RULES.map((r) => ({ ...r }));
+        }
+        const savedById = new Map(saved.filter((r) => r && r.id).map((r) => [r.id, r]));
+        const merged: TranslationRule[] = DEFAULT_TRANSLATION_RULES.map((def) => {
+            const override = savedById.get(def.id);
+            if (!override) return { ...def };
+            return {
+                ...def,
+                title: (override.title || def.title).trim(),
+                description: override.description ?? def.description,
+                promptText: (override.promptText || def.promptText).trim(),
+                enabled: typeof override.enabled === 'boolean' ? override.enabled : def.enabled,
+                builtIn: true
+            };
+        });
+        const builtInIds = new Set(DEFAULT_TRANSLATION_RULES.map((d) => d.id));
+        for (const custom of saved) {
+            if (!custom || !custom.id || builtInIds.has(custom.id)) continue;
+            if (!custom.title?.trim() || !custom.promptText?.trim()) continue;
+            merged.push({
+                id: custom.id,
+                title: custom.title.trim(),
+                description: (custom.description || '').trim(),
+                promptText: custom.promptText.trim(),
+                enabled: typeof custom.enabled === 'boolean' ? custom.enabled : true,
+                builtIn: false
+            });
+        }
+        return merged;
+    }
+
+    static setTranslationRules(rules: TranslationRule[]): TranslationRule[] {
+        const cleaned = (Array.isArray(rules) ? rules : [])
+            .filter((r) => r && r.id && r.title?.trim() && r.promptText?.trim())
+            .map((r) => ({
+                id: String(r.id).trim(),
+                title: r.title.trim(),
+                description: (r.description || '').trim(),
+                promptText: r.promptText.trim(),
+                enabled: Boolean(r.enabled),
+                builtIn: Boolean(r.builtIn)
+            }));
+        this.set('translationRules', cleaned);
+        return this.getTranslationRules();
+    }
+
+    static resetTranslationRules(): TranslationRule[] {
+        this.delete('translationRules');
+        return this.getTranslationRules();
     }
 
     /**
