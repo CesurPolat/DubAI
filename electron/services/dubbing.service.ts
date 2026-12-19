@@ -90,6 +90,7 @@ export interface TranslateRequest {
     start: number;
     end: number;
     speaker?: string;
+    speakingStyle?: string;
   }>;
   sourceLang: string;
   targetLang: string;
@@ -2849,12 +2850,14 @@ export class DubbingService {
           .filter((s) => translatedById.has(s.id))
           .map((s) => ({
             ...(s.speaker ? { speaker: s.speaker } : {}),
+            ...(s.speakingStyle ? { delivery: s.speakingStyle } : {}),
             original: s.originalText,
             translated: translatedById.get(s.id)!
           }));
 
         const next = validSegments.slice(endIdx, Math.min(validSegments.length, endIdx + 4)).map((s) => ({
           ...(s.speaker ? { speaker: s.speaker } : {}),
+          ...(s.speakingStyle ? { delivery: s.speakingStyle } : {}),
           original: s.originalText
         }));
 
@@ -2926,6 +2929,7 @@ export class DubbingService {
                   end: s.end,
                   spokenDurationSec,
                   speaker: s.speaker,
+                  speakingStyle: s.speakingStyle,
                   gapAfterSec
                 };
               }),

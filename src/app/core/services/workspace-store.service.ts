@@ -1355,7 +1355,8 @@ export class WorkspaceStoreService {
             originalText: s.originalText,
             start: s.start,
             end: s.end,
-            speaker: s.speaker || ''
+            speaker: s.speaker || '',
+            speakingStyle: s.speakingStyle || ''
           })),
           sourceLang: project.sourceLang,
           targetLang: project.targetLang

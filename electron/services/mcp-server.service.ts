@@ -1188,8 +1188,11 @@ export class McpServerService {
     }
 
     const translated = await this.dubbingService.translateSegments({
+      projectId: proj.id,
+      projectName: proj.name,
       sourceFilePath: activeMedia?.filePath,
       seriesId: proj.seriesId,
+      episodeKey: (proj as { episodeKey?: string }).episodeKey,
       volumeTag: proj.volumeTag,
       sourceLang: proj.sourceLang || 'en',
       targetLang: proj.targetLang || 'tr',
@@ -1198,7 +1201,8 @@ export class McpServerService {
         originalText: s.originalText,
         start: s.start,
         end: s.end,
-        speaker: s.speaker
+        speaker: s.speaker,
+        speakingStyle: s.speakingStyle
       }))
     });
 

@@ -33,12 +33,13 @@ export interface TranslationInputItem {
   end: number;
   spokenDurationSec?: number;
   speaker?: string;
+  speakingStyle?: string;
   gapAfterSec?: number;
 }
 
 export interface TranslationContextWindow {
-  previous?: Array<{ speaker?: string; original: string; translated: string }>;
-  next?: Array<{ speaker?: string; original: string }>;
+  previous?: Array<{ speaker?: string; delivery?: string; original: string; translated: string }>;
+  next?: Array<{ speaker?: string; delivery?: string; original: string }>;
   seriesContext?: SeriesAnimeTranslationContext | null;
   episodeContext?: EpisodeSharedContext | null;
   ragTrace?: LlmTraceRagInfo | null;
@@ -495,6 +496,7 @@ export class GptService {
       return {
         id: item.id,
         ...(item.speaker ? { speaker: item.speaker } : {}),
+        ...(item.speakingStyle ? { delivery: item.speakingStyle } : {}),
         durationSec,
         ...(hasDurationBudget ? { maxChars: Math.max(8, Math.round(durationSec * 13.5)) } : {}),
         ...(item.gapAfterSec !== undefined && item.gapAfterSec <= 0.65
@@ -523,6 +525,11 @@ export class GptService {
       userPayload['seriesContext'] = context.seriesContext;
     }
 
+    const hasSpeakerOrDelivery = items.some((i) => Boolean(i.speaker?.trim() || i.speakingStyle?.trim()));
+    const characterDeliveryRule = hasSpeakerOrDelivery
+      ? ` CHARACTER VOICE & EMOTIONAL DELIVERY RULE: Each item may include "speaker" (confirmed character) and "delivery" (the exact vocal/emotional direction that will also drive TTS voice acting, e.g. "Whisper nervously", "Shout angrily", "Sarcastic inner monologue"). Match each character's distinct persona, age, social status, and sen/siz register using the Episode Blueprint/Wiki/LN context (e.g., distinguish mature/wry adult inner monologue vs polite/youthful child spoken lines; proud/blunt noble vs respectful servant). Reflect the "delivery" emotion directly in wording, cadence, and punctuation ("...", sharp short phrasing for anger/panic, softer phrasing for whispers) so the script and TTS delivery reinforce each other seamlessly.`
+      : '';
+
     const seriesBrainRule = context?.seriesContext
       ? ` SERIES WIKI & LIGHT NOVEL LORE RULE: When "seriesContext" is provided, use "seriesContext.characters" (Wiki gender, personality, summary, and relations) to choose natural tone, register, and formality, and read "seriesContext.ragPassages" for emotional subtext.`
       : '';
@@ -532,6 +539,7 @@ export class GptService {
       `Rules: ` +
       `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, emotional subtext, sarcasm/irony, recurring names/terms, tone, and register before adapting. Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. ` +
       (customRulesBlock ? `${customRulesBlock} ` : '') +
+      characterDeliveryRule +
       seriesBrainRule +
       ` Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`;
     const userPayloadStr = JSON.stringify(userPayload);
@@ -1043,7 +1051,7 @@ export class GptService {
       `- NEVER assign a male voice to a female character, and NEVER assign a female voice to a male character! ` +
       `- DO NOT assume high "pitchHz" means female: boys and young male anime/cartoon characters often have high pitch (>=180Hz). Determine gender and age (adult vs child) primarily from dialogue context, names, family terms, and relationships; use "pitchHz" only as a secondary tone clue (e.g., deeper adult male vs younger boy). ` +
       `Assign each distinct character a consistent name (actual character name if mentioned or inferred from Wiki/RAG, or "Kadın 1", "Erkek 1", "Doktor", etc. only for truly unnamed extras) and reuse the exact same speaker name and voice from knownCharacters. ` +
-      `Also write a concise English TTS delivery instruction ("speakingStyle", 2-6 words, e.g. "Speak calmly and warmly", "Speak urgently and tensely", "Whisper nervously"). ` +
+      `Also write a vivid, scene-specific English delivery instruction ("speakingStyle", 3-7 words) that guides BOTH dialogue adaptation and TTS voice acting — specify emotion, vocal intensity, and mode (inner monologue vs spoken) whenever relevant (e.g. "Calm, sarcastic inner monologue", "Shout indignantly with noble pride", "Whisper nervously, hesitating", "Speak warmly and reassuringly"). Avoid generic "Speak naturally" when emotion or subtext is clear from the scene or Light Novel. ` +
       `Return ONLY raw valid JSON (no markdown fences) in this exact shape: ` +
       `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova","speakingStyle":"Speak urgently"}]}.`;
     const userPayloadStr = JSON.stringify(userAnalysisPayload);
