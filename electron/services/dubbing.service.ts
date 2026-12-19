@@ -22,7 +22,7 @@ import {
   VoiceCalibrationService,
   VoiceCatalogStatus
 } from './voice-calibration.service';
-import type { SeriesBrainService } from './series-brain.service';
+import type { EpisodeSharedContext, SeriesBrainService } from './series-brain.service';
 import { llmTraceService, type LlmTraceRagInfo } from './llm-trace.service';
 import { fetchOpenRouterLlmCatalog, fetchOpenRouterTtsCatalog } from './setup.service';
 import {
@@ -72,8 +72,9 @@ export interface AnalyzeCharactersRequest {
   projectName?: string;
   sourceFilePath?: string;
   seriesId?: string;
+  episodeKey?: string;
   volumeTag?: string;
-  segments: Array<{ id: string; text: string; start: number; end: number }>;
+  segments: Array<{ id: string; text: string; originalText?: string; start: number; end: number }>;
 }
 
 export interface TranslateRequest {
@@ -81,6 +82,7 @@ export interface TranslateRequest {
   projectName?: string;
   sourceFilePath?: string;
   seriesId?: string;
+  episodeKey?: string;
   volumeTag?: string;
   segments: Array<{
     id: string;
@@ -199,6 +201,8 @@ export interface EstimateStudioActionRequest {
   mode: 'translate' | 'analyze' | 'dub';
   projectId: string;
   hasSeriesContext?: boolean;
+  seriesId?: string;
+  episodeKey?: string;
   segments: Array<{
     id: string;
     start: number;
@@ -597,6 +601,7 @@ export class DubbingService {
   deleteProjectFiles(projectId: string): boolean {
     try {
       llmTraceService.clear(projectId);
+      this.seriesBrainService?.clearCachedEpisodeSharedContext(projectId);
       const idx = this.readWorkspaceIndex();
       const projectsRoot = this.getProjectsRoot();
       const targetFolders = new Set<string>();
@@ -1846,10 +1851,58 @@ export class DubbingService {
       });
       const enrichedById = new Map(enriched.map((e) => [e.id, e]));
 
-      const seriesCast =
+      const rawSeriesCast =
         req.seriesId && this.seriesBrainService
           ? this.seriesBrainService.buildAnimeCastContext(req.seriesId)
           : [];
+
+      // Resolve shared 2-layer Episode Context once per episode (Wiki Episode Blueprint + safe RAG Episode-Span fallback)
+      let episodeContext: EpisodeSharedContext | null = null;
+      let episodeContextFromCache = false;
+      if (req.seriesId && this.seriesBrainService && req.episodeKey !== 'off') {
+        const hadCached = req.projectId
+          ? this.seriesBrainService.getCachedEpisodeSharedContext(req.projectId)
+          : null;
+        this.emitProgress('analyze', 'Bölüm Wiki & Light Novel bağlamı hazırlanıyor...', 8);
+        episodeContext = await this.seriesBrainService
+          .resolveEpisodeSharedContext({
+            projectId: req.projectId || '_global',
+            projectName: req.projectName,
+            seriesId: req.seriesId,
+            episodeKey: req.episodeKey,
+            volumeTag: req.volumeTag,
+            originalLines: valid.map((s) => this.cleanSubtitleText(s.originalText || s.text) || s.text)
+          })
+          .catch(() => null);
+        episodeContextFromCache = Boolean(
+          hadCached && episodeContext && hadCached.fingerprint === episodeContext.fingerprint
+        );
+      }
+
+      // Prioritize Wiki episode characters at top of seriesCast (without excluding other series characters)
+      let seriesCast = rawSeriesCast;
+      if (episodeContext && episodeContext.episodeCharacters.length > 0) {
+        const epNames = new Set(episodeContext.episodeCharacters.map((c) => c.name.toLowerCase()));
+        const prioritized = rawSeriesCast.filter(
+          (c) => epNames.has(c.name.toLowerCase()) || (c.aliases || []).some((a) => epNames.has(a.toLowerCase()))
+        );
+        const rest = rawSeriesCast.filter((c) => !prioritized.includes(c));
+        const existingLower = new Set(rawSeriesCast.map((c) => c.name.toLowerCase()));
+        const extraEpChars = episodeContext.episodeCharacters
+          .filter((c) => !existingLower.has(c.name.toLowerCase()))
+          .map((c) => ({
+            name: c.name,
+            aliases: [] as string[],
+            gender: (c.gender === 'female' || c.gender === 'male' ? c.gender : 'unknown') as
+              | 'female'
+              | 'male'
+              | 'unknown',
+            ageGroup: 'adult',
+            ...(c.personality ? { personality: c.personality } : {})
+          }));
+        seriesCast = [...prioritized, ...extraEpChars, ...rest];
+      }
+
       const preferredVoiceByChar = new Map<string, string>();
       for (const sc of seriesCast) {
         if (sc.preferredVoice) {
@@ -1881,26 +1934,55 @@ export class DubbingService {
           pct
         );
 
-        const ragResult =
-          req.seriesId && this.seriesBrainService
-            ? await this.seriesBrainService
-                .buildAnimeTranslationContextWithTrace(
-                  req.seriesId,
-                  slice.map((s) => s.text).join(' '),
-                  knownCharacters.map((c) => c.name),
-                  req.volumeTag
-                )
-                .catch(() => null)
-            : null;
-        const ragCtx = ragResult?.context ?? null;
-        const ragTrace: LlmTraceRagInfo = ragResult?.ragTrace ?? {
-          query: '',
-          mode: 'disabled',
-          hitCount: 0,
-          hits: [],
-          sentPassages: [],
-          wikiCharacters: []
-        };
+        const useSharedEpisodeLn = Boolean(episodeContext && episodeContext.lnContextText);
+        let ragCtx: { ragPassages?: Array<{ docTitle: string; text: string }> } | null = null;
+        let ragTrace: LlmTraceRagInfo;
+
+        if (useSharedEpisodeLn && episodeContext) {
+          ragTrace = {
+            seriesId: episodeContext.seriesId,
+            seriesName: episodeContext.seriesName,
+            ...(episodeContext.volumeTag ? { volumeTag: episodeContext.volumeTag } : {}),
+            query: `[Episode Shared Context: ${episodeContext.episodeKey || 'auto'}${episodeContext.episodeTitle ? ` — ${episodeContext.episodeTitle}` : ''}]`,
+            mode: episodeContextFromCache ? 'cache-hit' : episodeContext.mode,
+            hitCount: episodeContext.lnSpans.length,
+            hits: episodeContext.lnSpans.map((sp) => ({
+              chunkId: `${sp.docId}_c${sp.startChunk}-${sp.endChunk}`,
+              docTitle: sp.docTitle,
+              ...(sp.volumeTag ? { volumeTag: sp.volumeTag } : {}),
+              score: sp.avgScore,
+              snippet: `${sp.kind} · ${sp.chunkCount} chunks (~${episodeContext!.estimatedTokens} tok toplam)`
+            })),
+            sentPassages: episodeContext.lnSpans.map((sp) => ({
+              docTitle: sp.docTitle,
+              ...(sp.volumeTag ? { volumeTag: sp.volumeTag } : {}),
+              text: `[Shared LN Span c${sp.startChunk}–c${sp.endChunk}, ${sp.chunkCount} chunks]`
+            })),
+            wikiCharacters: episodeContext.episodeCharacters.map((c) => c.name)
+          };
+        } else {
+          const ragResult =
+            req.seriesId && this.seriesBrainService
+              ? await this.seriesBrainService
+                  .buildAnimeTranslationContextWithTrace(
+                    req.seriesId,
+                    slice.map((s) => s.originalText || s.text).join(' '),
+                    knownCharacters.map((c) => c.name),
+                    req.volumeTag
+                  )
+                  .catch(() => null)
+              : null;
+          ragCtx = ragResult?.context ?? null;
+          ragTrace = ragResult?.ragTrace ?? {
+            query: '',
+            mode: 'disabled',
+            hitCount: 0,
+            hits: [],
+            sentPassages: [],
+            wikiCharacters: []
+          };
+        }
+
         const previousLines = allResults.slice(-6).map((r) => ({
           speaker: r.speaker,
           text: this.cleanSubtitleText(enrichedById.get(r.id)?.text || '')
@@ -1911,6 +1993,7 @@ export class DubbingService {
             this.gptService.analyzeCharactersBatch(slice, knownCharacters, signal, seriesCast, {
               ragPassages: ragCtx?.ragPassages,
               previousLines,
+              episodeContext: useSharedEpisodeLn ? episodeContext : null,
               ragTrace
             }),
           'analyze',
@@ -2420,10 +2503,24 @@ export class DubbingService {
       0
     );
 
-    const batchSize = req.mode === 'translate' ? 80 : 70;
+    const batchSize = req.mode === 'translate' ? 80 : 30;
     const batchCount = billableSegments > 0 ? Math.ceil(billableSegments / batchSize) : 0;
     const baseSystemTokens = req.mode === 'translate' ? 750 : 850;
-    const seriesTokens = req.hasSeriesContext ? (req.mode === 'translate' ? 500 : 400) : 0;
+    const cachedEpisodeCtx =
+      req.hasSeriesContext && req.episodeKey !== 'off' && this.seriesBrainService
+        ? this.seriesBrainService.getCachedEpisodeSharedContext(req.projectId)
+        : null;
+    const episodeLnTokens =
+      cachedEpisodeCtx && cachedEpisodeCtx.lnContextText
+        ? cachedEpisodeCtx.estimatedTokens
+        : req.hasSeriesContext && req.episodeKey !== 'off'
+          ? 0
+          : 0;
+    const seriesTokens = episodeLnTokens > 0
+      ? episodeLnTokens
+      : req.hasSeriesContext
+        ? (req.mode === 'translate' ? 500 : 400)
+        : 0;
     const inputTokensPerSeg = req.mode === 'translate' ? 20 : 24;
     const outputTokensPerSeg = req.mode === 'translate' ? 24 : 32;
 
@@ -2501,6 +2598,8 @@ export class DubbingService {
     let warning: string | undefined;
     if (insufficientCredits) {
       warning = `OpenRouter bakiyesi ($${remainingCreditsUsd!.toFixed(3)}) tahmini maliyetin altında görünüyor.`;
+    } else if (episodeLnTokens > 0) {
+      warning = `Ortak LN Bölüm Bağlamı (~${Math.round(episodeLnTokens / 1000)}K tok) aktif — maliyet cache'siz en kötü duruma göre hesaplandı (Claude/Gemini prompt cache ile daha düşük çıkar).`;
     } else if (isReasoningRisk) {
       warning = 'Bu model reasoning token harcayabilir; gerçek maliyet tahminden yüksek çıkabilir.';
     }
@@ -2664,6 +2763,31 @@ export class DubbingService {
       this.emitTranslationBatch(preSkipped);
     }
 
+    // Resolve shared 2-layer Episode Context once per episode (reuses cache if already built in analyzeCharacters)
+    let episodeContext: EpisodeSharedContext | null = null;
+    let episodeContextFromCache = false;
+    if (req.seriesId && this.seriesBrainService && req.episodeKey !== 'off') {
+      const hadCached = req.projectId
+        ? this.seriesBrainService.getCachedEpisodeSharedContext(req.projectId)
+        : null;
+      this.emitProgress('translate', 'Bölüm Wiki & Light Novel bağlamı hazırlanıyor...', 4);
+      episodeContext = await this.seriesBrainService
+        .resolveEpisodeSharedContext({
+          projectId: req.projectId || '_global',
+          projectName: req.projectName,
+          seriesId: req.seriesId,
+          episodeKey: req.episodeKey,
+          volumeTag: req.volumeTag,
+          originalLines: validSegments.map(
+            (s) => this.cleanSubtitleText(s.originalText) || s.originalText
+          )
+        })
+        .catch(() => null);
+      episodeContextFromCache = Boolean(
+        hadCached && episodeContext && hadCached.fingerprint === episodeContext.fingerprint
+      );
+    }
+
     try {
       let cursor = 0;
       while (cursor < validSegments.length) {
@@ -2709,24 +2833,52 @@ export class DubbingService {
           original: s.originalText
         }));
 
-        const seriesContextRes =
-          req.seriesId && this.seriesBrainService
-            ? await this.seriesBrainService.buildAnimeTranslationContextWithTrace(
-                req.seriesId,
-                slice.map((s) => s.originalText).join(' '),
-                slice.map((s) => s.speaker || '').filter(Boolean),
-                req.volumeTag
-              )
-            : null;
-        const seriesContext = seriesContextRes?.context ?? null;
-        const ragTrace: LlmTraceRagInfo = seriesContextRes?.ragTrace ?? {
-          query: '',
-          mode: 'disabled',
-          hitCount: 0,
-          hits: [],
-          sentPassages: [],
-          wikiCharacters: []
-        };
+        const useSharedEpisodeLn = Boolean(episodeContext && episodeContext.lnContextText);
+        let seriesContext = null;
+        let ragTrace: LlmTraceRagInfo;
+
+        if (useSharedEpisodeLn && episodeContext) {
+          ragTrace = {
+            seriesId: episodeContext.seriesId,
+            seriesName: episodeContext.seriesName,
+            ...(episodeContext.volumeTag ? { volumeTag: episodeContext.volumeTag } : {}),
+            query: `[Episode Shared Context: ${episodeContext.episodeKey || 'auto'}${episodeContext.episodeTitle ? ` — ${episodeContext.episodeTitle}` : ''}]`,
+            mode: episodeContextFromCache ? 'cache-hit' : episodeContext.mode,
+            hitCount: episodeContext.lnSpans.length,
+            hits: episodeContext.lnSpans.map((sp) => ({
+              chunkId: `${sp.docId}_c${sp.startChunk}-${sp.endChunk}`,
+              docTitle: sp.docTitle,
+              ...(sp.volumeTag ? { volumeTag: sp.volumeTag } : {}),
+              score: sp.avgScore,
+              snippet: `${sp.kind} · ${sp.chunkCount} chunks (~${episodeContext!.estimatedTokens} tok toplam)`
+            })),
+            sentPassages: episodeContext.lnSpans.map((sp) => ({
+              docTitle: sp.docTitle,
+              ...(sp.volumeTag ? { volumeTag: sp.volumeTag } : {}),
+              text: `[Shared LN Span c${sp.startChunk}–c${sp.endChunk}, ${sp.chunkCount} chunks]`
+            })),
+            wikiCharacters: episodeContext.episodeCharacters.map((c) => c.name)
+          };
+        } else {
+          const seriesContextRes =
+            req.seriesId && this.seriesBrainService
+              ? await this.seriesBrainService.buildAnimeTranslationContextWithTrace(
+                  req.seriesId,
+                  slice.map((s) => s.originalText).join(' '),
+                  slice.map((s) => s.speaker || '').filter(Boolean),
+                  req.volumeTag
+                )
+              : null;
+          seriesContext = seriesContextRes?.context ?? null;
+          ragTrace = seriesContextRes?.ragTrace ?? {
+            query: '',
+            mode: 'disabled',
+            hitCount: 0,
+            hits: [],
+            sentPassages: [],
+            wikiCharacters: []
+          };
+        }
 
         const map = await this.runWithRateLimitRetry(
           () =>
@@ -2755,7 +2907,13 @@ export class DubbingService {
               req.sourceLang,
               req.targetLang,
               signal,
-              { previous, next, seriesContext, ragTrace }
+              {
+                previous,
+                next,
+                seriesContext,
+                episodeContext: useSharedEpisodeLn ? episodeContext : null,
+                ragTrace
+              }
             ),
           'translate',
           pct,

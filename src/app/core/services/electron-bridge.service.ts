@@ -26,9 +26,12 @@ import type {
   VoiceCatalogStatus
 } from '../../../../electron/services/voice-calibration.service';
 import type {
+  EpisodeSharedContext,
+  ResolveEpisodeContextRequest,
   SeriesProfile,
   SeriesRagHit,
   SeriesSummary,
+  WikiEpisodeBlueprint,
   WikiSearchHit
 } from '../../../../electron/services/series-brain.service';
 import type {
@@ -708,6 +711,37 @@ export class ElectronBridgeService {
   async llmTraceClear(projectId: string): Promise<boolean> {
     if (this.isElectron && typeof window.API.LlmTraceClear === 'function') {
       return window.API.LlmTraceClear(projectId);
+    }
+    return false;
+  }
+
+  // Episode Blueprint & Shared LN Context
+  async seriesListWikiEpisodes(seriesId: string): Promise<WikiEpisodeBlueprint[]> {
+    if (this.isElectron && typeof window.API.SeriesListWikiEpisodes === 'function') {
+      return window.API.SeriesListWikiEpisodes(seriesId);
+    }
+    return [];
+  }
+
+  async seriesResolveEpisodeContext(
+    req: ResolveEpisodeContextRequest
+  ): Promise<EpisodeSharedContext | null> {
+    if (this.isElectron && typeof window.API.SeriesResolveEpisodeContext === 'function') {
+      return window.API.SeriesResolveEpisodeContext(req);
+    }
+    return null;
+  }
+
+  async seriesGetCachedEpisodeContext(projectId: string): Promise<EpisodeSharedContext | null> {
+    if (this.isElectron && typeof window.API.SeriesGetCachedEpisodeContext === 'function') {
+      return window.API.SeriesGetCachedEpisodeContext(projectId);
+    }
+    return null;
+  }
+
+  async seriesClearCachedEpisodeContext(projectId: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.SeriesClearCachedEpisodeContext === 'function') {
+      return window.API.SeriesClearCachedEpisodeContext(projectId);
     }
     return false;
   }

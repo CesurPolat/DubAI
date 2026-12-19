@@ -1289,7 +1289,8 @@ export class WorkspaceStoreService {
           id: s.id,
           start: s.start,
           end: s.end,
-          text: (s.translatedText || s.originalText).trim()
+          text: (s.translatedText || s.originalText).trim(),
+          originalText: s.originalText.trim()
         }))
         .filter((s) => s.text.length > 0);
 
@@ -1312,6 +1313,7 @@ export class WorkspaceStoreService {
           projectName: project.name,
           sourceFilePath: this.activeMedia()?.localFilePath,
           seriesId: project.seriesId,
+          episodeKey: project.episodeKey,
           segments: targets
         });
         this.applyAnalysisBatch(results);
@@ -1347,6 +1349,7 @@ export class WorkspaceStoreService {
           projectName: project.name,
           sourceFilePath: this.activeMedia()?.localFilePath,
           seriesId: project.seriesId,
+          episodeKey: project.episodeKey,
           segments: targets.map((s) => ({
             id: s.id,
             originalText: s.originalText,
@@ -1666,8 +1669,18 @@ export class WorkspaceStoreService {
     const id = this.activeProjectId();
     const clean = seriesId?.trim() || undefined;
     this.projects.update((list) =>
-      list.map((p) => (p.id === id ? { ...p, seriesId: clean, updatedAt: 'Az önce' } : p))
+      list.map((p) => (p.id === id ? { ...p, seriesId: clean, episodeKey: undefined, updatedAt: 'Az önce' } : p))
     );
+    void this.bridge.seriesClearCachedEpisodeContext(id);
+  }
+
+  setActiveProjectEpisodeKey(episodeKey: string | null): void {
+    const id = this.activeProjectId();
+    const clean = episodeKey?.trim() || undefined;
+    this.projects.update((list) =>
+      list.map((p) => (p.id === id ? { ...p, episodeKey: clean, updatedAt: 'Az önce' } : p))
+    );
+    void this.bridge.seriesClearCachedEpisodeContext(id);
   }
 
   toggleKeepOriginalAudio(segmentId: string): void {

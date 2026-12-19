@@ -36,9 +36,12 @@ import {
   VoiceCatalogStatus
 } from './services/voice-calibration.service';
 import {
+  EpisodeSharedContext,
+  ResolveEpisodeContextRequest,
   SeriesProfile,
   SeriesRagHit,
   SeriesSummary,
+  WikiEpisodeBlueprint,
   WikiSearchHit
 } from './services/series-brain.service';
 import { McpServerStatus, McpSyncEvent } from './services/mcp-server.service';
@@ -161,6 +164,12 @@ export interface IAPIs {
     topK?: number,
     volumeTag?: string
   ) => Promise<SeriesRagHit[]>;
+  SeriesListWikiEpisodes: (seriesId: string) => Promise<WikiEpisodeBlueprint[]>;
+  SeriesResolveEpisodeContext: (
+    req: ResolveEpisodeContextRequest
+  ) => Promise<EpisodeSharedContext | null>;
+  SeriesGetCachedEpisodeContext: (projectId: string) => Promise<EpisodeSharedContext | null>;
+  SeriesClearCachedEpisodeContext: (projectId: string) => Promise<boolean>;
 
   // Local HTTP MCP Server (127.0.0.1:<port>/mcp)
   McpGetStatus: () => Promise<McpServerStatus>;
@@ -306,6 +315,14 @@ const APIs: IAPIs = {
   SeriesEmbedIndex: (seriesId: string) => ipcRenderer.invoke('seriesEmbedIndex', seriesId),
   SeriesQueryRag: (seriesId: string, query: string, topK?: number, volumeTag?: string) =>
     ipcRenderer.invoke('seriesQueryRag', seriesId, query, topK, volumeTag),
+  SeriesListWikiEpisodes: (seriesId: string) =>
+    ipcRenderer.invoke('seriesListWikiEpisodes', seriesId),
+  SeriesResolveEpisodeContext: (req: ResolveEpisodeContextRequest) =>
+    ipcRenderer.invoke('seriesResolveEpisodeContext', req),
+  SeriesGetCachedEpisodeContext: (projectId: string) =>
+    ipcRenderer.invoke('seriesGetCachedEpisodeContext', projectId),
+  SeriesClearCachedEpisodeContext: (projectId: string) =>
+    ipcRenderer.invoke('seriesClearCachedEpisodeContext', projectId),
 
   // Local HTTP MCP Server (127.0.0.1:<port>/mcp)
   McpGetStatus: () => ipcRenderer.invoke('mcp:getStatus'),

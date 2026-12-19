@@ -47,6 +47,26 @@
           <option [value]="s.id" class="bg-[#0f1524] text-slate-100">🧠 {{ s.name }}</option>
         }
       </select>
+
+      @if (store.activeProject().seriesId) {
+        <select
+          [ngModel]="store.activeProject().episodeKey || 'auto'"
+          (ngModelChange)="store.setActiveProjectEpisodeKey($event === 'auto' ? null : $event)"
+          aria-label="Bölüm LN Bağlamı"
+          [title]="cachedEpisodeCtx()?.lnContextText
+            ? 'Ortak LN Bağlamı Hazır: ' + (cachedEpisodeCtx()?.episodeKey || 'Oto') + ' · ~' + cachedEpisodeCtx()?.estimatedTokens + ' tok (' + cachedEpisodeCtx()?.mode + ')'
+            : 'Wiki bölüm eşleşmesi ve ortak Light Novel bağlamı (Otomatik / Bölüm Seç / Kapalı)'"
+          class="bg-indigo-500/10 border border-indigo-400/25 focus:border-indigo-400/55 rounded-lg px-2 py-1 text-[11px] text-indigo-200 outline-none cursor-pointer max-w-44 truncate shrink-0"
+        >
+          <option value="auto" class="bg-[#0f1524] text-slate-200">📖 Bölüm: Oto</option>
+          <option value="off" class="bg-[#0f1524] text-slate-400">📖 LN Bağlamı: Kapalı</option>
+          @for (ep of wikiEpisodes(); track ep.key) {
+            <option [value]="ep.key" class="bg-[#0f1524] text-slate-100">
+              {{ ep.key }} — {{ ep.title }}
+            </option>
+          }
+        </select>
+      }
     }
 
     <!-- Project & Media Switcher Popover Trigger -->

@@ -1,4 +1,4 @@
-import { Component, HostListener, NgZone, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, NgZone, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -31,6 +31,10 @@ import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
 import { UsagePillComponent } from '../../../../shared/components/usage-pill/usage-pill.component';
 import type { McpServerStatus } from '../../../../../../electron/services/mcp-server.service';
 import type { StudioActionCostEstimate } from '../../../../../../electron/services/dubbing.service';
+import type {
+  EpisodeSharedContext,
+  WikiEpisodeBlueprint
+} from '../../../../../../electron/services/series-brain.service';
 
 @Component({
   selector: 'app-studio-topbar',
@@ -77,8 +81,33 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
   readonly pendingCostAction = signal<'translate' | 'analyze' | 'dub' | null>(null);
   readonly costEstimateLoading = signal<boolean>(false);
   readonly costEstimate = signal<StudioActionCostEstimate | null>(null);
+  readonly wikiEpisodes = signal<WikiEpisodeBlueprint[]>([]);
+  readonly cachedEpisodeCtx = signal<EpisodeSharedContext | null>(null);
   newProjectName = '';
   renameProjectValue = '';
+
+  constructor() {
+    effect(() => {
+      const project = this.store.activeProject();
+      const sid = project.seriesId;
+      const pid = project.id;
+      if (!sid) {
+        this.wikiEpisodes.set([]);
+        this.cachedEpisodeCtx.set(null);
+        return;
+      }
+      void this.bridge.seriesListWikiEpisodes(sid).then((eps) => {
+        if (this.store.activeProject().seriesId === sid) {
+          this.wikiEpisodes.set(eps);
+        }
+      });
+      void this.bridge.seriesGetCachedEpisodeContext(pid).then((ctx) => {
+        if (this.store.activeProject().id === pid) {
+          this.cachedEpisodeCtx.set(ctx);
+        }
+      });
+    });
+  }
 
   readonly linkedSeriesName = computed(() => {
     const sid = this.store.activeProject().seriesId;
@@ -227,6 +256,8 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
         mode,
         projectId: project.id,
         hasSeriesContext: Boolean(project.seriesId),
+        seriesId: project.seriesId,
+        episodeKey: project.episodeKey,
         segments: project.segments.map((s) => ({
           id: s.id,
           start: s.start,

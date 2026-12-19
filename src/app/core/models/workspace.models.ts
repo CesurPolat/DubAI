@@ -132,6 +132,7 @@ export interface StudioProject {
   sourceLang: string;
   targetLang: string;
   seriesId?: string;
+  episodeKey?: string;
   updatedAt: string;
   mediaAssets: MediaAsset[];
   activeMediaId: string | null;

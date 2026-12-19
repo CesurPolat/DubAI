@@ -13,7 +13,10 @@ import {
   resolveGeminiVoice,
   resolveOpenAiVoiceForModel
 } from './voice-catalog';
-import type { SeriesAnimeTranslationContext } from './series-brain.service';
+import type {
+  EpisodeSharedContext,
+  SeriesAnimeTranslationContext
+} from './series-brain.service';
 import {
   estimateLlmCostUsd,
   estimateTtsCostUsd,
@@ -37,6 +40,7 @@ export interface TranslationContextWindow {
   previous?: Array<{ speaker?: string; original: string; translated: string }>;
   next?: Array<{ speaker?: string; original: string }>;
   seriesContext?: SeriesAnimeTranslationContext | null;
+  episodeContext?: EpisodeSharedContext | null;
   ragTrace?: LlmTraceRagInfo | null;
 }
 
@@ -404,6 +408,68 @@ export class GptService {
     return null;
   }
 
+  private buildEpisodePrefixBlock(ep?: EpisodeSharedContext | null): string {
+    if (!ep) return '';
+    const parts: string[] = [];
+    if (ep.episodeKey || ep.episodeTitle || ep.adaptationRaw) {
+      parts.push(
+        `EPISODE BLUEPRINT (${ep.seriesName}${ep.episodeKey ? ` · ${ep.episodeKey}` : ''}${ep.episodeTitle ? ` — ${ep.episodeTitle}` : ''}${ep.adaptationRaw ? ` · Source: ${ep.adaptationRaw}` : ''}):`
+      );
+    }
+    if (ep.plot) {
+      parts.push(`Episode Plot Summary: ${ep.plot}`);
+    }
+    if (ep.episodeCharacters && ep.episodeCharacters.length > 0) {
+      const charLines = ep.episodeCharacters.slice(0, 18).map((c) => {
+        const rels = c.relations?.length
+          ? ` | Relations: ${c.relations.map((r) => `${r.relation}→${r.targetName}`).join(', ')}`
+          : '';
+        const trait = c.personality || c.summary || '';
+        return `- ${c.name} (${c.gender})${trait ? `: ${trait}` : ''}${rels}`;
+      });
+      parts.push(`Episode Cast Priority Hints (not exclusive — extras/OP/ED/dual-voice protagonist still apply):\n${charLines.join('\n')}`);
+    }
+    if (ep.lnContextText && ep.lnContextText.trim().length > 0) {
+      parts.push(
+        `CONTINUOUS LIGHT NOVEL REFERENCE FOR THIS EPISODE:\n` +
+          `STRICT BOUNDARY RULE: Use this Light Novel excerpt ONLY as narrative context for speaker identity, relationships, inner monologue vs spoken dialogue, and emotional delivery. ` +
+          `NEVER invent or add dialogue that is not present in the provided subtitle "items", and ALWAYS strictly obey each item's "maxChars" duration budget.\n` +
+          ep.lnContextText
+      );
+    }
+    return parts.join('\n\n').trim();
+  }
+
+  private buildSystemMessage(
+    baseSystemPrompt: string,
+    ep: EpisodeSharedContext | null | undefined,
+    provider: AiProvider,
+    model: string
+  ): { role: 'system'; content: unknown } {
+    const prefix = this.buildEpisodePrefixBlock(ep);
+    if (!prefix) {
+      return { role: 'system', content: baseSystemPrompt };
+    }
+    // Use explicit ephemeral cache_control on OpenRouter Anthropic & Gemini models for shared episode LN prefix
+    const low = (model || '').toLowerCase();
+    const supportsCacheControl =
+      provider === 'openrouter' &&
+      (low.startsWith('anthropic/') || low.startsWith('google/gemini'));
+    if (supportsCacheControl) {
+      return {
+        role: 'system',
+        content: [
+          { type: 'text', text: baseSystemPrompt },
+          { type: 'text', text: prefix, cache_control: { type: 'ephemeral' } }
+        ]
+      };
+    }
+    return {
+      role: 'system',
+      content: `${baseSystemPrompt}\n\n${prefix}`
+    };
+  }
+
   async translateBatch(
     items: TranslationInputItem[],
     sourceLang: string,
@@ -476,7 +542,7 @@ export class GptService {
       model: cfg.model,
       temperature: 0.35,
       messages: [
-        { role: 'system', content: systemPrompt },
+        this.buildSystemMessage(systemPrompt, context?.episodeContext, cfg.provider, cfg.model),
         { role: 'user', content: userPayloadStr }
       ]
     };
@@ -925,6 +991,7 @@ export class GptService {
     ragContext?: {
       ragPassages?: Array<{ docTitle: string; text: string }>;
       previousLines?: Array<{ speaker: string; text: string }>;
+      episodeContext?: EpisodeSharedContext | null;
       ragTrace?: LlmTraceRagInfo | null;
     }
   ): Promise<{ characters: CharacterProfile[]; lines: AnalyzedLineResult[] }> {
@@ -991,7 +1058,7 @@ export class GptService {
       model: cfg.model,
       temperature: 0.2,
       messages: [
-        { role: 'system', content: systemPrompt },
+        this.buildSystemMessage(systemPrompt, ragContext?.episodeContext, cfg.provider, cfg.model),
         { role: 'user', content: userPayloadStr }
       ]
     };
