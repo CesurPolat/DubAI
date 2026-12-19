@@ -11,6 +11,8 @@ import type {
   SeparateVocalsRequest,
   SeparateVocalsResult,
   ShortenClippedRequest,
+  SnapSegmentsToVocalRequest,
+  SnapSegmentsToVocalResult,
   StudioActionCostEstimate,
   SynthesizeDubRequest,
   SynthesizeDubResult,
@@ -271,6 +273,11 @@ export class ElectronBridgeService {
   async separateVocals(req: SeparateVocalsRequest): Promise<SeparateVocalsResult> {
     this.requireElectron('UVR ses ayrıştırma');
     return window.API.SeparateVocals(req);
+  }
+
+  async snapSegmentsToVocal(req: SnapSegmentsToVocalRequest): Promise<SnapSegmentsToVocalResult> {
+    this.requireElectron('Vokal SRT sıkılaştırma');
+    return window.API.SnapSegmentsToVocal(req);
   }
 
   async estimateStudioActionCost(

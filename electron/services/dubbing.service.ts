@@ -166,6 +166,32 @@ export interface SeparateVocalsResult {
   processedPct?: number;
 }
 
+export interface SnapSegmentsToVocalRequest {
+  projectId: string;
+  vocalPath?: string;
+  sourceFilePath?: string;
+  segments: Array<{
+    id: string;
+    start: number;
+    end: number;
+    originalText?: string;
+    translatedText?: string;
+  }>;
+}
+
+export interface SnapSegmentsToVocalResult {
+  snappedCount: number;
+  savedSilenceSec: number;
+  usedVocalTrack: boolean;
+  updates: Array<{
+    id: string;
+    start: number;
+    end: number;
+    startDelta: number;
+    endDelta: number;
+  }>;
+}
+
 export interface ExportVideoRequest {
   projectId: string;
   sourceFilePath: string;
@@ -341,6 +367,9 @@ export class DubbingService {
       this.synthesizePartialDub(req)
     );
     ipcMain.handle('separateVocals', (_e, req: SeparateVocalsRequest) => this.separateVocals(req));
+    ipcMain.handle('snapSegmentsToVocal', (_e, req: SnapSegmentsToVocalRequest) =>
+      this.snapSegmentsToVocal(req)
+    );
     ipcMain.handle('exportDubbedVideo', (_e, req: ExportVideoRequest) => this.exportDubbedVideo(req));
     ipcMain.handle('exportSrtFile', (_e, req: ExportSrtRequest) => this.exportSrtFile(req));
     ipcMain.handle('cancelPipeline', () => this.cancelPipeline());
@@ -3815,6 +3844,107 @@ export class DubbingService {
     } catch {
       return null;
     }
+  }
+
+  async snapSegmentsToVocal(req: SnapSegmentsToVocalRequest): Promise<SnapSegmentsToVocalResult> {
+    const segments = Array.isArray(req.segments) ? req.segments : [];
+    if (segments.length === 0) {
+      return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: false, updates: [] };
+    }
+
+    const cachedVocal = req.projectId ? this.findCachedUvrVocalPath(req.projectId) : null;
+    const vocalCandidate =
+      (req.vocalPath && fs.existsSync(req.vocalPath) ? req.vocalPath : null) ||
+      (cachedVocal && fs.existsSync(cachedVocal) ? cachedVocal : null);
+    const audioPath =
+      vocalCandidate || (req.sourceFilePath && fs.existsSync(req.sourceFilePath) ? req.sourceFilePath : null);
+    if (!audioPath) {
+      return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: false, updates: [] };
+    }
+
+    let totalDuration = segments.reduce((acc, s) => Math.max(acc, s.end), 0);
+    const probedDur = await this.probeAudioDuration(audioPath).catch(() => 0);
+    if (probedDur > 0) totalDuration = Math.max(totalDuration, probedDur);
+    if (totalDuration <= 0) {
+      return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: Boolean(vocalCandidate), updates: [] };
+    }
+
+    const peaks = await this.extractWaveform(audioPath, 24000, totalDuration).catch(() => [] as number[]);
+    if (!peaks.length) {
+      return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: Boolean(vocalCandidate), updates: [] };
+    }
+
+    const threshold = this.computeSpeechThreshold(peaks);
+    const secPerBucket = totalDuration / peaks.length;
+    const updates: SnapSegmentsToVocalResult['updates'] = [];
+    let savedSilenceSec = 0;
+
+    for (const seg of segments) {
+      const rawDur = seg.end - seg.start;
+      if (rawDur < 0.7) continue;
+      if (isKeepOriginalText(seg.translatedText) || isNonVerbalVocalization(seg.originalText)) {
+        continue;
+      }
+
+      const sIdx = Math.max(
+        0,
+        Math.min(peaks.length - 1, Math.floor((seg.start / totalDuration) * peaks.length))
+      );
+      const eIdx = Math.max(
+        sIdx,
+        Math.min(peaks.length - 1, Math.ceil((seg.end / totalDuration) * peaks.length))
+      );
+
+      let firstActive = -1;
+      let lastActive = -1;
+      for (let i = sIdx; i <= eIdx; i++) {
+        if (peaks[i] >= threshold) {
+          if (firstActive === -1) firstActive = i;
+          lastActive = i;
+        }
+      }
+      if (firstActive === -1 || lastActive <= firstActive) continue;
+
+      const speechStartSec = firstActive * secPerBucket;
+      const speechEndSec = (lastActive + 1) * secPerBucket;
+
+      let newStart = seg.start;
+      let newEnd = seg.end;
+
+      const leadSilence = speechStartSec - seg.start;
+      if (leadSilence > 0.14 && leadSilence <= 0.85) {
+        newStart = Math.min(seg.end - 0.45, Math.max(seg.start, speechStartSec - 0.05));
+      }
+
+      const tailSilence = seg.end - speechEndSec;
+      if (tailSilence > 0.2) {
+        newEnd = Math.max(newStart + 0.45, Math.min(seg.end, speechEndSec + 0.1));
+      }
+
+      newStart = Math.round(newStart * 100) / 100;
+      newEnd = Math.round(newEnd * 100) / 100;
+      const startDelta = Math.round((newStart - seg.start) * 100) / 100;
+      const endDelta = Math.round((newEnd - seg.end) * 100) / 100;
+
+      if (Math.abs(startDelta) >= 0.08 || Math.abs(endDelta) >= 0.12) {
+        const trimmed = Math.max(0, rawDur - (newEnd - newStart));
+        savedSilenceSec += trimmed;
+        updates.push({
+          id: seg.id,
+          start: newStart,
+          end: newEnd,
+          startDelta,
+          endDelta
+        });
+      }
+    }
+
+    return {
+      snappedCount: updates.length,
+      savedSilenceSec: Math.round(savedSilenceSec * 10) / 10,
+      usedVocalTrack: Boolean(vocalCandidate),
+      updates
+    };
   }
 
   private snapSegmentsToSpeechEnvelope(

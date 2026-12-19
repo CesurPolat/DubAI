@@ -90,6 +90,28 @@
                 <span>{{ followPlayhead() ? 'Takip' : 'Sabit' }}</span>
               </button>
 
+              @if (store.activeMedia()?.vocalPath && store.activeProject().segments.length > 0) {
+                @if (store.hasSnappedRawTimings()) {
+                  <button
+                    (click)="store.restoreRawSubtitleTimings()"
+                    [disabled]="store.jobState().running"
+                    class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/25 text-[10px] text-amber-200 font-medium transition cursor-pointer disabled:opacity-45"
+                    title="Vokal dalgasına sıkılaştırılan SRT zamanlarını orijinal haline geri döndür"
+                  >
+                    <span>SRT Geri Al</span>
+                  </button>
+                } @else {
+                  <button
+                    (click)="store.snapSegmentsToVocal()"
+                    [disabled]="store.jobState().running"
+                    class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/12 hover:bg-cyan-500/22 border border-cyan-400/25 text-[10px] text-cyan-200 font-medium transition cursor-pointer disabled:opacity-45"
+                    title="SRT başlangıç/bitiş zamanlarını UVR vokal dalgasına sıkılaştır (boş kuyrukları ve sahte çakışmaları temizle)"
+                  >
+                    <span>Vokal Hizala</span>
+                  </button>
+                }
+              }
+
               <button
                 (click)="openTraceInspector()"
                 class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.03] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] text-slate-300 hover:text-white font-medium transition cursor-pointer"

@@ -80,6 +80,8 @@ export interface SubtitleSegment {
   id: string;
   start: number; // seconds
   end: number;   // seconds
+  rawStart?: number;
+  rawEnd?: number;
   speaker: string;
   originalText: string;
   translatedText: string;

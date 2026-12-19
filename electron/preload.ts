@@ -20,6 +20,8 @@ import {
   SeparateVocalsRequest,
   SeparateVocalsResult,
   ShortenClippedRequest,
+  SnapSegmentsToVocalRequest,
+  SnapSegmentsToVocalResult,
   StudioActionCostEstimate,
   SubtitleSegmentDTO,
   SynthesizeDubRequest,
@@ -99,6 +101,7 @@ export interface IAPIs {
   SynthesizeDub: (req: SynthesizeDubRequest) => Promise<SynthesizeDubResult>;
   SynthesizePartialDub: (req: PartialDubRequest) => Promise<PartialDubResult>;
   SeparateVocals: (req: SeparateVocalsRequest) => Promise<SeparateVocalsResult>;
+  SnapSegmentsToVocal: (req: SnapSegmentsToVocalRequest) => Promise<SnapSegmentsToVocalResult>;
   ExportDubbedVideo: (req: ExportVideoRequest) => Promise<string | null>;
   ExportSrtFile: (req: ExportSrtRequest) => Promise<string | null>;
   CancelPipeline: () => Promise<boolean>;
@@ -229,6 +232,8 @@ const APIs: IAPIs = {
   SynthesizePartialDub: (req: PartialDubRequest) =>
     ipcRenderer.invoke('synthesizePartialDub', req),
   SeparateVocals: (req: SeparateVocalsRequest) => ipcRenderer.invoke('separateVocals', req),
+  SnapSegmentsToVocal: (req: SnapSegmentsToVocalRequest) =>
+    ipcRenderer.invoke('snapSegmentsToVocal', req),
   ExportDubbedVideo: (req: ExportVideoRequest) => ipcRenderer.invoke('exportDubbedVideo', req),
   ExportSrtFile: (req: ExportSrtRequest) => ipcRenderer.invoke('exportSrtFile', req),
   CancelPipeline: () => ipcRenderer.invoke('cancelPipeline'),

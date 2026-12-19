@@ -1265,7 +1265,22 @@ export class WorkspaceStoreService {
           res.selectiveMode && res.processedPct
             ? ` (sadece konuşma bölgeleri %${res.processedPct} işlendi — efektler korundu)`
             : '';
-        this.statusMessage.set(`UVR tamamlandı: Arka plan müzik/efekt kanalı hazır${modeNote}.`);
+        let snapNote = '';
+        if (res.vocalPath && project.segments.length > 0) {
+          this.jobState.set({
+            running: true,
+            label: 'SRT zamanları UVR vokal dalgasına sıkılaştırılıyor...',
+            progress: 96,
+            paused: false
+          });
+          const snap = await this.snapSegmentsToVocal(res.vocalPath, { silent: true });
+          if (snap && snap.snappedCount > 0) {
+            snapNote = ` · ${snap.snappedCount} replik vokal dalgasına hizalandı (${snap.savedSilenceSec} sn boş kuyruk temizlendi)`;
+          }
+        }
+        this.statusMessage.set(
+          `UVR tamamlandı: Arka plan müzik/efekt kanalı hazır${modeNote}${snapNote}.`
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'UVR ayrıştırma başarısız oldu.';
         this.errorMessage.set(msg);
@@ -1663,6 +1678,98 @@ export class WorkspaceStoreService {
 
     if (redubAfter && updatedIds.length > 0) {
       await this.synthesizePartialDub(updatedIds, { forceRegenerate: true, seekToFirst: true });
+    }
+  }
+
+  readonly hasSnappedRawTimings = computed(() =>
+    this.activeProject().segments.some(
+      (s) => typeof s.rawStart === 'number' && typeof s.rawEnd === 'number'
+    )
+  );
+
+  async snapSegmentsToVocal(
+    explicitVocalPath?: string,
+    options?: { silent?: boolean }
+  ): Promise<{ snappedCount: number; savedSilenceSec: number } | null> {
+    const project = this.activeProject();
+    if (project.segments.length === 0) return null;
+    const media = this.activeMedia();
+    const vocalPath = explicitVocalPath || media?.vocalPath;
+    try {
+      const res = await this.bridge.snapSegmentsToVocal({
+        projectId: project.id,
+        vocalPath,
+        sourceFilePath: media?.localFilePath,
+        segments: project.segments.map((s) => ({
+          id: s.id,
+          start: s.start,
+          end: s.end,
+          originalText: s.originalText,
+          translatedText: s.translatedText
+        }))
+      });
+      if (res.updates.length > 0) {
+        const byId = new Map(res.updates.map((u) => [u.id, u]));
+        const pid = project.id;
+        this.projects.update((list) =>
+          list.map((p) => {
+            if (p.id !== pid) return p;
+            return {
+              ...p,
+              updatedAt: 'Az önce',
+              segments: p.segments.map((seg) => {
+                const u = byId.get(seg.id);
+                if (!u) return seg;
+                return {
+                  ...seg,
+                  rawStart: typeof seg.rawStart === 'number' ? seg.rawStart : seg.start,
+                  rawEnd: typeof seg.rawEnd === 'number' ? seg.rawEnd : seg.end,
+                  start: u.start,
+                  end: u.end
+                };
+              })
+            };
+          })
+        );
+      }
+      if (!options?.silent) {
+        this.statusMessage.set(
+          res.snappedCount > 0
+            ? `${res.snappedCount} replik ${res.usedVocalTrack ? 'UVR vokal' : 'ses'} dalgasına sıkılaştırıldı (${res.savedSilenceSec} sn boş kuyruk temizlendi).`
+            : 'SRT zamanları zaten vokal dalgasıyla hizalı görünüyor.'
+        );
+      }
+      return { snappedCount: res.snappedCount, savedSilenceSec: res.savedSilenceSec };
+    } catch (err) {
+      if (!options?.silent) {
+        const msg = err instanceof Error ? err.message : 'Vokal SRT sıkılaştırma başarısız oldu.';
+        this.errorMessage.set(msg);
+        this.statusMessage.set(msg);
+      }
+      return null;
+    }
+  }
+
+  restoreRawSubtitleTimings(): void {
+    const pid = this.activeProject().id;
+    let restored = 0;
+    this.projects.update((list) =>
+      list.map((p) => {
+        if (p.id !== pid) return p;
+        return {
+          ...p,
+          updatedAt: 'Az önce',
+          segments: p.segments.map((seg) => {
+            if (typeof seg.rawStart !== 'number' || typeof seg.rawEnd !== 'number') return seg;
+            restored++;
+            const { rawStart, rawEnd, ...rest } = seg;
+            return { ...rest, start: rawStart, end: rawEnd };
+          })
+        };
+      })
+    );
+    if (restored > 0) {
+      this.statusMessage.set(`${restored} repliğin orijinal SRT zamanları geri yüklendi.`);
     }
   }
 
