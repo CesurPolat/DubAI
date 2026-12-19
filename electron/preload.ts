@@ -98,7 +98,7 @@ export interface IAPIs {
   LoadWorkspaceState: () => Promise<string | null>;
   DeleteProjectFiles: (projectId: string) => Promise<boolean>;
   OpenProjectFolder: (projectId?: string) => Promise<boolean>;
-  ExtractWaveform: (filePath: string, maxSamples?: number) => Promise<number[]>;
+  ExtractWaveform: (filePath: string, maxSamples?: number, timelineSec?: number) => Promise<number[]>;
   ExtractVoiceVectors: (req: VoiceVectorRequest) => Promise<VoiceVectorMapResult>;
   GetVoiceCatalogStatus: () => Promise<VoiceCatalogStatus>;
   CalibrateVoiceProfiles: (force?: boolean) => Promise<VoiceCatalogStatus>;
@@ -213,8 +213,8 @@ const APIs: IAPIs = {
   LoadWorkspaceState: () => ipcRenderer.invoke('loadWorkspaceState'),
   DeleteProjectFiles: (projectId: string) => ipcRenderer.invoke('deleteProjectFiles', projectId),
   OpenProjectFolder: (projectId?: string) => ipcRenderer.invoke('openProjectFolder', projectId),
-  ExtractWaveform: (filePath: string, maxSamples?: number) =>
-    ipcRenderer.invoke('extractWaveform', filePath, maxSamples),
+  ExtractWaveform: (filePath: string, maxSamples?: number, timelineSec?: number) =>
+    ipcRenderer.invoke('extractWaveform', filePath, maxSamples, timelineSec),
   ExtractVoiceVectors: (req: VoiceVectorRequest) =>
     ipcRenderer.invoke('extractVoiceVectors', req),
   GetVoiceCatalogStatus: () => ipcRenderer.invoke('getVoiceCatalogStatus'),

@@ -330,9 +330,9 @@ export class ElectronBridgeService {
     return false;
   }
 
-  async extractWaveform(filePath: string, maxSamples = 3200): Promise<number[]> {
+  async extractWaveform(filePath: string, maxSamples = 3200, timelineSec?: number): Promise<number[]> {
     if (this.isElectron && typeof window.API.ExtractWaveform === 'function') {
-      return window.API.ExtractWaveform(filePath, maxSamples);
+      return window.API.ExtractWaveform(filePath, maxSamples, timelineSec);
     }
     return [];
   }

@@ -150,6 +150,7 @@ export interface SeparateVocalsRequest {
 
 export interface SeparateVocalsResult {
   instrumentalPath: string;
+  vocalPath?: string;
   selectiveMode?: boolean;
   processedPct?: number;
 }
@@ -159,7 +160,7 @@ export interface ExportVideoRequest {
   sourceFilePath: string;
   dubTrackPath: string;
   instrumentalPath?: string;
-  mixMode: 'original' | 'mix' | 'dubbed';
+  mixMode: 'original' | 'instrumental' | 'mix' | 'dubbed';
   defaultFileName: string;
 }
 
@@ -281,8 +282,8 @@ export class DubbingService {
     ipcMain.handle('loadWorkspaceState', () => this.loadWorkspaceState());
     ipcMain.handle('deleteProjectFiles', (_e, projectId: string) => this.deleteProjectFiles(projectId));
     ipcMain.handle('openProjectFolder', (_e, projectId?: string) => this.openProjectFolder(projectId));
-    ipcMain.handle('extractWaveform', (_e, filePath: string, maxSamples?: number) =>
-      this.extractWaveform(filePath, maxSamples)
+    ipcMain.handle('extractWaveform', (_e, filePath: string, maxSamples?: number, timelineSec?: number) =>
+      this.extractWaveform(filePath, maxSamples, timelineSec)
     );
     ipcMain.handle('extractVoiceVectors', (_e, req: VoiceVectorRequest) =>
       this.extractVoiceVectors(req)
@@ -835,7 +836,7 @@ export class DubbingService {
     return dir;
   }
 
-  async extractWaveform(filePath: string, maxSamples = 120000): Promise<number[]> {
+  async extractWaveform(filePath: string, maxSamples = 120000, timelineSec = 0): Promise<number[]> {
     if (!filePath || !fs.existsSync(filePath)) {
       return [];
     }
@@ -844,7 +845,7 @@ export class DubbingService {
     const clampedMax = Math.max(400, Math.min(180000, Math.round(maxSamples)));
     const cacheKey = crypto
       .createHash('sha1')
-      .update(`v2|${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}|${clampedMax}`)
+      .update(`v3|${timelineSec}|${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}|${clampedMax}`)
       .digest('hex');
     const cachePath = path.join(this.getWaveformCacheDir(), `${cacheKey}.json`);
 
@@ -920,6 +921,14 @@ export class DubbingService {
 
     if (rawPeaks.length === 0) {
       return [];
+    }
+
+    // Preserve the 10 ms time scale when dialogue ends before the video.
+    if (Number.isFinite(timelineSec) && timelineSec > 0) {
+      const buckets = Math.round(timelineSec * sampleRate / samplesPerChunk);
+      const previous = rawPeaks.length;
+      rawPeaks.length = buckets;
+      if (buckets > previous) rawPeaks.fill(0, previous);
     }
 
     // Downsample to clampedMax while preserving local maxima (speech bursts stay sharp)
@@ -2162,19 +2171,26 @@ export class DubbingService {
       projectName: req.projectName
     });
 
-    // Load cached original audio waveform to measure real spoken duration (stripping SRT reader-padding)
+    // Load cached UVR vocal (if available) or original audio waveform to measure real spoken duration (stripping SRT reader-padding)
     let origPeaks: number[] = [];
     let speechThreshold = 0.12;
     let totalDuration = validSegments.reduce((acc, s) => Math.max(acc, s.end), 0);
-    if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
-      this.emitProgress('translate', 'Ses dalgasına göre gerçek konuşma süreleri ölçülüyor...', 3);
+    const uvrVocalPath = req.projectId ? this.findCachedUvrVocalPath(req.projectId) : null;
+    const waveSourcePath =
+      uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
+    if (waveSourcePath && fs.existsSync(waveSourcePath)) {
+      this.emitProgress(
+        'translate',
+        uvrVocalPath
+          ? 'UVR vokal dalgasına göre gerçek konuşma süreleri ölçülüyor...'
+          : 'Ses dalgasına göre gerçek konuşma süreleri ölçülüyor...',
+        3
+      );
       try {
-        const [peaks, probedDur] = await Promise.all([
-          this.extractWaveform(req.sourceFilePath, 24000),
-          this.probeAudioDuration(req.sourceFilePath)
-        ]);
-        origPeaks = peaks;
+        const probedDur = await this.probeAudioDuration(waveSourcePath);
         if (probedDur > 0) totalDuration = Math.max(totalDuration, probedDur);
+        const peaks = await this.extractWaveform(waveSourcePath, 24000, totalDuration);
+        origPeaks = peaks;
         if (origPeaks.length > 0) {
           speechThreshold = this.computeSpeechThreshold(origPeaks);
         }
@@ -2461,12 +2477,16 @@ export class DubbingService {
     const cacheDir = this.getSharedTtsCacheDir();
 
     const { isFreeModel, isOpenRouter, cacheSalt } = this.gptService.getActiveTtsSignature();
+    const uvrVocalPath = this.findCachedUvrVocalPath(req.projectId);
+    const cleanVocalPath =
+      uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
+    const refSourcePath = cleanVocalPath || req.sourceFilePath;
     const refCap = await this.gptService.getActiveTtsReferenceCapability();
     const speakerRefMap =
       refCap.supportsAudioReference && refCap.maxAudioReferences > 0
         ? await this.prepareSpeakerReferenceClips(
             req.projectId,
-            req.sourceFilePath,
+            refSourcePath,
             req.segments,
             refCap.maxAudioReferences
           )
@@ -2482,20 +2502,18 @@ export class DubbingService {
       rawTargets[rawTargets.length - 1]?.end || 0
     );
 
-    const uvrVocalPath = this.findCachedUvrVocalPath(req.projectId);
-    const waveSourcePath =
-      uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
+    const waveSourcePath = cleanVocalPath || req.sourceFilePath;
 
     if (waveSourcePath && fs.existsSync(waveSourcePath)) {
       this.emitProgress(
         'dub',
-        uvrVocalPath
+        cleanVocalPath
           ? 'UVR vokal dalga formu analiz ediliyor ve SRT hizalanıyor...'
           : 'Orijinal ses dalga formu analiz ediliyor ve SRT hizalanıyor...',
         3
       );
       try {
-        origPeaks = await this.extractWaveform(waveSourcePath, 24000);
+        origPeaks = await this.extractWaveform(waveSourcePath, 24000, totalDuration);
         if (origPeaks.length > 0) {
           speechThreshold = this.computeSpeechThreshold(origPeaks);
         }
@@ -3141,9 +3159,17 @@ export class DubbingService {
     try {
       const uvrDir = this.getProjectSubDir(projectId, 'uvr');
       if (!fs.existsSync(uvrDir)) return null;
-      const files = fs.readdirSync(uvrDir);
-      const vocal = files.find((f) => /vocal/i.test(f) && /\.(wav|mp3|flac)$/i.test(f));
-      return vocal ? path.join(uvrDir, vocal) : null;
+      const vocals = fs
+        .readdirSync(uvrDir)
+        .filter((f) => /vocal/i.test(f) && /\.(wav|mp3|flac)$/i.test(f))
+        .map((f) => {
+          const full = path.join(uvrDir, f);
+          const stat = fs.statSync(full);
+          return { full, size: stat.size, mtimeMs: stat.mtimeMs };
+        })
+        .filter((item) => item.size > 0)
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      return vocals.length > 0 ? vocals[0].full : null;
     } catch {
       return null;
     }
@@ -3706,7 +3732,15 @@ export class DubbingService {
     const stat = fs.statSync(req.sourceFilePath);
     const rangesFingerprint =
       req.speechRanges && req.speechRanges.length > 0
-        ? `sel:${req.speechRanges.length}:${Math.round(req.speechRanges[0].start)}:${Math.round(req.speechRanges[req.speechRanges.length - 1].end)}`
+        ? `sel:${crypto
+            .createHash('md5')
+            .update(
+              req.speechRanges
+                .map((r) => `${Math.round(r.start * 10)}-${Math.round(r.end * 10)}`)
+                .join(',')
+            )
+            .digest('hex')
+            .slice(0, 12)}`
         : 'full';
     const cacheKey = crypto
       .createHash('md5')
@@ -3716,10 +3750,16 @@ export class DubbingService {
 
     const workDir = this.getProjectSubDir(req.projectId, 'uvr');
     const finalInstPath = path.join(workDir, `uvr_${cacheKey}_instrumental.mp3`);
+    const finalVocalPath = path.join(workDir, `uvr_${cacheKey}_vocals.mp3`);
 
-    if (fs.existsSync(finalInstPath) && fs.statSync(finalInstPath).size > 0) {
-      this.emitProgress('uvr', 'UVR arka plan kanalı önbellekten yüklendi.', 100);
-      return { instrumentalPath: finalInstPath };
+    if (
+      fs.existsSync(finalInstPath) &&
+      fs.statSync(finalInstPath).size > 0 &&
+      fs.existsSync(finalVocalPath) &&
+      fs.statSync(finalVocalPath).size > 0
+    ) {
+      this.emitProgress('uvr', 'UVR arka plan ve vokal kanalları önbellekten yüklendi.', 100);
+      return { instrumentalPath: finalInstPath, vocalPath: finalVocalPath };
     }
 
     const uvrCmd = await this.resolveUvrCommand();
@@ -3831,8 +3871,6 @@ with open(req['manifest'], 'w', encoding='utf-8') as f:
         modelsDir,
         '--model_filename',
         uvrModel,
-        '--single_stem',
-        'Instrumental',
         ...(useGpu ? ['--use_autocast'] : [])
       ];
 
@@ -3897,7 +3935,12 @@ with open(req['manifest'], 'w', encoding='utf-8') as f:
         throw new Error('UVR çıktı dosyası üretilemedi.');
       }
 
-      const generatedPath = path.join(uvrOutDir, generated[0]);
+      const instFile = generated.find((f) => /instrumental/i.test(f)) || generated[0];
+      const vocalFile =
+        generated.find((f) => /vocal/i.test(f) && f !== instFile) ||
+        generated.find((f) => f !== instFile);
+      const generatedPath = path.join(uvrOutDir, instFile);
+      const generatedVocalPath = vocalFile ? path.join(uvrOutDir, vocalFile) : null;
 
       if (useSelective) {
         this.emitProgress(
@@ -3906,14 +3949,19 @@ with open(req['manifest'], 'w', encoding='utf-8') as f:
           91
         );
         const splicedWav = path.join(tmpDir, 'spliced_inst.wav');
+        const splicedVocalWav = path.join(tmpDir, 'spliced_vocal.wav');
         const splicePy = `
 import sys, json, numpy as np, soundfile as sf
 req = json.loads(sys.stdin.read())
 orig, sr = sf.read(req['orig'], dtype='float32', always_2d=True)
 sep, sr2 = sf.read(req['sep'], dtype='float32', always_2d=True)
+sep_vocal = None
+if req.get('sepVocal'):
+    sep_vocal, _ = sf.read(req['sepVocal'], dtype='float32', always_2d=True)
 with open(req['manifest'], 'r', encoding='utf-8') as f:
     manifest = json.load(f)['zones']
 out = orig.copy()
+out_vocal = np.zeros_like(orig) if sep_vocal is not None else None
 fade_len = int(0.08 * sr)
 for z in manifest:
     os_i, oe_i = z['origStart'], z['origEnd']
@@ -3931,29 +3979,68 @@ for z in manifest:
         w[:fl] = ramp
         w[-fl:] = ramp[::-1]
     out[os_i:os_i + length] = seg_orig * (1.0 - w) + seg_sep * w
+    if out_vocal is not None and sep_vocal is not None:
+        vlen = min(length, sep_vocal.shape[0] - ps_i)
+        if vlen > 0:
+            out_vocal[os_i:os_i + vlen] = sep_vocal[ps_i:ps_i + vlen] * w[:vlen]
 sf.write(req['out'], out, sr, subtype='PCM_16')
+if out_vocal is not None and req.get('outVocal'):
+    sf.write(req['outVocal'], out_vocal, sr, subtype='PCM_16')
 `;
         const splicedOk = await this.runPythonInline(
           splicePy,
-          { orig: extractedWav, sep: generatedPath, manifest: manifestPath, out: splicedWav },
+          {
+            orig: extractedWav,
+            sep: generatedPath,
+            sepVocal: generatedVocalPath,
+            manifest: manifestPath,
+            out: splicedWav,
+            outVocal: generatedVocalPath ? splicedVocalWav : null
+          },
           signal
         );
         if (!splicedOk || !fs.existsSync(splicedWav)) {
           throw new Error('UVR seçici ses birleştirme başarısız oldu.');
         }
 
-        this.emitProgress('uvr', 'UVR arka plan kanalı MP3 olarak kaydediliyor...', 96);
+        this.emitProgress('uvr', 'UVR arka plan ve vokal kanalları MP3 olarak kaydediliyor...', 96);
         await this.runFfmpegSimple(
           ['-y', '-i', splicedWav, '-c:a', 'libmp3lame', '-b:a', '192k', finalInstPath],
           signal
         );
+        if (generatedVocalPath && fs.existsSync(splicedVocalWav)) {
+          await this.runFfmpegSimple(
+            ['-y', '-i', splicedVocalWav, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', finalVocalPath],
+            signal
+          );
+        }
       } else {
         fs.copyFileSync(generatedPath, finalInstPath);
+        if (generatedVocalPath && fs.existsSync(generatedVocalPath)) {
+          try {
+            await this.runFfmpegSimple(
+              ['-y', '-i', generatedVocalPath, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', finalVocalPath],
+              signal
+            );
+          } catch {
+            fs.copyFileSync(generatedVocalPath, finalVocalPath);
+          }
+        }
       }
 
-      this.emitProgress('uvr', 'UVR arka plan kanalı hazır.', 100);
+      const savedVocalPath =
+        fs.existsSync(finalVocalPath) && fs.statSync(finalVocalPath).size > 0
+          ? finalVocalPath
+          : undefined;
+
+      this.emitProgress(
+        'uvr',
+        savedVocalPath ? 'UVR arka plan ve vokal kanalları hazır.' : 'UVR arka plan kanalı hazır.',
+        100
+      );
       return {
         instrumentalPath: finalInstPath,
+        ...(savedVocalPath ? { vocalPath: savedVocalPath } : {}),
         selectiveMode: useSelective,
         processedPct: useSelective ? processedPct : 100
       };
@@ -3971,7 +4058,11 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
     if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
       throw new Error('Kaynak video dosyası bulunamadı.');
     }
-    if (req.mixMode !== 'original' && (!req.dubTrackPath || !fs.existsSync(req.dubTrackPath))) {
+    if (req.mixMode === 'instrumental') {
+      if (!req.instrumentalPath || !fs.existsSync(req.instrumentalPath)) {
+        throw new Error('Arka plan müziği dışa aktarımı için önce UVR adımını çalıştırmalısınız.');
+      }
+    } else if (req.mixMode !== 'original' && (!req.dubTrackPath || !fs.existsSync(req.dubTrackPath))) {
       throw new Error('Dışa aktarmak için önce dublaj kanalını üretmelisiniz.');
     }
 
@@ -4018,6 +4109,32 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
         '-nostats',
         outPath
       ];
+    } else if (req.mixMode === 'instrumental') {
+      args = [
+        '-y',
+        '-i',
+        req.sourceFilePath,
+        '-i',
+        req.instrumentalPath!,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        ...videoArgs,
+        '-af',
+        'apad',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        outPath
+      ];
     } else if (req.mixMode === 'dubbed' || !probe.hasAudio) {
       args = [
         '-y',
@@ -4030,6 +4147,9 @@ sf.write(req['out'], out, sr, subtype='PCM_16')
         '-map',
         '1:a:0',
         ...videoArgs,
+        // Pad short dialogue with silence so -shortest stops at the video end.
+        '-af',
+        'apad',
         '-c:a',
         'aac',
         '-b:a',

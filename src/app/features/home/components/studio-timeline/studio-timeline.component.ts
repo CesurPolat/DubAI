@@ -55,6 +55,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
 
   readonly mixModes: { id: AudioMixMode; label: string }[] = [
     { id: 'original', label: 'Orijinal' },
+    { id: 'instrumental', label: 'Arka Plan' },
     { id: 'mix', label: 'Miks' },
     { id: 'dubbed', label: 'Dublaj' }
   ];
@@ -68,6 +69,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
 
   readonly originalPeaks = signal<number[]>([]);
   readonly originalWaveformLoading = signal<boolean>(false);
+  readonly instrumentalPeaks = signal<number[]>([]);
   readonly dubPeaks = signal<number[]>([]);
 
   readonly scrollLeftPx = signal<number>(0);
@@ -75,6 +77,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
 
   private isScrubbing = false;
   private lastOriginalKey = '';
+  private lastInstrumentalKey = '';
   private lastDubKey = '';
   private resizeObserver: ResizeObserver | null = null;
   private rafDrawId: number | null = null;
@@ -277,6 +280,9 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     if (!media) return '';
     if (this.originalWaveformLoading()) return 'Ses dalgası analiz ediliyor...';
     const mode = this.store.audioMixMode();
+    if (mode === 'instrumental' && this.instrumentalPeaks().length === 0) {
+      return 'UVR arka plan henüz ayrıştırılmadı — müzik/efekt dalgası UVR sonrası görünür';
+    }
     if (mode === 'dubbed' && this.dubPeaks().length === 0) {
       return 'Dublaj henüz üretilmedi — Türkçe ses dalgası dublaj sonrası görünür';
     }
@@ -288,7 +294,11 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       const media = this.store.activeMedia();
       const origKey = media ? `${media.id}|${media.localFilePath || media.objectUrl || ''}` : '';
-      const dubKey = media ? `${media.id}|${media.dubTrackPath || ''}|${media.dubTrackUrl || ''}` : '';
+      const duration = this.store.duration();
+      const instKey = media
+        ? `${duration}|${media.id}|${media.instrumentalPath || ''}|${media.instrumentalUrl || ''}`
+        : '';
+      const dubKey = media ? `${duration}|${media.id}|${media.dubTrackPath || ''}|${media.dubTrackUrl || ''}` : '';
 
       if (origKey !== this.lastOriginalKey) {
         this.lastOriginalKey = origKey;
@@ -300,12 +310,21 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
         }
       }
 
+      if (instKey !== this.lastInstrumentalKey) {
+        this.lastInstrumentalKey = instKey;
+        if (!media?.instrumentalPath && !media?.instrumentalUrl) {
+          this.instrumentalPeaks.set([]);
+        } else {
+          this.loadInstrumentalWaveform(media.instrumentalPath, media.instrumentalUrl, instKey, duration);
+        }
+      }
+
       if (dubKey !== this.lastDubKey) {
         this.lastDubKey = dubKey;
         if (!media?.dubTrackPath && !media?.dubTrackUrl) {
           this.dubPeaks.set([]);
         } else {
-          this.loadDubWaveform(media.dubTrackPath, media.dubTrackUrl, dubKey);
+          this.loadDubWaveform(media.dubTrackPath, media.dubTrackUrl, dubKey, duration);
         }
       }
     });
@@ -313,6 +332,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     // Redraw waveform canvas when peaks, mixMode, zoom, mute/solo, or playhead change
     effect(() => {
       this.originalPeaks();
+      this.instrumentalPeaks();
       this.dubPeaks();
       this.store.audioMixMode();
       this.store.tracks();
@@ -404,17 +424,41 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     }
   }
 
+  private async loadInstrumentalWaveform(
+    instrumentalPath: string | undefined,
+    instrumentalUrl: string | undefined,
+    requestKey: string,
+    duration: number
+  ): Promise<void> {
+    try {
+      let peaks: number[] = [];
+      if (instrumentalPath && this.bridge.isElectron) {
+        peaks = await this.bridge.extractWaveform(instrumentalPath, 120000, duration);
+      } else if (instrumentalUrl) {
+        peaks = await this.decodeWaveformInBrowser(instrumentalUrl, 4000, duration);
+      }
+      if (this.lastInstrumentalKey === requestKey) {
+        this.instrumentalPeaks.set(peaks);
+      }
+    } catch {
+      if (this.lastInstrumentalKey === requestKey) {
+        this.instrumentalPeaks.set([]);
+      }
+    }
+  }
+
   private async loadDubWaveform(
     dubTrackPath: string | undefined,
     dubTrackUrl: string | undefined,
-    requestKey: string
+    requestKey: string,
+    duration: number
   ): Promise<void> {
     try {
       let peaks: number[] = [];
       if (dubTrackPath && this.bridge.isElectron) {
-        peaks = await this.bridge.extractWaveform(dubTrackPath, 120000);
+        peaks = await this.bridge.extractWaveform(dubTrackPath, 120000, duration);
       } else if (dubTrackUrl) {
-        peaks = await this.decodeWaveformInBrowser(dubTrackUrl, 4000);
+        peaks = await this.decodeWaveformInBrowser(dubTrackUrl, 4000, duration);
       }
       if (this.lastDubKey === requestKey) {
         this.dubPeaks.set(peaks);
@@ -426,7 +470,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  private async decodeWaveformInBrowser(url: string, targetSamples: number): Promise<number[]> {
+  private async decodeWaveformInBrowser(url: string, targetSamples: number, duration = 0): Promise<number[]> {
     try {
       const res = await fetch(url);
       if (!res.ok) return [];
@@ -435,14 +479,15 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
       try {
         const audioBuf = await ctx.decodeAudioData(arrBuf);
         const channel = audioBuf.getChannelData(0);
-        const step = Math.max(1, Math.floor(channel.length / targetSamples));
-        const count = Math.min(targetSamples, Math.ceil(channel.length / step));
+        const frames = duration > 0 ? Math.round(duration * audioBuf.sampleRate) : channel.length;
+        const count = Math.min(targetSamples, frames);
+        const step = frames / count;
         const peaks = new Array<number>(count);
         let maxVal = 0;
         for (let i = 0; i < count; i++) {
           let peak = 0;
-          const start = i * step;
-          const end = Math.min(channel.length, start + step);
+          const start = Math.floor(i * step);
+          const end = Math.min(channel.length, Math.floor((i + 1) * step));
           for (let j = start; j < end; j++) {
             const v = Math.abs(channel[j]);
             if (v > peak) peak = v;
@@ -545,6 +590,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     const origMuted = this.store.isTrackEffectivelyMuted('originalAudio');
     const dubMuted = this.store.isTrackEffectivelyMuted('dubAudio');
     const orig = this.originalPeaks();
+    const inst = this.instrumentalPeaks();
     const dub = this.dubPeaks();
     const maxAmp = Math.max(12, midY - 22); // Leave room at top/bottom for subtitle text & #idx
 
@@ -561,6 +607,19 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
           origMuted ? 'rgba(163, 230, 53, 0.25)' : '#a3e635'
         );
       }
+    } else if (mode === 'instrumental') {
+      if (inst.length > 0) {
+        this.paintPeaks(
+          ctx,
+          inst,
+          viewW,
+          midY,
+          maxAmp,
+          startFrac,
+          endFrac,
+          origMuted ? 'rgba(167, 139, 250, 0.25)' : '#a78bfa'
+        );
+      }
     } else if (mode === 'dubbed') {
       if (dub.length > 0) {
         this.paintPeaks(
@@ -575,17 +634,26 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
         );
       }
     } else {
-      // 'mix': Original softly in background + Turkish Dub in foreground
-      if (orig.length > 0) {
+      // 'mix': UVR instrumental (if available) or original softly in background + Turkish Dub in foreground
+      const hasInst = inst.length > 0;
+      const bgPeaks = hasInst ? inst : orig;
+      if (bgPeaks.length > 0) {
+        const bgColor = hasInst
+          ? origMuted
+            ? 'rgba(167, 139, 250, 0.14)'
+            : 'rgba(167, 139, 250, 0.42)'
+          : origMuted
+            ? 'rgba(163, 230, 53, 0.12)'
+            : 'rgba(163, 230, 53, 0.36)';
         this.paintPeaks(
           ctx,
-          orig,
+          bgPeaks,
           viewW,
           midY,
           maxAmp,
           startFrac,
           endFrac,
-          origMuted ? 'rgba(163, 230, 53, 0.12)' : 'rgba(163, 230, 53, 0.36)'
+          bgColor
         );
       }
       if (dub.length > 0) {
@@ -640,8 +708,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
           if (peaks[j] > peak) peak = peaks[j];
         }
       }
-      const shaped = peak < 0.012 ? 0.012 : Math.pow(peak, 0.72);
-      amps[x] = Math.max(1, shaped * maxAmp);
+      amps[x] = peak === 0 ? 0 : Math.pow(peak, 0.72) * maxAmp;
     }
 
     ctx.fillStyle = color;

@@ -46,6 +46,7 @@ export class PreviewStageComponent {
 
   readonly mixModes: { id: AudioMixMode; label: string }[] = [
     { id: 'original', label: 'Orijinal' },
+    { id: 'instrumental', label: 'Arka Plan' },
     { id: 'mix', label: 'Miks' },
     { id: 'dubbed', label: 'Dublaj' }
   ];
@@ -113,7 +114,11 @@ export class PreviewStageComponent {
           }
         }
       } else {
-        if (mixMode === 'original' || (!hasDub && !hasInst)) {
+        if (mixMode === 'instrumental') {
+          videoVol = 0;
+          instVol = hasInst ? 1 : 0;
+          dubVol = 0;
+        } else if (mixMode === 'original' || (!hasDub && !hasInst)) {
           videoVol = 1;
           instVol = 0;
           dubVol = 0;

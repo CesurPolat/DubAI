@@ -1616,7 +1616,15 @@ export class WorkspaceStoreService {
       return;
     }
 
-    if (this.audioMixMode() !== 'original' && !media.dubTrackPath) {
+    const mode = this.audioMixMode();
+    if (mode === 'instrumental' && !media.instrumentalPath) {
+      const msg = 'Arka plan müziği dışa aktarımı için önce "UVR" adımını çalıştırın.';
+      this.errorMessage.set(msg);
+      this.statusMessage.set(msg);
+      return;
+    }
+
+    if (mode !== 'original' && mode !== 'instrumental' && !media.dubTrackPath) {
       const msg = 'Dublajlı dışa aktarım için önce "Dublaj Üret" adımını çalıştırın.';
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);

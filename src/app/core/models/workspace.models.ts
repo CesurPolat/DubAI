@@ -1,6 +1,6 @@
 export type SegmentStatus = 'draft' | 'translated' | 'dubbed';
 
-export type AudioMixMode = 'original' | 'mix' | 'dubbed';
+export type AudioMixMode = 'original' | 'instrumental' | 'mix' | 'dubbed';
 
 export type SubtitleOverlayMode = 'both' | 'translated' | 'original' | 'off';
 
