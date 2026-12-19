@@ -13,6 +13,7 @@ import {
   GEMINI_VOICE_CATALOG,
   OPENAI_VOICE_CATALOG
 } from './voice-catalog';
+import { llmTraceService, type LlmTraceStage } from './llm-trace.service';
 
 export interface McpServerStatus {
   running: boolean;
@@ -309,6 +310,37 @@ const MCP_TOOLS: McpToolDefinition[] = [
         volumeTag: { type: 'string', description: 'Optional volume tag filter.' }
       },
       required: ['seriesId', 'query']
+    }
+  },
+  {
+    name: 'get_llm_traces',
+    description:
+      'Inspect recorded LLM & RAG traces (translate, analyze, shorten) for a DubAI project or specific segmentId, including RAG query, scores, hits/no-hit, Wiki characters, active rules, model, tokens, cost, and optional full prompt/raw response.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: {
+          type: 'string',
+          description: 'Optional DubAI project ID (uses active project if omitted).'
+        },
+        segmentId: {
+          type: 'string',
+          description: 'Optional subtitle segment ID to filter traces containing that segment.'
+        },
+        stage: {
+          type: 'string',
+          enum: ['translate', 'analyze', 'shorten', 'combined'],
+          description: 'Optional pipeline stage filter.'
+        },
+        limit: {
+          type: 'number',
+          description: 'Max traces to return (1-50, default 15, newest first).'
+        },
+        includePayloads: {
+          type: 'boolean',
+          description: 'Include full systemPrompt, userPayload, and rawResponse (default false).'
+        }
+      }
     }
   },
   {
@@ -798,6 +830,8 @@ export class McpServerService {
         return this.toolSearchSeriesWiki(args);
       case 'search_series_rag':
         return this.toolSearchSeriesRag(args);
+      case 'get_llm_traces':
+        return this.toolGetLlmTraces(args);
       case 'get_manga_state':
         return this.toolGetMangaState();
       case 'capture_video_frames':
@@ -825,6 +859,68 @@ export class McpServerService {
         segmentCount: p.segments?.length || 0,
         mediaCount: p.mediaAssets?.length || 0,
         updatedAt: p.updatedAt || null
+      }))
+    };
+  }
+
+  private toolGetLlmTraces(args: Record<string, unknown>): unknown {
+    const ws = this.loadWorkspace();
+    const proj = this.resolveProject(
+      ws,
+      typeof args['projectId'] === 'string' ? args['projectId'] : undefined
+    );
+    const segmentId = typeof args['segmentId'] === 'string' ? args['segmentId'].trim() : undefined;
+    const rawStage = typeof args['stage'] === 'string' ? args['stage'].trim() : undefined;
+    const stage = (
+      rawStage && ['translate', 'analyze', 'shorten', 'combined'].includes(rawStage)
+        ? rawStage
+        : undefined
+    ) as LlmTraceStage | undefined;
+    const limit = Math.max(1, Math.min(50, Number(args['limit']) || 15));
+    const includePayloads = Boolean(args['includePayloads']);
+
+    const traces = llmTraceService.query({
+      projectId: proj.id,
+      segmentId,
+      stage,
+      limit
+    });
+
+    return {
+      projectId: proj.id,
+      projectName: proj.name,
+      count: traces.length,
+      ragNoHitCount: traces.filter((t) => t.rag?.mode === 'no-hit').length,
+      fallbackCount: traces.filter((t) => t.fallbackUsed).length,
+      traces: traces.map((t) => ({
+        id: t.id,
+        ts: t.ts,
+        stage: t.stage,
+        provider: t.provider,
+        model: t.model,
+        batchSize: t.batchSize,
+        segmentIds: segmentId ? [segmentId] : t.segmentIds,
+        activeRules: t.activeRules,
+        rag: t.rag,
+        contextCounts: t.contextCounts,
+        savedOutputForSegment: segmentId ? t.savedOutputs?.[segmentId] : undefined,
+        savedOutputCount: t.savedOutputs ? Object.keys(t.savedOutputs).length : 0,
+        fallbackUsed: Boolean(t.fallbackUsed),
+        error: t.error,
+        promptTokens: t.promptTokens,
+        completionTokens: t.completionTokens,
+        reasoningTokens: t.reasoningTokens,
+        totalTokens: t.totalTokens,
+        costUsd: t.costUsd,
+        latencyMs: t.latencyMs,
+        ...(includePayloads
+          ? {
+              systemPrompt: t.systemPrompt,
+              userPayload: t.userPayload,
+              rawResponse: t.rawResponse,
+              savedOutputs: t.savedOutputs
+            }
+          : {})
       }))
     };
   }

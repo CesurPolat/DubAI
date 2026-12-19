@@ -23,6 +23,7 @@ import {
   VoiceCatalogStatus
 } from './voice-calibration.service';
 import type { SeriesBrainService } from './series-brain.service';
+import { llmTraceService, type LlmTraceRagInfo } from './llm-trace.service';
 import { fetchOpenRouterLlmCatalog, fetchOpenRouterTtsCatalog } from './setup.service';
 import {
   PricingSource,
@@ -595,6 +596,7 @@ export class DubbingService {
 
   deleteProjectFiles(projectId: string): boolean {
     try {
+      llmTraceService.clear(projectId);
       const idx = this.readWorkspaceIndex();
       const projectsRoot = this.getProjectsRoot();
       const targetFolders = new Set<string>();
@@ -1879,10 +1881,10 @@ export class DubbingService {
           pct
         );
 
-        const ragCtx =
+        const ragResult =
           req.seriesId && this.seriesBrainService
             ? await this.seriesBrainService
-                .buildAnimeTranslationContext(
+                .buildAnimeTranslationContextWithTrace(
                   req.seriesId,
                   slice.map((s) => s.text).join(' '),
                   knownCharacters.map((c) => c.name),
@@ -1890,6 +1892,15 @@ export class DubbingService {
                 )
                 .catch(() => null)
             : null;
+        const ragCtx = ragResult?.context ?? null;
+        const ragTrace: LlmTraceRagInfo = ragResult?.ragTrace ?? {
+          query: '',
+          mode: 'disabled',
+          hitCount: 0,
+          hits: [],
+          sentPassages: [],
+          wikiCharacters: []
+        };
         const previousLines = allResults.slice(-6).map((r) => ({
           speaker: r.speaker,
           text: this.cleanSubtitleText(enrichedById.get(r.id)?.text || '')
@@ -1899,7 +1910,8 @@ export class DubbingService {
           () =>
             this.gptService.analyzeCharactersBatch(slice, knownCharacters, signal, seriesCast, {
               ragPassages: ragCtx?.ragPassages,
-              previousLines
+              previousLines,
+              ragTrace
             }),
           'analyze',
           pct,
@@ -2697,15 +2709,24 @@ export class DubbingService {
           original: s.originalText
         }));
 
-        const seriesContext =
+        const seriesContextRes =
           req.seriesId && this.seriesBrainService
-            ? await this.seriesBrainService.buildAnimeTranslationContext(
+            ? await this.seriesBrainService.buildAnimeTranslationContextWithTrace(
                 req.seriesId,
                 slice.map((s) => s.originalText).join(' '),
                 slice.map((s) => s.speaker || '').filter(Boolean),
                 req.volumeTag
               )
             : null;
+        const seriesContext = seriesContextRes?.context ?? null;
+        const ragTrace: LlmTraceRagInfo = seriesContextRes?.ragTrace ?? {
+          query: '',
+          mode: 'disabled',
+          hitCount: 0,
+          hits: [],
+          sentPassages: [],
+          wikiCharacters: []
+        };
 
         const map = await this.runWithRateLimitRetry(
           () =>
@@ -2734,7 +2755,7 @@ export class DubbingService {
               req.sourceLang,
               req.targetLang,
               signal,
-              { previous, next, seriesContext }
+              { previous, next, seriesContext, ragTrace }
             ),
           'translate',
           pct,

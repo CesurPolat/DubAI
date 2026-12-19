@@ -47,6 +47,7 @@ import {
   UsageLedgerEntry,
   UsageQueryFilter
 } from './services/usage-ledger.service';
+import { LlmTraceEntry, LlmTraceQuery } from './services/llm-trace.service';
 import {
   MangaColorizeRequest,
   MangaColorizeResult,
@@ -171,6 +172,10 @@ export interface IAPIs {
   UsageClear: (filter?: UsageQueryFilter) => Promise<boolean>;
   UsageGetCredits: () => Promise<OpenRouterCreditsSummary>;
   OnUsageUpdated: (cb: (entry: UsageLedgerEntry | null) => void) => () => void;
+
+  // LLM & RAG Trace Inspector
+  LlmTraceQuery: (filter: LlmTraceQuery) => Promise<LlmTraceEntry[]>;
+  LlmTraceClear: (projectId: string) => Promise<boolean>;
 }
 
 const APIs: IAPIs = {
@@ -324,7 +329,11 @@ const APIs: IAPIs = {
       cb(payload);
     ipcRenderer.on('usage:updated', listener);
     return () => ipcRenderer.removeListener('usage:updated', listener);
-  }
+  },
+
+  // LLM & RAG Trace Inspector
+  LlmTraceQuery: (filter: LlmTraceQuery) => ipcRenderer.invoke('llmTrace:query', filter),
+  LlmTraceClear: (projectId: string) => ipcRenderer.invoke('llmTrace:clear', projectId)
 };
 
 contextBridge.exposeInMainWorld('API', APIs);

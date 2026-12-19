@@ -19,6 +19,7 @@ import {
   estimateTtsCostUsd,
   usageLedger
 } from './usage-ledger.service';
+import { llmTraceService, type LlmTraceRagInfo } from './llm-trace.service';
 
 const execFilePromise = promisify(execFile);
 
@@ -36,6 +37,7 @@ export interface TranslationContextWindow {
   previous?: Array<{ speaker?: string; original: string; translated: string }>;
   next?: Array<{ speaker?: string; original: string }>;
   seriesContext?: SeriesAnimeTranslationContext | null;
+  ragTrace?: LlmTraceRagInfo | null;
 }
 
 export interface SeriesCastHint {
@@ -159,7 +161,13 @@ export class GptService {
     model: string,
     units: number,
     usage?: ChatCompletionUsagePayload
-  ): void {
+  ): {
+    promptTokens: number;
+    completionTokens: number;
+    reasoningTokens: number;
+    totalTokens: number;
+    costUsd: number;
+  } {
     const promptTokens = Number(usage?.prompt_tokens || 0);
     const completionTokens = Number(usage?.completion_tokens || 0);
     const reasoningTokens = Number(usage?.completion_tokens_details?.reasoning_tokens || 0);
@@ -189,6 +197,8 @@ export class GptService {
       costUsd,
       isEstimated
     });
+
+    return { promptTokens, completionTokens, reasoningTokens, totalTokens, costUsd };
   }
 
   private validateAsciiKey(rawKey: string | undefined, label: string, prefixHint: string): string {
@@ -451,24 +461,23 @@ export class GptService {
       ? ` SERIES WIKI & LIGHT NOVEL LORE RULE: When "seriesContext" is provided, use "seriesContext.characters" (Wiki gender, personality, summary, and relations) to choose natural tone, register, and formality, and read "seriesContext.ragPassages" for emotional subtext.`
       : '';
 
+    const systemPrompt =
+      `You are a senior audiovisual dubbing dialogue director and script adapter adapting from ${srcName} into genuinely natural, idiomatic spoken ${dstName} for professional voice acting. ` +
+      `Rules: ` +
+      `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, emotional subtext, sarcasm/irony, recurring names/terms, tone, and register before adapting. Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. ` +
+      (customRulesBlock ? `${customRulesBlock} ` : '') +
+      seriesBrainRule +
+      ` Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`;
+    const userPayloadStr = JSON.stringify(userPayload);
+    const activeRuleSummary = applicableRules.map((r) => ({ id: r.id, title: r.title }));
+    const startedAt = Date.now();
+
     const body: Record<string, unknown> = {
       model: cfg.model,
       temperature: 0.35,
       messages: [
-        {
-          role: 'system',
-          content:
-            `You are a senior audiovisual dubbing dialogue director and script adapter adapting from ${srcName} into genuinely natural, idiomatic spoken ${dstName} for professional voice acting. ` +
-            `Rules: ` +
-            `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, emotional subtext, sarcasm/irony, recurring names/terms, tone, and register before adapting. Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. ` +
-            (customRulesBlock ? `${customRulesBlock} ` : '') +
-            seriesBrainRule +
-            ` Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`
-        },
-        {
-          role: 'user',
-          content: JSON.stringify(userPayload)
-        }
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPayloadStr }
       ]
     };
 
@@ -492,6 +501,25 @@ export class GptService {
     if (!response.ok) {
       const errText = await response.text().catch(() => response.statusText);
       const label = cfg.provider === 'openrouter' ? 'OpenRouter' : 'OpenAI';
+      llmTraceService.record({
+        projectId: this.usageContext.projectId || '_global',
+        projectName: this.usageContext.projectName,
+        stage: 'translate',
+        provider: cfg.provider,
+        model: cfg.model,
+        segmentIds: items.map((i) => i.id),
+        batchSize: items.length,
+        activeRules: activeRuleSummary,
+        rag: context?.ragTrace ?? undefined,
+        contextCounts: {
+          previous: context?.previous?.length ?? 0,
+          next: context?.next?.length ?? 0
+        },
+        systemPrompt,
+        userPayload: userPayloadStr,
+        error: `${label} (${response.status}): ${errText.slice(0, 500)}`,
+        latencyMs: Date.now() - startedAt
+      });
       if (response.status === 429) {
         throw new RateLimitError(
           `${label} hız sınırı (429): ${errText.slice(0, 180)}`,
@@ -505,19 +533,83 @@ export class GptService {
       choices?: Array<{ message?: { content?: string } }>;
       usage?: ChatCompletionUsagePayload;
     };
-    this.recordChatUsage('translate', cfg.provider, cfg.model, items.length, data.usage);
+    const usageMetrics = this.recordChatUsage('translate', cfg.provider, cfg.model, items.length, data.usage);
     const rawContent = data.choices?.[0]?.message?.content;
     if (!rawContent) {
+      llmTraceService.record({
+        projectId: this.usageContext.projectId || '_global',
+        projectName: this.usageContext.projectName,
+        stage: 'translate',
+        provider: cfg.provider,
+        model: cfg.model,
+        segmentIds: items.map((i) => i.id),
+        batchSize: items.length,
+        activeRules: activeRuleSummary,
+        rag: context?.ragTrace ?? undefined,
+        contextCounts: {
+          previous: context?.previous?.length ?? 0,
+          next: context?.next?.length ?? 0
+        },
+        systemPrompt,
+        userPayload: userPayloadStr,
+        error: 'Çeviri yanıtı boş döndü.',
+        ...usageMetrics,
+        latencyMs: Date.now() - startedAt
+      });
       throw new Error('Çeviri yanıtı boş döndü.');
     }
 
     const parsed = this.parseTranslationJson(rawContent);
     if (parsed) {
+      llmTraceService.record({
+        projectId: this.usageContext.projectId || '_global',
+        projectName: this.usageContext.projectName,
+        stage: 'translate',
+        provider: cfg.provider,
+        model: cfg.model,
+        segmentIds: items.map((i) => i.id),
+        batchSize: items.length,
+        activeRules: activeRuleSummary,
+        rag: context?.ragTrace ?? undefined,
+        contextCounts: {
+          previous: context?.previous?.length ?? 0,
+          next: context?.next?.length ?? 0
+        },
+        systemPrompt,
+        userPayload: userPayloadStr,
+        rawResponse: rawContent,
+        savedOutputs: parsed,
+        fallbackUsed: false,
+        ...usageMetrics,
+        latencyMs: Date.now() - startedAt
+      });
       return parsed;
     }
 
     // If model returned malformed JSON on a multi-item batch, split in half and retry automatically
     if (items.length > 1) {
+      llmTraceService.record({
+        projectId: this.usageContext.projectId || '_global',
+        projectName: this.usageContext.projectName,
+        stage: 'translate',
+        provider: cfg.provider,
+        model: cfg.model,
+        segmentIds: items.map((i) => i.id),
+        batchSize: items.length,
+        activeRules: activeRuleSummary,
+        rag: context?.ragTrace ?? undefined,
+        contextCounts: {
+          previous: context?.previous?.length ?? 0,
+          next: context?.next?.length ?? 0
+        },
+        systemPrompt,
+        userPayload: userPayloadStr,
+        rawResponse: rawContent,
+        fallbackUsed: true,
+        error: 'Malformed JSON — batch ikiye bölünüp yeniden denendi.',
+        ...usageMetrics,
+        latencyMs: Date.now() - startedAt
+      });
       const mid = Math.ceil(items.length / 2);
       const left = await this.translateBatch(
         items.slice(0, mid),
@@ -542,7 +634,30 @@ export class GptService {
       .replace(/\s*```$/i, '')
       .replace(/^[\s"{}[]+|[\s"{}\]]+$/g, '')
       .trim();
-    return { [items[0].id]: fallbackText || items[0].text };
+    const fallbackResult = { [items[0].id]: fallbackText || items[0].text };
+    llmTraceService.record({
+      projectId: this.usageContext.projectId || '_global',
+      projectName: this.usageContext.projectName,
+      stage: 'translate',
+      provider: cfg.provider,
+      model: cfg.model,
+      segmentIds: items.map((i) => i.id),
+      batchSize: items.length,
+      activeRules: activeRuleSummary,
+      rag: context?.ragTrace ?? undefined,
+      contextCounts: {
+        previous: context?.previous?.length ?? 0,
+        next: context?.next?.length ?? 0
+      },
+      systemPrompt,
+      userPayload: userPayloadStr,
+      rawResponse: rawContent,
+      savedOutputs: fallbackResult,
+      fallbackUsed: true,
+      ...usageMetrics,
+      latencyMs: Date.now() - startedAt
+    });
+    return fallbackResult;
   }
 
   async shortenClippedBatch(
@@ -574,23 +689,21 @@ export class GptService {
       overflowSec: it.trimmedSec
     }));
 
+    const systemPrompt =
+      `You are a senior ${dstName} dubbing script editor tightening lines that were clipped during TTS playback. ` +
+      `Each item's "currentDub" exceeded its time slot by "overflowSec" seconds even at 1.42x speed. ` +
+      `Rewrite each "currentDub" into a SHORTER, punchier, completely natural spoken ${dstName} line that fits at or below "targetMaxChars" characters while preserving the exact core meaning, emotion, and sen/siz register. ` +
+      `Drop redundant pronouns, filler words, and verbose phrasing. Never leave a line longer than "currentChars". ` +
+      `Return ONLY raw valid JSON (no markdown fences) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`;
+    const userPayloadStr = JSON.stringify({ items: payload });
+    const startedAt = Date.now();
+
     const body: Record<string, unknown> = {
       model: cfg.model,
       temperature: 0.3,
       messages: [
-        {
-          role: 'system',
-          content:
-            `You are a senior ${dstName} dubbing script editor tightening lines that were clipped during TTS playback. ` +
-            `Each item's "currentDub" exceeded its time slot by "overflowSec" seconds even at 1.42x speed. ` +
-            `Rewrite each "currentDub" into a SHORTER, punchier, completely natural spoken ${dstName} line that fits at or below "targetMaxChars" characters while preserving the exact core meaning, emotion, and sen/siz register. ` +
-            `Drop redundant pronouns, filler words, and verbose phrasing. Never leave a line longer than "currentChars". ` +
-            `Return ONLY raw valid JSON (no markdown fences) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`
-        },
-        {
-          role: 'user',
-          content: JSON.stringify({ items: payload })
-        }
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPayloadStr }
       ]
     };
 
@@ -614,6 +727,19 @@ export class GptService {
     if (!response.ok) {
       const errText = await response.text().catch(() => response.statusText);
       const label = cfg.provider === 'openrouter' ? 'OpenRouter' : 'OpenAI';
+      llmTraceService.record({
+        projectId: this.usageContext.projectId || '_global',
+        projectName: this.usageContext.projectName,
+        stage: 'shorten',
+        provider: cfg.provider,
+        model: cfg.model,
+        segmentIds: items.map((i) => i.id),
+        batchSize: items.length,
+        systemPrompt,
+        userPayload: userPayloadStr,
+        error: `${label} (${response.status}): ${errText.slice(0, 220)}`,
+        latencyMs: Date.now() - startedAt
+      });
       if (response.status === 429) {
         throw new RateLimitError(
           `${label} hız sınırı (429): ${errText.slice(0, 180)}`,
@@ -634,10 +760,26 @@ export class GptService {
       };
     };
 
-    this.recordChatUsage('translate', cfg.provider, cfg.model, items.length, json.usage);
+    const usageMetrics = this.recordChatUsage('translate', cfg.provider, cfg.model, items.length, json.usage);
 
     const rawContent = json.choices?.[0]?.message?.content || '';
     const parsed = this.parseTranslationJson(rawContent);
+    llmTraceService.record({
+      projectId: this.usageContext.projectId || '_global',
+      projectName: this.usageContext.projectName,
+      stage: 'shorten',
+      provider: cfg.provider,
+      model: cfg.model,
+      segmentIds: items.map((i) => i.id),
+      batchSize: items.length,
+      systemPrompt,
+      userPayload: userPayloadStr,
+      rawResponse: rawContent,
+      savedOutputs: parsed || {},
+      fallbackUsed: !parsed,
+      ...usageMetrics,
+      latencyMs: Date.now() - startedAt
+    });
     return parsed || {};
   }
 
@@ -783,6 +925,7 @@ export class GptService {
     ragContext?: {
       ragPassages?: Array<{ docTitle: string; text: string }>;
       previousLines?: Array<{ speaker: string; text: string }>;
+      ragTrace?: LlmTraceRagInfo | null;
     }
   ): Promise<{ characters: CharacterProfile[]; lines: AnalyzedLineResult[] }> {
     if (items.length === 0) return { characters: knownCharacters, lines: [] };
@@ -819,34 +962,37 @@ export class GptService {
       }))
     };
 
+    const systemPrompt =
+      `You are an expert dubbing casting director and voice director. ` +
+      `Given sequential subtitle lines (with real neural voice-embedding speaker clusters "voiceCluster" and optional acoustic pitch "pitchHz" measured from the original video audio) and already-identified characters, infer WHO is speaking each line, their gender, and whether they are an adult or a child. ` +
+      `CRITICAL SPEAKER & GENDER RULES: ` +
+      `- VOICE CLUSTER RULE: Lines sharing the same "voiceCluster" (e.g. "SPK_1") were acoustically verified by a 512-dim CAM++ speaker embedding model to be the EXACT SAME PERSON. Always assign the exact same speaker name, gender, and voice to all lines with the same "voiceCluster"! ` +
+      `- DISTINCT VOICE CLUSTER RULE: Different "voiceCluster" IDs (e.g. "SPK_1" vs "SPK_2" vs "SPK_3") are acoustically DIFFERENT PEOPLE with distinct voices. NEVER assign the same generic speaker name (like "Erkek 1" or "Kadın 1") to two different "voiceCluster" IDs! Give each distinct cluster its own unique character name (actual name if known, or distinct labels like "Erkek 1", "Erkek 2", "Çocuk Erkek 1", "Kadın 1", "Kız Çocuk 1") and vary their voices ("echo" vs "onyx" vs "fable"; "nova" vs "shimmer" vs "alloy"). ` +
+      `- If a line includes "matchedVoiceprint" (matched from a previous episode's saved voiceprint), strongly prefer reusing that exact character name. ` +
+      seriesCastRule +
+      nonDialogueRule +
+      `- FEMALE voices ONLY: "nova" (natural adult), "shimmer" (young/energetic), "alloy" (calm/neutral), "coral" (warm/friendly), "sage" (mature/wise), "marin" (clear/young), "ballad" (soft/emotional). ` +
+      `- MALE voices ONLY: "echo" (warm adult), "onyx" (deep/authoritative), "fable" (young/boy/expressive), "ash" (raspy/strong), "verse" (dynamic/youthful), "cedar" (grounded/mature). ` +
+      `- NEVER assign a male voice to a female character, and NEVER assign a female voice to a male character! ` +
+      `- DO NOT assume high "pitchHz" means female: boys and young male anime/cartoon characters often have high pitch (>=180Hz). Determine gender and age (adult vs child) primarily from dialogue context, names, family terms, and relationships; use "pitchHz" only as a secondary tone clue (e.g., deeper adult male vs younger boy). ` +
+      `Assign each distinct character a consistent name (actual character name if mentioned or inferred from Wiki/RAG, or "Kadın 1", "Erkek 1", "Doktor", etc. only for truly unnamed extras) and reuse the exact same speaker name and voice from knownCharacters. ` +
+      `Also write a concise English TTS delivery instruction ("speakingStyle", 2-6 words, e.g. "Speak calmly and warmly", "Speak urgently and tensely", "Whisper nervously"). ` +
+      `Return ONLY raw valid JSON (no markdown fences) in this exact shape: ` +
+      `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova","speakingStyle":"Speak urgently"}]}.`;
+    const userPayloadStr = JSON.stringify(userAnalysisPayload);
+    const startedAt = Date.now();
+    const analyzeContextCounts = {
+      previous: ragContext?.previousLines?.length ?? 0,
+      knownCharacters: knownCharacters.length,
+      seriesCast: seriesCast?.length ?? 0
+    };
+
     const body: Record<string, unknown> = {
       model: cfg.model,
       temperature: 0.2,
       messages: [
-        {
-          role: 'system',
-          content:
-            `You are an expert dubbing casting director and voice director. ` +
-            `Given sequential subtitle lines (with real neural voice-embedding speaker clusters "voiceCluster" and optional acoustic pitch "pitchHz" measured from the original video audio) and already-identified characters, infer WHO is speaking each line, their gender, and whether they are an adult or a child. ` +
-            `CRITICAL SPEAKER & GENDER RULES: ` +
-            `- VOICE CLUSTER RULE: Lines sharing the same "voiceCluster" (e.g. "SPK_1") were acoustically verified by a 512-dim CAM++ speaker embedding model to be the EXACT SAME PERSON. Always assign the exact same speaker name, gender, and voice to all lines with the same "voiceCluster"! ` +
-            `- DISTINCT VOICE CLUSTER RULE: Different "voiceCluster" IDs (e.g. "SPK_1" vs "SPK_2" vs "SPK_3") are acoustically DIFFERENT PEOPLE with distinct voices. NEVER assign the same generic speaker name (like "Erkek 1" or "Kadın 1") to two different "voiceCluster" IDs! Give each distinct cluster its own unique character name (actual name if known, or distinct labels like "Erkek 1", "Erkek 2", "Çocuk Erkek 1", "Kadın 1", "Kız Çocuk 1") and vary their voices ("echo" vs "onyx" vs "fable"; "nova" vs "shimmer" vs "alloy"). ` +
-            `- If a line includes "matchedVoiceprint" (matched from a previous episode's saved voiceprint), strongly prefer reusing that exact character name. ` +
-            seriesCastRule +
-            nonDialogueRule +
-            `- FEMALE voices ONLY: "nova" (natural adult), "shimmer" (young/energetic), "alloy" (calm/neutral), "coral" (warm/friendly), "sage" (mature/wise), "marin" (clear/young), "ballad" (soft/emotional). ` +
-            `- MALE voices ONLY: "echo" (warm adult), "onyx" (deep/authoritative), "fable" (young/boy/expressive), "ash" (raspy/strong), "verse" (dynamic/youthful), "cedar" (grounded/mature). ` +
-            `- NEVER assign a male voice to a female character, and NEVER assign a female voice to a male character! ` +
-            `- DO NOT assume high "pitchHz" means female: boys and young male anime/cartoon characters often have high pitch (>=180Hz). Determine gender and age (adult vs child) primarily from dialogue context, names, family terms, and relationships; use "pitchHz" only as a secondary tone clue (e.g., deeper adult male vs younger boy). ` +
-            `Assign each distinct character a consistent name (actual character name if mentioned or inferred from Wiki/RAG, or "Kadın 1", "Erkek 1", "Doktor", etc. only for truly unnamed extras) and reuse the exact same speaker name and voice from knownCharacters. ` +
-            `Also write a concise English TTS delivery instruction ("speakingStyle", 2-6 words, e.g. "Speak calmly and warmly", "Speak urgently and tensely", "Whisper nervously"). ` +
-            `Return ONLY raw valid JSON (no markdown fences) in this exact shape: ` +
-            `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova","speakingStyle":"Speak urgently"}]}.`
-        },
-        {
-          role: 'user',
-          content: JSON.stringify(userAnalysisPayload)
-        }
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPayloadStr }
       ]
     };
 
@@ -870,6 +1016,21 @@ export class GptService {
     if (!response.ok) {
       const errText = await response.text().catch(() => response.statusText);
       const label = cfg.provider === 'openrouter' ? 'OpenRouter' : 'OpenAI';
+      llmTraceService.record({
+        projectId: this.usageContext.projectId || '_global',
+        projectName: this.usageContext.projectName,
+        stage: 'analyze',
+        provider: cfg.provider,
+        model: cfg.model,
+        segmentIds: items.map((i) => i.id),
+        batchSize: items.length,
+        rag: ragContext?.ragTrace ?? undefined,
+        contextCounts: analyzeContextCounts,
+        systemPrompt,
+        userPayload: userPayloadStr,
+        error: `${label} (${response.status}): ${errText.slice(0, 500)}`,
+        latencyMs: Date.now() - startedAt
+      });
       if (response.status === 429) {
         throw new RateLimitError(
           `${label} hız sınırı (429): ${errText.slice(0, 180)}`,
@@ -883,18 +1044,78 @@ export class GptService {
       choices?: Array<{ message?: { content?: string } }>;
       usage?: ChatCompletionUsagePayload;
     };
-    this.recordChatUsage('analyze', cfg.provider, cfg.model, items.length, data.usage);
+    const usageMetrics = this.recordChatUsage('analyze', cfg.provider, cfg.model, items.length, data.usage);
     const rawContent = data.choices?.[0]?.message?.content;
     if (!rawContent) {
+      llmTraceService.record({
+        projectId: this.usageContext.projectId || '_global',
+        projectName: this.usageContext.projectName,
+        stage: 'analyze',
+        provider: cfg.provider,
+        model: cfg.model,
+        segmentIds: items.map((i) => i.id),
+        batchSize: items.length,
+        rag: ragContext?.ragTrace ?? undefined,
+        contextCounts: analyzeContextCounts,
+        systemPrompt,
+        userPayload: userPayloadStr,
+        error: 'Karakter analizi yanıtı boş döndü.',
+        ...usageMetrics,
+        latencyMs: Date.now() - startedAt
+      });
       throw new Error('Karakter analizi yanıtı boş döndü.');
     }
 
     const parsed = this.parseAnalysisJson(rawContent, itemsById);
     if (parsed) {
+      const savedBySeg: Record<string, unknown> = {};
+      for (const line of parsed.lines) {
+        savedBySeg[line.id] = {
+          speaker: line.speaker,
+          voice: line.voice,
+          speakingStyle: line.speakingStyle
+        };
+      }
+      llmTraceService.record({
+        projectId: this.usageContext.projectId || '_global',
+        projectName: this.usageContext.projectName,
+        stage: 'analyze',
+        provider: cfg.provider,
+        model: cfg.model,
+        segmentIds: items.map((i) => i.id),
+        batchSize: items.length,
+        rag: ragContext?.ragTrace ?? undefined,
+        contextCounts: analyzeContextCounts,
+        systemPrompt,
+        userPayload: userPayloadStr,
+        rawResponse: rawContent,
+        savedOutputs: savedBySeg,
+        fallbackUsed: false,
+        ...usageMetrics,
+        latencyMs: Date.now() - startedAt
+      });
       return parsed;
     }
 
     if (items.length > 1) {
+      llmTraceService.record({
+        projectId: this.usageContext.projectId || '_global',
+        projectName: this.usageContext.projectName,
+        stage: 'analyze',
+        provider: cfg.provider,
+        model: cfg.model,
+        segmentIds: items.map((i) => i.id),
+        batchSize: items.length,
+        rag: ragContext?.ragTrace ?? undefined,
+        contextCounts: analyzeContextCounts,
+        systemPrompt,
+        userPayload: userPayloadStr,
+        rawResponse: rawContent,
+        fallbackUsed: true,
+        error: 'Malformed JSON — batch ikiye bölünüp yeniden denendi.',
+        ...usageMetrics,
+        latencyMs: Date.now() - startedAt
+      });
       const mid = Math.ceil(items.length / 2);
       const left = await this.analyzeCharactersBatch(items.slice(0, mid), knownCharacters, signal, seriesCast, ragContext);
       const mergedKnown = [...knownCharacters];
@@ -910,16 +1131,33 @@ export class GptService {
       };
     }
 
+    const fallbackLine: AnalyzedLineResult = {
+      id: items[0].id,
+      speaker: knownCharacters[0]?.name || 'Konuşmacı 1',
+      voice: knownCharacters[0]?.voice || 'nova',
+      speakingStyle: 'Speak naturally'
+    };
+    llmTraceService.record({
+      projectId: this.usageContext.projectId || '_global',
+      projectName: this.usageContext.projectName,
+      stage: 'analyze',
+      provider: cfg.provider,
+      model: cfg.model,
+      segmentIds: items.map((i) => i.id),
+      batchSize: items.length,
+      rag: ragContext?.ragTrace ?? undefined,
+      contextCounts: analyzeContextCounts,
+      systemPrompt,
+      userPayload: userPayloadStr,
+      rawResponse: rawContent,
+      savedOutputs: { [fallbackLine.id]: fallbackLine },
+      fallbackUsed: true,
+      ...usageMetrics,
+      latencyMs: Date.now() - startedAt
+    });
     return {
       characters: knownCharacters,
-      lines: [
-        {
-          id: items[0].id,
-          speaker: knownCharacters[0]?.name || 'Konuşmacı 1',
-          voice: knownCharacters[0]?.voice || 'nova',
-          speakingStyle: 'Speak naturally'
-        }
-      ]
+      lines: [fallbackLine]
     };
   }
 

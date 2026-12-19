@@ -91,6 +91,15 @@
               </button>
 
               <button
+                (click)="openTraceInspector()"
+                class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.03] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] text-slate-300 hover:text-white font-medium transition cursor-pointer"
+                title="Projedeki tüm LLM ve RAG iz kayıtlarını incele"
+              >
+                <ng-icon name="matSearch" class="text-xs"></ng-icon>
+                <span>İzler</span>
+              </button>
+
+              <button
                 (click)="store.addSegment()"
                 class="flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-sky-500/12 hover:bg-sky-500/22 border border-sky-400/25 text-[11px] text-sky-300 font-medium cursor-pointer"
                 title="Playhead konumuna yeni replik ekle"
@@ -240,6 +249,14 @@
                   </div>
 
                   <div class="flex items-center gap-1.5">
+                    <button
+                      (click)="$event.stopPropagation(); openTraceInspector(seg.id, idx + 1)"
+                      class="p-0.5 rounded text-slate-500 hover:text-indigo-300 hover:bg-indigo-500/15 transition cursor-pointer"
+                      title="Bu repliğin LLM & RAG iz kayıtlarını incele"
+                    >
+                      <ng-icon name="matSearch" class="text-sm"></ng-icon>
+                    </button>
+
                     @if (seg.translatedText.trim() && !isKeepOriginalText(seg.translatedText)) {
                       <button
                         (click)="$event.stopPropagation(); store.synthesizePartialDub([seg.id])"
@@ -599,3 +616,310 @@
     }
   }
 </aside>
+
+<!-- LLM & RAG Trace Inspector Modal -->
+@if (traceModalOpen()) {
+  <div
+    class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    (click)="closeTraceInspector()"
+  >
+    <div
+      class="w-full max-w-5xl max-h-[86vh] rounded-2xl bg-[#0c1220] border border-white/[0.12] shadow-2xl flex flex-col overflow-hidden"
+      (click)="$event.stopPropagation()"
+    >
+      <!-- Header -->
+      <div class="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-3 bg-[#0f1628]">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <ng-icon name="matSearch" class="text-base text-indigo-300 shrink-0"></ng-icon>
+          <h3 class="text-sm font-semibold text-white truncate">
+            LLM &amp; RAG İz İnceleyici
+            @if (traceSegmentId()) {
+              <span class="ml-1.5 font-mono-code text-xs text-indigo-300">
+                #{{ traceSegmentIndex() }} · {{ traceSegmentId() }}
+              </span>
+            } @else {
+              <span class="ml-1.5 text-xs font-normal text-slate-400">Proje Geneli</span>
+            }
+          </h3>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          @for (st of ['all', 'translate', 'analyze', 'shorten']; track st) {
+            <button
+              (click)="setTraceStageFilter($any(st))"
+              class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+              [ngClass]="traceStageFilter() === st
+                ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40'
+                : 'bg-white/[0.04] text-slate-400 hover:text-white border border-transparent'"
+            >
+              {{ st === 'all' ? 'Tümü' : stageLabel($any(st)) }}
+            </button>
+          }
+
+          @if (traceEntries().length > 0 && !traceSegmentId()) {
+            <button
+              (click)="clearProjectTraces()"
+              class="ml-2 px-2 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-[11px] text-rose-300 transition cursor-pointer"
+              title="Bu projenin tüm iz kayıtlarını temizle"
+            >
+              Temizle
+            </button>
+          }
+
+          <button
+            (click)="closeTraceInspector()"
+            class="ml-1 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+            aria-label="Kapat"
+          >
+            <ng-icon name="matClose" class="text-base"></ng-icon>
+          </button>
+        </div>
+      </div>
+
+      <!-- Body -->
+      <div class="flex-1 min-h-0 flex overflow-hidden">
+        @if (traceLoading()) {
+          <div class="flex-1 flex items-center justify-center p-10 text-xs text-slate-400">
+            İz kayıtları yükleniyor...
+          </div>
+        } @else if (traceEntries().length === 0) {
+          <div class="flex-1 flex flex-col items-center justify-center p-10 text-center gap-2">
+            <p class="text-sm text-slate-300 font-medium">Henüz kayıtlı LLM / RAG izi bulunamadı.</p>
+            <p class="text-xs text-slate-500 max-w-md">
+              Yeni bir çeviri, karakter analizi veya AI kısaltma çalıştırdığınızda RAG sorguları, skorlar,
+              aktif kurallar ve model yanıtları otomatik olarak buraya kaydedilir.
+            </p>
+          </div>
+        } @else {
+          <!-- Left List -->
+          <div class="w-72 shrink-0 border-r border-white/[0.08] overflow-y-auto p-2 space-y-1.5 bg-black/20">
+            @for (tr of traceEntries(); track tr.id) {
+              <button
+                (click)="selectedTraceId.set(tr.id)"
+                class="w-full text-left p-2.5 rounded-xl border transition cursor-pointer"
+                [ngClass]="selectedTrace()?.id === tr.id
+                  ? 'bg-indigo-500/15 border-indigo-400/45'
+                  : 'bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.05]'"
+              >
+                <div class="flex items-center justify-between gap-1.5 mb-1">
+                  <span
+                    class="text-[10px] font-semibold px-1.5 py-0.5 rounded"
+                    [ngClass]="{
+                      'bg-sky-500/20 text-sky-200': tr.stage === 'translate',
+                      'bg-violet-500/20 text-violet-200': tr.stage === 'analyze',
+                      'bg-amber-500/20 text-amber-200': tr.stage === 'shorten',
+                      'bg-emerald-500/20 text-emerald-200': tr.stage === 'combined'
+                    }"
+                  >
+                    {{ stageLabel(tr.stage) }} · {{ tr.batchSize }} satır
+                  </span>
+                  <span class="font-mono-code text-[10px] text-slate-500">{{ formatTraceTime(tr.ts) }}</span>
+                </div>
+
+                <div class="text-[11px] text-slate-200 font-mono-code truncate" [title]="tr.model">
+                  {{ tr.model }}
+                </div>
+
+                <div class="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
+                  @if (tr.rag) {
+                    <span
+                      class="px-1.5 py-0.5 rounded font-medium"
+                      [ngClass]="{
+                        'bg-emerald-500/15 text-emerald-300': tr.rag.hitCount > 0,
+                        'bg-amber-500/15 text-amber-300': tr.rag.mode === 'no-hit',
+                        'bg-slate-700/40 text-slate-400': tr.rag.mode === 'disabled'
+                      }"
+                    >
+                      {{ ragModeLabel(tr.rag.mode) }}@if (tr.rag.hitCount > 0) { ({{ tr.rag.hitCount }}) }
+                    </span>
+                  }
+                  @if (tr.fallbackUsed) {
+                    <span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">Fallback</span>
+                  }
+                  @if (tr.error) {
+                    <span class="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200">Hata</span>
+                  }
+                  <span class="text-slate-500 font-mono-code ml-auto">{{ formatCost(tr.costUsd) }}</span>
+                </div>
+              </button>
+            }
+          </div>
+
+          <!-- Right Detail -->
+          @if (selectedTrace(); as tr) {
+            <div class="flex-1 overflow-y-auto p-4 space-y-4">
+              <!-- Summary strip -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Model</div>
+                  <div class="text-xs font-mono-code text-slate-100 truncate mt-0.5" [title]="tr.model">
+                    {{ tr.model }}
+                  </div>
+                  <div class="text-[10px] text-slate-500">{{ tr.provider }}</div>
+                </div>
+                <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Token</div>
+                  <div class="text-xs font-mono-code text-slate-100 mt-0.5">
+                    {{ tr.promptTokens ?? 0 }} in / {{ tr.completionTokens ?? 0 }} out
+                  </div>
+                  @if (tr.reasoningTokens) {
+                    <div class="text-[10px] text-amber-300">reasoning: {{ tr.reasoningTokens }}</div>
+                  }
+                </div>
+                <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Maliyet</div>
+                  <div class="text-xs font-mono-code text-emerald-300 mt-0.5">{{ formatCost(tr.costUsd) }}</div>
+                  <div class="text-[10px] text-slate-500">{{ tr.latencyMs ? tr.latencyMs + ' ms' : '—' }}</div>
+                </div>
+                <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Bağlam</div>
+                  <div class="text-xs text-slate-200 mt-0.5">
+                    {{ tr.batchSize }} satır
+                    @if (tr.contextCounts?.previous) { · {{ tr.contextCounts?.previous }} önce }
+                    @if (tr.contextCounts?.next) { · {{ tr.contextCounts?.next }} sonra }
+                  </div>
+                  @if (tr.contextCounts?.seriesCast) {
+                    <div class="text-[10px] text-slate-500">Wiki Cast: {{ tr.contextCounts?.seriesCast }}</div>
+                  }
+                </div>
+              </div>
+
+              @if (tr.error) {
+                <div class="p-3 rounded-xl bg-rose-500/12 border border-rose-400/30 text-xs text-rose-200">
+                  <strong>Hata / Uyarı:</strong> {{ tr.error }}
+                </div>
+              }
+
+              <!-- Saved Output for this segment -->
+              @if (formatTraceOutputForSegment(tr); as segOut) {
+                <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-400/25">
+                  <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-semibold mb-1">
+                    Kaydedilen Çıktı (Segment #{{ traceSegmentIndex() }})
+                  </div>
+                  <pre class="text-xs text-emerald-100 whitespace-pre-wrap font-sans">{{ segOut }}</pre>
+                </div>
+              }
+
+              <!-- RAG Block -->
+              <div class="p-3 rounded-xl bg-white/[0.025] border border-white/[0.08] space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-semibold text-slate-200">RAG &amp; Seri Hafızası</span>
+                  @if (tr.rag) {
+                    <span
+                      class="text-[10px] px-2 py-0.5 rounded font-medium"
+                      [ngClass]="{
+                        'bg-emerald-500/15 text-emerald-300': tr.rag.hitCount > 0,
+                        'bg-amber-500/15 text-amber-300': tr.rag.mode === 'no-hit',
+                        'bg-slate-700/50 text-slate-400': tr.rag.mode === 'disabled'
+                      }"
+                    >
+                      {{ ragModeLabel(tr.rag.mode) }}
+                      @if (tr.rag.seriesName) { · {{ tr.rag.seriesName }} }
+                      @if (tr.rag.volumeTag) { ({{ tr.rag.volumeTag }}) }
+                    </span>
+                  }
+                </div>
+
+                @if (tr.rag && tr.rag.mode !== 'disabled') {
+                  <div>
+                    <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1">RAG Sorgusu</div>
+                    <p class="text-[11px] font-mono-code text-slate-300 bg-black/35 border border-white/[0.06] rounded-lg p-2 max-h-24 overflow-y-auto whitespace-pre-wrap">
+                      {{ tr.rag.query || '—' }}
+                    </p>
+                  </div>
+
+                  @if (tr.rag.wikiCharacters.length > 0) {
+                    <div>
+                      <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1">
+                        Enjekte Edilen Wiki Karakterleri ({{ tr.rag.wikiCharacters.length }})
+                      </div>
+                      <div class="flex flex-wrap gap-1">
+                        @for (wc of tr.rag.wikiCharacters; track wc) {
+                          <span class="text-[10px] px-2 py-0.5 rounded bg-violet-500/15 border border-violet-400/25 text-violet-200">
+                            {{ wc }}
+                          </span>
+                        }
+                      </div>
+                    </div>
+                  }
+
+                  @if (tr.rag.hits.length > 0) {
+                    <div class="space-y-1.5">
+                      <div class="text-[10px] uppercase tracking-wider text-slate-500">
+                        Dönen &amp; Modele Gönderilen Pasajlar ({{ tr.rag.hits.length }})
+                      </div>
+                      @for (hit of tr.rag.hits; track hit.chunkId) {
+                        <div class="p-2.5 rounded-lg bg-black/35 border border-white/[0.07] space-y-1">
+                          <div class="flex items-center justify-between gap-2 text-[10px]">
+                            <span class="font-semibold text-sky-300 truncate">
+                              {{ hit.docTitle }}
+                              @if (hit.volumeTag) { <span class="text-slate-400">({{ hit.volumeTag }})</span> }
+                            </span>
+                            <span class="font-mono-code text-emerald-300 shrink-0">
+                              skor: {{ hit.score }} · {{ hit.chunkId }}
+                            </span>
+                          </div>
+                          <p class="text-[11px] text-slate-300 whitespace-pre-wrap leading-relaxed">{{ hit.snippet }}</p>
+                        </div>
+                      }
+                    </div>
+                  } @else {
+                    <div class="p-2.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-[11px] text-amber-200">
+                      Bu sorgu için LN RAG eşleşmesi bulunamadı (no-hit).
+                    </div>
+                  }
+                } @else {
+                  <p class="text-[11px] text-slate-500">Bu çağrıda Seri Hafızası / RAG bağlı değildi.</p>
+                }
+              </div>
+
+              <!-- Active Rules -->
+              @if (tr.activeRules && tr.activeRules.length > 0) {
+                <div class="p-3 rounded-xl bg-white/[0.025] border border-white/[0.08]">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1.5">
+                    Modele Gönderilen Aktif Kurallar ({{ tr.activeRules.length }})
+                  </div>
+                  <div class="flex flex-wrap gap-1.5">
+                    @for (r of tr.activeRules; track r.id) {
+                      <span class="text-[10px] px-2 py-0.5 rounded bg-sky-500/12 border border-sky-400/25 text-sky-200">
+                        {{ r.title }}
+                      </span>
+                    }
+                  </div>
+                </div>
+              }
+
+              <!-- Collapsible Raw Data -->
+              @if (tr.rawResponse) {
+                <details class="rounded-xl bg-white/[0.02] border border-white/[0.07] overflow-hidden">
+                  <summary class="px-3 py-2 text-xs font-medium text-slate-300 cursor-pointer hover:bg-white/[0.04]">
+                    Ham LLM Yanıtı
+                  </summary>
+                  <pre class="p-3 text-[11px] font-mono-code text-slate-300 bg-black/40 border-t border-white/[0.06] overflow-x-auto max-h-64 whitespace-pre-wrap">{{ tr.rawResponse }}</pre>
+                </details>
+              }
+
+              @if (tr.systemPrompt) {
+                <details class="rounded-xl bg-white/[0.02] border border-white/[0.07] overflow-hidden">
+                  <summary class="px-3 py-2 text-xs font-medium text-slate-300 cursor-pointer hover:bg-white/[0.04]">
+                    Sistem Prompt'u
+                  </summary>
+                  <pre class="p-3 text-[11px] font-mono-code text-slate-400 bg-black/40 border-t border-white/[0.06] overflow-x-auto max-h-56 whitespace-pre-wrap">{{ tr.systemPrompt }}</pre>
+                </details>
+              }
+
+              @if (tr.userPayload) {
+                <details class="rounded-xl bg-white/[0.02] border border-white/[0.07] overflow-hidden">
+                  <summary class="px-3 py-2 text-xs font-medium text-slate-300 cursor-pointer hover:bg-white/[0.04]">
+                    Gönderilen User Payload (JSON)
+                  </summary>
+                  <pre class="p-3 text-[11px] font-mono-code text-slate-400 bg-black/40 border-t border-white/[0.06] overflow-x-auto max-h-64 whitespace-pre-wrap">{{ tr.userPayload }}</pre>
+                </details>
+              }
+            </div>
+          }
+        }
+      </div>
+    </div>
+  </div>
+}

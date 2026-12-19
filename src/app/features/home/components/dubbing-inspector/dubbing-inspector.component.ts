@@ -16,6 +16,8 @@ import {
   matSubtitles
 } from '@ng-icons/material-icons/baseline';
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
+import { ElectronBridgeService } from '../../../../core/services/electron-bridge.service';
+import type { LlmTraceEntry, LlmTraceStage } from '../../../../../../electron/services/llm-trace.service';
 import {
   AI_VOICES,
   SegmentStatus,
@@ -47,9 +49,25 @@ import { VoiceVectorMapComponent } from '../voice-vector-map/voice-vector-map.co
 })
 export class DubbingInspectorComponent {
   readonly store = inject(WorkspaceStoreService);
+  private readonly bridge = inject(ElectronBridgeService);
   readonly voices = AI_VOICES;
   readonly formatShortTime = formatShortTime;
   readonly isKeepOriginalText = isKeepOriginalText;
+
+  // LLM & RAG Trace Inspector Modal State
+  readonly traceModalOpen = signal<boolean>(false);
+  readonly traceLoading = signal<boolean>(false);
+  readonly traceSegmentId = signal<string | null>(null);
+  readonly traceSegmentIndex = signal<number | null>(null);
+  readonly traceStageFilter = signal<'all' | LlmTraceStage>('all');
+  readonly traceEntries = signal<LlmTraceEntry[]>([]);
+  readonly selectedTraceId = signal<string | null>(null);
+  readonly selectedTrace = computed<LlmTraceEntry | null>(() => {
+    const list = this.traceEntries();
+    if (list.length === 0) return null;
+    const sel = this.selectedTraceId();
+    return list.find((t) => t.id === sel) ?? list[0];
+  });
 
   readonly followPlayhead = signal<boolean>(true);
   readonly searchQuery = signal<string>('');
@@ -253,5 +271,109 @@ export class DubbingInspectorComponent {
     if (!bytes) return '—';
     const mb = bytes / (1024 * 1024);
     return `${mb.toFixed(1)} MB`;
+  }
+
+  async openTraceInspector(segmentId?: string, segmentIndex?: number): Promise<void> {
+    this.traceSegmentId.set(segmentId ?? null);
+    this.traceSegmentIndex.set(segmentIndex ?? null);
+    this.traceStageFilter.set('all');
+    this.traceModalOpen.set(true);
+    await this.loadTraces();
+  }
+
+  closeTraceInspector(): void {
+    this.traceModalOpen.set(false);
+  }
+
+  async setTraceStageFilter(stage: 'all' | LlmTraceStage): Promise<void> {
+    this.traceStageFilter.set(stage);
+    await this.loadTraces();
+  }
+
+  async loadTraces(): Promise<void> {
+    const projectId = this.store.activeProject().id;
+    this.traceLoading.set(true);
+    try {
+      const stage = this.traceStageFilter();
+      const rows = await this.bridge.llmTraceQuery({
+        projectId,
+        segmentId: this.traceSegmentId() || undefined,
+        stage: stage === 'all' ? undefined : stage,
+        limit: 40
+      });
+      this.traceEntries.set(rows);
+      this.selectedTraceId.set(rows[0]?.id ?? null);
+    } finally {
+      this.traceLoading.set(false);
+    }
+  }
+
+  async clearProjectTraces(): Promise<void> {
+    const projectId = this.store.activeProject().id;
+    await this.bridge.llmTraceClear(projectId);
+    this.traceEntries.set([]);
+    this.selectedTraceId.set(null);
+  }
+
+  stageLabel(stage: LlmTraceStage): string {
+    switch (stage) {
+      case 'translate':
+        return 'Çeviri';
+      case 'analyze':
+        return 'Karakter';
+      case 'shorten':
+        return 'Kısaltma';
+      case 'combined':
+        return 'Birleşik';
+    }
+  }
+
+  ragModeLabel(mode?: string): string {
+    switch (mode) {
+      case 'hybrid':
+        return 'Hybrid RAG';
+      case 'bm25':
+        return 'BM25 RAG';
+      case 'wiki-chapter':
+        return 'Wiki Chapter';
+      case 'episode-span':
+        return 'Episode Span';
+      case 'cache-hit':
+        return 'Cache Hit';
+      case 'no-hit':
+        return 'RAG Eşleşme Yok';
+      default:
+        return 'Seri Bağlı Değil';
+    }
+  }
+
+  formatTraceTime(ts: number): string {
+    try {
+      return new Date(ts).toLocaleTimeString('tr-TR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    } catch {
+      return '';
+    }
+  }
+
+  formatTraceOutputForSegment(trace: LlmTraceEntry): string | null {
+    const segId = this.traceSegmentId();
+    if (!segId || !trace.savedOutputs || !(segId in trace.savedOutputs)) return null;
+    const val = trace.savedOutputs[segId];
+    if (typeof val === 'string') return val;
+    try {
+      return JSON.stringify(val, null, 2);
+    } catch {
+      return String(val);
+    }
+  }
+
+  formatCost(cost?: number): string {
+    if (typeof cost !== 'number' || !Number.isFinite(cost)) return '—';
+    if (cost === 0) return '$0';
+    return `$${cost < 0.01 ? cost.toFixed(5) : cost.toFixed(4)}`;
   }
 }

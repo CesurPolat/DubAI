@@ -41,6 +41,10 @@ import type {
   UsageQueryFilter
 } from '../../../../electron/services/usage-ledger.service';
 import type {
+  LlmTraceEntry,
+  LlmTraceQuery
+} from '../../../../electron/services/llm-trace.service';
+import type {
   MangaColorizeRequest,
   MangaColorizeResult,
   MangaExportPageItem,
@@ -691,6 +695,21 @@ export class ElectronBridgeService {
       return window.API.OnUsageUpdated(cb);
     }
     return () => {};
+  }
+
+  // LLM & RAG Trace Inspector
+  async llmTraceQuery(filter: LlmTraceQuery): Promise<LlmTraceEntry[]> {
+    if (this.isElectron && typeof window.API.LlmTraceQuery === 'function') {
+      return window.API.LlmTraceQuery(filter);
+    }
+    return [];
+  }
+
+  async llmTraceClear(projectId: string): Promise<boolean> {
+    if (this.isElectron && typeof window.API.LlmTraceClear === 'function') {
+      return window.API.LlmTraceClear(projectId);
+    }
+    return false;
   }
 
   private requireElectron(featureName: string): void {

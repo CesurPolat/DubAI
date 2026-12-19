@@ -10,6 +10,7 @@ import { MangaService } from './services/manga.service';
 import { SeriesBrainService } from './services/series-brain.service';
 import { McpServerService } from './services/mcp-server.service';
 import { usageLedger } from './services/usage-ledger.service';
+import { llmTraceService } from './services/llm-trace.service';
 
 let mcpServerService: McpServerService | null = null;
 
@@ -119,6 +120,7 @@ function createWindow() {
 
   new SetupService();
   usageLedger.attachWebContents(win.webContents);
+  llmTraceService.attachWebContents(win.webContents);
   const webInstallationService = new WebInstallationService(win.webContents);
   const seriesBrainService = new SeriesBrainService(win.webContents);
   const dubbingService = new DubbingService(win.webContents, seriesBrainService);

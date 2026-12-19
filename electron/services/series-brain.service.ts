@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { ConfigService } from './config.service';
 import { estimateLlmCostUsd, usageLedger } from './usage-ledger.service';
+import type { LlmTraceRagInfo } from './llm-trace.service';
 
 export interface SeriesDocumentMeta {
   id: string;
@@ -1173,15 +1174,31 @@ export class SeriesBrainService {
    * - Active speakers / mentioned characters resolved directly from Wiki (gender, personality, relations)
    * - Top-3 LN RAG passages matching the batch dialogue
    */
-  async buildAnimeTranslationContext(
+  async buildAnimeTranslationContextWithTrace(
     seriesId: string,
     batchText: string,
     speakerNames: string[],
     volumeTag?: string
-  ): Promise<SeriesAnimeTranslationContext | null> {
+  ): Promise<{ context: SeriesAnimeTranslationContext | null; ragTrace: LlmTraceRagInfo }> {
+    const queryText = batchText.slice(0, 1200);
     const series = this.getSeries(seriesId);
-    if (!series) return null;
+    if (!series) {
+      return {
+        context: null,
+        ragTrace: {
+          seriesId,
+          volumeTag,
+          query: queryText,
+          mode: 'disabled',
+          hitCount: 0,
+          hits: [],
+          sentPassages: [],
+          wikiCharacters: []
+        }
+      };
+    }
 
+    const startedAt = Date.now();
     const wikiNodes = this.loadWikiGraph(series);
     const lowerText = batchText.toLowerCase();
     const speakerSet = new Set(speakerNames.map((s) => s.trim().toLowerCase()).filter(Boolean));
@@ -1232,22 +1249,61 @@ export class SeriesBrainService {
         : {})
     }));
 
-    const ragHits = await this.queryRag(seriesId, batchText.slice(0, 1200), 3, volumeTag);
+    const ragHits = await this.queryRag(seriesId, queryText, 3, volumeTag);
     const ragPassages = ragHits.map((h) => ({
       docTitle: h.docTitle,
       ...(h.volumeTag ? { volumeTag: h.volumeTag } : {}),
       text: h.text.slice(0, 600)
     }));
 
+    const ragMode = ragHits.length > 0 ? ragHits[0].mode : 'no-hit';
+    const ragTrace: LlmTraceRagInfo = {
+      seriesId: series.id,
+      seriesName: series.name,
+      ...(volumeTag ? { volumeTag } : {}),
+      query: queryText,
+      mode: ragMode,
+      hitCount: ragHits.length,
+      hits: ragHits.map((h) => ({
+        chunkId: h.chunkId,
+        docTitle: h.docTitle,
+        ...(h.volumeTag ? { volumeTag: h.volumeTag } : {}),
+        score: h.score,
+        mode: h.mode,
+        snippet: h.text.slice(0, 400)
+      })),
+      sentPassages: ragPassages,
+      wikiCharacters: matchedChars.map((c) => c.name),
+      latencyMs: Date.now() - startedAt
+    };
+
     if (matchedChars.length === 0 && ragPassages.length === 0) {
-      return null;
+      return { context: null, ragTrace };
     }
 
     return {
-      seriesName: series.name,
-      characters: matchedChars,
-      ragPassages
+      context: {
+        seriesName: series.name,
+        characters: matchedChars,
+        ragPassages
+      },
+      ragTrace
     };
+  }
+
+  async buildAnimeTranslationContext(
+    seriesId: string,
+    batchText: string,
+    speakerNames: string[],
+    volumeTag?: string
+  ): Promise<SeriesAnimeTranslationContext | null> {
+    const res = await this.buildAnimeTranslationContextWithTrace(
+      seriesId,
+      batchText,
+      speakerNames,
+      volumeTag
+    );
+    return res.context;
   }
 
   private loadVisualCatalogEntries(series: SeriesProfile): Array<{
