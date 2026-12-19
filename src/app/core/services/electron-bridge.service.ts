@@ -2,12 +2,14 @@ import { Injectable } from '@angular/core';
 import type { Content } from '../../../../electron/DTOs/content';
 import type {
   AnalyzeCharactersRequest,
+  EstimateStudioActionRequest,
   ExportSrtRequest,
   ExportVideoRequest,
   PartialDubRequest,
   PartialDubResult,
   SeparateVocalsRequest,
   SeparateVocalsResult,
+  StudioActionCostEstimate,
   SynthesizeDubRequest,
   SynthesizeDubResult,
   TranslatedSegmentDTO,
@@ -260,6 +262,15 @@ export class ElectronBridgeService {
   async separateVocals(req: SeparateVocalsRequest): Promise<SeparateVocalsResult> {
     this.requireElectron('UVR ses ayrıştırma');
     return window.API.SeparateVocals(req);
+  }
+
+  async estimateStudioActionCost(
+    req: EstimateStudioActionRequest
+  ): Promise<StudioActionCostEstimate | null> {
+    if (this.isElectron && typeof window.API.EstimateStudioActionCost === 'function') {
+      return window.API.EstimateStudioActionCost(req);
+    }
+    return null;
   }
 
   async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {

@@ -148,10 +148,13 @@ export class PreviewStageComponent {
         }
       }
 
+      let didSeekVideo = false;
       if (videoEl) {
         videoEl.playbackRate = rate;
-        if (Math.abs(videoEl.currentTime - time) > 0.35) {
+        const videoThreshold = playing ? 0.35 : 0.02;
+        if (Math.abs(videoEl.currentTime - time) > videoThreshold) {
           videoEl.currentTime = time;
+          didSeekVideo = true;
         }
 
         videoEl.muted = videoVol === 0;
@@ -164,16 +167,20 @@ export class PreviewStageComponent {
         }
       }
 
+      const refTime = videoEl ? (didSeekVideo ? time : videoEl.currentTime) : time;
+      const audioDriftThreshold = playing && !didSeekVideo ? 0.12 : 0.02;
+
       if (instEl) {
         instEl.playbackRate = rate;
-        if (Math.abs(instEl.currentTime - time) > 0.35) {
-          instEl.currentTime = time;
+        const instTarget = Number.isFinite(instEl.duration) ? Math.min(refTime, instEl.duration) : refTime;
+        if (Math.abs(instEl.currentTime - instTarget) > audioDriftThreshold) {
+          instEl.currentTime = instTarget;
         }
 
         instEl.muted = instVol === 0;
         instEl.volume = instVol;
 
-        if (playing && instEl.paused && time < (instEl.duration || Infinity)) {
+        if (playing && instEl.paused && refTime < (instEl.duration || Infinity)) {
           instEl.play().catch(() => {});
         } else if (!playing && !instEl.paused) {
           instEl.pause();
@@ -182,14 +189,15 @@ export class PreviewStageComponent {
 
       if (dubEl) {
         dubEl.playbackRate = rate;
-        if (Math.abs(dubEl.currentTime - time) > 0.35) {
-          dubEl.currentTime = time;
+        const dubTarget = Number.isFinite(dubEl.duration) ? Math.min(refTime, dubEl.duration) : refTime;
+        if (Math.abs(dubEl.currentTime - dubTarget) > audioDriftThreshold) {
+          dubEl.currentTime = dubTarget;
         }
 
         dubEl.muted = dubVol === 0;
         dubEl.volume = dubVol;
 
-        if (playing && dubEl.paused && time < (dubEl.duration || Infinity)) {
+        if (playing && dubEl.paused && refTime < (dubEl.duration || Infinity)) {
           dubEl.play().catch(() => {});
         } else if (!playing && !dubEl.paused) {
           dubEl.pause();

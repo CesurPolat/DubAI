@@ -23,6 +23,13 @@ import {
   VoiceCatalogStatus
 } from './voice-calibration.service';
 import type { SeriesBrainService } from './series-brain.service';
+import { fetchOpenRouterLlmCatalog, fetchOpenRouterTtsCatalog } from './setup.service';
+import {
+  PricingSource,
+  estimateLlmCostUsd,
+  estimateTtsCostUsd,
+  usageLedger
+} from './usage-ledger.service';
 
 const execFilePromise = promisify(execFile);
 
@@ -170,6 +177,44 @@ export interface ExportSrtRequest {
   defaultFileName: string;
 }
 
+export interface EstimateStudioActionRequest {
+  mode: 'translate' | 'analyze' | 'dub';
+  projectId: string;
+  hasSeriesContext?: boolean;
+  segments: Array<{
+    id: string;
+    start: number;
+    end: number;
+    originalText: string;
+    translatedText: string;
+    speaker?: string;
+    voice?: string;
+    speakingStyle?: string;
+  }>;
+}
+
+export interface StudioActionCostEstimate {
+  mode: 'translate' | 'analyze' | 'dub';
+  provider: string;
+  model: string;
+  isFree: boolean;
+  totalSegments: number;
+  billableSegments: number;
+  cachedSegments: number;
+  skippedSegments: number;
+  billableChars: number;
+  estimatedPromptTokens: number;
+  estimatedCompletionTokens: number;
+  estimatedCostUsd: number;
+  costPerUnitUsd: number;
+  priceSource: PricingSource;
+  priceDetail: string;
+  remainingCreditsUsd: number | null;
+  insufficientCredits: boolean;
+  isReasoningRisk: boolean;
+  warning?: string;
+}
+
 export interface PipelineProgressEvent {
   stage: string;
   label: string;
@@ -296,6 +341,9 @@ export class DubbingService {
     );
     ipcMain.handle('autoMatchClusterVoices', (_e, clusters: ClusterMatchInput[]) =>
       this.autoMatchClusterVoices(clusters)
+    );
+    ipcMain.handle('estimateStudioActionCost', (_e, req: EstimateStudioActionRequest) =>
+      this.estimateStudioActionCost(req)
     );
   }
 
@@ -845,7 +893,7 @@ export class DubbingService {
     const clampedMax = Math.max(400, Math.min(180000, Math.round(maxSamples)));
     const cacheKey = crypto
       .createHash('sha1')
-      .update(`v3|${timelineSec}|${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}|${clampedMax}`)
+      .update(`v4|${timelineSec}|${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}|${clampedMax}`)
       .digest('hex');
     const cachePath = path.join(this.getWaveformCacheDir(), `${cacheKey}.json`);
 
@@ -873,6 +921,8 @@ export class DubbingService {
           'error',
           '-i',
           filePath,
+          '-map',
+          '0:a:0',
           '-vn',
           '-ac',
           '1',
@@ -1163,6 +1213,8 @@ export class DubbingService {
           'error',
           '-i',
           filePath,
+          '-map',
+          '0:a:0',
           '-vn',
           '-ac',
           '1',
@@ -2158,6 +2210,292 @@ export class DubbingService {
     return Math.max(0.55, Math.min(rawDur, Math.round(activeSpan * 10) / 10));
   }
 
+  async estimateStudioActionCost(
+    req: EstimateStudioActionRequest
+  ): Promise<StudioActionCostEstimate> {
+    const segments = Array.isArray(req.segments) ? req.segments : [];
+    const totalSegments = segments.length;
+
+    const getRemainingCredits = async (provider: string): Promise<number | null> => {
+      if (provider !== 'openrouter') return null;
+      try {
+        const credits = await usageLedger.getOpenRouterCredits();
+        if (!credits.ok) return null;
+        if (typeof credits.keyLimitRemaining === 'number' && Number.isFinite(credits.keyLimitRemaining)) {
+          return Math.min(credits.remainingCredits, credits.keyLimitRemaining);
+        }
+        return credits.remainingCredits;
+      } catch {
+        return null;
+      }
+    };
+
+    if (req.mode === 'dub') {
+      const ttsProvider =
+        ConfigService.get('ttsProvider') || ConfigService.get('aiProvider') || 'openai';
+      const isOpenRouter = ttsProvider === 'openrouter';
+      const model = isOpenRouter
+        ? (ConfigService.get('openRouterTtsModel') || 'openai/gpt-4o-mini-tts-2025-12-15').trim()
+        : 'tts-1';
+      const { cacheSalt } = this.gptService.getActiveTtsSignature();
+      const cacheDir = this.getSharedTtsCacheDir();
+      const indexPath = path.join(cacheDir, 'text_index.json');
+      let textIndex: Record<string, string> = {};
+      try {
+        if (fs.existsSync(indexPath)) {
+          textIndex = JSON.parse(fs.readFileSync(indexPath, 'utf-8')) as Record<string, string>;
+        }
+      } catch {
+        textIndex = {};
+      }
+
+      const refCap = await this.gptService.getActiveTtsReferenceCapability();
+      const maxRefs = refCap.supportsAudioReference ? refCap.maxAudioReferences : 0;
+
+      const rawTargets = segments.filter(
+        (s) => (s.translatedText || '').trim().length > 0 && !isKeepOriginalText(s.translatedText)
+      );
+      const skippedSegments = Math.max(0, totalSegments - rawTargets.length);
+
+      let cachedSegments = 0;
+      let billableSegments = 0;
+      let billableChars = 0;
+
+      for (const seg of rawTargets) {
+        const text = (seg.translatedText || '').trim();
+        const voice = (seg.voice || 'nova').trim();
+        const style = (seg.speakingStyle || '').trim();
+        const speakerKey = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
+
+        const refSaltCandidates = [''];
+        if (maxRefs > 0) {
+          for (let r = 1; r <= maxRefs; r++) {
+            refSaltCandidates.push(`|ref:${speakerKey}:${r}`);
+          }
+        }
+
+        let hitCache = false;
+        for (const refSalt of refSaltCandidates) {
+          const exactHash = crypto
+            .createHash('md5')
+            .update(`${cacheSalt}${refSalt}|${voice}|${style}|${text}`)
+            .digest('hex')
+            .slice(0, 16);
+          const legacyHash = crypto
+            .createHash('md5')
+            .update(`${cacheSalt}${refSalt}|${voice}|${text}`)
+            .digest('hex')
+            .slice(0, 16);
+          const textKey = crypto
+            .createHash('md5')
+            .update(`${voice}${refSalt}|${text}`)
+            .digest('hex')
+            .slice(0, 16);
+
+          const exactFile = path.join(cacheDir, `clip_${exactHash}.mp3`);
+          const legacyFile = path.join(cacheDir, `clip_${legacyHash}.mp3`);
+          const indexedName = textIndex[textKey];
+          const indexedFile = indexedName ? path.join(cacheDir, indexedName) : '';
+
+          if (
+            (fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0) ||
+            (fs.existsSync(legacyFile) && fs.statSync(legacyFile).size > 0) ||
+            (indexedFile && fs.existsSync(indexedFile) && fs.statSync(indexedFile).size > 0)
+          ) {
+            hitCache = true;
+            break;
+          }
+        }
+
+        if (hitCache) {
+          cachedSegments++;
+        } else {
+          billableSegments++;
+          billableChars += text.length;
+        }
+      }
+
+      let catalogPricePerM: number | null = null;
+      if (isOpenRouter) {
+        try {
+          const catalog = await fetchOpenRouterTtsCatalog(false);
+          catalogPricePerM =
+            catalog.find((m) => m.id.toLowerCase() === model.toLowerCase())?.pricePerMillionChars ??
+            null;
+        } catch {
+          catalogPricePerM = null;
+        }
+      }
+
+      const est = estimateTtsCostUsd(model, billableChars, catalogPricePerM);
+      const remainingCreditsUsd = await getRemainingCredits(ttsProvider);
+      const isFree = est.source === 'free';
+      const costPerUnitUsd = billableSegments > 0 ? est.costUsd / billableSegments : 0;
+      const insufficientCredits =
+        remainingCreditsUsd !== null && !isFree && est.costUsd > remainingCreditsUsd;
+
+      const priceDetail = isFree
+        ? 'Ücretsiz'
+        : `$${est.pricePerM.toFixed(2)} / 1M krk (${
+            est.source === 'catalog'
+              ? 'canlı katalog'
+              : est.source === 'ledger'
+                ? 'gerçek ortalama'
+                : 'tarife tahmini'
+          })`;
+
+      return {
+        mode: 'dub',
+        provider: ttsProvider,
+        model,
+        isFree,
+        totalSegments,
+        billableSegments,
+        cachedSegments,
+        skippedSegments,
+        billableChars,
+        estimatedPromptTokens: 0,
+        estimatedCompletionTokens: 0,
+        estimatedCostUsd: est.costUsd,
+        costPerUnitUsd,
+        priceSource: est.source,
+        priceDetail,
+        remainingCreditsUsd,
+        insufficientCredits,
+        isReasoningRisk: false,
+        warning: insufficientCredits
+          ? `OpenRouter bakiyesi ($${remainingCreditsUsd!.toFixed(3)}) tahmini maliyetin altında görünüyor.`
+          : undefined
+      };
+    }
+
+    // LLM actions: 'translate' or 'analyze'
+    const aiProvider = ConfigService.get('aiProvider') || 'openai';
+    const isOpenRouter = aiProvider === 'openrouter';
+    const model = isOpenRouter
+      ? (ConfigService.get('openRouterModel') || 'openai/gpt-4o-mini').trim()
+      : 'gpt-4o-mini';
+
+    const nonEmpty = segments.filter((s) => (s.originalText || '').trim().length > 0);
+    const billableList =
+      req.mode === 'translate'
+        ? nonEmpty.filter((s) => !isNonVerbalVocalization(s.originalText))
+        : nonEmpty;
+    const billableSegments = billableList.length;
+    const skippedSegments = Math.max(0, totalSegments - billableSegments);
+    const billableChars = billableList.reduce(
+      (acc, s) => acc + (s.originalText || '').trim().length,
+      0
+    );
+
+    const batchSize = req.mode === 'translate' ? 80 : 70;
+    const batchCount = billableSegments > 0 ? Math.ceil(billableSegments / batchSize) : 0;
+    const baseSystemTokens = req.mode === 'translate' ? 750 : 850;
+    const seriesTokens = req.hasSeriesContext ? (req.mode === 'translate' ? 500 : 400) : 0;
+    const inputTokensPerSeg = req.mode === 'translate' ? 20 : 24;
+    const outputTokensPerSeg = req.mode === 'translate' ? 24 : 32;
+
+    const estimatedPromptTokens =
+      batchCount * (baseSystemTokens + seriesTokens) +
+      Math.round(billableChars / 3.4) +
+      billableSegments * inputTokensPerSeg;
+    const estimatedCompletionTokens =
+      Math.round(billableChars / 3.2) + billableSegments * outputTokensPerSeg;
+
+    const lowModel = model.toLowerCase();
+    const isReasoningRisk =
+      !lowModel.includes(':free') &&
+      /(^|\/)(o1|o3|o4)|deepseek-r1|thinking|reasoner|gemini-2\.5-(pro|flash)/i.test(lowModel);
+
+    let estimatedCostUsd = 0;
+    let priceSource: PricingSource = 'table';
+    let priceDetail = 'Tarife tahmini';
+    let isFree = lowModel.includes(':free');
+
+    if (isFree) {
+      estimatedCostUsd = 0;
+      priceSource = 'free';
+      priceDetail = 'Ücretsiz';
+    } else if (isOpenRouter) {
+      let catalogHit: { promptPricePerM: number | null; completionPricePerM: number | null; isFree: boolean } | undefined;
+      try {
+        const catalog = await fetchOpenRouterLlmCatalog(false);
+        catalogHit = catalog.find((m) => m.id.toLowerCase() === lowModel);
+      } catch {
+        catalogHit = undefined;
+      }
+
+      if (catalogHit?.isFree) {
+        isFree = true;
+        estimatedCostUsd = 0;
+        priceSource = 'free';
+        priceDetail = 'Ücretsiz';
+      } else if (
+        catalogHit &&
+        catalogHit.promptPricePerM !== null &&
+        catalogHit.completionPricePerM !== null
+      ) {
+        estimatedCostUsd =
+          (estimatedPromptTokens * catalogHit.promptPricePerM +
+            estimatedCompletionTokens * catalogHit.completionPricePerM) /
+          1_000_000;
+        priceSource = 'catalog';
+        priceDetail = `$${catalogHit.promptPricePerM.toFixed(2)} / $${catalogHit.completionPricePerM.toFixed(2)} / 1M tok (canlı)`;
+      } else {
+        const observed = usageLedger.getObservedOpCostPerUnit(model, req.mode);
+        if (observed) {
+          estimatedCostUsd = observed.avgCostPerUnit * billableSegments;
+          priceSource = 'ledger';
+          priceDetail = `Geçmiş ortalama (${observed.sampleUnits} replik)`;
+        } else {
+          const fallback = estimateLlmCostUsd(model, estimatedPromptTokens, estimatedCompletionTokens);
+          estimatedCostUsd = fallback.costUsd;
+          priceSource = 'table';
+          priceDetail = fallback.costUsd > 0 ? 'Tarife tahmini' : 'Fiyat katalogda yok';
+        }
+      }
+    } else {
+      const est = estimateLlmCostUsd(model, estimatedPromptTokens, estimatedCompletionTokens);
+      estimatedCostUsd = est.costUsd;
+      priceSource = est.isEstimated ? 'table' : 'free';
+      priceDetail = 'OpenAI tarife tahmini';
+    }
+
+    const remainingCreditsUsd = await getRemainingCredits(aiProvider);
+    const costPerUnitUsd = billableSegments > 0 ? estimatedCostUsd / billableSegments : 0;
+    const insufficientCredits =
+      remainingCreditsUsd !== null && !isFree && estimatedCostUsd > remainingCreditsUsd;
+
+    let warning: string | undefined;
+    if (insufficientCredits) {
+      warning = `OpenRouter bakiyesi ($${remainingCreditsUsd!.toFixed(3)}) tahmini maliyetin altında görünüyor.`;
+    } else if (isReasoningRisk) {
+      warning = 'Bu model reasoning token harcayabilir; gerçek maliyet tahminden yüksek çıkabilir.';
+    }
+
+    return {
+      mode: req.mode,
+      provider: aiProvider,
+      model,
+      isFree,
+      totalSegments,
+      billableSegments,
+      cachedSegments: 0,
+      skippedSegments,
+      billableChars,
+      estimatedPromptTokens,
+      estimatedCompletionTokens,
+      estimatedCostUsd,
+      costPerUnitUsd,
+      priceSource,
+      priceDetail,
+      remainingCreditsUsd,
+      insufficientCredits,
+      isReasoningRisk,
+      warning
+    };
+  }
+
   async translateSegments(req: TranslateRequest): Promise<TranslatedSegmentDTO[]> {
     const validSegments = req.segments.filter((s) => s.originalText.trim().length > 0);
     if (validSegments.length === 0) {
@@ -2429,6 +2767,8 @@ export class DubbingService {
                 sourceFilePath,
                 '-t',
                 clipDuration.toFixed(3),
+                '-map',
+                '0:a:0',
                 '-vn',
                 '-ar',
                 '24000',
@@ -3781,7 +4121,7 @@ export class DubbingService {
     try {
       this.emitProgress('uvr', 'UVR: Videodan ses çıkarılıyor...', 8);
       await this.runFfmpegSimple(
-        ['-y', '-i', req.sourceFilePath, '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', extractedWav],
+        ['-y', '-i', req.sourceFilePath, '-map', '0:a:0', '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', extractedWav],
         signal
       );
 

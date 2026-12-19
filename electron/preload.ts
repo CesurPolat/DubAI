@@ -10,6 +10,7 @@ import {
 import { Content } from './DTOs/content';
 import {
   AnalyzeCharactersRequest,
+  EstimateStudioActionRequest,
   ExportSrtRequest,
   ExportVideoRequest,
   MediaProbeResult,
@@ -18,6 +19,7 @@ import {
   PipelineProgressEvent,
   SeparateVocalsRequest,
   SeparateVocalsResult,
+  StudioActionCostEstimate,
   SubtitleSegmentDTO,
   SynthesizeDubRequest,
   SynthesizeDubResult,
@@ -103,6 +105,7 @@ export interface IAPIs {
   GetVoiceCatalogStatus: () => Promise<VoiceCatalogStatus>;
   CalibrateVoiceProfiles: (force?: boolean) => Promise<VoiceCatalogStatus>;
   AutoMatchClusterVoices: (clusters: ClusterMatchInput[]) => Promise<ClusterMatchResult>;
+  EstimateStudioActionCost: (req: EstimateStudioActionRequest) => Promise<StudioActionCostEstimate>;
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => () => void;
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
   OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => () => void;
@@ -221,6 +224,8 @@ const APIs: IAPIs = {
   CalibrateVoiceProfiles: (force?: boolean) => ipcRenderer.invoke('calibrateVoiceProfiles', force),
   AutoMatchClusterVoices: (clusters: ClusterMatchInput[]) =>
     ipcRenderer.invoke('autoMatchClusterVoices', clusters),
+  EstimateStudioActionCost: (req: EstimateStudioActionRequest) =>
+    ipcRenderer.invoke('estimateStudioActionCost', req),
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: PipelineProgressEvent) => cb(payload);
     ipcRenderer.on('pipeline:progress', listener);

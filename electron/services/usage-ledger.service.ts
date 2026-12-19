@@ -149,29 +149,62 @@ export function estimateLlmCostUsd(
   return { costUsd: cost, isEstimated: true };
 }
 
-export function estimateTtsCostUsd(
+export const TTS_PRICING_PER_M_CHARS: Array<{ match: string; perMillionChars: number }> = [
+  { match: 'tts-1-hd', perMillionChars: 30 },
+  { match: 'gpt-4o-mini-tts', perMillionChars: 12 },
+  { match: 'tts-1', perMillionChars: 15 },
+  { match: 'elevenlabs', perMillionChars: 180 },
+  { match: 'cartesia', perMillionChars: 38 },
+  { match: 'minimax', perMillionChars: 30 },
+  { match: 'fish-audio', perMillionChars: 15 },
+  { match: 'qwen-audio-3.1-tts-flash', perMillionChars: 8 },
+  { match: 'qwen-audio-3.0-tts-flash', perMillionChars: 8 },
+  { match: 'qwen', perMillionChars: 12 },
+  { match: 'seed-audio', perMillionChars: 15 },
+  { match: 'stepaudio', perMillionChars: 12 },
+  { match: 'gemini', perMillionChars: 12 }
+];
+
+export type PricingSource = 'free' | 'catalog' | 'ledger' | 'table';
+
+export function resolveTtsPricePerMChars(
   model: string,
-  chars: number
-): { costUsd: number; isEstimated: boolean } {
+  catalogPricePerM?: number | null
+): { pricePerM: number; source: PricingSource } {
   const low = (model || '').toLowerCase();
   if (low.includes(':free')) {
-    return { costUsd: 0, isEstimated: false };
+    return { pricePerM: 0, source: 'free' };
   }
+  if (typeof catalogPricePerM === 'number' && Number.isFinite(catalogPricePerM) && catalogPricePerM >= 0) {
+    return { pricePerM: catalogPricePerM, source: catalogPricePerM === 0 ? 'free' : 'catalog' };
+  }
+  const observed = usageLedger.getObservedTtsPricePerMChars(model);
+  if (observed !== null) {
+    return { pricePerM: observed, source: 'ledger' };
+  }
+  const hit = TTS_PRICING_PER_M_CHARS.find((p) => low.includes(p.match));
+  return { pricePerM: hit ? hit.perMillionChars : 15, source: 'table' };
+}
+
+export function estimateTtsCostUsd(
+  model: string,
+  chars: number,
+  catalogPricePerM?: number | null
+): { costUsd: number; isEstimated: boolean; pricePerM: number; source: PricingSource } {
   const safeChars = Math.max(0, chars);
+  const { pricePerM, source } = resolveTtsPricePerMChars(model, catalogPricePerM);
+  if (source === 'free') {
+    return { costUsd: 0, isEstimated: false, pricePerM: 0, source };
+  }
   if (safeChars === 0) {
-    return { costUsd: 0, isEstimated: true };
+    return { costUsd: 0, isEstimated: source === 'table', pricePerM, source };
   }
-  let perMillionChars = 15;
-  if (low.includes('tts-1-hd')) {
-    perMillionChars = 30;
-  } else if (low.includes('gemini')) {
-    perMillionChars = 12;
-  } else if (low.includes('fish-audio')) {
-    perMillionChars = 15;
-  } else if (low.includes('qwen')) {
-    perMillionChars = 10;
-  }
-  return { costUsd: (safeChars * perMillionChars) / 1_000_000, isEstimated: true };
+  return {
+    costUsd: (safeChars * pricePerM) / 1_000_000,
+    isEstimated: source !== 'catalog' && source !== 'ledger',
+    pricePerM,
+    source
+  };
 }
 
 class UsageLedgerManager {
@@ -561,6 +594,45 @@ class UsageLedgerManager {
         error: err instanceof Error ? err.message : 'OpenRouter bakiye sorgusu başarısız.'
       };
     }
+  }
+
+  getObservedTtsPricePerMChars(model: string): number | null {
+    const low = (model || '').trim().toLowerCase();
+    if (!low) return null;
+    let totalChars = 0;
+    let totalCost = 0;
+    for (const e of this.loadAll()) {
+      if (e.op !== 'tts' && e.op !== 'calibrate') continue;
+      if (e.isEstimated) continue;
+      if ((e.model || '').trim().toLowerCase() !== low) continue;
+      const c = Number(e.chars || 0);
+      if (c > 0 && e.costUsd >= 0) {
+        totalChars += c;
+        totalCost += e.costUsd;
+      }
+    }
+    if (totalChars < 50) return null;
+    return Math.round(((totalCost / totalChars) * 1_000_000) * 100) / 100;
+  }
+
+  getObservedOpCostPerUnit(
+    model: string,
+    op: UsageOperation
+  ): { avgCostPerUnit: number; sampleUnits: number } | null {
+    const low = (model || '').trim().toLowerCase();
+    if (!low) return null;
+    let totalUnits = 0;
+    let totalCost = 0;
+    for (const e of this.loadAll()) {
+      if (e.op !== op || e.isEstimated) continue;
+      if ((e.model || '').trim().toLowerCase() !== low) continue;
+      if (e.units > 0 && e.costUsd >= 0) {
+        totalUnits += e.units;
+        totalCost += e.costUsd;
+      }
+    }
+    if (totalUnits < 5) return null;
+    return { avgCostPerUnit: totalCost / totalUnits, sampleUnits: totalUnits };
   }
 
   private registerIpcHandlers(): void {

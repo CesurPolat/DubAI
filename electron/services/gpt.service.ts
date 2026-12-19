@@ -1021,7 +1021,31 @@ export class GptService {
     }
 
     const ttsOp = this.usageContext.ttsOpOverride || 'tts';
-    const est = estimateTtsCostUsd(model, text.length);
+    const headerCostRaw =
+      response.headers.get('x-openrouter-cost') ||
+      response.headers.get('x-usage-cost') ||
+      response.headers.get('x-cost-usd');
+    const headerCost = headerCostRaw !== null ? Number(headerCostRaw) : NaN;
+    let recordedCostUsd: number;
+    let recordedIsEstimated: boolean;
+    if (Number.isFinite(headerCost) && headerCost >= 0) {
+      recordedCostUsd = headerCost;
+      recordedIsEstimated = false;
+    } else {
+      let catalogPricePerM: number | null = null;
+      if (isOpenRouter) {
+        try {
+          const catalog = await fetchOpenRouterTtsCatalog(false);
+          catalogPricePerM =
+            catalog.find((m) => m.id.toLowerCase() === model.toLowerCase())?.pricePerMillionChars ?? null;
+        } catch {
+          catalogPricePerM = null;
+        }
+      }
+      const est = estimateTtsCostUsd(model, text.length, catalogPricePerM);
+      recordedCostUsd = est.costUsd;
+      recordedIsEstimated = est.isEstimated;
+    }
     usageLedger.record({
       area: 'dubbing',
       op: ttsOp,
@@ -1032,8 +1056,8 @@ export class GptService {
       units: 1,
       unitLabel: ttsOp === 'calibrate' ? 'ses' : 'replik',
       chars: text.length,
-      costUsd: est.costUsd,
-      isEstimated: est.isEstimated
+      costUsd: recordedCostUsd,
+      isEstimated: recordedIsEstimated
     });
   }
 }

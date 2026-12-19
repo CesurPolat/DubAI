@@ -30,6 +30,7 @@ import { ElectronBridgeService } from '../../../../core/services/electron-bridge
 import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
 import { UsagePillComponent } from '../../../../shared/components/usage-pill/usage-pill.component';
 import type { McpServerStatus } from '../../../../../../electron/services/mcp-server.service';
+import type { StudioActionCostEstimate } from '../../../../../../electron/services/dubbing.service';
 
 @Component({
   selector: 'app-studio-topbar',
@@ -73,6 +74,9 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
   readonly exportMenuOpen = signal<boolean>(false);
   readonly creatingProject = signal<boolean>(false);
   readonly renamingProjectId = signal<string | null>(null);
+  readonly pendingCostAction = signal<'translate' | 'analyze' | 'dub' | null>(null);
+  readonly costEstimateLoading = signal<boolean>(false);
+  readonly costEstimate = signal<StudioActionCostEstimate | null>(null);
   newProjectName = '';
   renameProjectValue = '';
 
@@ -119,6 +123,7 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
   onDocumentClick(): void {
     if (this.projectMenuOpen()) this.projectMenuOpen.set(false);
     if (this.exportMenuOpen()) this.exportMenuOpen.set(false);
+    if (this.pendingCostAction()) this.closeCostConfirm();
   }
 
   @HostListener('document:keydown.escape')
@@ -127,6 +132,7 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
     this.exportMenuOpen.set(false);
     this.creatingProject.set(false);
     this.renamingProjectId.set(null);
+    this.closeCostConfirm();
   }
 
   toggleProjectMenu(event: Event): void {
@@ -194,6 +200,85 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
 
   onTargetLangChange(targetLang: string): void {
     this.store.updateActiveProjectMeta({ targetLang });
+  }
+
+  async openCostConfirm(mode: 'translate' | 'analyze' | 'dub', event: Event): Promise<void> {
+    event.stopPropagation();
+    this.projectMenuOpen.set(false);
+    this.exportMenuOpen.set(false);
+
+    if (this.pendingCostAction() === mode) {
+      this.closeCostConfirm();
+      return;
+    }
+
+    const project = this.store.activeProject();
+    if (!project.segments.length) {
+      void this.store.runStudioAction(mode);
+      return;
+    }
+
+    this.pendingCostAction.set(mode);
+    this.costEstimate.set(null);
+    this.costEstimateLoading.set(true);
+
+    try {
+      const est = await this.bridge.estimateStudioActionCost({
+        mode,
+        projectId: project.id,
+        hasSeriesContext: Boolean(project.seriesId),
+        segments: project.segments.map((s) => ({
+          id: s.id,
+          start: s.start,
+          end: s.end,
+          originalText: s.originalText,
+          translatedText: s.translatedText,
+          speaker: s.speaker,
+          voice: s.voice,
+          speakingStyle: s.speakingStyle
+        }))
+      });
+      if (this.pendingCostAction() === mode) {
+        this.costEstimate.set(est);
+      }
+    } catch {
+      if (this.pendingCostAction() === mode) {
+        this.costEstimate.set(null);
+      }
+    } finally {
+      if (this.pendingCostAction() === mode) {
+        this.costEstimateLoading.set(false);
+      }
+    }
+  }
+
+  closeCostConfirm(): void {
+    this.pendingCostAction.set(null);
+    this.costEstimate.set(null);
+    this.costEstimateLoading.set(false);
+  }
+
+  confirmCostAction(event: Event): void {
+    event.stopPropagation();
+    const mode = this.pendingCostAction();
+    this.closeCostConfirm();
+    if (mode) {
+      void this.store.runStudioAction(mode);
+    }
+  }
+
+  formatEstimateUsd(val: number): string {
+    if (!Number.isFinite(val) || val <= 0) return '$0.00';
+    if (val < 0.001) return '<$0.001';
+    if (val < 0.01) return `$${val.toFixed(4)}`;
+    if (val < 1) return `$${val.toFixed(3)}`;
+    return `$${val.toFixed(2)}`;
+  }
+
+  actionTitle(mode: 'translate' | 'analyze' | 'dub'): string {
+    if (mode === 'translate') return '1. Adım · Çeviri Maliyet Tahmini';
+    if (mode === 'analyze') return '2. Adım · Ses Analizi Maliyet Tahmini';
+    return '4. Adım · Dublaj Maliyet Tahmini';
   }
 
   async copyMcpUrl(): Promise<void> {

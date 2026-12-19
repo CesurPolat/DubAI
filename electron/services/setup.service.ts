@@ -18,6 +18,7 @@ export interface OpenRouterTtsModelInfo {
   supportedVoices: string[];
   supportsAudioReference: boolean;
   maxAudioReferences: number;
+  pricePerMillionChars: number | null;
   isFree: boolean;
 }
 
@@ -27,6 +28,7 @@ export interface OpenRouterLlmModelInfo {
   provider: string;
   contextLength: number;
   promptPricePerM: number | null;
+  completionPricePerM: number | null;
   isFree: boolean;
 }
 
@@ -72,13 +74,17 @@ export async function fetchOpenRouterLlmCatalog(forceRefresh = false): Promise<O
       const rawPrompt = m.pricing?.prompt;
       const promptNum = rawPrompt !== undefined && rawPrompt !== null ? Number(rawPrompt) : NaN;
       const promptPricePerM = Number.isFinite(promptNum) && promptNum >= 0 ? Math.round(promptNum * 1_000_000 * 100) / 100 : null;
-      const isFree = id.toLowerCase().includes(':free') || promptPricePerM === 0;
+      const rawCompletion = m.pricing?.completion;
+      const completionNum = rawCompletion !== undefined && rawCompletion !== null ? Number(rawCompletion) : NaN;
+      const completionPricePerM = Number.isFinite(completionNum) && completionNum >= 0 ? Math.round(completionNum * 1_000_000 * 100) / 100 : null;
+      const isFree = id.toLowerCase().includes(':free') || (promptPricePerM === 0 && (completionPricePerM === null || completionPricePerM === 0));
       return {
         id,
         name: m.name || id,
         provider,
         contextLength: Number(m.context_length || 0),
         promptPricePerM,
+        completionPricePerM,
         isFree
       };
     });
@@ -110,6 +116,8 @@ export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<O
       id?: string;
       name?: string;
       description?: string;
+      pricing?: { character?: string | number; prompt?: string | number; audio?: string | number };
+      endpoints?: Array<{ pricing?: { character?: string | number; prompt?: string | number; audio?: string | number } }>;
       supported_voices?: Array<string | { id?: string; voice_id?: string; name?: string }>;
       input_modalities?: Array<{
         type?: string;
@@ -142,6 +150,14 @@ export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<O
       const refMax = Number(audioIn?.supported_inputs?.references?.max || 0);
       const supportsAudioReference = Boolean(audioIn && refMax > 0);
 
+      const rawPricing = m.pricing || m.endpoints?.[0]?.pricing;
+      const rawCharPrice = rawPricing?.character ?? rawPricing?.prompt;
+      const charPriceNum = rawCharPrice !== undefined && rawCharPrice !== null ? Number(rawCharPrice) : NaN;
+      const pricePerMillionChars =
+        Number.isFinite(charPriceNum) && charPriceNum >= 0
+          ? Math.round(charPriceNum * 1_000_000 * 100) / 100
+          : null;
+
       return {
         id,
         name: m.name || id,
@@ -149,7 +165,8 @@ export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<O
         supportedVoices,
         supportsAudioReference,
         maxAudioReferences: supportsAudioReference ? refMax : 0,
-        isFree: id.toLowerCase().includes(':free')
+        pricePerMillionChars,
+        isFree: id.toLowerCase().includes(':free') || pricePerMillionChars === 0
       };
     });
 
