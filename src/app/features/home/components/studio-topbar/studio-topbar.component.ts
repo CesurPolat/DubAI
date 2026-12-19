@@ -307,8 +307,8 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
   }
 
   actionTitle(mode: 'translate' | 'analyze' | 'dub'): string {
-    if (mode === 'translate') return '1. Adım · Çeviri Maliyet Tahmini';
-    if (mode === 'analyze') return '2. Adım · Ses Analizi Maliyet Tahmini';
+    if (mode === 'analyze') return '2. Adım · Ses & Karakter Analizi Maliyet Tahmini';
+    if (mode === 'translate') return '3. Adım · Çeviri Maliyet Tahmini';
     return '4. Adım · Dublaj Maliyet Tahmini';
   }
 

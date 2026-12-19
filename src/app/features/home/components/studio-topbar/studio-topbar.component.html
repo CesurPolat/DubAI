@@ -271,18 +271,17 @@
       <div class="relative">
         <div class="flex items-center bg-white/[0.03] border border-white/[0.07] rounded-lg p-0.5 gap-0.5">
           <button
-            (click)="openCostConfirm('translate', $event)"
+            (click)="store.runStudioAction('uvr')"
             class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-            [ngClass]="pendingCostAction() === 'translate' ? 'bg-violet-500/20 text-white' : ''"
-            title="1. Adım: Altyazı segmentlerini hedef dile çevir (maliyet tahmini gösterir)"
+            title="1. Adım: UVR ile vokal ve arka plan müzik/efekt kanallarını ayır (yerel GPU · ücretsiz; CAM++, süre ölçümü ve ses klonlama bu temiz vokali kullanır)"
           >
             <span
               class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
-              [ngClass]="isTranslatedComplete() ? 'bg-emerald-500/25 text-emerald-300' : 'bg-violet-500/20 text-violet-300'"
+              [ngClass]="isUvrReady() ? 'bg-emerald-500/25 text-emerald-300' : 'bg-cyan-500/20 text-cyan-300'"
             >
-              @if (isTranslatedComplete()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 1 }
+              @if (isUvrReady()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 1 }
             </span>
-            <span class="hidden lg:inline">Çevir</span>
+            <span class="hidden lg:inline">UVR</span>
           </button>
 
           <span class="text-slate-700 text-[10px]">›</span>
@@ -291,7 +290,7 @@
             (click)="openCostConfirm('analyze', $event)"
             class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
             [ngClass]="pendingCostAction() === 'analyze' ? 'bg-amber-500/20 text-white' : ''"
-            title="2. Adım: Karakterleri teşhis et, ses ve duygu tonu ata (maliyet tahmini gösterir)"
+            title="2. Adım: Karakterleri teşhis et, ses ve duygu tonu ata (UVR varsa temiz vokalden çalışır; maliyet tahmini gösterir)"
           >
             <span
               class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
@@ -305,17 +304,18 @@
           <span class="text-slate-700 text-[10px]">›</span>
 
           <button
-            (click)="store.runStudioAction('uvr')"
+            (click)="openCostConfirm('translate', $event)"
             class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-            title="3. Adım: UVR ile arka plan müzik & efekt kanalını ayır (yerel GPU · ücretsiz)"
+            [ngClass]="pendingCostAction() === 'translate' ? 'bg-violet-500/20 text-white' : ''"
+            title="3. Adım: Kesinleşmiş karakter, tonlama, UVR vokal süresi ve ortak LN bağlamıyla hedef dile çevir (maliyet tahmini gösterir)"
           >
             <span
               class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
-              [ngClass]="isUvrReady() ? 'bg-emerald-500/25 text-emerald-300' : 'bg-cyan-500/20 text-cyan-300'"
+              [ngClass]="isTranslatedComplete() ? 'bg-emerald-500/25 text-emerald-300' : 'bg-violet-500/20 text-violet-300'"
             >
-              @if (isUvrReady()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 3 }
+              @if (isTranslatedComplete()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 3 }
             </span>
-            <span class="hidden lg:inline">UVR</span>
+            <span class="hidden lg:inline">Çevir</span>
           </button>
 
           <span class="text-slate-700 text-[10px]">›</span>

@@ -1519,9 +1519,18 @@ export class DubbingService {
     const controller = this.beginJob();
     const { signal } = controller;
     try {
-      this.emitProgress('vectors', 'CAM++ ses vektörleri çıkarılıyor ve 2D uzaya yansıtılıyor...', 15);
+      const uvrVocalPath = req.projectId ? this.findCachedUvrVocalPath(req.projectId) : null;
+      const diarizationAudioPath =
+        uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
+      this.emitProgress(
+        'vectors',
+        uvrVocalPath
+          ? 'UVR vokal kanalından CAM++ ses vektörleri çıkarılıyor...'
+          : 'CAM++ ses vektörleri çıkarılıyor ve 2D uzaya yansıtılıyor...',
+        15
+      );
       const diarization = await this.runSpeakerEmbeddingDiarization(
-        req.sourceFilePath,
+        diarizationAudioPath,
         valid,
         signal,
         distanceThreshold,
@@ -1776,13 +1785,18 @@ export class DubbingService {
       let fallbackPitchFrames: number[] = [];
 
       if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
+        const uvrVocalPath = req.projectId ? this.findCachedUvrVocalPath(req.projectId) : null;
+        const diarizationAudioPath =
+          uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
         this.emitProgress(
           'analyze',
-          'Ses parmak izi (CAM++ Voice Embedding) ile konuşmacılar kümeleniyor...',
+          uvrVocalPath
+            ? 'UVR vokal kanalından CAM++ ses parmak izi ile konuşmacılar kümeleniyor...'
+            : 'Ses parmak izi (CAM++ Voice Embedding) ile konuşmacılar kümeleniyor...',
           4
         );
         diarization = await this.runSpeakerEmbeddingDiarization(
-          req.sourceFilePath,
+          diarizationAudioPath,
           valid,
           signal,
           0.5,
@@ -1807,7 +1821,7 @@ export class DubbingService {
             'Orijinal sesten konuşmacı ses tonu (kadın/erkek) analiz ediliyor...',
             6
           );
-          fallbackPitchFrames = await this.extractPitchFrames(req.sourceFilePath, signal);
+          fallbackPitchFrames = await this.extractPitchFrames(diarizationAudioPath, signal);
         }
       }
 
@@ -2065,8 +2079,15 @@ export class DubbingService {
         const usedSpeakerNames = new Set<string>();
         const claimedBySpeaker = new Map<
           string,
-          Array<{ clusterId: string; centroid: number[]; voice: string }>
+          Array<{ clusterId: string; centroid: number[]; voice: string; gender: 'female' | 'male' }>
         >();
+
+        const isGenericSpeakerLabel = (name: string): boolean => {
+          const clean = (name || '').trim().toLowerCase();
+          return /^(erkek|kad[ıi]n|çocuk|cocuk|k[ıi]z|o[ğg]lan|adam|gen[çc]|konu[şs]mac[ıi]|k[öo]yl[üu]|muhaf[ıi]z|asker|hizmet[çc]i|[öo][ğg]renci|soylu|fig[üu]ran|speaker|man|woman|boy|girl|child|guard|soldier|villager|noble|extra)(\s+\d+)?$/i.test(
+            clean
+          );
+        };
 
         const allocateUniqueName = (baseName: string): string => {
           const stripped = baseName.replace(/\s+\d+$/, '').trim() || baseName;
@@ -2089,17 +2110,20 @@ export class DubbingService {
           const finalVoice = winner.voice;
           const gender: 'female' | 'male' = femaleVoices.has(finalVoice.toLowerCase()) ? 'female' : 'male';
 
-          // Acoustic Collision Guard (major clusters only, count >= 3):
-          // Centroids are denoised means, so two different adult speakers can have 0.50-0.68 centroid similarity.
-          // If GPT lazily assigned the same name to two separate major clusters with centroid sim < 0.72,
-          // split the second cluster into a distinct character!
+          // Acoustic Collision Guard (DUB-02):
+          // Only force-split generic labels (e.g. "Erkek 1", "Kadın 1") when centroid sim < 0.72.
+          // Named canonical characters (e.g. "Child Rudeus", "Eris Greyrat") can naturally split across
+          // calm vs shouting/emotional acoustic clusters — keep them merged unless opposite gender + very distant (< 0.45).
           const existingClaims = claimedBySpeaker.get(finalName.toLowerCase());
           if (cluster.count >= 3 && existingClaims && existingClaims.length > 0 && cluster.centroid?.length) {
             const maxSimToClaimed = existingClaims.reduce(
               (best, claim) => Math.max(best, dotCosine(cluster.centroid, claim.centroid)),
               -1
             );
-            if (maxSimToClaimed < 0.72) {
+            const isGeneric = isGenericSpeakerLabel(finalName);
+            const oppositeGenderMismatch =
+              existingClaims.every((c) => c.gender !== gender) && maxSimToClaimed < 0.45;
+            if ((isGeneric && maxSimToClaimed < 0.72) || oppositeGenderMismatch) {
               finalName = allocateUniqueName(finalName);
             }
           }
@@ -2109,7 +2133,8 @@ export class DubbingService {
           claimList.push({
             clusterId: cluster.clusterId,
             centroid: cluster.centroid || [],
-            voice: finalVoice
+            voice: finalVoice,
+            gender
           });
           claimedBySpeaker.set(finalName.toLowerCase(), claimList);
 
