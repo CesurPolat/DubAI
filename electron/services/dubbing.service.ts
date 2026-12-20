@@ -3414,6 +3414,70 @@ export class DubbingService {
         }
       }
 
+      // 3b. Restore original vocal audio for [ORİJİNAL] segments when UVR removed them from the instrumental track
+      if (cleanVocalPath) {
+        const keepOrigSegs = req.segments.filter(
+          (s) => isKeepOriginalText(s.translatedText) && s.end - s.start >= 0.08
+        );
+        for (const seg of keepOrigSegs) {
+          if (signal.aborted) break;
+          const clipStart = Math.max(0, seg.start - 0.04);
+          const clipDur = Math.max(0.12, seg.end - clipStart + 0.1);
+          const keepHash = crypto
+            .createHash('md5')
+            .update(`origkeep|${cleanVocalPath}|${clipStart.toFixed(2)}|${clipDur.toFixed(2)}`)
+            .digest('hex')
+            .slice(0, 12);
+          const keepFile = path.join(workDir, `keep_orig_${keepHash}.mp3`);
+          if (!fs.existsSync(keepFile) || fs.statSync(keepFile).size < 256) {
+            try {
+              await execFilePromise(
+                'ffmpeg',
+                [
+                  '-y',
+                  '-ss',
+                  clipStart.toFixed(3),
+                  '-i',
+                  cleanVocalPath,
+                  '-t',
+                  clipDur.toFixed(3),
+                  '-map',
+                  '0:a:0',
+                  '-vn',
+                  '-ar',
+                  '44100',
+                  '-ac',
+                  '2',
+                  '-c:a',
+                  'libmp3lame',
+                  '-b:a',
+                  '192k',
+                  keepFile
+                ],
+                { maxBuffer: 10 * 1024 * 1024 }
+              );
+            } catch {
+              continue;
+            }
+          }
+          if (fs.existsSync(keepFile) && fs.statSync(keepFile).size >= 256) {
+            scheduledClips.push({
+              segmentIds: [seg.id],
+              startMs: Math.round(clipStart * 1000),
+              filePath: keepFile,
+              tempo: 1,
+              effectiveDurSec: clipDur,
+              fadeInSec: 0.025,
+              fadeOutSec: 0.05,
+              volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0,
+              isBackground: false,
+              fit: { status: 'fit', tempo: 1 }
+            });
+          }
+        }
+        scheduledClips.sort((a, b) => a.startMs - b.startMs);
+      }
+
       this.emitProgress('dub', 'Dublaj kanalı zaman kodlarına miksleniyor...', 85);
       const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}.mp3`);
       await this.mixSegmentsIntoTrack(scheduledClips, dubTrackPath, workDir, signal);
