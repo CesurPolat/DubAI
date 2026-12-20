@@ -462,14 +462,14 @@ export class GptService {
       return {
         role: 'system',
         content: [
-          { type: 'text', text: baseSystemPrompt },
-          { type: 'text', text: prefix, cache_control: { type: 'ephemeral' } }
+          { type: 'text', text: prefix, cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: baseSystemPrompt }
         ]
       };
     }
     return {
       role: 'system',
-      content: `${baseSystemPrompt}\n\n${prefix}`
+      content: `${prefix}\n\n${baseSystemPrompt}`
     };
   }
 
