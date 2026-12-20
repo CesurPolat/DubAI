@@ -8,6 +8,7 @@ import {
   matChevronRight,
   matClose,
   matDelete,
+  matExpandMore,
   matHub,
   matMovie,
   matMyLocation,
@@ -18,6 +19,7 @@ import {
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
 import { ElectronBridgeService } from '../../../../core/services/electron-bridge.service';
 import type { LlmTraceEntry, LlmTraceStage } from '../../../../../../electron/services/llm-trace.service';
+import type { WikiSearchHit } from '../../../../../../electron/services/series-brain.service';
 import {
   AI_VOICES,
   SegmentStatus,
@@ -37,6 +39,7 @@ import { VoiceVectorMapComponent } from '../voice-vector-map/voice-vector-map.co
       matChevronRight,
       matClose,
       matDelete,
+      matExpandMore,
       matHub,
       matMovie,
       matMyLocation,
@@ -108,6 +111,90 @@ export class DubbingInspectorComponent {
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count);
+  });
+
+  // Searchable Speaker Combobox State (DUB-24)
+  readonly speakerDropdownOpen = signal<boolean>(false);
+  readonly speakerDraft = signal<string>('');
+  readonly speakerQueryDirty = signal<boolean>(false);
+  private readonly seriesCharactersCache = signal<Record<string, WikiSearchHit[]>>({});
+  private readonly seriesCharactersLoading = new Set<string>();
+  private readonly voiceByIdMap = new Map(AI_VOICES.map((v) => [v.id.toLowerCase(), v]));
+
+  readonly episodeSpeakerSummaries = computed(() => {
+    const map = new Map<
+      string,
+      { name: string; count: number; voiceCounts: Map<string, number> }
+    >();
+    for (const seg of this.store.activeProject().segments) {
+      const rawName = (seg.speaker || '').trim();
+      if (!rawName) continue;
+      const key = rawName.toLowerCase();
+      let entry = map.get(key);
+      if (!entry) {
+        entry = { name: rawName, count: 0, voiceCounts: new Map<string, number>() };
+        map.set(key, entry);
+      }
+      entry.count += 1;
+      const v = (seg.voice || '').trim();
+      if (v) {
+        entry.voiceCounts.set(v, (entry.voiceCounts.get(v) || 0) + 1);
+      }
+    }
+    return Array.from(map.values())
+      .map((entry) => {
+        let topVoice: string | null = null;
+        let topCount = 0;
+        for (const [v, c] of entry.voiceCounts.entries()) {
+          if (c > topCount) {
+            topVoice = v;
+            topCount = c;
+          }
+        }
+        return { name: entry.name, count: entry.count, voice: topVoice };
+      })
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  });
+
+  readonly seriesCharactersForActiveProject = computed<WikiSearchHit[]>(() => {
+    const sid = this.store.activeProject().seriesId;
+    if (!sid) return [];
+    return this.seriesCharactersCache()[sid] ?? [];
+  });
+
+  readonly filteredEpisodeSpeakers = computed(() => {
+    const all = this.episodeSpeakerSummaries();
+    if (!this.speakerQueryDirty()) return all;
+    const q = this.speakerDraft().trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((s) => s.name.toLowerCase().includes(q));
+  });
+
+  readonly filteredSeriesCharacters = computed(() => {
+    const episodeSet = new Set(
+      this.episodeSpeakerSummaries().map((s) => s.name.trim().toLowerCase())
+    );
+    const available = this.seriesCharactersForActiveProject().filter(
+      (c) => c.title.trim() && !episodeSet.has(c.title.trim().toLowerCase())
+    );
+    if (!this.speakerQueryDirty()) return available;
+    const q = this.speakerDraft().trim().toLowerCase();
+    if (!q) return available;
+    return available.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.aliases.some((a) => a.toLowerCase().includes(q))
+    );
+  });
+
+  readonly speakerExactMatchExists = computed(() => {
+    const q = this.speakerDraft().trim().toLowerCase();
+    if (!q) return true;
+    if (this.episodeSpeakerSummaries().some((s) => s.name.toLowerCase() === q)) return true;
+    if (this.seriesCharactersForActiveProject().some((c) => c.title.trim().toLowerCase() === q)) {
+      return true;
+    }
+    return false;
   });
 
   readonly filteredSegments = computed(() => {
@@ -211,6 +298,144 @@ export class DubbingInspectorComponent {
 
       this.scrollSegmentIntoView(scrollEl, selectedId);
     });
+
+    // Fetch & cache Series Brain wiki characters when activeProject.seriesId changes
+    effect(() => {
+      const sid = this.store.activeProject().seriesId;
+      if (!sid) return;
+      if (this.seriesCharactersCache()[sid] || this.seriesCharactersLoading.has(sid)) return;
+      this.seriesCharactersLoading.add(sid);
+      void this.bridge
+        .seriesSearchWiki(sid, '', 'character', 100)
+        .then((hits) => {
+          this.seriesCharactersCache.update((prev) => ({ ...prev, [sid]: hits }));
+        })
+        .catch(() => {
+          // Ignore transient wiki fetch errors; user can still type freely
+        })
+        .finally(() => {
+          this.seriesCharactersLoading.delete(sid);
+        });
+    });
+
+    // Close any open speaker combobox and reset draft/query when selectedSegmentId changes
+    effect(() => {
+      const selectedId = this.store.selectedSegmentId();
+      const seg = selectedId
+        ? this.store.activeProject().segments.find((s) => s.id === selectedId)
+        : undefined;
+      this.speakerDropdownOpen.set(false);
+      this.speakerQueryDirty.set(false);
+      this.speakerDraft.set(seg?.speaker ?? '');
+    });
+  }
+
+  openSpeakerDropdown(currentSpeaker: string): void {
+    if (!this.speakerDropdownOpen()) {
+      this.speakerDraft.set(currentSpeaker || '');
+      this.speakerQueryDirty.set(false);
+      this.speakerDropdownOpen.set(true);
+    }
+  }
+
+  toggleSpeakerDropdown(currentSpeaker: string, inputEl: HTMLInputElement): void {
+    if (this.speakerDropdownOpen()) {
+      this.speakerDropdownOpen.set(false);
+      this.speakerQueryDirty.set(false);
+    } else {
+      this.openSpeakerDropdown(currentSpeaker);
+      inputEl.focus();
+    }
+  }
+
+  onSpeakerDraftChange(value: string): void {
+    this.speakerDraft.set(value);
+    this.speakerQueryDirty.set(true);
+    if (!this.speakerDropdownOpen()) {
+      this.speakerDropdownOpen.set(true);
+    }
+  }
+
+  selectEpisodeSpeaker(segId: string, option: { name: string; voice: string | null }): void {
+    const patch: { speaker: string; voice?: string } = { speaker: option.name };
+    if (option.voice) {
+      patch.voice = option.voice;
+    }
+    this.store.updateSegment(segId, patch);
+    this.speakerDraft.set(option.name);
+    this.speakerQueryDirty.set(false);
+    this.speakerDropdownOpen.set(false);
+  }
+
+  selectSeriesCharacter(segId: string, char: WikiSearchHit): void {
+    const canonicalName = char.title.trim();
+    const patch: { speaker: string; voice?: string } = { speaker: canonicalName };
+    const prefVoice = (char as WikiSearchHit & { preferredVoice?: string }).preferredVoice?.trim();
+    if (prefVoice) {
+      const matchedVoice = this.voiceByIdMap.get(prefVoice.toLowerCase());
+      if (matchedVoice) {
+        patch.voice = matchedVoice.id;
+      }
+    }
+    this.store.updateSegment(segId, patch);
+    this.speakerDraft.set(canonicalName);
+    this.speakerQueryDirty.set(false);
+    this.speakerDropdownOpen.set(false);
+  }
+
+  commitNewSpeaker(segId: string, rawName: string): void {
+    const name = rawName.trim();
+    this.store.updateSegment(segId, { speaker: name });
+    this.speakerDraft.set(name);
+    this.speakerQueryDirty.set(false);
+    this.speakerDropdownOpen.set(false);
+  }
+
+  onSpeakerBlur(segId: string): void {
+    if (!this.speakerDropdownOpen()) return;
+    if (this.speakerQueryDirty()) {
+      this.commitNewSpeaker(segId, this.speakerDraft());
+      return;
+    }
+    this.speakerDropdownOpen.set(false);
+  }
+
+  onSpeakerKeydown(event: KeyboardEvent, segId: string, currentSpeaker: string): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.speakerDropdownOpen.set(false);
+      this.speakerQueryDirty.set(false);
+      this.speakerDraft.set(currentSpeaker || '');
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      const q = this.speakerDraft().trim().toLowerCase();
+      const epList = this.filteredEpisodeSpeakers();
+      const srList = this.filteredSeriesCharacters();
+
+      const exactEp = epList.find((s) => s.name.toLowerCase() === q);
+      if (exactEp) {
+        this.selectEpisodeSpeaker(segId, exactEp);
+        return;
+      }
+      const exactSr = srList.find((c) => c.title.trim().toLowerCase() === q);
+      if (exactSr) {
+        this.selectSeriesCharacter(segId, exactSr);
+        return;
+      }
+      if (epList.length > 0) {
+        this.selectEpisodeSpeaker(segId, epList[0]);
+        return;
+      }
+      if (srList.length > 0) {
+        this.selectSeriesCharacter(segId, srList[0]);
+        return;
+      }
+      this.commitNewSpeaker(segId, this.speakerDraft());
+    }
   }
 
   toggleFollowPlayhead(): void {
