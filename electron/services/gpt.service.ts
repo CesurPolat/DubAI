@@ -904,7 +904,8 @@ export class GptService {
 
   private parseAnalysisJson(
     rawContent: string,
-    itemsById?: Map<string, CharacterAnalysisItem>
+    itemsById?: Map<string, CharacterAnalysisItem>,
+    skipSpeakingStyle = false
   ): { characters: CharacterProfile[]; lines: AnalyzedLineResult[] } | null {
     const cleaned = rawContent
       .trim()
@@ -974,7 +975,9 @@ export class GptService {
               id: l.id!,
               speaker,
               voice,
-              speakingStyle: (l.speakingStyle || 'Speak naturally').trim()
+              speakingStyle: skipSpeakingStyle
+                ? ''
+                : (l.speakingStyle || 'Speak naturally').trim()
             };
           });
         return { characters, lines };
@@ -1007,9 +1010,12 @@ export class GptService {
       previousLines?: Array<{ speaker: string; text: string }>;
       episodeContext?: EpisodeSharedContext | null;
       ragTrace?: LlmTraceRagInfo | null;
+      skipSpeakingStyle?: boolean;
     }
   ): Promise<{ characters: CharacterProfile[]; lines: AnalyzedLineResult[] }> {
     if (items.length === 0) return { characters: knownCharacters, lines: [] };
+
+    const skipSpeakingStyle = Boolean(ragContext?.skipSpeakingStyle);
 
     const itemsById = new Map(items.map((i) => [i.id, i]));
     const cfg = this.getTranslationConfig('analyze');
@@ -1057,9 +1063,13 @@ export class GptService {
       `- NEVER assign a male voice to a female character, and NEVER assign a female voice to a male character! ` +
       `- DO NOT assume high "pitchHz" means female: boys and young male anime/cartoon characters often have high pitch (>=180Hz). Determine gender and age (adult vs child) primarily from dialogue context, names, family terms, and relationships; use "pitchHz" only as a secondary tone clue (e.g., deeper adult male vs younger boy). ` +
       `Assign each distinct character a consistent name (actual character name if mentioned or inferred from Wiki/RAG, or "Kadın 1", "Erkek 1", "Doktor", etc. only for truly unnamed extras) and reuse the exact same speaker name and voice from knownCharacters. ` +
-      `Also write a vivid, scene-specific English delivery instruction ("speakingStyle", 3-7 words) that guides BOTH dialogue adaptation and TTS voice acting — specify emotion, vocal intensity, and mode (inner monologue vs spoken) whenever relevant (e.g. "Calm, sarcastic inner monologue", "Shout indignantly with noble pride", "Whisper nervously, hesitating", "Speak warmly and reassuringly"). Avoid generic "Speak naturally" when emotion or subtext is clear from the scene or Light Novel. ` +
+      (skipSpeakingStyle
+        ? ''
+        : `Also write a vivid, scene-specific English delivery instruction ("speakingStyle", 3-7 words) that guides BOTH dialogue adaptation and TTS voice acting — specify emotion, vocal intensity, and mode (inner monologue vs spoken) whenever relevant (e.g. "Calm, sarcastic inner monologue", "Shout indignantly with noble pride", "Whisper nervously, hesitating", "Speak warmly and reassuringly"). Avoid generic "Speak naturally" when emotion or subtext is clear from the scene or Light Novel. `) +
       `Return ONLY raw valid JSON (no markdown fences) in this exact shape: ` +
-      `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova","speakingStyle":"Speak urgently"}]}.`;
+      (skipSpeakingStyle
+        ? `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova"}]}.`
+        : `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova","speakingStyle":"Speak urgently"}]}.`);
     const userPayloadStr = JSON.stringify(userAnalysisPayload);
     const startedAt = Date.now();
     const analyzeContextCounts = {
@@ -1147,7 +1157,7 @@ export class GptService {
       throw new Error('Karakter analizi yanıtı boş döndü.');
     }
 
-    const parsed = this.parseAnalysisJson(rawContent, itemsById);
+    const parsed = this.parseAnalysisJson(rawContent, itemsById, skipSpeakingStyle);
     if (parsed) {
       const savedBySeg: Record<string, unknown> = {};
       for (const line of parsed.lines) {
@@ -1216,7 +1226,7 @@ export class GptService {
       id: items[0].id,
       speaker: knownCharacters[0]?.name || 'Konuşmacı 1',
       voice: knownCharacters[0]?.voice || 'nova',
-      speakingStyle: 'Speak naturally'
+      speakingStyle: skipSpeakingStyle ? '' : 'Speak naturally'
     };
     llmTraceService.record({
       projectId: this.usageContext.projectId || '_global',
