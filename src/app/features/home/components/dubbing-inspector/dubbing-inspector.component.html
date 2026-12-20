@@ -361,14 +361,109 @@
                   <div class="space-y-2" (click)="$event.stopPropagation()">
                     <!-- Speaker & Voice Row -->
                     <div class="grid grid-cols-2 gap-2">
-                      <div>
+                      <div class="relative">
                         <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">Konuşmacı</label>
-                        <input
-                          type="text"
-                          [ngModel]="seg.speaker"
-                          (ngModelChange)="store.updateSegment(seg.id, { speaker: $event })"
-                          class="w-full bg-black/30 border border-white/[0.08] focus:border-sky-400/50 rounded-md px-2 py-1 text-xs text-slate-100 outline-none"
-                        />
+                        <div class="relative flex items-center">
+                          <input
+                            #speakerInput
+                            type="text"
+                            [ngModel]="speakerDropdownOpen() ? speakerDraft() : seg.speaker"
+                            (ngModelChange)="onSpeakerDraftChange($event)"
+                            (focus)="openSpeakerDropdown(seg.speaker)"
+                            (click)="openSpeakerDropdown(seg.speaker)"
+                            (blur)="onSpeakerBlur(seg.id)"
+                            (keydown)="onSpeakerKeydown($event, seg.id, seg.speaker)"
+                            placeholder="Konuşmacı seç veya yaz..."
+                            aria-label="Konuşmacı"
+                            class="w-full bg-black/30 border border-white/[0.08] focus:border-sky-400/50 rounded-md pl-2 pr-6 py-1 text-xs text-slate-100 placeholder:text-slate-600 outline-none"
+                          />
+                          <button
+                            type="button"
+                            (mousedown)="$event.preventDefault()"
+                            (click)="toggleSpeakerDropdown(seg.speaker, speakerInput)"
+                            aria-label="Konuşmacı listesini aç"
+                            class="absolute right-1 p-0.5 rounded text-slate-400 hover:text-slate-200 transition cursor-pointer flex items-center justify-center"
+                          >
+                            <ng-icon
+                              name="matExpandMore"
+                              class="text-sm transition-transform"
+                              [class.rotate-180]="speakerDropdownOpen()"
+                            ></ng-icon>
+                          </button>
+                        </div>
+
+                        @if (speakerDropdownOpen()) {
+                          <div
+                            class="absolute left-0 top-full mt-1 min-w-full w-64 max-w-[calc(100vw-2rem)] z-30 bg-[#0f1524] border border-white/15 shadow-xl rounded-lg max-h-48 overflow-y-auto py-1"
+                          >
+                            @if (filteredEpisodeSpeakers().length > 0) {
+                              <div class="px-2 py-0.5 text-[9px] uppercase tracking-wider text-slate-500">
+                                Bölümdeki Konuşmacılar
+                              </div>
+                              @for (ep of filteredEpisodeSpeakers(); track ep.name) {
+                                <button
+                                  type="button"
+                                  (mousedown)="$event.preventDefault()"
+                                  (click)="selectEpisodeSpeaker(seg.id, ep)"
+                                  class="w-full px-2.5 py-1.5 text-left hover:bg-sky-500/15 flex items-center justify-between gap-2 transition cursor-pointer"
+                                  [class.bg-sky-500/10]="ep.name.toLowerCase() === (seg.speaker || '').trim().toLowerCase()"
+                                >
+                                  <span class="text-xs text-slate-100 truncate">{{ ep.name }}</span>
+                                  <span class="flex items-center gap-1.5 shrink-0">
+                                    @if (ep.voice) {
+                                      <span class="font-mono-code text-[9px] px-1 py-0.5 rounded bg-white/[0.06] text-sky-300">
+                                        {{ ep.voice }}
+                                      </span>
+                                    }
+                                    <span class="font-mono-code text-[10px] text-slate-400">
+                                      {{ ep.count }}
+                                    </span>
+                                  </span>
+                                </button>
+                              }
+                            }
+
+                            @if (filteredSeriesCharacters().length > 0) {
+                              <div class="px-2 py-0.5 mt-0.5 text-[9px] uppercase tracking-wider text-indigo-400/80 border-t border-white/[0.06]">
+                                Seri Wiki Karakterleri
+                              </div>
+                              @for (ch of filteredSeriesCharacters(); track ch.title) {
+                                <button
+                                  type="button"
+                                  (mousedown)="$event.preventDefault()"
+                                  (click)="selectSeriesCharacter(seg.id, ch)"
+                                  class="w-full px-2.5 py-1.5 text-left hover:bg-indigo-500/15 flex items-center justify-between gap-2 transition cursor-pointer"
+                                >
+                                  <span class="text-xs text-slate-100 truncate">{{ ch.title }}</span>
+                                  <span class="font-mono-code text-[9px] px-1 py-0.5 rounded bg-indigo-500/15 text-indigo-300 shrink-0">
+                                    Wiki
+                                  </span>
+                                </button>
+                              }
+                            }
+
+                            @if (!speakerExactMatchExists() && speakerDraft().trim()) {
+                              <button
+                                type="button"
+                                (mousedown)="$event.preventDefault()"
+                                (click)="commitNewSpeaker(seg.id, speakerDraft())"
+                                class="w-full px-2.5 py-1.5 text-left text-xs text-emerald-300 hover:bg-emerald-500/15 border-t border-white/[0.06] flex items-center gap-1.5 transition cursor-pointer"
+                              >
+                                <span class="truncate">+ "{{ speakerDraft().trim() }}" yeni karakter ekle</span>
+                              </button>
+                            }
+
+                            @if (
+                              filteredEpisodeSpeakers().length === 0 &&
+                              filteredSeriesCharacters().length === 0 &&
+                              !speakerDraft().trim()
+                            ) {
+                              <div class="px-2.5 py-2 text-[11px] text-slate-500 text-center">
+                                Kayıtlı konuşmacı yok. Yeni ad yazın.
+                              </div>
+                            }
+                          </div>
+                        }
                       </div>
                       <div>
                         <div class="flex items-center justify-between mb-0.5">
