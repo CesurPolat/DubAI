@@ -2,7 +2,14 @@ import { ipcMain, dialog } from "electron";
 import { exec } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { AiProvider, ConfigService, TranslationRule } from "./config.service";
+import {
+  AiProvider,
+  ConfigService,
+  PartialStudioSettings,
+  StudioSettings,
+  StudioSettingsSection,
+  TranslationRule
+} from "./config.service";
 
 export enum SetupStatus {
   OK = 0,
@@ -174,6 +181,14 @@ export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<O
   return models;
 }
 
+export interface SystemStatusSummary {
+  ffmpegInstalled: boolean;
+  uvrInstalled: boolean;
+  uvrCudaReady: boolean;
+  gpuName: string;
+  systemStatusChecked: boolean;
+}
+
 export interface AppConfigSummary {
   videosDirectory: string;
   aiProvider: AiProvider;
@@ -192,6 +207,8 @@ export interface AppConfigSummary {
   useGpu: boolean;
   gpuName: string;
   ffmpegInstalled: boolean;
+  systemStatusChecked?: boolean;
+  studioSettings: StudioSettings;
 }
 
 export interface SelectedMediaFile {
@@ -202,9 +219,18 @@ export interface SelectedMediaFile {
 }
 
 export class SetupService {
+  private systemStatusCache: {
+    ffmpegInstalled: boolean;
+    uvrInstalled: boolean;
+    uvrCudaReady: boolean;
+    gpuName: string;
+    checkedAt: number;
+  } | null = null;
+  private systemStatusPromise: Promise<SystemStatusSummary> | null = null;
 
   constructor() {
     this.initListeners();
+    setTimeout(() => void this.getSystemStatus(false), 1500);
   }
 
   initListeners(): void {
@@ -222,8 +248,15 @@ export class SetupService {
     ipcMain.handle('setUvrModel', (event, model: string) => this.setUvrModel(model));
     ipcMain.handle('setUseGpu', (event, enabled: boolean) => this.setUseGpu(enabled));
     ipcMain.handle('installUvrCli', async (_event, gpu?: boolean) => this.installUvrCli(gpu));
-    ipcMain.handle('getOpenRouterTtsModels', async () => this.getOpenRouterTtsModels());
-    ipcMain.handle('getOpenRouterLlmModels', async () => this.getOpenRouterLlmModels());
+    ipcMain.handle('getOpenRouterTtsModels', async (_e, forceRefresh?: boolean) =>
+      this.getOpenRouterTtsModels(Boolean(forceRefresh))
+    );
+    ipcMain.handle('getOpenRouterLlmModels', async (_e, forceRefresh?: boolean) =>
+      this.getOpenRouterLlmModels(Boolean(forceRefresh))
+    );
+    ipcMain.handle('getSystemStatus', async (_e, forceRefresh?: boolean) =>
+      this.getSystemStatus(Boolean(forceRefresh))
+    );
     ipcMain.handle('setupChecker', async () => this.setupChecker());
     ipcMain.handle('getConfig', async () => this.getConfig());
     ipcMain.handle('selectMediaFile', () => this.selectMediaFile());
@@ -232,6 +265,13 @@ export class SetupService {
       ConfigService.setTranslationRules(rules)
     );
     ipcMain.handle('resetTranslationRules', () => ConfigService.resetTranslationRules());
+    ipcMain.handle('getStudioSettings', () => ConfigService.getStudioSettings());
+    ipcMain.handle('setStudioSettings', (_e, partial: PartialStudioSettings) =>
+      ConfigService.setStudioSettings(partial)
+    );
+    ipcMain.handle('resetStudioSettings', (_e, section?: StudioSettingsSection) =>
+      ConfigService.resetStudioSettings(section)
+    );
   }
 
   selectVideosDirectory(): string {
@@ -397,6 +437,7 @@ export class SetupService {
 
     if (!gpu) {
       const res = await this.execAsync(`${py} -m pip install --upgrade "audio-separator[cpu]" audioread`);
+      this.systemStatusCache = null;
       if (res.ok) {
         return { ok: true, message: 'UVR CLI (CPU) başarıyla kuruldu.' };
       }
@@ -450,6 +491,7 @@ export class SetupService {
 
     // 4) Gerçekten CUDA aktif mi doğrula
     const cudaReady = await this.checkUvrCudaReady();
+    this.systemStatusCache = null;
     if (cudaReady) {
       ConfigService.set('useGpu', true);
       return {
@@ -465,12 +507,57 @@ export class SetupService {
     };
   }
 
-  async getOpenRouterTtsModels(): Promise<OpenRouterTtsModelInfo[]> {
-    return fetchOpenRouterTtsCatalog(true);
+  async getOpenRouterTtsModels(forceRefresh = false): Promise<OpenRouterTtsModelInfo[]> {
+    return fetchOpenRouterTtsCatalog(forceRefresh);
   }
 
-  async getOpenRouterLlmModels(): Promise<OpenRouterLlmModelInfo[]> {
-    return fetchOpenRouterLlmCatalog(true);
+  async getOpenRouterLlmModels(forceRefresh = false): Promise<OpenRouterLlmModelInfo[]> {
+    return fetchOpenRouterLlmCatalog(forceRefresh);
+  }
+
+  async getSystemStatus(forceRefresh = false): Promise<SystemStatusSummary> {
+    if (!forceRefresh && this.systemStatusCache) {
+      return {
+        ffmpegInstalled: this.systemStatusCache.ffmpegInstalled,
+        uvrInstalled: this.systemStatusCache.uvrInstalled,
+        uvrCudaReady: this.systemStatusCache.uvrCudaReady,
+        gpuName: this.systemStatusCache.gpuName,
+        systemStatusChecked: true
+      };
+    }
+
+    if (this.systemStatusPromise) {
+      return this.systemStatusPromise;
+    }
+
+    this.systemStatusPromise = (async () => {
+      try {
+        const [ffmpegInstalled, uvrInstalled, uvrCudaReady, gpuName] = await Promise.all([
+          this.checkFFmpeg(),
+          this.checkUvrInstalled(),
+          this.checkUvrCudaReady(),
+          this.detectNvidiaGpu()
+        ]);
+        this.systemStatusCache = {
+          ffmpegInstalled,
+          uvrInstalled,
+          uvrCudaReady,
+          gpuName,
+          checkedAt: Date.now()
+        };
+        return {
+          ffmpegInstalled,
+          uvrInstalled,
+          uvrCudaReady,
+          gpuName,
+          systemStatusChecked: true
+        };
+      } finally {
+        this.systemStatusPromise = null;
+      }
+    })();
+
+    return this.systemStatusPromise;
   }
 
   private maskToken(token: string): string {
@@ -494,12 +581,11 @@ export class SetupService {
     const uvrModel = ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx';
     const hasGptToken = gptToken.trim().length > 0;
     const hasOpenRouterToken = openRouterToken.trim().length > 0;
-    const [ffmpegInstalled, uvrInstalled, uvrCudaReady, gpuName] = await Promise.all([
-      this.checkFFmpeg(),
-      this.checkUvrInstalled(),
-      this.checkUvrCudaReady(),
-      this.detectNvidiaGpu()
-    ]);
+    const cached = this.systemStatusCache;
+    const ffmpegInstalled = cached?.ffmpegInstalled ?? false;
+    const uvrInstalled = cached?.uvrInstalled ?? false;
+    const uvrCudaReady = cached?.uvrCudaReady ?? false;
+    const gpuName = cached?.gpuName ?? '';
     const storedUseGpu = ConfigService.get('useGpu');
     const useGpu = storedUseGpu !== undefined ? storedUseGpu : Boolean(gpuName);
 
@@ -520,7 +606,9 @@ export class SetupService {
       uvrCudaReady,
       useGpu,
       gpuName,
-      ffmpegInstalled
+      ffmpegInstalled,
+      systemStatusChecked: Boolean(cached),
+      studioSettings: ConfigService.getStudioSettings()
     };
   }
 

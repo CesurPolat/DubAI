@@ -1,5 +1,10 @@
 import { Injectable } from '@angular/core';
-import type { TranslationRule } from '../../../../electron/services/config.service';
+import type {
+  PartialStudioSettings,
+  StudioSettings,
+  StudioSettingsSection,
+  TranslationRule
+} from '../../../../electron/services/config.service';
 import type { Content } from '../../../../electron/DTOs/content';
 import type {
   AnalyzeCharactersRequest,
@@ -66,7 +71,8 @@ import type {
   OpenRouterTtsModelInfo,
   PipelineProgressEvent,
   SelectedMediaFile,
-  SubtitleSegment
+  SubtitleSegment,
+  SystemStatusSummary
 } from '../models/workspace.models';
 
 @Injectable({
@@ -166,18 +172,31 @@ export class ElectronBridgeService {
     return window.API.InstallUvrCli(gpu);
   }
 
-  async getOpenRouterTtsModels(): Promise<OpenRouterTtsModelInfo[]> {
+  async getOpenRouterTtsModels(forceRefresh = false): Promise<OpenRouterTtsModelInfo[]> {
     if (this.isElectron && typeof window.API.GetOpenRouterTtsModels === 'function') {
-      return window.API.GetOpenRouterTtsModels();
+      return window.API.GetOpenRouterTtsModels(forceRefresh);
     }
     return [];
   }
 
-  async getOpenRouterLlmModels(): Promise<OpenRouterLlmModelInfo[]> {
+  async getOpenRouterLlmModels(forceRefresh = false): Promise<OpenRouterLlmModelInfo[]> {
     if (this.isElectron && typeof window.API.GetOpenRouterLlmModels === 'function') {
-      return window.API.GetOpenRouterLlmModels();
+      return window.API.GetOpenRouterLlmModels(forceRefresh);
     }
     return [];
+  }
+
+  async getSystemStatus(forceRefresh = false): Promise<SystemStatusSummary> {
+    if (this.isElectron && typeof window.API.GetSystemStatus === 'function') {
+      return window.API.GetSystemStatus(forceRefresh);
+    }
+    return {
+      ffmpegInstalled: false,
+      uvrInstalled: false,
+      uvrCudaReady: false,
+      gpuName: '',
+      systemStatusChecked: true
+    };
   }
 
   async getConfig(): Promise<AppConfigSummary> {
@@ -201,7 +220,8 @@ export class ElectronBridgeService {
       uvrCudaReady: false,
       useGpu: false,
       gpuName: '',
-      ffmpegInstalled: false
+      ffmpegInstalled: false,
+      systemStatusChecked: false
     };
   }
 
@@ -313,6 +333,81 @@ export class ElectronBridgeService {
       return window.API.ResetTranslationRules();
     }
     return [];
+  }
+
+  private getFallbackStudioSettings(): StudioSettings {
+    return {
+      uvr: {
+        autoVocalSnap: true,
+        mode: 'selective',
+        snapLeadPaddingMs: 50,
+        snapTailPaddingMs: 100,
+        snapMinSafeDurationSec: 0.45,
+        snapMinCharsPerSec: 22
+      },
+      rag: {
+        contextMode: 'auto',
+        episodeTokenBudget: 19000,
+        enablePromptCache: true,
+        clusterMaxGapChunks: 15,
+        clusterMinProbeVotes: 2
+      },
+      speaker: {
+        camMode: 'full',
+        audioSource: 'uvr-vocal',
+        distanceThreshold: 0.5,
+        autoDuckOverlap: true,
+        overlapDuckLevel: 0.45,
+        namedCollisionGuard: false
+      },
+      translation: {
+        charsPerSecTarget: 13.5,
+        translateBatchSize: 80,
+        analyzeBatchSize: 30,
+        translateTemperature: 0.35,
+        analyzeTemperature: 0.2,
+        shortenTemperature: 0.3
+      },
+      dubbing: {
+        ttsRefSource: 'uvr-vocal',
+        ttsRefClipCount: 3,
+        sendInstructionsWithRef: true,
+        sendRefTranscriptText: true,
+        maxTtsSpeed: 1.42,
+        adjacentFadeMs: 140,
+        refMinVolumeDb: -31,
+        normalizeRefLufs: true,
+        llmTraceMode: 'full'
+      }
+    };
+  }
+
+  async getStudioSettings(): Promise<StudioSettings> {
+    if (this.isElectron && typeof window.API.GetStudioSettings === 'function') {
+      return window.API.GetStudioSettings();
+    }
+    return this.getFallbackStudioSettings();
+  }
+
+  async saveStudioSettings(partial: PartialStudioSettings): Promise<StudioSettings> {
+    if (this.isElectron && typeof window.API.SetStudioSettings === 'function') {
+      return window.API.SetStudioSettings(partial);
+    }
+    const base = this.getFallbackStudioSettings();
+    return {
+      uvr: { ...base.uvr, ...(partial?.uvr ?? {}) },
+      rag: { ...base.rag, ...(partial?.rag ?? {}) },
+      speaker: { ...base.speaker, ...(partial?.speaker ?? {}) },
+      translation: { ...base.translation, ...(partial?.translation ?? {}) },
+      dubbing: { ...base.dubbing, ...(partial?.dubbing ?? {}) }
+    };
+  }
+
+  async resetStudioSettings(section?: StudioSettingsSection): Promise<StudioSettings> {
+    if (this.isElectron && typeof window.API.ResetStudioSettings === 'function') {
+      return window.API.ResetStudioSettings(section);
+    }
+    return this.getFallbackStudioSettings();
   }
 
   async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {

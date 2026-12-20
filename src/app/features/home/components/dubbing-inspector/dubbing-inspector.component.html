@@ -303,6 +303,15 @@
                       </span>
                     }
 
+                    @if (seg.forceInstructions) {
+                      <span
+                        class="font-mono-code text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/35 shrink-0"
+                        title="Ayarlarda Ref-Sesli instructions kapalı olsa bile bu satırda konuşma tonu (instructions) gönderilir"
+                      >
+                        Ton Zorla
+                      </span>
+                    }
+
                     @if (seg.dubFit; as fit) {
                       @if (fit.status === 'clipped') {
                         <span
@@ -387,9 +396,22 @@
 
                     <!-- Speaking Style / TTS Delivery Instruction -->
                     <div>
-                      <label class="block text-[10px] uppercase tracking-wider text-amber-400/80 mb-0.5">
-                        Konuşma Tonu / Duygu (TTS Instructions)
-                      </label>
+                      <div class="flex items-center justify-between gap-2 mb-0.5">
+                        <label class="block text-[10px] uppercase tracking-wider text-amber-400/80">
+                          Konuşma Tonu / Duygu (TTS Instructions)
+                        </label>
+                        <button
+                          type="button"
+                          (click)="store.updateSegment(seg.id, { forceInstructions: !seg.forceInstructions })"
+                          class="px-1.5 py-0.5 rounded text-[9px] border transition cursor-pointer shrink-0"
+                          [ngClass]="seg.forceInstructions
+                            ? 'bg-amber-500/25 border-amber-400/50 text-amber-100'
+                            : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-amber-200'"
+                          title="Ayarlarda Ref-Sesli instructions kapalı olsa bile bu satırda konuşma tonu (instructions) gönderilir"
+                        >
+                          Ref'te Zorla
+                        </button>
+                      </div>
                       <input
                         type="text"
                         [ngModel]="seg.speakingStyle || ''"

@@ -123,15 +123,40 @@ class LlmTraceManager {
 
   record(input: LlmTraceRecordInput): LlmTraceEntry {
     const projectId = (input.projectId || '').trim() || '_global';
-    const entry: LlmTraceEntry = {
-      ...input,
-      id: input.id || `trc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      ts: typeof input.ts === 'number' ? input.ts : Date.now(),
-      projectId,
-      systemPrompt: clampText(input.systemPrompt, 24_000),
-      userPayload: clampText(input.userPayload, MAX_TEXT_FIELD_LEN),
-      rawResponse: clampText(input.rawResponse, MAX_TEXT_FIELD_LEN)
-    };
+    const traceMode = ConfigService.getStudioSettings().dubbing.llmTraceMode;
+    const baseId = input.id || `trc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const baseTs = typeof input.ts === 'number' ? input.ts : Date.now();
+
+    if (traceMode === 'off') {
+      return {
+        ...input,
+        id: baseId,
+        ts: baseTs,
+        projectId
+      };
+    }
+
+    const entry: LlmTraceEntry =
+      traceMode === 'summary'
+        ? {
+            ...input,
+            id: baseId,
+            ts: baseTs,
+            projectId,
+            systemPrompt: undefined,
+            userPayload: undefined,
+            rawResponse: undefined,
+            savedOutputs: undefined
+          }
+        : {
+            ...input,
+            id: baseId,
+            ts: baseTs,
+            projectId,
+            systemPrompt: clampText(input.systemPrompt, 24_000),
+            userPayload: clampText(input.userPayload, MAX_TEXT_FIELD_LEN),
+            rawResponse: clampText(input.rawResponse, MAX_TEXT_FIELD_LEN)
+          };
 
     try {
       const filePath = this.getTraceFilePath(projectId);

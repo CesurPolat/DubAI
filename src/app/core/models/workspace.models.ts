@@ -1,3 +1,25 @@
+import type {
+  PartialStudioSettings,
+  StudioDubbingSettings,
+  StudioRagSettings,
+  StudioSettings,
+  StudioSettingsSection,
+  StudioSpeakerSettings,
+  StudioTranslationSettings,
+  StudioUvrSettings
+} from '../../../../electron/services/config.service';
+
+export type {
+  PartialStudioSettings,
+  StudioDubbingSettings,
+  StudioRagSettings,
+  StudioSettings,
+  StudioSettingsSection,
+  StudioSpeakerSettings,
+  StudioTranslationSettings,
+  StudioUvrSettings
+};
+
 export type SegmentStatus = 'draft' | 'translated' | 'dubbed';
 
 export type AudioMixMode = 'original' | 'vocal' | 'instrumental' | 'mix' | 'dubbed';
@@ -87,6 +109,7 @@ export interface SubtitleSegment {
   translatedText: string;
   voice: string;
   speakingStyle?: string;
+  forceInstructions?: boolean;
   volume?: number; // 0.15..1.50 (1.0 = 100% / 0 dB)
   dubFit?: DubFitInfo;
   status: SegmentStatus;
@@ -169,6 +192,14 @@ export interface OpenRouterLlmModelInfo {
   isFree: boolean;
 }
 
+export interface SystemStatusSummary {
+  ffmpegInstalled: boolean;
+  uvrInstalled: boolean;
+  uvrCudaReady: boolean;
+  gpuName: string;
+  systemStatusChecked: boolean;
+}
+
 export interface AppConfigSummary {
   videosDirectory: string;
   aiProvider: AiProvider;
@@ -187,6 +218,8 @@ export interface AppConfigSummary {
   useGpu: boolean;
   gpuName: string;
   ffmpegInstalled: boolean;
+  systemStatusChecked?: boolean;
+  studioSettings?: StudioSettings;
 }
 
 export const UVR_MODELS = [

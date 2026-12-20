@@ -1,11 +1,18 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { AiProvider, TranslationRule } from './services/config.service';
+import {
+  AiProvider,
+  PartialStudioSettings,
+  StudioSettings,
+  StudioSettingsSection,
+  TranslationRule
+} from './services/config.service';
 import {
   AppConfigSummary,
   OpenRouterLlmModelInfo,
   OpenRouterTtsModelInfo,
   SelectedMediaFile,
-  SetupStatus
+  SetupStatus,
+  SystemStatusSummary
 } from './services/setup.service';
 import { Content } from './DTOs/content';
 import {
@@ -77,14 +84,18 @@ export interface IAPIs {
   SetUvrModel: (model: string) => Promise<boolean>;
   SetUseGpu: (enabled: boolean) => Promise<boolean>;
   InstallUvrCli: (gpu?: boolean) => Promise<{ ok: boolean; message: string }>;
-  GetOpenRouterTtsModels: () => Promise<OpenRouterTtsModelInfo[]>;
-  GetOpenRouterLlmModels: () => Promise<OpenRouterLlmModelInfo[]>;
+  GetOpenRouterTtsModels: (forceRefresh?: boolean) => Promise<OpenRouterTtsModelInfo[]>;
+  GetOpenRouterLlmModels: (forceRefresh?: boolean) => Promise<OpenRouterLlmModelInfo[]>;
+  GetSystemStatus: (forceRefresh?: boolean) => Promise<SystemStatusSummary>;
   SetupChecker: () => Promise<SetupStatus>;
   GetConfig: () => Promise<AppConfigSummary>;
   SelectMediaFile: () => Promise<SelectedMediaFile | null>;
   GetTranslationRules: () => Promise<TranslationRule[]>;
   SaveTranslationRules: (rules: TranslationRule[]) => Promise<TranslationRule[]>;
   ResetTranslationRules: () => Promise<TranslationRule[]>;
+  GetStudioSettings: () => Promise<StudioSettings>;
+  SetStudioSettings: (partial: PartialStudioSettings) => Promise<StudioSettings>;
+  ResetStudioSettings: (section?: StudioSettingsSection) => Promise<StudioSettings>;
 
   // Web Installation Service
   GetContent: (url: string) => Promise<Content>;
@@ -205,14 +216,21 @@ const APIs: IAPIs = {
   SetUvrModel: (model: string) => ipcRenderer.invoke('setUvrModel', model),
   SetUseGpu: (enabled: boolean) => ipcRenderer.invoke('setUseGpu', enabled),
   InstallUvrCli: (gpu?: boolean) => ipcRenderer.invoke('installUvrCli', gpu),
-  GetOpenRouterTtsModels: () => ipcRenderer.invoke('getOpenRouterTtsModels'),
-  GetOpenRouterLlmModels: () => ipcRenderer.invoke('getOpenRouterLlmModels'),
+  GetOpenRouterTtsModels: (forceRefresh?: boolean) =>
+    ipcRenderer.invoke('getOpenRouterTtsModels', forceRefresh),
+  GetOpenRouterLlmModels: (forceRefresh?: boolean) =>
+    ipcRenderer.invoke('getOpenRouterLlmModels', forceRefresh),
+  GetSystemStatus: (forceRefresh?: boolean) =>
+    ipcRenderer.invoke('getSystemStatus', forceRefresh),
   SetupChecker: () => ipcRenderer.invoke('setupChecker'),
   GetConfig: () => ipcRenderer.invoke('getConfig'),
   SelectMediaFile: () => ipcRenderer.invoke('selectMediaFile'),
   GetTranslationRules: () => ipcRenderer.invoke('getTranslationRules'),
   SaveTranslationRules: (rules: TranslationRule[]) => ipcRenderer.invoke('saveTranslationRules', rules),
   ResetTranslationRules: () => ipcRenderer.invoke('resetTranslationRules'),
+  GetStudioSettings: () => ipcRenderer.invoke('getStudioSettings'),
+  SetStudioSettings: (partial: PartialStudioSettings) => ipcRenderer.invoke('setStudioSettings', partial),
+  ResetStudioSettings: (section?: StudioSettingsSection) => ipcRenderer.invoke('resetStudioSettings', section),
 
   // Web Installation Service
   GetContent: (url: string) => ipcRenderer.invoke('getContent', url),

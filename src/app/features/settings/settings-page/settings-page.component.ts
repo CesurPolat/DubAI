@@ -23,11 +23,12 @@ import {
   OpenRouterTtsModelInfo,
   UVR_MODELS
 } from '../../../core/models/workspace.models';
+import { StudioSettingsPanelComponent } from '../studio-settings-panel/studio-settings-panel.component';
 
 @Component({
   selector: 'app-settings-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, NgIcon],
+  imports: [CommonModule, FormsModule, RouterLink, NgIcon, StudioSettingsPanelComponent],
   providers: [
     provideIcons({
       matArrowBack,
@@ -47,6 +48,8 @@ export class SettingsPageComponent implements OnInit {
 
   readonly config = signal<AppConfigSummary | null>(null);
   readonly isLoading = signal<boolean>(true);
+  readonly activeSection = signal<'ai' | 'studio' | 'rules' | 'system'>('ai');
+  readonly isCheckingSystem = signal<boolean>(false);
   readonly showTokenInput = signal<boolean>(false);
   readonly showOpenRouterTokenInput = signal<boolean>(false);
   readonly feedback = signal<string>('');
@@ -187,8 +190,22 @@ export class SettingsPageComponent implements OnInit {
   async ngOnInit(): Promise<void> {
     await this.loadConfig();
     void this.loadTranslationRules();
-    this.loadLiveLlmModels();
-    this.loadLiveTtsModels();
+    void this.refreshSystemStatus(false);
+    void this.loadLiveLlmModels(false);
+    void this.loadLiveTtsModels(false);
+  }
+
+  async refreshSystemStatus(forceRefresh = false): Promise<void> {
+    if (!forceRefresh && this.config()?.systemStatusChecked) return;
+    this.isCheckingSystem.set(true);
+    try {
+      const status = await this.bridge.getSystemStatus(forceRefresh);
+      this.config.update((prev) => (prev ? { ...prev, ...status } : prev));
+    } catch {
+      // Non-blocking
+    } finally {
+      this.isCheckingSystem.set(false);
+    }
   }
 
   async loadTranslationRules(): Promise<void> {
@@ -284,10 +301,10 @@ export class SettingsPageComponent implements OnInit {
     }
   }
 
-  async loadLiveLlmModels(): Promise<void> {
+  async loadLiveLlmModels(forceRefresh = false): Promise<void> {
     this.isLoadingLlms.set(true);
     try {
-      const models = await this.bridge.getOpenRouterLlmModels();
+      const models = await this.bridge.getOpenRouterLlmModels(forceRefresh);
       this.liveLlmModels.set(models);
     } catch {
       // Non-blocking: user can still enter any model ID manually
@@ -315,10 +332,10 @@ export class SettingsPageComponent implements OnInit {
     return String(ctx);
   }
 
-  async loadLiveTtsModels(): Promise<void> {
+  async loadLiveTtsModels(forceRefresh = false): Promise<void> {
     this.isLoadingVoices.set(true);
     try {
-      const models = await this.bridge.getOpenRouterTtsModels();
+      const models = await this.bridge.getOpenRouterTtsModels(forceRefresh);
       this.liveTtsModels.set(models);
     } catch {
       // Non-blocking: user can still enter any voice/reference ID manually
@@ -470,6 +487,7 @@ export class SettingsPageComponent implements OnInit {
     try {
       const res = await this.bridge.installUvrCli(gpu);
       await this.loadConfig();
+      await this.refreshSystemStatus(true);
       if (res.ok) {
         this.uvrInstallStatus.set(res.message);
         this.showFeedback(res.message);
@@ -486,6 +504,14 @@ export class SettingsPageComponent implements OnInit {
     } finally {
       this.isInstallingUvr.set(false);
     }
+  }
+
+  onStudioSettingsFeedback(msg: string): void {
+    this.showFeedback(msg);
+  }
+
+  onStudioSettingsError(msg: string): void {
+    this.showError(msg);
   }
 
   private showFeedback(msg: string): void {

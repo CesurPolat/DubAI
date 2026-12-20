@@ -72,6 +72,7 @@ interface WorkspaceSubtitleSegment {
   translatedText: string;
   voice: string;
   speakingStyle?: string;
+  forceInstructions?: boolean;
   status: 'draft' | 'translated' | 'dubbed';
 }
 
@@ -1147,7 +1148,8 @@ export class McpServerService {
         speaker: s.speaker,
         translatedText: s.translatedText,
         voice: s.voice || 'nova',
-        speakingStyle: s.speakingStyle
+        speakingStyle: s.speakingStyle,
+        forceInstructions: s.forceInstructions
       }))
     });
 
@@ -1202,7 +1204,8 @@ export class McpServerService {
         start: s.start,
         end: s.end,
         speaker: s.speaker,
-        speakingStyle: s.speakingStyle
+        speakingStyle: s.speakingStyle,
+        forceInstructions: s.forceInstructions
       }))
     });
 

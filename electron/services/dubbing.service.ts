@@ -64,6 +64,7 @@ export interface SubtitleSegmentDTO {
   translatedText: string;
   voice: string;
   speakingStyle?: string;
+  forceInstructions?: boolean;
   status: 'draft' | 'translated' | 'dubbed';
 }
 
@@ -121,6 +122,7 @@ export interface SynthesizeDubRequest {
     translatedText: string;
     voice: string;
     speakingStyle?: string;
+    forceInstructions?: boolean;
     volume?: number;
   }>;
   duration: number;
@@ -1421,7 +1423,8 @@ export class DubbingService {
   private getVoiceVectorCachePath(
     sourceFilePath: string,
     segments: Array<{ id: string; start: number; end: number }>,
-    distanceThreshold = 0.5
+    distanceThreshold = 0.5,
+    audioSource: 'uvr-vocal' | 'original' = 'uvr-vocal'
   ): string | null {
     try {
       const stat = fs.statSync(sourceFilePath);
@@ -1429,9 +1432,10 @@ export class DubbingService {
         .map((s) => `${s.id}:${Math.round(s.start * 10)}-${Math.round(s.end * 10)}`)
         .join('|');
       const threshKey = Math.round(distanceThreshold * 100);
+      const srcTag = audioSource === 'original' ? ':orig' : '';
       const key = crypto
         .createHash('md5')
-        .update(`v6:${threshKey}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
+        .update(`v6:${threshKey}${srcTag}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
         .digest('hex')
         .slice(0, 16);
       return path.join(this.getVoiceVectorsCacheDir(), `vec_${key}.json`);
@@ -1529,12 +1533,29 @@ export class DubbingService {
       };
     }
 
+    const studio = ConfigService.getStudioSettings();
+    if (studio.speaker.camMode === 'off') {
+      return {
+        points: [],
+        clusters: [],
+        totalSegments: valid.length,
+        embeddedSegments: 0,
+        cached: false
+      };
+    }
+
     const distanceThreshold =
       typeof req.distanceThreshold === 'number' && Number.isFinite(req.distanceThreshold)
         ? Math.max(0.25, Math.min(0.75, req.distanceThreshold))
-        : 0.5;
+        : studio.speaker.distanceThreshold;
 
-    const cachePath = this.getVoiceVectorCachePath(req.sourceFilePath, valid, distanceThreshold);
+    const audioSource = studio.speaker.audioSource;
+    const cachePath = this.getVoiceVectorCachePath(
+      req.sourceFilePath,
+      valid,
+      distanceThreshold,
+      audioSource
+    );
     if (!req.forceRefresh && cachePath && fs.existsSync(cachePath)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as VoiceVectorMapResult;
@@ -1549,7 +1570,10 @@ export class DubbingService {
     const controller = this.beginJob();
     const { signal } = controller;
     try {
-      const uvrVocalPath = req.projectId ? this.findCachedUvrVocalPath(req.projectId) : null;
+      const uvrVocalPath =
+        audioSource === 'uvr-vocal' && req.projectId
+          ? this.findCachedUvrVocalPath(req.projectId)
+          : null;
       const diarizationAudioPath =
         uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
       this.emitProgress(
@@ -1801,21 +1825,28 @@ export class DubbingService {
       projectId: req.projectId,
       projectName: req.projectName
     });
-    const batchSize = 30;
+    const studio = ConfigService.getStudioSettings();
+    const batchSize = studio.translation.analyzeBatchSize;
     const totalBatches = Math.ceil(valid.length / batchSize);
     const knownCharacters: CharacterProfile[] = [];
     const canonicalBySpeaker = new Map<string, CharacterProfile>();
     const allResults: AnalyzedLineResult[] = [];
     const femaleVoices = FEMALE_VOICE_SET;
     const maleVoices = MALE_VOICE_SET;
+    const camMode = studio.speaker.camMode;
+    const ragMode = studio.rag.contextMode;
 
     try {
       // 1. Neural 512-dim CAM++ voice embedding diarization + F0 pitch (falls back to F0-only if Python unavailable)
       let diarization: Awaited<ReturnType<DubbingService['runSpeakerEmbeddingDiarization']>> = null;
       let fallbackPitchFrames: number[] = [];
 
-      if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
-        const uvrVocalPath = req.projectId ? this.findCachedUvrVocalPath(req.projectId) : null;
+      if (camMode !== 'off' && req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
+        const audioSource = studio.speaker.audioSource;
+        const uvrVocalPath =
+          audioSource === 'uvr-vocal' && req.projectId
+            ? this.findCachedUvrVocalPath(req.projectId)
+            : null;
         const diarizationAudioPath =
           uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
         this.emitProgress(
@@ -1829,12 +1860,17 @@ export class DubbingService {
           diarizationAudioPath,
           valid,
           signal,
-          0.5,
+          studio.speaker.distanceThreshold,
           req.seriesId,
           req.projectId
         );
         if (diarization) {
-          const vecCachePath = this.getVoiceVectorCachePath(req.sourceFilePath, valid);
+          const vecCachePath = this.getVoiceVectorCachePath(
+            req.sourceFilePath,
+            valid,
+            studio.speaker.distanceThreshold,
+            audioSource
+          );
           if (vecCachePath) {
             try {
               const vecMap = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
@@ -1903,7 +1939,12 @@ export class DubbingService {
       // Resolve shared 2-layer Episode Context once per episode (Wiki Episode Blueprint + safe RAG Episode-Span fallback)
       let episodeContext: EpisodeSharedContext | null = null;
       let episodeContextFromCache = false;
-      if (req.seriesId && this.seriesBrainService && req.episodeKey !== 'off') {
+      if (
+        ragMode === 'auto' &&
+        req.seriesId &&
+        this.seriesBrainService &&
+        req.episodeKey !== 'off'
+      ) {
         const hadCached = req.projectId
           ? this.seriesBrainService.getCachedEpisodeSharedContext(req.projectId)
           : null;
@@ -1915,7 +1956,8 @@ export class DubbingService {
             seriesId: req.seriesId,
             episodeKey: req.episodeKey,
             volumeTag: req.volumeTag,
-            originalLines: valid.map((s) => this.cleanSubtitleText(s.originalText || s.text) || s.text)
+            originalLines: valid.map((s) => this.cleanSubtitleText(s.originalText || s.text) || s.text),
+            episodeTokenBudget: studio.rag.episodeTokenBudget
           })
           .catch(() => null);
         episodeContextFromCache = Boolean(
@@ -2004,7 +2046,7 @@ export class DubbingService {
             })),
             wikiCharacters: episodeContext.episodeCharacters.map((c) => c.name)
           };
-        } else {
+        } else if (ragMode !== 'off') {
           const ragResult =
             req.seriesId && this.seriesBrainService
               ? await this.seriesBrainService
@@ -2018,6 +2060,15 @@ export class DubbingService {
               : null;
           ragCtx = ragResult?.context ?? null;
           ragTrace = ragResult?.ragTrace ?? {
+            query: '',
+            mode: 'disabled',
+            hitCount: 0,
+            hits: [],
+            sentPassages: [],
+            wikiCharacters: []
+          };
+        } else {
+          ragTrace = {
             query: '',
             mode: 'disabled',
             hitCount: 0,
@@ -2079,7 +2130,7 @@ export class DubbingService {
 
       // 2. Harmonize every acoustic voice cluster so all lines in SPK_k share the exact same speaker & voice,
       // and save their voiceprints for automatic cross-episode recognition!
-      if (diarization && diarization.clusters.length > 0) {
+      if (diarization && diarization.clusters.length > 0 && camMode === 'full') {
         const votesByCluster = new Map<string, Map<string, { name: string; voice: string; count: number }>>();
         for (const line of allResults) {
           const cid = enrichedById.get(line.id)?.clusterId;
@@ -2153,7 +2204,10 @@ export class DubbingService {
             const isGeneric = isGenericSpeakerLabel(finalName);
             const oppositeGenderMismatch =
               existingClaims.every((c) => c.gender !== gender) && maxSimToClaimed < 0.45;
-            if ((isGeneric && maxSimToClaimed < 0.72) || oppositeGenderMismatch) {
+            if (
+              ((isGeneric || studio.speaker.namedCollisionGuard) && maxSimToClaimed < 0.72) ||
+              oppositeGenderMismatch
+            ) {
               finalName = allocateUniqueName(finalName);
             }
           }
@@ -2295,6 +2349,11 @@ export class DubbingService {
     lines: AnalyzedLineResult[],
     segments: Array<{ id: string; start: number; end: number }>
   ): AnalyzedLineResult[] {
+    const { autoDuckOverlap, overlapDuckLevel } = ConfigService.getStudioSettings().speaker;
+    if (!autoDuckOverlap) {
+      return lines.map((l) => ({ ...l, volume: 1.0 }));
+    }
+
     const segById = new Map(segments.map((s) => [s.id, s]));
     const speakerCounts = new Map<string, number>();
     for (const l of lines) {
@@ -2342,7 +2401,7 @@ export class DubbingService {
 
     return lines.map((l) => ({
       ...l,
-      volume: duckedIds.has(l.id) ? 0.45 : 1.0
+      volume: duckedIds.has(l.id) ? overlapDuckLevel : 1.0
     }));
   }
 
@@ -2558,24 +2617,30 @@ export class DubbingService {
       0
     );
 
-    const batchSize = req.mode === 'translate' ? 80 : 30;
+    const studio = ConfigService.getStudioSettings();
+    const batchSize =
+      req.mode === 'translate'
+        ? studio.translation.translateBatchSize
+        : studio.translation.analyzeBatchSize;
     const batchCount = billableSegments > 0 ? Math.ceil(billableSegments / batchSize) : 0;
     const baseSystemTokens = req.mode === 'translate' ? 750 : 850;
+    const ragMode = studio.rag.contextMode;
     const cachedEpisodeCtx =
-      req.hasSeriesContext && req.episodeKey !== 'off' && this.seriesBrainService
+      ragMode === 'auto' && req.hasSeriesContext && req.episodeKey !== 'off' && this.seriesBrainService
         ? this.seriesBrainService.getCachedEpisodeSharedContext(req.projectId)
         : null;
     const episodeLnTokens =
       cachedEpisodeCtx && cachedEpisodeCtx.lnContextText
         ? cachedEpisodeCtx.estimatedTokens
-        : req.hasSeriesContext && req.episodeKey !== 'off'
-          ? 0
-          : 0;
-    const seriesTokens = episodeLnTokens > 0
-      ? episodeLnTokens
-      : req.hasSeriesContext
-        ? (req.mode === 'translate' ? 500 : 400)
         : 0;
+    const seriesTokens =
+      ragMode === 'off'
+        ? 0
+        : episodeLnTokens > 0
+          ? episodeLnTokens
+          : req.hasSeriesContext
+            ? (req.mode === 'translate' ? 500 : 400)
+            : 0;
     const inputTokensPerSeg = req.mode === 'translate' ? 20 : 24;
     const outputTokensPerSeg = req.mode === 'translate' ? 24 : 32;
 
@@ -2709,10 +2774,11 @@ export class DubbingService {
           pct
         );
 
+        const maxTtsSpeed = ConfigService.getStudioSettings().dubbing.maxTtsSpeed;
         const items = slice.map((s) => {
           const dur = Math.max(0.5, s.end - s.start);
           const trimmedSec = Math.max(0.1, Number(s.trimmedSec || 0.35));
-          const tempo = Math.max(1, Number(s.tempo || 1.42));
+          const tempo = Math.max(1, Number(s.tempo || maxTtsSpeed));
           const curLen = s.translatedText.trim().length;
           // Reduce proportional to overflow + 15% breathing room
           const keepRatio = Math.max(0.45, Math.min(0.82, dur / (dur + trimmedSec * tempo) * 0.92));
@@ -2797,9 +2863,11 @@ export class DubbingService {
       }
     }
 
-    // Dynamic batch sizing: start large (80 lines) for full-scene coherence;
+    // Dynamic batch sizing: start from configured translateBatchSize (default 80) for full-scene coherence;
     // if model output truncates mid-JSON, salvage completed lines, adapt batch size, and resend ONLY missing ones!
-    let batchSize = 80;
+    const studio = ConfigService.getStudioSettings();
+    const ragMode = studio.rag.contextMode;
+    let batchSize = studio.translation.translateBatchSize;
     const translated: TranslatedSegmentDTO[] = [];
     const translatedById = new Map<string, string>();
     const retryCountById = new Map<string, number>();
@@ -2821,7 +2889,12 @@ export class DubbingService {
     // Resolve shared 2-layer Episode Context once per episode (reuses cache if already built in analyzeCharacters)
     let episodeContext: EpisodeSharedContext | null = null;
     let episodeContextFromCache = false;
-    if (req.seriesId && this.seriesBrainService && req.episodeKey !== 'off') {
+    if (
+      ragMode === 'auto' &&
+      req.seriesId &&
+      this.seriesBrainService &&
+      req.episodeKey !== 'off'
+    ) {
       const hadCached = req.projectId
         ? this.seriesBrainService.getCachedEpisodeSharedContext(req.projectId)
         : null;
@@ -2835,7 +2908,8 @@ export class DubbingService {
           volumeTag: req.volumeTag,
           originalLines: validSegments.map(
             (s) => this.cleanSubtitleText(s.originalText) || s.originalText
-          )
+          ),
+          episodeTokenBudget: studio.rag.episodeTokenBudget
         })
         .catch(() => null);
       episodeContextFromCache = Boolean(
@@ -2916,7 +2990,7 @@ export class DubbingService {
             })),
             wikiCharacters: episodeContext.episodeCharacters.map((c) => c.name)
           };
-        } else {
+        } else if (ragMode !== 'off') {
           const seriesContextRes =
             req.seriesId && this.seriesBrainService
               ? await this.seriesBrainService.buildAnimeTranslationContextWithTrace(
@@ -2928,6 +3002,15 @@ export class DubbingService {
               : null;
           seriesContext = seriesContextRes?.context ?? null;
           ragTrace = seriesContextRes?.ragTrace ?? {
+            query: '',
+            mode: 'disabled',
+            hitCount: 0,
+            hits: [],
+            sentPassages: [],
+            wikiCharacters: []
+          };
+        } else {
+          ragTrace = {
             query: '',
             mode: 'disabled',
             hitCount: 0,
@@ -3028,11 +3111,21 @@ export class DubbingService {
     }
   }
 
-  private buildRefCacheSalt(speakerKey: string, refPaths: string[]): string {
+  private buildRefCacheSalt(speakerKey: string, refPaths: string[], forceInstructions = false): string {
     if (!refPaths || refPaths.length === 0) return '';
+    const dub = ConfigService.getStudioSettings().dubbing;
+    const flags: string[] = [];
+    if (dub.ttsRefSource !== 'uvr-vocal') flags.push(`src=${dub.ttsRefSource}`);
+    if (dub.ttsRefClipCount !== 3) flags.push(`cnt=${dub.ttsRefClipCount}`);
+    if (!dub.normalizeRefLufs) flags.push('raw');
+    if (!dub.sendRefTranscriptText) flags.push('notxt');
+    if (!dub.sendInstructionsWithRef) {
+      flags.push(forceInstructions ? 'forceinst' : 'noinst');
+    }
+    const flagSuffix = flags.length > 0 ? `|${flags.join(',')}` : '';
     const sig = crypto
       .createHash('md5')
-      .update(refPaths.map((p) => path.basename(p)).join('|'))
+      .update(`${refPaths.map((p) => path.basename(p)).join('|')}${flagSuffix}`)
       .digest('hex')
       .slice(0, 8);
     return `|ref:${speakerKey}:${sig}`;
@@ -3082,10 +3175,13 @@ export class DubbingService {
       bySpeaker.set(key, arr);
     }
 
+    const dubSettings = ConfigService.getStudioSettings().dubbing;
     const MIN_VALID_REF_WAV_BYTES = 24_000; // >= ~0.5s of 24kHz 16-bit mono PCM
-    const MIN_CLEAN_MEAN_DB = -31.0;
+    const MIN_CLEAN_MEAN_DB = dubSettings.refMinVolumeDb;
     const MIN_CLEAN_MAX_DB = -16.0;
     const MIN_FALLBACK_MAX_DB = -30.0;
+    const normalizeRefLufs = dubSettings.normalizeRefLufs;
+    const normTag = normalizeRefLufs ? 'v2_norm' : 'v2_raw';
 
     for (const [speakerKey, segs] of bySpeaker.entries()) {
       // Score segments: prefer clean mid-length dialogue (3.0s - 8.5s) for best voice cloning quality
@@ -3115,7 +3211,7 @@ export class DubbingService {
         const clipDuration = Math.min(9.0, Math.max(1.2, dur));
         const clipHash = crypto
           .createHash('md5')
-          .update(`v2_norm|${sourceFilePath}|${seg.start.toFixed(2)}|${clipDuration.toFixed(2)}`)
+          .update(`${normTag}|${sourceFilePath}|${seg.start.toFixed(2)}|${clipDuration.toFixed(2)}`)
           .digest('hex')
           .slice(0, 8);
         const outWav = path.join(refsDir, `ref_${speakerHash}_${clipPaths.length}_${clipHash}.wav`);
@@ -3170,26 +3266,30 @@ export class DubbingService {
           continue;
         }
 
-        // Normalize reference clip (-16 LUFS, highpass 80Hz) so voice cloning models get crisp, consistent timbre
+        // Normalize reference clip (-16 LUFS, highpass 80Hz) when enabled so voice cloning models get crisp, consistent timbre
         try {
-          await execFilePromise(
-            'ffmpeg',
-            [
-              '-y',
-              '-i',
-              rawTmpWav,
-              '-af',
-              'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11',
-              '-ar',
-              '24000',
-              '-ac',
-              '1',
-              '-c:a',
-              'pcm_s16le',
-              outWav
-            ],
-            { maxBuffer: 10 * 1024 * 1024 }
-          );
+          if (normalizeRefLufs) {
+            await execFilePromise(
+              'ffmpeg',
+              [
+                '-y',
+                '-i',
+                rawTmpWav,
+                '-af',
+                'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11',
+                '-ar',
+                '24000',
+                '-ac',
+                '1',
+                '-c:a',
+                'pcm_s16le',
+                outWav
+              ],
+              { maxBuffer: 10 * 1024 * 1024 }
+            );
+          } else {
+            fs.copyFileSync(rawTmpWav, outWav);
+          }
         } catch {
           try { fs.copyFileSync(rawTmpWav, outWav); } catch {}
         } finally {
@@ -3246,19 +3346,24 @@ export class DubbingService {
     const workDir = this.getProjectSubDir(req.projectId, 'dubs');
     const cacheDir = this.getSharedTtsCacheDir();
 
+    const studio = ConfigService.getStudioSettings();
     const { isFreeModel, isOpenRouter, cacheSalt } = this.gptService.getActiveTtsSignature();
     const uvrVocalPath = this.findCachedUvrVocalPath(req.projectId);
     const cleanVocalPath =
       uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
-    const refSourcePath = cleanVocalPath || req.sourceFilePath;
+    const refSourcePath =
+      studio.dubbing.ttsRefSource === 'original'
+        ? req.sourceFilePath
+        : cleanVocalPath || req.sourceFilePath;
     const refCap = await this.gptService.getActiveTtsReferenceCapability();
+    const effectiveMaxRefs = Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount);
     const speakerRefMap =
-      refCap.supportsAudioReference && refCap.maxAudioReferences > 0
+      refCap.supportsAudioReference && effectiveMaxRefs > 0
         ? await this.prepareSpeakerReferenceClips(
             req.projectId,
             refSourcePath,
             req.segments,
-            refCap.maxAudioReferences
+            effectiveMaxRefs
           )
         : new Map<string, string[]>();
     const concurrency = isFreeModel || isOpenRouter ? 1 : 2;
@@ -3356,9 +3461,10 @@ export class DubbingService {
           if (!grp) break;
           const text = grp.text;
           const style = grp.speakingStyle;
+          const forceInst = Boolean(grp.forceInstructions);
           const speakerKey = (grp.speaker || 'konuşmacı 1').trim().toLowerCase();
           const refPaths = speakerRefMap.get(speakerKey) || [];
-          const refSalt = this.buildRefCacheSalt(speakerKey, refPaths);
+          const refSalt = this.buildRefCacheSalt(speakerKey, refPaths, forceInst);
 
           const exactHash = crypto
             .createHash('md5')
@@ -3401,7 +3507,7 @@ export class DubbingService {
             let synthesizedOk = false;
             try {
               await this.runWithRateLimitRetry(
-                () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, style, refPaths),
+                () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, style, refPaths, forceInst),
                 'dub',
                 pctBefore,
                 signal
@@ -3412,7 +3518,7 @@ export class DubbingService {
                 if (style) {
                   try {
                     await this.runWithRateLimitRetry(
-                      () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, '', refPaths),
+                      () => this.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, '', refPaths, forceInst),
                       'dub',
                       pctBefore,
                       signal
@@ -3611,19 +3717,24 @@ export class DubbingService {
     });
     const workDir = this.getProjectSubDir(req.projectId, 'dubs');
     const cacheDir = this.getSharedTtsCacheDir();
+    const studio = ConfigService.getStudioSettings();
     const { isFreeModel, cacheSalt } = this.gptService.getActiveTtsSignature();
     const uvrVocalPath = this.findCachedUvrVocalPath(req.projectId);
     const cleanVocalPath =
       uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
-    const refSourcePath = cleanVocalPath || req.sourceFilePath;
+    const refSourcePath =
+      studio.dubbing.ttsRefSource === 'original'
+        ? req.sourceFilePath
+        : cleanVocalPath || req.sourceFilePath;
     const refCap = await this.gptService.getActiveTtsReferenceCapability();
+    const effectiveMaxRefs = Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount);
     const speakerRefMap =
-      refCap.supportsAudioReference && refCap.maxAudioReferences > 0
+      refCap.supportsAudioReference && effectiveMaxRefs > 0
         ? await this.prepareSpeakerReferenceClips(
             req.projectId,
             refSourcePath,
             req.segments,
-            refCap.maxAudioReferences
+            effectiveMaxRefs
           )
         : new Map<string, string[]>();
     const forceRegenerate = req.forceRegenerate !== false;
@@ -3668,10 +3779,11 @@ export class DubbingService {
         const seg = targets[i];
         const text = seg.translatedText.trim();
         const style = (seg.speakingStyle || '').trim();
+        const forceInst = Boolean(seg.forceInstructions);
         const voice = (seg.voice || 'nova').trim();
         const speakerKey = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
         const refPaths = speakerRefMap.get(speakerKey) || [];
-        const refSalt = this.buildRefCacheSalt(speakerKey, refPaths);
+        const refSalt = this.buildRefCacheSalt(speakerKey, refPaths, forceInst);
 
         const pct = Math.round(10 + (i / targets.length) * 65);
         this.emitProgress(
@@ -3700,7 +3812,7 @@ export class DubbingService {
           let synthesizedOk = false;
           try {
             await this.runWithRateLimitRetry(
-              () => this.gptService.synthesizeSpeech(text, voice, outFile, signal, style, refPaths),
+              () => this.gptService.synthesizeSpeech(text, voice, outFile, signal, style, refPaths, forceInst),
               'dub',
               pct,
               signal
@@ -3709,7 +3821,7 @@ export class DubbingService {
           } catch (err) {
             if (this.isModerationError(err) && style) {
               await this.runWithRateLimitRetry(
-                () => this.gptService.synthesizeSpeech(text, voice, outFile, signal, '', refPaths),
+                () => this.gptService.synthesizeSpeech(text, voice, outFile, signal, '', refPaths, forceInst),
                 'dub',
                 pct,
                 signal
@@ -3743,11 +3855,14 @@ export class DubbingService {
           : Math.max(slotDur, Math.min(slotDur + 1.5, totalDuration - seg.start + 1.0));
 
         const effectiveDur = Math.max(0.25, rawDurationSec - 0.08);
+        const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
+        const partialMaxTempo = maxTtsSpeed === 1.42 ? 1.38 : maxTtsSpeed;
+        const adjacentFadeSec = studio.dubbing.adjacentFadeMs / 1000;
         let tempo = 1.0;
         let maxDurationSec: number | undefined;
 
         if (effectiveDur > hardSlotDur * 1.04) {
-          tempo = Math.min(1.38, Math.max(1.02, effectiveDur / hardSlotDur));
+          tempo = Math.min(partialMaxTempo, Math.max(1.02, effectiveDur / hardSlotDur));
           if (effectiveDur / tempo > hardSlotDur + 0.05) {
             maxDurationSec = Math.max(0.35, hardSlotDur);
           }
@@ -3759,7 +3874,7 @@ export class DubbingService {
             ? Math.min(1.5, Math.max(0.15, seg.volume))
             : 1.0;
         const tightNext = Boolean(nextSeg && nextSeg.start - (seg.start + fittedDur) < 0.16);
-        const fadeOutSec = maxDurationSec || tightNext ? 0.14 : 0.045;
+        const fadeOutSec = maxDurationSec || tightNext ? adjacentFadeSec : 0.045;
         const trimmedSec = maxDurationSec
           ? Math.max(0, Math.round((effectiveDur / tempo - maxDurationSec) * 100) / 100)
           : undefined;
@@ -4105,6 +4220,12 @@ export class DubbingService {
       return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: Boolean(vocalCandidate), updates: [] };
     }
 
+    const uvrSettings = ConfigService.getStudioSettings().uvr;
+    const leadPadSec = uvrSettings.snapLeadPaddingMs / 1000;
+    const tailPadSec = uvrSettings.snapTailPaddingMs / 1000;
+    const minSafeDurationSec = uvrSettings.snapMinSafeDurationSec;
+    const minCharsPerSec = uvrSettings.snapMinCharsPerSec;
+
     const threshold = this.computeSpeechThreshold(peaks);
     const secPerBucket = totalDuration / peaks.length;
     const updates: SnapSegmentsToVocalResult['updates'] = [];
@@ -4140,19 +4261,19 @@ export class DubbingService {
       const speechEndSec = (lastActive + 1) * secPerBucket;
 
       const textLen = (seg.originalText || seg.translatedText || '').trim().length;
-      const minSafeDur = Math.max(0.45, Math.min(rawDur, textLen / 22));
+      const minSafeDur = Math.max(minSafeDurationSec, Math.min(rawDur, textLen / minCharsPerSec));
 
       let newStart = seg.start;
       let newEnd = seg.end;
 
       const leadSilence = speechStartSec - seg.start;
       if (leadSilence > 0.14 && leadSilence <= 0.85) {
-        newStart = Math.min(seg.end - minSafeDur, Math.max(seg.start, speechStartSec - 0.05));
+        newStart = Math.min(seg.end - minSafeDur, Math.max(seg.start, speechStartSec - leadPadSec));
       }
 
       const tailSilence = seg.end - speechEndSec;
       if (tailSilence > 0.2) {
-        newEnd = Math.max(newStart + minSafeDur, Math.min(seg.end, speechEndSec + 0.1));
+        newEnd = Math.max(newStart + minSafeDur, Math.min(seg.end, speechEndSec + tailPadSec));
       }
 
       newStart = Math.round(newStart * 100) / 100;
@@ -4196,6 +4317,11 @@ export class DubbingService {
       return { segments, snappedCount: 0, deltasById };
     }
 
+    const uvrSettings = ConfigService.getStudioSettings().uvr;
+    const leadPadSec = uvrSettings.snapLeadPaddingMs / 1000;
+    const tailPadSec = uvrSettings.snapTailPaddingMs / 1000;
+    const minSafeDurationSec = uvrSettings.snapMinSafeDurationSec;
+
     const secPerBucket = totalDuration / peaks.length;
     let snappedCount = 0;
     const snapped = segments.map((seg) => {
@@ -4223,12 +4349,12 @@ export class DubbingService {
 
       const leadSilence = speechStartSec - seg.start;
       if (leadSilence > 0.14 && leadSilence <= 0.65) {
-        newStart = Math.min(seg.end - 0.45, Math.max(seg.start, speechStartSec - 0.05));
+        newStart = Math.min(seg.end - minSafeDurationSec, Math.max(seg.start, speechStartSec - leadPadSec));
       }
 
       const tailSilence = seg.end - speechEndSec;
       if (tailSilence > 0.22) {
-        newEnd = Math.max(newStart + 0.45, Math.min(seg.end, speechEndSec + 0.1));
+        newEnd = Math.max(newStart + minSafeDurationSec, Math.min(seg.end, speechEndSec + tailPadSec));
       }
 
       const startDelta = Math.round((newStart - seg.start) * 100) / 100;
@@ -4259,6 +4385,7 @@ export class DubbingService {
     speaker: string;
     voice: string;
     speakingStyle: string;
+    forceInstructions?: boolean;
     explicitVolume?: number;
     text: string;
   }> {
@@ -4270,6 +4397,7 @@ export class DubbingService {
       speakerKey: string;
       voice: string;
       speakingStyle: string;
+      forceInstructions?: boolean;
       explicitVolume?: number;
       text: string;
     }> = [];
@@ -4335,6 +4463,9 @@ export class DubbingService {
         if (!prev.speakingStyle && style) {
           prev.speakingStyle = style;
         }
+        if (seg.forceInstructions) {
+          prev.forceInstructions = true;
+        }
       } else {
         groups.push({
           segmentIds: [seg.id],
@@ -4344,6 +4475,7 @@ export class DubbingService {
           speakerKey,
           voice: seg.voice,
           speakingStyle: style,
+          forceInstructions: Boolean(seg.forceInstructions),
           explicitVolume:
             typeof seg.volume === 'number' && Number.isFinite(seg.volume)
               ? Math.min(1.5, Math.max(0.15, seg.volume))
@@ -4489,6 +4621,11 @@ export class DubbingService {
       fit: DubFitInfo;
     }> = [];
 
+    const studio = ConfigService.getStudioSettings();
+    const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
+    const adjacentFadeSec = studio.dubbing.adjacentFadeMs / 1000;
+    const bgDefaultVol = studio.speaker.autoDuckOverlap ? 0.42 : 1.0;
+
     let prevForegroundEndSec = 0;
 
     for (let i = 0; i < groups.length; i++) {
@@ -4508,12 +4645,12 @@ export class DubbingService {
         let tempo = 1;
         let maxDurationSec: number | undefined;
         if (effectiveTtsDur > slotDur * 1.05) {
-          tempo = Math.min(1.35, Math.max(1.02, effectiveTtsDur / slotDur));
+          tempo = Math.min(Math.min(1.35, maxTtsSpeed), Math.max(1.02, effectiveTtsDur / slotDur));
           if (effectiveTtsDur / tempo > slotDur + 0.15) {
             maxDurationSec = slotDur + 0.1;
           }
         }
-        const bgVol = grp.explicitVolume !== undefined ? grp.explicitVolume : 0.42;
+        const bgVol = grp.explicitVolume !== undefined ? grp.explicitVolume : bgDefaultVol;
         const bgFinalDur = maxDurationSec ?? effectiveTtsDur / tempo;
         const bgTrimmed = maxDurationSec
           ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
@@ -4526,7 +4663,7 @@ export class DubbingService {
           maxDurationSec,
           effectiveDurSec: bgFinalDur,
           fadeInSec: 0.025,
-          fadeOutSec: maxDurationSec ? 0.14 : 0.06,
+          fadeOutSec: maxDurationSec ? adjacentFadeSec : 0.06,
           volume: bgVol,
           isBackground: true,
           fit: {
@@ -4570,16 +4707,18 @@ export class DubbingService {
       let tempo = 1;
       let maxDurationSec: number | undefined;
       let finalDur = effectiveTtsDur;
+      const softMaxTempo = Math.min(1.38, maxTtsSpeed);
+      const softSlotFactor = Math.min(1.35, maxTtsSpeed);
 
       if (effectiveTtsDur <= preferredSlotDur) {
         tempo = 1;
         finalDur = effectiveTtsDur;
-      } else if (effectiveTtsDur <= hardSlotDur * 1.35) {
+      } else if (effectiveTtsDur <= hardSlotDur * softSlotFactor) {
         const targetDur = Math.min(hardSlotDur, Math.max(preferredSlotDur, effectiveTtsDur / 1.18));
-        tempo = Math.min(1.38, Math.max(1.02, effectiveTtsDur / targetDur));
+        tempo = Math.min(softMaxTempo, Math.max(1.02, effectiveTtsDur / targetDur));
         finalDur = effectiveTtsDur / tempo;
       } else {
-        tempo = 1.42;
+        tempo = maxTtsSpeed;
         finalDur = Math.min(hardSlotDur, effectiveTtsDur / tempo);
         if (effectiveTtsDur / tempo > hardSlotDur + 0.04) {
           maxDurationSec = hardSlotDur;
@@ -4589,7 +4728,7 @@ export class DubbingService {
       const tightPrev = prevForegroundEndSec > 0 && startSec - prevForegroundEndSec < 0.15;
       const tightNext = Boolean(nextFgGrp && nextFgGrp.start - (startSec + finalDur) < 0.16);
       const fadeInSec = tightPrev ? 0.025 : 0.018;
-      const fadeOutSec = maxDurationSec || tightNext ? 0.14 : 0.045;
+      const fadeOutSec = maxDurationSec || tightNext ? adjacentFadeSec : 0.045;
       const finalVol =
         grp.explicitVolume !== undefined ? grp.explicitVolume : cueBackground ? 0.68 : 1.0;
       const trimmedSec = maxDurationSec
@@ -4735,13 +4874,15 @@ export class DubbingService {
     }
 
     const uvrModel = (ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx').trim();
+    const uvrMode = ConfigService.getStudioSettings().uvr.mode;
+    const effectiveSpeechRanges = uvrMode === 'full' ? undefined : req.speechRanges;
     const stat = fs.statSync(req.sourceFilePath);
     const rangesFingerprint =
-      req.speechRanges && req.speechRanges.length > 0
+      effectiveSpeechRanges && effectiveSpeechRanges.length > 0
         ? `sel:${crypto
             .createHash('md5')
             .update(
-              req.speechRanges
+              effectiveSpeechRanges
                 .map((r) => `${Math.round(r.start * 10)}-${Math.round(r.end * 10)}`)
                 .join(',')
             )
@@ -4797,8 +4938,8 @@ export class DubbingService {
 
       const totalDur = await this.probeAudioDuration(extractedWav);
       const zones =
-        req.speechRanges && req.speechRanges.length > 0 && totalDur > 0
-          ? this.mergeSpeechZones(req.speechRanges, totalDur, 0.5, 1.6)
+        effectiveSpeechRanges && effectiveSpeechRanges.length > 0 && totalDur > 0
+          ? this.mergeSpeechZones(effectiveSpeechRanges, totalDur, 0.5, 1.6)
           : [];
       const speechTotalSec = zones.reduce((acc, z) => acc + (z.end - z.start), 0);
       const coverageRatio = totalDur > 0 ? speechTotalSec / totalDur : 1;

@@ -87,6 +87,181 @@ export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
     }
 ];
 
+export interface StudioUvrSettings {
+    autoVocalSnap: boolean;
+    mode: 'selective' | 'full';
+    snapLeadPaddingMs: number;
+    snapTailPaddingMs: number;
+    snapMinSafeDurationSec: number;
+    snapMinCharsPerSec: number;
+}
+
+export interface StudioRagSettings {
+    contextMode: 'auto' | 'classic' | 'off';
+    episodeTokenBudget: number;
+    enablePromptCache: boolean;
+    clusterMaxGapChunks: number;
+    clusterMinProbeVotes: number;
+}
+
+export interface StudioSpeakerSettings {
+    camMode: 'full' | 'hint-only' | 'off';
+    audioSource: 'uvr-vocal' | 'original';
+    distanceThreshold: number;
+    autoDuckOverlap: boolean;
+    overlapDuckLevel: number;
+    namedCollisionGuard: boolean;
+}
+
+export interface StudioTranslationSettings {
+    charsPerSecTarget: number;
+    translateBatchSize: number;
+    analyzeBatchSize: number;
+    translateTemperature: number;
+    analyzeTemperature: number;
+    shortenTemperature: number;
+}
+
+export interface StudioDubbingSettings {
+    ttsRefSource: 'uvr-vocal' | 'original';
+    ttsRefClipCount: number;
+    sendInstructionsWithRef: boolean;
+    sendRefTranscriptText: boolean;
+    maxTtsSpeed: number;
+    adjacentFadeMs: number;
+    refMinVolumeDb: number;
+    normalizeRefLufs: boolean;
+    llmTraceMode: 'full' | 'summary' | 'off';
+}
+
+export interface StudioSettings {
+    uvr: StudioUvrSettings;
+    rag: StudioRagSettings;
+    speaker: StudioSpeakerSettings;
+    translation: StudioTranslationSettings;
+    dubbing: StudioDubbingSettings;
+}
+
+export type StudioSettingsSection = keyof StudioSettings;
+
+export type PartialStudioSettings = {
+    [K in keyof StudioSettings]?: Partial<StudioSettings[K]>;
+};
+
+export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
+    uvr: {
+        autoVocalSnap: true,
+        mode: 'selective',
+        snapLeadPaddingMs: 50,
+        snapTailPaddingMs: 100,
+        snapMinSafeDurationSec: 0.45,
+        snapMinCharsPerSec: 22
+    },
+    rag: {
+        contextMode: 'auto',
+        episodeTokenBudget: 19000,
+        enablePromptCache: true,
+        clusterMaxGapChunks: 15,
+        clusterMinProbeVotes: 2
+    },
+    speaker: {
+        camMode: 'full',
+        audioSource: 'uvr-vocal',
+        distanceThreshold: 0.5,
+        autoDuckOverlap: true,
+        overlapDuckLevel: 0.45,
+        namedCollisionGuard: false
+    },
+    translation: {
+        charsPerSecTarget: 13.5,
+        translateBatchSize: 80,
+        analyzeBatchSize: 30,
+        translateTemperature: 0.35,
+        analyzeTemperature: 0.2,
+        shortenTemperature: 0.3
+    },
+    dubbing: {
+        ttsRefSource: 'uvr-vocal',
+        ttsRefClipCount: 3,
+        sendInstructionsWithRef: true,
+        sendRefTranscriptText: true,
+        maxTtsSpeed: 1.42,
+        adjacentFadeMs: 140,
+        refMinVolumeDb: -31,
+        normalizeRefLufs: true,
+        llmTraceMode: 'full'
+    }
+};
+
+function clampNumber(value: unknown, fallback: number, min: number, max: number, integer = false): number {
+    const num = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    const clamped = Math.min(max, Math.max(min, num));
+    return integer ? Math.round(clamped) : Math.round(clamped * 1000) / 1000;
+}
+
+function coerceBoolean(value: unknown, fallback: boolean): boolean {
+    return typeof value === 'boolean' ? value : fallback;
+}
+
+function coerceEnum<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+    return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSettings {
+    const uvr = raw?.uvr ?? {};
+    const rag = raw?.rag ?? {};
+    const speaker = raw?.speaker ?? {};
+    const translation = raw?.translation ?? {};
+    const dubbing = raw?.dubbing ?? {};
+    const def = DEFAULT_STUDIO_SETTINGS;
+
+    return {
+        uvr: {
+            autoVocalSnap: coerceBoolean(uvr.autoVocalSnap, def.uvr.autoVocalSnap),
+            mode: coerceEnum(uvr.mode, ['selective', 'full'] as const, def.uvr.mode),
+            snapLeadPaddingMs: clampNumber(uvr.snapLeadPaddingMs, def.uvr.snapLeadPaddingMs, 0, 300, true),
+            snapTailPaddingMs: clampNumber(uvr.snapTailPaddingMs, def.uvr.snapTailPaddingMs, 0, 400, true),
+            snapMinSafeDurationSec: clampNumber(uvr.snapMinSafeDurationSec, def.uvr.snapMinSafeDurationSec, 0.2, 1.5),
+            snapMinCharsPerSec: clampNumber(uvr.snapMinCharsPerSec, def.uvr.snapMinCharsPerSec, 10, 40, true)
+        },
+        rag: {
+            contextMode: coerceEnum(rag.contextMode, ['auto', 'classic', 'off'] as const, def.rag.contextMode),
+            episodeTokenBudget: clampNumber(rag.episodeTokenBudget, def.rag.episodeTokenBudget, 4000, 40000, true),
+            enablePromptCache: coerceBoolean(rag.enablePromptCache, def.rag.enablePromptCache),
+            clusterMaxGapChunks: clampNumber(rag.clusterMaxGapChunks, def.rag.clusterMaxGapChunks, 3, 40, true),
+            clusterMinProbeVotes: clampNumber(rag.clusterMinProbeVotes, def.rag.clusterMinProbeVotes, 1, 5, true)
+        },
+        speaker: {
+            camMode: coerceEnum(speaker.camMode, ['full', 'hint-only', 'off'] as const, def.speaker.camMode),
+            audioSource: coerceEnum(speaker.audioSource, ['uvr-vocal', 'original'] as const, def.speaker.audioSource),
+            distanceThreshold: clampNumber(speaker.distanceThreshold, def.speaker.distanceThreshold, 0.25, 0.75),
+            autoDuckOverlap: coerceBoolean(speaker.autoDuckOverlap, def.speaker.autoDuckOverlap),
+            overlapDuckLevel: clampNumber(speaker.overlapDuckLevel, def.speaker.overlapDuckLevel, 0.15, 0.9),
+            namedCollisionGuard: coerceBoolean(speaker.namedCollisionGuard, def.speaker.namedCollisionGuard)
+        },
+        translation: {
+            charsPerSecTarget: clampNumber(translation.charsPerSecTarget, def.translation.charsPerSecTarget, 8, 22),
+            translateBatchSize: clampNumber(translation.translateBatchSize, def.translation.translateBatchSize, 15, 120, true),
+            analyzeBatchSize: clampNumber(translation.analyzeBatchSize, def.translation.analyzeBatchSize, 10, 60, true),
+            translateTemperature: clampNumber(translation.translateTemperature, def.translation.translateTemperature, 0, 1),
+            analyzeTemperature: clampNumber(translation.analyzeTemperature, def.translation.analyzeTemperature, 0, 1),
+            shortenTemperature: clampNumber(translation.shortenTemperature, def.translation.shortenTemperature, 0, 1)
+        },
+        dubbing: {
+            ttsRefSource: coerceEnum(dubbing.ttsRefSource, ['uvr-vocal', 'original'] as const, def.dubbing.ttsRefSource),
+            ttsRefClipCount: clampNumber(dubbing.ttsRefClipCount, def.dubbing.ttsRefClipCount, 1, 3, true),
+            sendInstructionsWithRef: coerceBoolean(dubbing.sendInstructionsWithRef, def.dubbing.sendInstructionsWithRef),
+            sendRefTranscriptText: coerceBoolean(dubbing.sendRefTranscriptText, def.dubbing.sendRefTranscriptText),
+            maxTtsSpeed: clampNumber(dubbing.maxTtsSpeed, def.dubbing.maxTtsSpeed, 1.0, 1.8),
+            adjacentFadeMs: clampNumber(dubbing.adjacentFadeMs, def.dubbing.adjacentFadeMs, 0, 300, true),
+            refMinVolumeDb: clampNumber(dubbing.refMinVolumeDb, def.dubbing.refMinVolumeDb, -50, -15, true),
+            normalizeRefLufs: coerceBoolean(dubbing.normalizeRefLufs, def.dubbing.normalizeRefLufs),
+            llmTraceMode: coerceEnum(dubbing.llmTraceMode, ['full', 'summary', 'off'] as const, def.dubbing.llmTraceMode)
+        }
+    };
+}
+
 interface ConfigSchema {
     videosDirectory?: string;
     gptToken?: string;
@@ -104,6 +279,7 @@ interface ConfigSchema {
     mangaLocalEndpoint?: string;
     mangaLocalScriptPath?: string;
     translationRules?: TranslationRule[];
+    studioSettings?: PartialStudioSettings;
 }
 
 // Default configuration values
@@ -367,6 +543,40 @@ export class ConfigService {
     static resetTranslationRules(): TranslationRule[] {
         this.delete('translationRules');
         return this.getTranslationRules();
+    }
+
+    static getStudioSettings(): StudioSettings {
+        const saved = this.get('studioSettings');
+        return normalizeStudioSettings(saved);
+    }
+
+    static setStudioSettings(partial: PartialStudioSettings): StudioSettings {
+        const current = this.getStudioSettings();
+        const merged: PartialStudioSettings = {
+            uvr: { ...current.uvr, ...(partial?.uvr ?? {}) },
+            rag: { ...current.rag, ...(partial?.rag ?? {}) },
+            speaker: { ...current.speaker, ...(partial?.speaker ?? {}) },
+            translation: { ...current.translation, ...(partial?.translation ?? {}) },
+            dubbing: { ...current.dubbing, ...(partial?.dubbing ?? {}) }
+        };
+        const normalized = normalizeStudioSettings(merged);
+        this.set('studioSettings', normalized);
+        return normalized;
+    }
+
+    static resetStudioSettings(section?: StudioSettingsSection): StudioSettings {
+        if (!section) {
+            this.delete('studioSettings');
+            return this.getStudioSettings();
+        }
+        const current = this.getStudioSettings();
+        const next: StudioSettings = {
+            ...current,
+            [section]: { ...DEFAULT_STUDIO_SETTINGS[section] }
+        };
+        const normalized = normalizeStudioSettings(next);
+        this.set('studioSettings', normalized);
+        return normalized;
     }
 
     /**

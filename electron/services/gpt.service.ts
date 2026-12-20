@@ -452,8 +452,10 @@ export class GptService {
       return { role: 'system', content: baseSystemPrompt };
     }
     // Use explicit ephemeral cache_control on OpenRouter Anthropic & Gemini models for shared episode LN prefix
+    const enablePromptCache = ConfigService.getStudioSettings().rag.enablePromptCache;
     const low = (model || '').toLowerCase();
     const supportsCacheControl =
+      enablePromptCache &&
       provider === 'openrouter' &&
       (low.startsWith('anthropic/') || low.startsWith('google/gemini'));
     if (supportsCacheControl) {
@@ -481,6 +483,7 @@ export class GptService {
     if (items.length === 0) return {};
 
     const cfg = this.getTranslationConfig();
+    const translationSettings = ConfigService.getStudioSettings().translation;
     const srcName = LANG_NAMES[sourceLang] || sourceLang;
     const dstName = LANG_NAMES[targetLang] || targetLang;
 
@@ -498,7 +501,9 @@ export class GptService {
         ...(item.speaker ? { speaker: item.speaker } : {}),
         ...(item.speakingStyle ? { delivery: item.speakingStyle } : {}),
         durationSec,
-        ...(hasDurationBudget ? { maxChars: Math.max(8, Math.round(durationSec * 13.5)) } : {}),
+        ...(hasDurationBudget
+          ? { maxChars: Math.max(8, Math.round(durationSec * translationSettings.charsPerSecTarget)) }
+          : {}),
         ...(item.gapAfterSec !== undefined && item.gapAfterSec <= 0.65
           ? { continuesNext: true }
           : {}),
@@ -548,7 +553,7 @@ export class GptService {
 
     const body: Record<string, unknown> = {
       model: cfg.model,
-      temperature: 0.35,
+      temperature: translationSettings.translateTemperature,
       messages: [
         this.buildSystemMessage(systemPrompt, context?.episodeContext, cfg.provider, cfg.model),
         { role: 'user', content: userPayloadStr }
@@ -751,6 +756,7 @@ export class GptService {
     if (items.length === 0) return {};
 
     const cfg = this.getTranslationConfig();
+    const studio = ConfigService.getStudioSettings();
     const dstName = LANG_NAMES[targetLang] || targetLang;
 
     const payload = items.map((it) => ({
@@ -765,7 +771,7 @@ export class GptService {
 
     const systemPrompt =
       `You are a senior ${dstName} dubbing script editor tightening lines that were clipped during TTS playback. ` +
-      `Each item's "currentDub" exceeded its time slot by "overflowSec" seconds even at 1.42x speed. ` +
+      `Each item's "currentDub" exceeded its time slot by "overflowSec" seconds even at ${studio.dubbing.maxTtsSpeed}x speed. ` +
       `Rewrite each "currentDub" into a SHORTER, punchier, completely natural spoken ${dstName} line that fits at or below "targetMaxChars" characters while preserving the exact core meaning, emotion, and sen/siz register. ` +
       `Drop redundant pronouns, filler words, and verbose phrasing. Never leave a line longer than "currentChars". ` +
       `Return ONLY raw valid JSON (no markdown fences) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`;
@@ -774,7 +780,7 @@ export class GptService {
 
     const body: Record<string, unknown> = {
       model: cfg.model,
-      temperature: 0.3,
+      temperature: studio.translation.shortenTemperature,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPayloadStr }
@@ -1064,7 +1070,7 @@ export class GptService {
 
     const body: Record<string, unknown> = {
       model: cfg.model,
-      temperature: 0.2,
+      temperature: ConfigService.getStudioSettings().translation.analyzeTemperature,
       messages: [
         this.buildSystemMessage(systemPrompt, ragContext?.episodeContext, cfg.provider, cfg.model),
         { role: 'user', content: userPayloadStr }
@@ -1242,8 +1248,10 @@ export class GptService {
     outputPath: string,
     signal?: AbortSignal,
     segmentInstructions?: string,
-    referenceAudioPaths?: string[]
+    referenceAudioPaths?: Array<string | { path: string; text?: string }>,
+    forceInstructions = false
   ): Promise<void> {
+    const studio = ConfigService.getStudioSettings();
     const ttsProvider: AiProvider =
       ConfigService.get('ttsProvider') || ConfigService.get('aiProvider') || 'openai';
     const openAiVoices = OPENAI_VOICE_SET;
@@ -1270,17 +1278,25 @@ export class GptService {
       | { type: 'text'; text: string }
     > = [];
     if (isOpenRouter && referenceAudioPaths && referenceAudioPaths.length > 0 && refCap.supportsAudioReference && refCap.maxAudioReferences > 0) {
-      const usablePaths = referenceAudioPaths
-        .filter((p) => p && fs.existsSync(p) && fs.statSync(p).size >= 4096)
-        .slice(0, refCap.maxAudioReferences);
-      for (const refPath of usablePaths) {
-        const ext = path.extname(refPath).toLowerCase();
+      const effectiveMaxRefs = Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount);
+      const usableRefs = referenceAudioPaths
+        .map((r) => (typeof r === 'string' ? { path: r, text: undefined } : r))
+        .filter((r) => r.path && fs.existsSync(r.path) && fs.statSync(r.path).size >= 4096)
+        .slice(0, effectiveMaxRefs);
+      for (const ref of usableRefs) {
+        const ext = path.extname(ref.path).toLowerCase();
         const format = ext === '.mp3' ? 'mp3' : ext === '.ogg' ? 'ogg' : 'wav';
-        const b64 = fs.readFileSync(refPath).toString('base64');
+        const b64 = fs.readFileSync(ref.path).toString('base64');
         inputReferences.push({
           type: 'input_audio',
           input_audio: { data: `data:audio/${format === 'mp3' ? 'mpeg' : format};base64,${b64}`, format }
         });
+        if (studio.dubbing.sendRefTranscriptText && ref.text && ref.text.trim()) {
+          inputReferences.push({
+            type: 'text',
+            text: ref.text.trim()
+          });
+        }
       }
     }
 
@@ -1356,7 +1372,9 @@ export class GptService {
     if (inputReferences.length > 0) {
       payload['input_references'] = inputReferences;
     }
-    if (combinedInstructions) {
+    const allowInstructions =
+      inputReferences.length === 0 || studio.dubbing.sendInstructionsWithRef || Boolean(forceInstructions);
+    if (combinedInstructions && allowInstructions) {
       payload['instructions'] = combinedInstructions;
     }
 
@@ -1383,7 +1401,7 @@ export class GptService {
         /reference\s*audio/i.test(errText)
       ) {
         console.warn('[GptService] Reference audio rejected by TTS provider, retrying without input_references.');
-        return this.synthesizeSpeech(text, voice, outputPath, signal, segmentInstructions, undefined);
+        return this.synthesizeSpeech(text, voice, outputPath, signal, segmentInstructions, undefined, forceInstructions);
       }
       if (response.status === 429) {
         throw new RateLimitError(
