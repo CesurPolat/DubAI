@@ -3028,6 +3028,37 @@ export class DubbingService {
     }
   }
 
+  private buildRefCacheSalt(speakerKey: string, refPaths: string[]): string {
+    if (!refPaths || refPaths.length === 0) return '';
+    const sig = crypto
+      .createHash('md5')
+      .update(refPaths.map((p) => path.basename(p)).join('|'))
+      .digest('hex')
+      .slice(0, 8);
+    return `|ref:${speakerKey}:${sig}`;
+  }
+
+  private async probeAudioVolumeDb(
+    audioPath: string
+  ): Promise<{ meanDb: number; maxDb: number } | null> {
+    try {
+      const { stderr } = await execFilePromise(
+        'ffmpeg',
+        ['-hide_banner', '-i', audioPath, '-af', 'volumedetect', '-f', 'null', '-'],
+        { maxBuffer: 4 * 1024 * 1024 }
+      );
+      const meanMatch = stderr.match(/mean_volume:\s*([-\d.]+)\s*dB/);
+      const maxMatch = stderr.match(/max_volume:\s*([-\d.]+)\s*dB/);
+      if (!meanMatch || !maxMatch) return null;
+      const meanDb = Number(meanMatch[1]);
+      const maxDb = Number(maxMatch[1]);
+      if (!Number.isFinite(meanDb) || !Number.isFinite(maxDb)) return null;
+      return { meanDb, maxDb };
+    } catch {
+      return null;
+    }
+  }
+
   private async prepareSpeakerReferenceClips(
     projectId: string,
     sourceFilePath: string | undefined,
@@ -3051,6 +3082,11 @@ export class DubbingService {
       bySpeaker.set(key, arr);
     }
 
+    const MIN_VALID_REF_WAV_BYTES = 24_000; // >= ~0.5s of 24kHz 16-bit mono PCM
+    const MIN_CLEAN_MEAN_DB = -31.0;
+    const MIN_CLEAN_MAX_DB = -16.0;
+    const MIN_FALLBACK_MAX_DB = -30.0;
+
     for (const [speakerKey, segs] of bySpeaker.entries()) {
       // Score segments: prefer clean mid-length dialogue (3.0s - 8.5s) for best voice cloning quality
       const scored = segs
@@ -3063,74 +3099,125 @@ export class DubbingService {
         })
         .sort((a, b) => b.score - a.score);
 
-      const chosen: Array<{ seg: RefCandidateSeg; dur: number }> = [];
-      for (const item of scored) {
-        if (chosen.length >= maxRefsPerSpeaker) break;
-        // Spread multi-clip samples at least 5 seconds apart for richer tonal coverage
-        const tooClose = chosen.some((c) => Math.abs(c.seg.start - item.seg.start) < 5);
-        if (!tooClose || chosen.length === 0) {
-          chosen.push({ seg: item.seg, dur: item.dur });
-        }
-      }
-
       const speakerHash = crypto.createHash('md5').update(speakerKey).digest('hex').slice(0, 10);
       const clipPaths: string[] = [];
+      const chosenStarts: number[] = [];
+      let bestQuietFallback: { file: string; meanDb: number; maxDb: number } | null = null;
 
-      for (let i = 0; i < chosen.length; i++) {
-        const { seg, dur } = chosen[i];
+      // Inspect up to top 8 candidates so quiet/windy/silent clips (e.g. -34 dB / -51 dB) are skipped in favor of crisp dialogue
+      const maxAttempts = Math.min(scored.length, Math.max(maxRefsPerSpeaker * 4, 8));
+      for (let attempt = 0; attempt < maxAttempts && clipPaths.length < maxRefsPerSpeaker; attempt++) {
+        const { seg, dur } = scored[attempt];
+        if (chosenStarts.length > 0 && chosenStarts.some((st) => Math.abs(st - seg.start) < 5)) {
+          continue;
+        }
+
         const clipDuration = Math.min(9.0, Math.max(1.2, dur));
         const clipHash = crypto
           .createHash('md5')
-          .update(`${sourceFilePath}|${seg.start.toFixed(2)}|${clipDuration.toFixed(2)}`)
+          .update(`v2_norm|${sourceFilePath}|${seg.start.toFixed(2)}|${clipDuration.toFixed(2)}`)
           .digest('hex')
           .slice(0, 8);
-        const outWav = path.join(refsDir, `ref_${speakerHash}_${i}_${clipHash}.wav`);
-
-        const MIN_VALID_REF_WAV_BYTES = 24_000; // >= ~0.5s of 24kHz 16-bit mono PCM (reject 78-byte empty WAV headers)
-        if (!fs.existsSync(outWav) || fs.statSync(outWav).size < MIN_VALID_REF_WAV_BYTES) {
-          try {
-            if (fs.existsSync(outWav)) fs.unlinkSync(outWav);
-          } catch {
-            // ignore unlink error
-          }
-          try {
-            await execFilePromise(
-              'ffmpeg',
-              [
-                '-y',
-                '-ss',
-                Math.max(0, seg.start).toFixed(3),
-                '-i',
-                sourceFilePath,
-                '-t',
-                clipDuration.toFixed(3),
-                '-map',
-                '0:a:0',
-                '-vn',
-                '-ar',
-                '24000',
-                '-ac',
-                '1',
-                '-c:a',
-                'pcm_s16le',
-                outWav
-              ],
-              { maxBuffer: 10 * 1024 * 1024 }
-            );
-          } catch {
-            continue;
-          }
-        }
+        const outWav = path.join(refsDir, `ref_${speakerHash}_${clipPaths.length}_${clipHash}.wav`);
 
         if (fs.existsSync(outWav) && fs.statSync(outWav).size >= MIN_VALID_REF_WAV_BYTES) {
           clipPaths.push(outWav);
-        } else if (fs.existsSync(outWav)) {
-          try {
-            fs.unlinkSync(outWav);
-          } catch {
-            // ignore unlink error
-          }
+          chosenStarts.push(seg.start);
+          continue;
         }
+
+        const rawTmpWav = path.join(refsDir, `tmp_raw_${speakerHash}_${clipHash}.wav`);
+        try {
+          await execFilePromise(
+            'ffmpeg',
+            [
+              '-y',
+              '-ss',
+              Math.max(0, seg.start).toFixed(3),
+              '-i',
+              sourceFilePath,
+              '-t',
+              clipDuration.toFixed(3),
+              '-map',
+              '0:a:0',
+              '-vn',
+              '-ar',
+              '24000',
+              '-ac',
+              '1',
+              '-c:a',
+              'pcm_s16le',
+              rawTmpWav
+            ],
+            { maxBuffer: 10 * 1024 * 1024 }
+          );
+        } catch {
+          try { if (fs.existsSync(rawTmpWav)) fs.unlinkSync(rawTmpWav); } catch {}
+          continue;
+        }
+
+        if (!fs.existsSync(rawTmpWav) || fs.statSync(rawTmpWav).size < MIN_VALID_REF_WAV_BYTES) {
+          try { if (fs.existsSync(rawTmpWav)) fs.unlinkSync(rawTmpWav); } catch {}
+          continue;
+        }
+
+        const vol = await this.probeAudioVolumeDb(rawTmpWav);
+        const isCleanLoud = !vol || (vol.meanDb >= MIN_CLEAN_MEAN_DB && vol.maxDb >= MIN_CLEAN_MAX_DB);
+        const isCompletelySilent = vol ? vol.maxDb < MIN_FALLBACK_MAX_DB : false;
+
+        if (isCompletelySilent) {
+          try { fs.unlinkSync(rawTmpWav); } catch {}
+          continue;
+        }
+
+        // Normalize reference clip (-16 LUFS, highpass 80Hz) so voice cloning models get crisp, consistent timbre
+        try {
+          await execFilePromise(
+            'ffmpeg',
+            [
+              '-y',
+              '-i',
+              rawTmpWav,
+              '-af',
+              'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11',
+              '-ar',
+              '24000',
+              '-ac',
+              '1',
+              '-c:a',
+              'pcm_s16le',
+              outWav
+            ],
+            { maxBuffer: 10 * 1024 * 1024 }
+          );
+        } catch {
+          try { fs.copyFileSync(rawTmpWav, outWav); } catch {}
+        } finally {
+          try { if (fs.existsSync(rawTmpWav)) fs.unlinkSync(rawTmpWav); } catch {}
+        }
+
+        if (!fs.existsSync(outWav) || fs.statSync(outWav).size < MIN_VALID_REF_WAV_BYTES) {
+          try { if (fs.existsSync(outWav)) fs.unlinkSync(outWav); } catch {}
+          continue;
+        }
+
+        if (isCleanLoud) {
+          clipPaths.push(outWav);
+          chosenStarts.push(seg.start);
+        } else if (vol && (!bestQuietFallback || vol.meanDb > bestQuietFallback.meanDb)) {
+          if (bestQuietFallback && bestQuietFallback.file !== outWav) {
+            try { if (fs.existsSync(bestQuietFallback.file)) fs.unlinkSync(bestQuietFallback.file); } catch {}
+          }
+          bestQuietFallback = { file: outWav, meanDb: vol.meanDb, maxDb: vol.maxDb };
+        } else {
+          try { fs.unlinkSync(outWav); } catch {}
+        }
+      }
+
+      if (clipPaths.length === 0 && bestQuietFallback && fs.existsSync(bestQuietFallback.file)) {
+        clipPaths.push(bestQuietFallback.file);
+      } else if (clipPaths.length > 0 && bestQuietFallback && !clipPaths.includes(bestQuietFallback.file)) {
+        try { if (fs.existsSync(bestQuietFallback.file)) fs.unlinkSync(bestQuietFallback.file); } catch {}
       }
 
       if (clipPaths.length > 0) {
@@ -3271,7 +3358,7 @@ export class DubbingService {
           const style = grp.speakingStyle;
           const speakerKey = (grp.speaker || 'konuşmacı 1').trim().toLowerCase();
           const refPaths = speakerRefMap.get(speakerKey) || [];
-          const refSalt = refPaths.length > 0 ? `|ref:${speakerKey}:${refPaths.length}` : '';
+          const refSalt = this.buildRefCacheSalt(speakerKey, refPaths);
 
           const exactHash = crypto
             .createHash('md5')
@@ -3508,7 +3595,10 @@ export class DubbingService {
       .sort((a, b) => a.start - b.start || a.end - b.end);
 
     const targets = allSorted.filter((s) => targetIdSet.has(s.id));
-    if (targets.length === 0) {
+    const keepOrigTargets = req.segments.filter(
+      (s) => targetIdSet.has(s.id) && isKeepOriginalText(s.translatedText) && s.end - s.start >= 0.08
+    );
+    if (targets.length === 0 && keepOrigTargets.length === 0) {
       throw new Error('Kısmi dublaj için çevrilmiş en az bir segment seçilmelidir.');
     }
 
@@ -3522,12 +3612,16 @@ export class DubbingService {
     const workDir = this.getProjectSubDir(req.projectId, 'dubs');
     const cacheDir = this.getSharedTtsCacheDir();
     const { isFreeModel, cacheSalt } = this.gptService.getActiveTtsSignature();
+    const uvrVocalPath = this.findCachedUvrVocalPath(req.projectId);
+    const cleanVocalPath =
+      uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
+    const refSourcePath = cleanVocalPath || req.sourceFilePath;
     const refCap = await this.gptService.getActiveTtsReferenceCapability();
     const speakerRefMap =
       refCap.supportsAudioReference && refCap.maxAudioReferences > 0
         ? await this.prepareSpeakerReferenceClips(
             req.projectId,
-            req.sourceFilePath,
+            refSourcePath,
             req.segments,
             refCap.maxAudioReferences
           )
@@ -3577,7 +3671,7 @@ export class DubbingService {
         const voice = (seg.voice || 'nova').trim();
         const speakerKey = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
         const refPaths = speakerRefMap.get(speakerKey) || [];
-        const refSalt = refPaths.length > 0 ? `|ref:${speakerKey}:${refPaths.length}` : '';
+        const refSalt = this.buildRefCacheSalt(speakerKey, refPaths);
 
         const pct = Math.round(10 + (i / targets.length) * 65);
         this.emitProgress(
@@ -3699,6 +3793,67 @@ export class DubbingService {
           isBackground: segVolume <= 0.65,
           fit: { status: fitStatus, tempo: Math.round(tempo * 100) / 100, trimmedSec }
         });
+      }
+
+      if (cleanVocalPath && keepOrigTargets.length > 0) {
+        for (const seg of keepOrigTargets) {
+          if (signal.aborted) break;
+          const clipStart = Math.max(0, seg.start - 0.04);
+          const clipDur = Math.max(0.12, seg.end - clipStart + 0.1);
+          const keepHash = crypto
+            .createHash('md5')
+            .update(`origkeep|${cleanVocalPath}|${clipStart.toFixed(2)}|${clipDur.toFixed(2)}`)
+            .digest('hex')
+            .slice(0, 12);
+          const keepFile = path.join(workDir, `keep_orig_${keepHash}.mp3`);
+          if (!fs.existsSync(keepFile) || fs.statSync(keepFile).size < 256) {
+            try {
+              await execFilePromise(
+                'ffmpeg',
+                [
+                  '-y',
+                  '-ss',
+                  clipStart.toFixed(3),
+                  '-i',
+                  cleanVocalPath,
+                  '-t',
+                  clipDur.toFixed(3),
+                  '-map',
+                  '0:a:0',
+                  '-vn',
+                  '-ar',
+                  '44100',
+                  '-ac',
+                  '2',
+                  '-c:a',
+                  'libmp3lame',
+                  '-b:a',
+                  '192k',
+                  keepFile
+                ],
+                { maxBuffer: 10 * 1024 * 1024 }
+              );
+            } catch {
+              continue;
+            }
+          }
+          if (fs.existsSync(keepFile) && fs.statSync(keepFile).size >= 256) {
+            scheduledClips.push({
+              segmentId: seg.id,
+              startMs: Math.round(clipStart * 1000),
+              muteStartSec: Math.max(0, seg.start - 0.03),
+              muteEndSec: seg.end + 0.06,
+              filePath: keepFile,
+              tempo: 1,
+              effectiveDurSec: clipDur,
+              fadeInSec: 0.025,
+              fadeOutSec: 0.05,
+              volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0,
+              isBackground: false,
+              fit: { status: 'fit', tempo: 1 }
+            });
+          }
+        }
       }
 
       if (signal.aborted) {
@@ -3984,17 +4139,20 @@ export class DubbingService {
       const speechStartSec = firstActive * secPerBucket;
       const speechEndSec = (lastActive + 1) * secPerBucket;
 
+      const textLen = (seg.originalText || seg.translatedText || '').trim().length;
+      const minSafeDur = Math.max(0.45, Math.min(rawDur, textLen / 22));
+
       let newStart = seg.start;
       let newEnd = seg.end;
 
       const leadSilence = speechStartSec - seg.start;
       if (leadSilence > 0.14 && leadSilence <= 0.85) {
-        newStart = Math.min(seg.end - 0.45, Math.max(seg.start, speechStartSec - 0.05));
+        newStart = Math.min(seg.end - minSafeDur, Math.max(seg.start, speechStartSec - 0.05));
       }
 
       const tailSilence = seg.end - speechEndSec;
       if (tailSilence > 0.2) {
-        newEnd = Math.max(newStart + 0.45, Math.min(seg.end, speechEndSec + 0.1));
+        newEnd = Math.max(newStart + minSafeDur, Math.min(seg.end, speechEndSec + 0.1));
       }
 
       newStart = Math.round(newStart * 100) / 100;
