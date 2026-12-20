@@ -5,6 +5,7 @@ import * as path from 'path';
 import {
   AiProvider,
   ConfigService,
+  OpenRouterTaskModels,
   PartialStudioSettings,
   StudioSettings,
   StudioSettingsSection,
@@ -198,6 +199,7 @@ export interface AppConfigSummary {
   hasOpenRouterToken: boolean;
   maskedOpenRouterToken: string;
   openRouterModel: string;
+  openRouterTaskModels: OpenRouterTaskModels;
   openRouterTtsModel: string;
   openRouterTtsVoice: string;
   openRouterTtsInstructions: string;
@@ -240,6 +242,9 @@ export class SetupService {
     ipcMain.handle('setTtsProvider', (event, provider: AiProvider) => this.setTtsProvider(provider));
     ipcMain.handle('setOpenRouterToken', (event, token: string) => this.setOpenRouterToken(token));
     ipcMain.handle('setOpenRouterModel', (event, model: string) => this.setOpenRouterModel(model));
+    ipcMain.handle('setOpenRouterTaskModels', (_e, models: Partial<OpenRouterTaskModels>) =>
+      ConfigService.setOpenRouterTaskModels(models)
+    );
     ipcMain.handle('setOpenRouterTtsModel', (event, model: string) => this.setOpenRouterTtsModel(model));
     ipcMain.handle('setOpenRouterTtsVoice', (event, voice: string) => this.setOpenRouterTtsVoice(voice));
     ipcMain.handle('setOpenRouterTtsInstructions', (event, instructions: string) =>
@@ -598,6 +603,7 @@ export class SetupService {
       hasOpenRouterToken,
       maskedOpenRouterToken: this.maskToken(openRouterToken),
       openRouterModel,
+      openRouterTaskModels: ConfigService.getOpenRouterTaskModels(),
       openRouterTtsModel,
       openRouterTtsVoice,
       openRouterTtsInstructions,

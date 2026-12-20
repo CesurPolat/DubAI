@@ -2602,7 +2602,7 @@ export class DubbingService {
     const aiProvider = ConfigService.get('aiProvider') || 'openai';
     const isOpenRouter = aiProvider === 'openrouter';
     const model = isOpenRouter
-      ? (ConfigService.get('openRouterModel') || 'openai/gpt-4o-mini').trim()
+      ? ConfigService.resolveOpenRouterModel(req.mode === 'translate' ? 'translate' : 'analyze')
       : 'gpt-4o-mini';
 
     const nonEmpty = segments.filter((s) => (s.originalText || '').trim().length > 0);

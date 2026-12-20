@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   AiProvider,
+  OpenRouterTaskModels,
   PartialStudioSettings,
   StudioSettings,
   StudioSettingsSection,
@@ -78,6 +79,7 @@ export interface IAPIs {
   SetTtsProvider: (provider: AiProvider) => Promise<boolean>;
   SetOpenRouterToken: (token: string) => Promise<boolean>;
   SetOpenRouterModel: (model: string) => Promise<boolean>;
+  SetOpenRouterTaskModels: (models: Partial<OpenRouterTaskModels>) => Promise<OpenRouterTaskModels>;
   SetOpenRouterTtsModel: (model: string) => Promise<boolean>;
   SetOpenRouterTtsVoice: (voice: string) => Promise<boolean>;
   SetOpenRouterTtsInstructions: (instructions: string) => Promise<boolean>;
@@ -209,6 +211,8 @@ const APIs: IAPIs = {
   SetTtsProvider: (provider: AiProvider) => ipcRenderer.invoke('setTtsProvider', provider),
   SetOpenRouterToken: (token: string) => ipcRenderer.invoke('setOpenRouterToken', token),
   SetOpenRouterModel: (model: string) => ipcRenderer.invoke('setOpenRouterModel', model),
+  SetOpenRouterTaskModels: (models: Partial<OpenRouterTaskModels>) =>
+    ipcRenderer.invoke('setOpenRouterTaskModels', models),
   SetOpenRouterTtsModel: (model: string) => ipcRenderer.invoke('setOpenRouterTtsModel', model),
   SetOpenRouterTtsVoice: (voice: string) => ipcRenderer.invoke('setOpenRouterTtsVoice', voice),
   SetOpenRouterTtsInstructions: (instructions: string) =>

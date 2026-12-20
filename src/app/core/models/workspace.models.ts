@@ -1,4 +1,6 @@
 import type {
+  LlmTaskKey,
+  OpenRouterTaskModels,
   PartialStudioSettings,
   StudioDubbingSettings,
   StudioRagSettings,
@@ -10,6 +12,8 @@ import type {
 } from '../../../../electron/services/config.service';
 
 export type {
+  LlmTaskKey,
+  OpenRouterTaskModels,
   PartialStudioSettings,
   StudioDubbingSettings,
   StudioRagSettings,
@@ -209,6 +213,7 @@ export interface AppConfigSummary {
   hasOpenRouterToken: boolean;
   maskedOpenRouterToken: string;
   openRouterModel: string;
+  openRouterTaskModels?: OpenRouterTaskModels;
   openRouterTtsModel: string;
   openRouterTtsVoice: string;
   openRouterTtsInstructions: string;

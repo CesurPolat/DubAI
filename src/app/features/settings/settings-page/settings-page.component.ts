@@ -17,6 +17,7 @@ import type { TranslationRule } from '../../../../../electron/services/config.se
 import {
   AiProvider,
   AppConfigSummary,
+  LlmTaskKey,
   OPENROUTER_MODELS,
   OPENROUTER_TTS_MODELS,
   OpenRouterLlmModelInfo,
@@ -59,9 +60,23 @@ export class SettingsPageComponent implements OnInit {
   readonly uvrModels = UVR_MODELS;
   readonly liveLlmModels = signal<OpenRouterLlmModelInfo[]>([]);
   readonly isLoadingLlms = signal<boolean>(false);
-  readonly llmPickerOpen = signal<boolean>(false);
+  readonly activeLlmPickerTarget = signal<'default' | LlmTaskKey | null>(null);
+  readonly llmPickerOpen = computed<boolean>(() => this.activeLlmPickerTarget() !== null);
+  readonly taskModelsOpen = signal<boolean>(false);
   readonly llmModelFilter = signal<'all' | 'free' | 'google' | 'openai' | 'anthropic' | 'deepseek'>('all');
   readonly llmModelSearch = signal<string>('');
+
+  readonly llmTaskRows: Array<{
+    key: LlmTaskKey;
+    label: string;
+    hint: string;
+    defaultLabel: string;
+  }> = [
+    { key: 'translate', label: 'Çeviri', hint: '3 Çevir adımı', defaultLabel: 'Varsayılanı kullan' },
+    { key: 'analyze', label: 'Karakter & Tonlama', hint: '2 Sesler analizi', defaultLabel: 'Varsayılanı kullan' },
+    { key: 'shorten', label: 'AI Kısalt', hint: 'kesilen replik kısaltma', defaultLabel: 'Varsayılanı kullan' },
+    { key: 'embedding', label: 'LN RAG Embedding', hint: 'varsayılan: openai/text-embedding-3-small', defaultLabel: 'openai/text-embedding-3-small' }
+  ];
 
   readonly liveTtsModels = signal<OpenRouterTtsModelInfo[]>([]);
   readonly isLoadingVoices = signal<boolean>(false);
@@ -114,6 +129,26 @@ export class SettingsPageComponent implements OnInit {
   readonly activeLiveLlmModel = computed<OpenRouterLlmModelInfo | null>(() => {
     const activeId = (this.config()?.openRouterModel || this.openRouterModelInput).trim();
     return this.liveLlmModels().find((m) => m.id === activeId) ?? null;
+  });
+
+  readonly activeTaskOverridesCount = computed<number>(() => {
+    const map = this.config()?.openRouterTaskModels || {};
+    return Object.values(map).filter((v) => typeof v === 'string' && v.trim().length > 0).length;
+  });
+
+  readonly activePickerSelectedModelId = computed<string>(() => {
+    const target = this.activeLlmPickerTarget();
+    if (!target || target === 'default') {
+      return (this.config()?.openRouterModel || this.openRouterModelInput).trim();
+    }
+    return this.getTaskModelOverride(target);
+  });
+
+  readonly activePickerTargetLabel = computed<string>(() => {
+    const target = this.activeLlmPickerTarget();
+    if (!target || target === 'default') return '';
+    const row = this.llmTaskRows.find((r) => r.key === target);
+    return row ? `${row.label} (${row.hint})` : target;
   });
 
   readonly llmFreeCount = computed<number>(() =>
@@ -313,16 +348,32 @@ export class SettingsPageComponent implements OnInit {
     }
   }
 
+  getTaskModelOverride(task: LlmTaskKey): string {
+    return this.config()?.openRouterTaskModels?.[task] || '';
+  }
+
   toggleLlmPicker(): void {
-    const next = !this.llmPickerOpen();
-    this.llmPickerOpen.set(next);
-    if (next) this.ttsPickerOpen.set(false);
+    const next = this.activeLlmPickerTarget() === 'default' ? null : 'default';
+    this.activeLlmPickerTarget.set(next);
+    if (next !== null) {
+      this.ttsPickerOpen.set(false);
+      this.openRouterModelInput = this.config()?.openRouterModel || 'openai/gpt-4o-mini';
+    }
+  }
+
+  openTaskLlmPicker(task: LlmTaskKey): void {
+    const next = this.activeLlmPickerTarget() === task ? null : task;
+    this.activeLlmPickerTarget.set(next);
+    if (next !== null) {
+      this.ttsPickerOpen.set(false);
+      this.openRouterModelInput = this.getTaskModelOverride(task) || '';
+    }
   }
 
   toggleTtsPicker(): void {
     const next = !this.ttsPickerOpen();
     this.ttsPickerOpen.set(next);
-    if (next) this.llmPickerOpen.set(false);
+    if (next) this.activeLlmPickerTarget.set(null);
   }
 
   formatContextLength(ctx: number): string {
@@ -399,13 +450,34 @@ export class SettingsPageComponent implements OnInit {
   }
 
   async saveOpenRouterModel(model?: string): Promise<void> {
-    const target = (model ?? this.openRouterModelInput).trim();
-    if (!target) return;
-    this.openRouterModelInput = target;
-    await this.bridge.setOpenRouterModel(target);
+    const targetModel = (model ?? this.openRouterModelInput).trim();
+    if (!targetModel) return;
+    const pickerTarget = this.activeLlmPickerTarget() ?? 'default';
+
+    if (pickerTarget === 'default') {
+      this.openRouterModelInput = targetModel;
+      await this.bridge.setOpenRouterModel(targetModel);
+      await this.loadConfig();
+      this.activeLlmPickerTarget.set(null);
+      this.showFeedback(`OpenRouter çeviri modeli güncellendi: ${targetModel}`);
+      return;
+    }
+
+    await this.bridge.setOpenRouterTaskModels({ [pickerTarget]: targetModel });
     await this.loadConfig();
-    this.llmPickerOpen.set(false);
-    this.showFeedback(`OpenRouter çeviri modeli güncellendi: ${target}`);
+    this.activeLlmPickerTarget.set(null);
+    const taskLabel = this.llmTaskRows.find((r) => r.key === pickerTarget)?.label || pickerTarget;
+    this.showFeedback(`${taskLabel} modeli güncellendi: ${targetModel}`);
+  }
+
+  async clearTaskModel(task: LlmTaskKey): Promise<void> {
+    await this.bridge.setOpenRouterTaskModels({ [task]: '' });
+    await this.loadConfig();
+    if (this.activeLlmPickerTarget() === task) {
+      this.activeLlmPickerTarget.set(null);
+    }
+    const taskLabel = this.llmTaskRows.find((r) => r.key === task)?.label || task;
+    this.showFeedback(`${taskLabel} modeli varsayılana döndürüldü.`);
   }
 
   async saveOpenRouterTtsModel(model?: string): Promise<void> {
