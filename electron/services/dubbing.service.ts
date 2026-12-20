@@ -3086,7 +3086,13 @@ export class DubbingService {
           .slice(0, 8);
         const outWav = path.join(refsDir, `ref_${speakerHash}_${i}_${clipHash}.wav`);
 
-        if (!fs.existsSync(outWav) || fs.statSync(outWav).size === 0) {
+        const MIN_VALID_REF_WAV_BYTES = 24_000; // >= ~0.5s of 24kHz 16-bit mono PCM (reject 78-byte empty WAV headers)
+        if (!fs.existsSync(outWav) || fs.statSync(outWav).size < MIN_VALID_REF_WAV_BYTES) {
+          try {
+            if (fs.existsSync(outWav)) fs.unlinkSync(outWav);
+          } catch {
+            // ignore unlink error
+          }
           try {
             await execFilePromise(
               'ffmpeg',
@@ -3116,8 +3122,14 @@ export class DubbingService {
           }
         }
 
-        if (fs.existsSync(outWav) && fs.statSync(outWav).size > 0) {
+        if (fs.existsSync(outWav) && fs.statSync(outWav).size >= MIN_VALID_REF_WAV_BYTES) {
           clipPaths.push(outWav);
+        } else if (fs.existsSync(outWav)) {
+          try {
+            fs.unlinkSync(outWav);
+          } catch {
+            // ignore unlink error
+          }
         }
       }
 

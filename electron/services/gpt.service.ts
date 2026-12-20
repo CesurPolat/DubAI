@@ -1271,7 +1271,7 @@ export class GptService {
     > = [];
     if (isOpenRouter && referenceAudioPaths && referenceAudioPaths.length > 0 && refCap.supportsAudioReference && refCap.maxAudioReferences > 0) {
       const usablePaths = referenceAudioPaths
-        .filter((p) => p && fs.existsSync(p) && fs.statSync(p).size > 0)
+        .filter((p) => p && fs.existsSync(p) && fs.statSync(p).size >= 4096)
         .slice(0, refCap.maxAudioReferences);
       for (const refPath of usablePaths) {
         const ext = path.extname(refPath).toLowerCase();
@@ -1376,6 +1376,15 @@ export class GptService {
     if (!response.ok) {
       const errText = await response.text().catch(() => response.statusText);
       const label = isOpenRouter ? 'OpenRouter TTS' : 'OpenAI TTS';
+      // If provider rejected reference audio (HTTP 400), fall back gracefully without reference cloning instead of aborting the whole dub
+      if (
+        response.status === 400 &&
+        inputReferences.length > 0 &&
+        /reference\s*audio/i.test(errText)
+      ) {
+        console.warn('[GptService] Reference audio rejected by TTS provider, retrying without input_references.');
+        return this.synthesizeSpeech(text, voice, outputPath, signal, segmentInstructions, undefined);
+      }
       if (response.status === 429) {
         throw new RateLimitError(
           `${label} hız sınırı (429): ${errText.slice(0, 180)}`,
