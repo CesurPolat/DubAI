@@ -2002,6 +2002,8 @@ export class DubbingService {
       const clusterCountLabel = diarization?.clusters.length
         ? ` (${diarization.clusters.length} akustik ses kümesi)`
         : '';
+      const ttsRefCap = await this.gptService.getActiveTtsReferenceCapability();
+      const skipSpeakingStyle = Boolean(ttsRefCap.supportsAudioReference);
 
       for (let i = 0; i < totalBatches; i++) {
         await this.waitIfPaused(signal);
@@ -2016,7 +2018,9 @@ export class DubbingService {
         const pct = Math.round((i / totalBatches) * 82) + 10;
         this.emitProgress(
           'analyze',
-          `Karakterler & konuşma tonları analiz ediliyor${clusterCountLabel} (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`,
+          skipSpeakingStyle
+            ? `Karakterler analiz ediliyor (Ref-Ses TTS: tonlama atlandı)${clusterCountLabel} (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`
+            : `Karakterler & konuşma tonları analiz ediliyor${clusterCountLabel} (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`,
           pct
         );
 
@@ -2089,7 +2093,8 @@ export class DubbingService {
               ragPassages: ragCtx?.ragPassages,
               previousLines,
               episodeContext: useSharedEpisodeLn ? episodeContext : null,
-              ragTrace
+              ragTrace,
+              skipSpeakingStyle
             }),
           'analyze',
           pct,
@@ -2232,9 +2237,8 @@ export class DubbingService {
         // Automatically calibrate (if missing) & match all clusters to the acoustically closest unique TTS voices
         // using multi-emotion calibrated 512D CAM++ profiles + pitch-envelope matching (Hungarian 1-to-1).
         // Skip entirely when the active TTS model uses stateless reference-audio cloning (Fish Audio, Qwen Next, etc.).
-        const refCap = await this.gptService.getActiveTtsReferenceCapability();
         const usesAudioReferenceCloning =
-          refCap.supportsAudioReference && refCap.maxAudioReferences > 0;
+          ttsRefCap.supportsAudioReference && ttsRefCap.maxAudioReferences > 0;
 
         if (!usesAudioReferenceCloning) {
           const clustersToMatch: ClusterMatchInput[] = [];
@@ -2623,7 +2627,11 @@ export class DubbingService {
         ? studio.translation.translateBatchSize
         : studio.translation.analyzeBatchSize;
     const batchCount = billableSegments > 0 ? Math.ceil(billableSegments / batchSize) : 0;
-    const baseSystemTokens = req.mode === 'translate' ? 750 : 850;
+    const analyzeSkipStyle =
+      req.mode === 'analyze'
+        ? Boolean((await this.gptService.getActiveTtsReferenceCapability()).supportsAudioReference)
+        : false;
+    const baseSystemTokens = req.mode === 'translate' ? 750 : analyzeSkipStyle ? 750 : 850;
     const ragMode = studio.rag.contextMode;
     const cachedEpisodeCtx =
       ragMode === 'auto' && req.hasSeriesContext && req.episodeKey !== 'off' && this.seriesBrainService
@@ -2642,7 +2650,7 @@ export class DubbingService {
             ? (req.mode === 'translate' ? 500 : 400)
             : 0;
     const inputTokensPerSeg = req.mode === 'translate' ? 20 : 24;
-    const outputTokensPerSeg = req.mode === 'translate' ? 24 : 32;
+    const outputTokensPerSeg = req.mode === 'translate' ? 24 : analyzeSkipStyle ? 20 : 32;
 
     const estimatedPromptTokens =
       batchCount * (baseSystemTokens + seriesTokens) +
