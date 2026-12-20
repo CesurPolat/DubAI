@@ -175,6 +175,9 @@ export interface ResolveEpisodeContextRequest {
   volumeTag?: string;
   originalLines: string[];
   forceRefresh?: boolean;
+  episodeTokenBudget?: number;
+  clusterMaxGapChunks?: number;
+  clusterMinProbeVotes?: number;
 }
 
 export interface MangaDetectedSceneHint {
@@ -2407,16 +2410,25 @@ export class SeriesBrainService {
       ? episodes.find((e) => e.key.toLowerCase() === desiredKey.toLowerCase()) || null
       : null;
 
+    const ragSettings = ConfigService.getStudioSettings().rag;
+    const tokenBudget = req.episodeTokenBudget ?? ragSettings.episodeTokenBudget;
+    const gapLimit = req.clusterMaxGapChunks ?? ragSettings.clusterMaxGapChunks;
+    const minProbeVotes = req.clusterMinProbeVotes ?? ragSettings.clusterMinProbeVotes;
+
     const sampleSig = [
       cleanLines.length,
       cleanLines[0]?.slice(0, 30) || '',
       cleanLines[Math.floor(cleanLines.length / 2)]?.slice(0, 30) || '',
       cleanLines[cleanLines.length - 1]?.slice(0, 30) || ''
     ].join('|');
+    const tuningSig =
+      tokenBudget === 19000 && gapLimit === 15 && minProbeVotes === 2
+        ? ''
+        : `|b${tokenBudget}|g${gapLimit}|v${minProbeVotes}`;
     const fingerprint = crypto
       .createHash('sha1')
       .update(
-        `${req.seriesId}|${blueprint?.key || desiredKey || ''}|${req.volumeTag || ''}|${sampleSig}`
+        `${req.seriesId}|${blueprint?.key || desiredKey || ''}|${req.volumeTag || ''}|${sampleSig}${tuningSig}`
       )
       .digest('hex')
       .slice(0, 16);
@@ -2546,13 +2558,13 @@ export class SeriesBrainService {
         avgScore: number;
       }> = [];
 
-      const GAP_LIMIT = 15;
+      const GAP_LIMIT = gapLimit;
       for (const [docId, docVotes] of byDocVotes.entries()) {
         const sorted = [...docVotes].sort((a, b) => a.chunkIndex - b.chunkIndex);
         let cur: HitVote[] = [sorted[0]];
         const flushCluster = () => {
           const distinctProbes = new Set(cur.map((v) => v.probeIdx)).size;
-          if (distinctProbes >= 2) {
+          if (distinctProbes >= minProbeVotes) {
             const avgScore = cur.reduce((s, v) => s + v.score, 0) / cur.length;
             rawClusters.push({
               docId,
@@ -2584,7 +2596,8 @@ export class SeriesBrainService {
       );
       const selected = rawClusters.slice(0, 3);
 
-      const minPrimaryProbes = targetVolumes.length > 0 ? 2 : 3;
+      const minPrimaryProbes =
+        targetVolumes.length > 0 ? minProbeVotes : Math.min(5, minProbeVotes + 1);
       if (selected.length > 0 && selected[0].distinctProbes >= minPrimaryProbes) {
         spans = selected.map((c, idx) => ({
           docId: c.docId,
@@ -2607,7 +2620,7 @@ export class SeriesBrainService {
 
     const merged =
       spans.length > 0
-        ? this.mergeChunkTextsWithCap(lnChunks, spans, 76_000)
+        ? this.mergeChunkTextsWithCap(lnChunks, spans, tokenBudget * 4)
         : { text: '', finalSpans: [], estimatedTokens: 0 };
 
     const result: EpisodeSharedContext = {

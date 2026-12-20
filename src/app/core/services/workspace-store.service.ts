@@ -1266,7 +1266,9 @@ export class WorkspaceStoreService {
             ? ` (sadece konuşma bölgeleri %${res.processedPct} işlendi — efektler korundu)`
             : '';
         let snapNote = '';
-        if (res.vocalPath && project.segments.length > 0) {
+        const studioSettings = await this.bridge.getStudioSettings().catch(() => null);
+        const autoVocalSnap = studioSettings ? studioSettings.uvr.autoVocalSnap : true;
+        if (autoVocalSnap && res.vocalPath && project.segments.length > 0) {
           this.jobState.set({
             running: true,
             label: 'SRT zamanları UVR vokal dalgasına sıkılaştırılıyor...',
@@ -1401,6 +1403,7 @@ export class WorkspaceStoreService {
           translatedText: (s.translatedText || s.originalText).trim(),
           voice: s.voice,
           speakingStyle: s.speakingStyle || '',
+          forceInstructions: s.forceInstructions,
           volume: s.volume
         }))
         .filter((s) => s.translatedText.length > 0 && !isKeepOriginalText(s.translatedText));
@@ -1539,6 +1542,7 @@ export class WorkspaceStoreService {
             translatedText: s.translatedText,
             voice: s.voice,
             speakingStyle: s.speakingStyle,
+            forceInstructions: s.forceInstructions,
             volume: s.volume
           }))
       });

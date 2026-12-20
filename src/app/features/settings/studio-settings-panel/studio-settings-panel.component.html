@@ -1,0 +1,825 @@
+<section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-4">
+  <!-- Header -->
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <h2 class="font-display font-semibold text-sm text-white">Stüdyo Akışı &amp; İnce Ayarlar</h2>
+        @if (totalModifiedCount() > 0) {
+          <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-400/25">
+            {{ totalModifiedCount() }} özelleştirildi
+          </span>
+        }
+      </div>
+      <p class="text-xs text-slate-400 mt-0.5">
+        UVR/SRT hizalama, LN/RAG bağlam bütçesi, CAM++ konuşmacı ayırma, çeviri hızı ve TTS miks ayarları.
+      </p>
+    </div>
+
+    <button
+      (click)="resetAll()"
+      [disabled]="totalModifiedCount() === 0 || isSaving()"
+      class="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-40 disabled:pointer-events-none border border-white/[0.08] text-xs text-slate-300 transition cursor-pointer shrink-0"
+    >
+      Tümünü Sıfırla
+    </button>
+  </div>
+
+  <!-- 5 Horizontal Pill Tabs -->
+  <div class="flex flex-wrap items-center gap-1.5 pt-1">
+    @for (tab of tabs; track tab.id) {
+      <button
+        (click)="selectTab(tab.id)"
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition cursor-pointer"
+        [ngClass]="activeTab() === tab.id
+          ? 'bg-violet-500/20 border-violet-400/50 text-white'
+          : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+      >
+        <span>{{ tab.label }}</span>
+        @if (sectionModifiedCounts()[tab.id] > 0) {
+          <span class="font-mono-code text-[10px] px-1.5 py-0.2 rounded-full bg-violet-500/25 text-violet-200 border border-violet-400/30">
+            {{ sectionModifiedCounts()[tab.id] }}
+          </span>
+        }
+      </button>
+    }
+  </div>
+
+  <!-- Active Tab Content -->
+  <div class="rounded-xl bg-black/30 border border-white/[0.06] p-4 space-y-4">
+    <!-- Temel Ayarlar -->
+    <div class="space-y-3">
+      <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        Temel Ayarlar
+      </div>
+
+      <!-- TAB 1: UVR & SRT -->
+      @if (activeTab() === 'uvr') {
+        <div class="space-y-3">
+          <!-- autoVocalSnap -->
+          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">1 UVR sonrası otomatik vokal SRT hizalama</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Vokal kanalı ayrıştırıldığında altyazı sınırlarını ses enerjisine göre otomatik sıkılaştırır.</div>
+            </div>
+            <button
+              (click)="updateField('uvr', 'autoVocalSnap', !settings().uvr.autoVocalSnap, 'Otomatik vokal SRT hizalama')"
+              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+              [ngClass]="settings().uvr.autoVocalSnap
+                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+            >
+              {{ settings().uvr.autoVocalSnap ? 'Açık' : 'Kapalı' }}
+            </button>
+          </div>
+
+          <!-- mode -->
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Hizalama Modu</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Seçici yalnızca taşan/uzun segmentleri düzeltir; Tam tüm segmentleri yeniden hizalar.</div>
+            </div>
+            <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              @for (opt of [
+                { id: 'selective', label: 'Seçici' },
+                { id: 'full', label: 'Tam' }
+              ]; track opt.id) {
+                <button
+                  (click)="updateField('uvr', 'mode', $any(opt.id), 'UVR hizalama modu')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                  [ngClass]="settings().uvr.mode === opt.id
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                >
+                  {{ opt.label }}
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- TAB 2: LN & RAG -->
+      @if (activeTab() === 'rag') {
+        <div class="space-y-3">
+          <!-- contextMode -->
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Bağlam Modu</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Çeviri ve analizde seri hafızası (Wiki + Light Novel RAG) kullanım stratejisi.</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              @for (opt of [
+                { id: 'auto', label: 'Otomatik (Wiki+RAG)' },
+                { id: 'classic', label: 'Klasik Pencere' },
+                { id: 'off', label: 'Kapalı' }
+              ]; track opt.id) {
+                <button
+                  (click)="updateField('rag', 'contextMode', $any(opt.id), 'Bağlam modu')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                  [ngClass]="settings().rag.contextMode === opt.id
+                    ? 'bg-violet-500/20 text-violet-200 border border-violet-400/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                >
+                  {{ opt.label }}
+                </button>
+              }
+            </div>
+          </div>
+
+          <!-- episodeTokenBudget -->
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Bölüm Bağlam Bütçesi (Token)</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Bölüm başına eklenecek maksimum LN/Wiki bağlam token sınırı (4.000–40.000).</div>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="flex items-center gap-1">
+                @for (preset of [
+                  { val: 10000, label: '10K' },
+                  { val: 19000, label: '19K' },
+                  { val: 30000, label: '30K' }
+                ]; track preset.val) {
+                  <button
+                    (click)="updateField('rag', 'episodeTokenBudget', preset.val, 'Bölüm bağlam bütçesi')"
+                    class="px-2 py-1 rounded-md font-mono-code text-[11px] border transition cursor-pointer"
+                    [ngClass]="settings().rag.episodeTokenBudget === preset.val
+                      ? 'bg-violet-500/20 border-violet-400/40 text-violet-200 font-medium'
+                      : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                  >
+                    {{ preset.label }}
+                  </button>
+                }
+              </div>
+              <input
+                type="number"
+                min="4000"
+                max="40000"
+                step="1000"
+                [value]="settings().rag.episodeTokenBudget"
+                (change)="onNumericChange('rag', 'episodeTokenBudget', $event, 4000, 40000, true, 1, 'Bölüm bağlam bütçesi')"
+                (keydown.enter)="onEnterBlur($event)"
+                class="w-24 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1 text-xs text-white text-right outline-none"
+              />
+            </div>
+          </div>
+
+          <!-- enablePromptCache -->
+          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Prompt Cache (cache_control)</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Destekleyen modellerde sistem/bağlam önbellekleme ile girdi maliyetini düşürür.</div>
+            </div>
+            <button
+              (click)="updateField('rag', 'enablePromptCache', !settings().rag.enablePromptCache, 'Prompt Cache')"
+              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+              [ngClass]="settings().rag.enablePromptCache
+                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+            >
+              {{ settings().rag.enablePromptCache ? 'Açık' : 'Kapalı' }}
+            </button>
+          </div>
+        </div>
+      }
+
+      <!-- TAB 3: Ses & CAM++ -->
+      @if (activeTab() === 'speaker') {
+        <div class="space-y-3">
+          <!-- camMode -->
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">CAM++ Konuşmacı Ayırma</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Ses gömme vektörleriyle konuşmacı kümeleme ve eşleştirme düzeyi.</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              @for (opt of [
+                { id: 'full', label: 'Tam Aktif' },
+                { id: 'hint-only', label: 'Sadece İpucu' },
+                { id: 'off', label: 'Kapalı' }
+              ]; track opt.id) {
+                <button
+                  (click)="updateField('speaker', 'camMode', $any(opt.id), 'CAM++ modu')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                  [ngClass]="settings().speaker.camMode === opt.id
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                >
+                  {{ opt.label }}
+                </button>
+              }
+            </div>
+          </div>
+
+          <!-- audioSource -->
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Analiz Ses Kaynağı</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Konuşmacı vektör çıkarımı için kullanılacak ses kanalı.</div>
+            </div>
+            <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              @for (opt of [
+                { id: 'uvr-vocal', label: 'UVR Vokal' },
+                { id: 'original', label: 'Orijinal Ses' }
+              ]; track opt.id) {
+                <button
+                  (click)="updateField('speaker', 'audioSource', $any(opt.id), 'CAM++ ses kaynağı')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                  [ngClass]="settings().speaker.audioSource === opt.id
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                >
+                  {{ opt.label }}
+                </button>
+              }
+            </div>
+          </div>
+
+          <!-- autoDuckOverlap + overlapDuckLevel -->
+          <div class="rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Çakışan Repliklerde Otomatik Kısma (Auto-Duck)</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Aynı anda konuşulan kısa/arka plan repliklerinin ses seviyesini otomatik düşürür.</div>
+              </div>
+              <button
+                (click)="updateField('speaker', 'autoDuckOverlap', !settings().speaker.autoDuckOverlap, 'Çakışma kısma')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().speaker.autoDuckOverlap
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().speaker.autoDuckOverlap ? 'Açık' : 'Kapalı' }}
+              </button>
+            </div>
+
+            <div
+              class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.06] transition"
+              [ngClass]="settings().speaker.autoDuckOverlap ? '' : 'opacity-45 pointer-events-none'"
+            >
+              <span class="text-[11px] text-slate-300">Kısma Seviyesi (%15–%90)</span>
+              <div class="flex items-center gap-2.5">
+                <input
+                  type="range"
+                  min="15"
+                  max="90"
+                  step="5"
+                  [disabled]="!settings().speaker.autoDuckOverlap"
+                  [value]="formatPercent(settings().speaker.overlapDuckLevel)"
+                  (change)="onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'Çakışma kısma seviyesi')"
+                  class="w-28 accent-emerald-400 cursor-pointer"
+                />
+                <div class="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="15"
+                    max="90"
+                    step="5"
+                    [disabled]="!settings().speaker.autoDuckOverlap"
+                    [value]="formatPercent(settings().speaker.overlapDuckLevel)"
+                    (change)="onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'Çakışma kısma seviyesi')"
+                    (keydown.enter)="onEnterBlur($event)"
+                    class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                  />
+                  <span class="text-[11px] font-mono-code text-slate-400">%</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- TAB 4: Çeviri & Süre -->
+      @if (activeTab() === 'translation') {
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <!-- charsPerSecTarget -->
+          <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Hedef Konuşma Hızı</div>
+              <div class="text-[11px] text-slate-400">Karakter / saniye (8–22)</div>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <input
+                type="number"
+                min="8"
+                max="22"
+                step="0.5"
+                [value]="settings().translation.charsPerSecTarget"
+                (change)="onNumericChange('translation', 'charsPerSecTarget', $event, 8, 22, false, 1, 'Hedef konuşma hızı')"
+                (keydown.enter)="onEnterBlur($event)"
+                class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+              />
+              <span class="text-[11px] font-mono-code text-slate-400 shrink-0">krk/sn</span>
+            </div>
+          </div>
+
+          <!-- translateBatchSize -->
+          <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Çeviri Paket Boyutu</div>
+              <div class="text-[11px] text-slate-400">İstek başına satır (15–120)</div>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <input
+                type="number"
+                min="15"
+                max="120"
+                step="5"
+                [value]="settings().translation.translateBatchSize"
+                (change)="onNumericChange('translation', 'translateBatchSize', $event, 15, 120, true, 1, 'Çeviri paket boyutu')"
+                (keydown.enter)="onEnterBlur($event)"
+                class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+              />
+              <span class="text-[11px] font-mono-code text-slate-400 shrink-0">satır</span>
+            </div>
+          </div>
+
+          <!-- analyzeBatchSize -->
+          <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Analiz Paket Boyutu</div>
+              <div class="text-[11px] text-slate-400">İstek başına satır (10–60)</div>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <input
+                type="number"
+                min="10"
+                max="60"
+                step="5"
+                [value]="settings().translation.analyzeBatchSize"
+                (change)="onNumericChange('translation', 'analyzeBatchSize', $event, 10, 60, true, 1, 'Analiz paket boyutu')"
+                (keydown.enter)="onEnterBlur($event)"
+                class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+              />
+              <span class="text-[11px] font-mono-code text-slate-400 shrink-0">satır</span>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- TAB 5: Dublaj & İz -->
+      @if (activeTab() === 'dubbing') {
+        <div class="space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- ttsRefSource -->
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">TTS Referans Ses Kaynağı</div>
+                <div class="text-[11px] text-slate-400">Klonlama kliplerinin kaynağı</div>
+              </div>
+              <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                @for (opt of [
+                  { id: 'uvr-vocal', label: 'UVR Vokal' },
+                  { id: 'original', label: 'Orijinal Ses' }
+                ]; track opt.id) {
+                  <button
+                    (click)="updateField('dubbing', 'ttsRefSource', $any(opt.id), 'TTS referans ses kaynağı')"
+                    class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                    [ngClass]="settings().dubbing.ttsRefSource === opt.id
+                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                  >
+                    {{ opt.label }}
+                  </button>
+                }
+              </div>
+            </div>
+
+            <!-- ttsRefClipCount -->
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Referans Klip Sayısı</div>
+                <div class="text-[11px] text-slate-400">Konuşmacı başına gönderilecek örnek</div>
+              </div>
+              <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                @for (cnt of [1, 2, 3]; track cnt) {
+                  <button
+                    (click)="updateField('dubbing', 'ttsRefClipCount', cnt, 'Referans klip sayısı')"
+                    class="px-2.5 py-1 rounded-md font-mono-code text-[11px] font-medium transition cursor-pointer"
+                    [ngClass]="settings().dubbing.ttsRefClipCount === cnt
+                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                  >
+                    {{ cnt }}
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
+
+          <!-- sendInstructionsWithRef -->
+          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Ref-Sesli modellerde speakingStyle gönder</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Ses klonlama destekli TTS modellerine ton/duygu talimatlarını da iletir.</div>
+            </div>
+            <button
+              (click)="updateField('dubbing', 'sendInstructionsWithRef', !settings().dubbing.sendInstructionsWithRef, 'speakingStyle gönderimi')"
+              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+              [ngClass]="settings().dubbing.sendInstructionsWithRef
+                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+            >
+              {{ settings().dubbing.sendInstructionsWithRef ? 'Açık' : 'Kapalı' }}
+            </button>
+          </div>
+
+          <!-- sendRefTranscriptText -->
+          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Ref klip transkripti (text) gönder</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Referans ses klibinin orijinal metnini telaffuz ipucu olarak TTS isteğine ekler.</div>
+            </div>
+            <button
+              (click)="updateField('dubbing', 'sendRefTranscriptText', !settings().dubbing.sendRefTranscriptText, 'Ref klip transkripti')"
+              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+              [ngClass]="settings().dubbing.sendRefTranscriptText
+                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+            >
+              {{ settings().dubbing.sendRefTranscriptText ? 'Açık' : 'Kapalı' }}
+            </button>
+          </div>
+
+          <!-- maxTtsSpeed -->
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Maksimum TTS Hızlandırma Sınırı</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Süreye sığmayan seslerin hızlandırılacağı üst sınır (1.00x–1.80x).</div>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <input
+                type="range"
+                min="1"
+                max="1.8"
+                step="0.02"
+                [value]="settings().dubbing.maxTtsSpeed"
+                (change)="onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'Maksimum TTS hızı')"
+                class="w-28 accent-emerald-400 cursor-pointer"
+              />
+              <div class="flex items-center gap-1">
+                <input
+                  type="number"
+                  min="1.00"
+                  max="1.80"
+                  step="0.02"
+                  [value]="settings().dubbing.maxTtsSpeed"
+                  (change)="onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'Maksimum TTS hızı')"
+                  (keydown.enter)="onEnterBlur($event)"
+                  class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                />
+                <span class="text-[11px] font-mono-code text-slate-400">x</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+
+    <!-- Gelişmiş Ayarlar Accordion -->
+    <div class="border-t border-white/[0.06] pt-3">
+      <button
+        (click)="toggleAdvanced()"
+        class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/25 hover:bg-black/40 border border-white/[0.06] transition cursor-pointer"
+      >
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-medium text-slate-200">Gelişmiş Ayarlar</span>
+          @if (activeAdvancedModifiedCount() > 0) {
+            <span class="font-mono-code text-[10px] px-1.5 py-0.2 rounded-full bg-violet-500/20 text-violet-300 border border-violet-400/30">
+              {{ activeAdvancedModifiedCount() }} özelleştirildi
+            </span>
+          }
+        </div>
+        <span class="text-[11px] text-slate-400">{{ advancedOpen() ? 'Gizle ▴' : 'Göster ▾' }}</span>
+      </button>
+
+      @if (advancedOpen()) {
+        <div class="mt-3 space-y-3">
+          <!-- Advanced: UVR -->
+          @if (activeTab() === 'uvr') {
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Başlangıç Payı (Lead)</div>
+                  <div class="text-[11px] text-slate-400">0–300 ms</div>
+                </div>
+                <div class="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    max="300"
+                    step="10"
+                    [value]="settings().uvr.snapLeadPaddingMs"
+                    (change)="onNumericChange('uvr', 'snapLeadPaddingMs', $event, 0, 300, true, 1, 'Başlangıç payı')"
+                    (keydown.enter)="onEnterBlur($event)"
+                    class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                  />
+                  <span class="text-[11px] font-mono-code text-slate-400">ms</span>
+                </div>
+              </div>
+
+              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Bitiş Payı (Tail)</div>
+                  <div class="text-[11px] text-slate-400">0–400 ms</div>
+                </div>
+                <div class="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    max="400"
+                    step="10"
+                    [value]="settings().uvr.snapTailPaddingMs"
+                    (change)="onNumericChange('uvr', 'snapTailPaddingMs', $event, 0, 400, true, 1, 'Bitiş payı')"
+                    (keydown.enter)="onEnterBlur($event)"
+                    class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                  />
+                  <span class="text-[11px] font-mono-code text-slate-400">ms</span>
+                </div>
+              </div>
+
+              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Min. Güvenli Süre</div>
+                  <div class="text-[11px] text-slate-400">0.20–1.50 sn</div>
+                </div>
+                <div class="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0.20"
+                    max="1.50"
+                    step="0.05"
+                    [value]="settings().uvr.snapMinSafeDurationSec"
+                    (change)="onNumericChange('uvr', 'snapMinSafeDurationSec', $event, 0.2, 1.5, false, 1, 'Min. güvenli süre')"
+                    (keydown.enter)="onEnterBlur($event)"
+                    class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                  />
+                  <span class="text-[11px] font-mono-code text-slate-400">sn</span>
+                </div>
+              </div>
+
+              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Min. Karakter Hızı</div>
+                  <div class="text-[11px] text-slate-400">10–40 krk/sn</div>
+                </div>
+                <div class="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="10"
+                    max="40"
+                    step="1"
+                    [value]="settings().uvr.snapMinCharsPerSec"
+                    (change)="onNumericChange('uvr', 'snapMinCharsPerSec', $event, 10, 40, true, 1, 'Min. karakter hızı')"
+                    (keydown.enter)="onEnterBlur($event)"
+                    class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                  />
+                  <span class="text-[11px] font-mono-code text-slate-400">krk/sn</span>
+                </div>
+              </div>
+            </div>
+          }
+
+          <!-- Advanced: RAG -->
+          @if (activeTab() === 'rag') {
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Küme Maks. Parça Boşluğu</div>
+                  <div class="text-[11px] text-slate-400">3–40 chunk</div>
+                </div>
+                <div class="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="3"
+                    max="40"
+                    step="1"
+                    [value]="settings().rag.clusterMaxGapChunks"
+                    (change)="onNumericChange('rag', 'clusterMaxGapChunks', $event, 3, 40, true, 1, 'Küme maks. parça boşluğu')"
+                    (keydown.enter)="onEnterBlur($event)"
+                    class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                  />
+                  <span class="text-[11px] font-mono-code text-slate-400">chunk</span>
+                </div>
+              </div>
+
+              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Küme Min. Probe Oyu</div>
+                  <div class="text-[11px] text-slate-400">1–5 oy</div>
+                </div>
+                <div class="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="1"
+                    max="5"
+                    step="1"
+                    [value]="settings().rag.clusterMinProbeVotes"
+                    (change)="onNumericChange('rag', 'clusterMinProbeVotes', $event, 1, 5, true, 1, 'Küme min. probe oyu')"
+                    (keydown.enter)="onEnterBlur($event)"
+                    class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                  />
+                  <span class="text-[11px] font-mono-code text-slate-400">oy</span>
+                </div>
+              </div>
+            </div>
+          }
+
+          <!-- Advanced: Speaker -->
+          @if (activeTab() === 'speaker') {
+            <div class="space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Benzerlik Mesafe Eşiği</div>
+                  <div class="text-[11px] text-slate-400">Vektör kümeleme eşiği (0.25–0.75)</div>
+                </div>
+                <input
+                  type="number"
+                  min="0.25"
+                  max="0.75"
+                  step="0.02"
+                  [value]="settings().speaker.distanceThreshold"
+                  (change)="onNumericChange('speaker', 'distanceThreshold', $event, 0.25, 0.75, false, 1, 'Benzerlik mesafe eşiği')"
+                  (keydown.enter)="onEnterBlur($event)"
+                  class="w-24 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2.5 py-1 text-xs text-white text-right outline-none"
+                />
+              </div>
+
+              <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">İsimli karakterlerde Collision Guard</div>
+                  <div class="text-[11px] text-slate-400">Farklı isimli karakterlerin aynı ses kümesine birleşmesini engeller.</div>
+                </div>
+                <button
+                  (click)="updateField('speaker', 'namedCollisionGuard', !settings().speaker.namedCollisionGuard, 'Collision Guard')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                  [ngClass]="settings().speaker.namedCollisionGuard
+                    ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+                >
+                  {{ settings().speaker.namedCollisionGuard ? 'Açık' : 'Kapalı' }}
+                </button>
+              </div>
+            </div>
+          }
+
+          <!-- Advanced: Translation -->
+          @if (activeTab() === 'translation') {
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Çeviri Temperature</div>
+                  <div class="text-[11px] text-slate-400">0.00–1.00</div>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  [value]="settings().translation.translateTemperature"
+                  (change)="onNumericChange('translation', 'translateTemperature', $event, 0, 1, false, 1, 'Çeviri temperature')"
+                  (keydown.enter)="onEnterBlur($event)"
+                  class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+
+              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Analiz Temperature</div>
+                  <div class="text-[11px] text-slate-400">0.00–1.00</div>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  [value]="settings().translation.analyzeTemperature"
+                  (change)="onNumericChange('translation', 'analyzeTemperature', $event, 0, 1, false, 1, 'Analiz temperature')"
+                  (keydown.enter)="onEnterBlur($event)"
+                  class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+
+              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Kısaltma Temperature</div>
+                  <div class="text-[11px] text-slate-400">0.00–1.00</div>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  [value]="settings().translation.shortenTemperature"
+                  (change)="onNumericChange('translation', 'shortenTemperature', $event, 0, 1, false, 1, 'Kısaltma temperature')"
+                  (keydown.enter)="onEnterBlur($event)"
+                  class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+            </div>
+          }
+
+          <!-- Advanced: Dubbing -->
+          @if (activeTab() === 'dubbing') {
+            <div class="space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <div class="text-xs font-medium text-slate-100">Komşu Klip Geçişi (Fade)</div>
+                    <div class="text-[11px] text-slate-400">0–300 ms</div>
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min="0"
+                      max="300"
+                      step="10"
+                      [value]="settings().dubbing.adjacentFadeMs"
+                      (change)="onNumericChange('dubbing', 'adjacentFadeMs', $event, 0, 300, true, 1, 'Komşu klip geçişi')"
+                      (keydown.enter)="onEnterBlur($event)"
+                      class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                    />
+                    <span class="text-[11px] font-mono-code text-slate-400">ms</span>
+                  </div>
+                </div>
+
+                <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <div class="text-xs font-medium text-slate-100">Min. Referans Ses Seviyesi</div>
+                    <div class="text-[11px] text-slate-400">-50 ile -15 dB</div>
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min="-50"
+                      max="-15"
+                      step="1"
+                      [value]="settings().dubbing.refMinVolumeDb"
+                      (change)="onNumericChange('dubbing', 'refMinVolumeDb', $event, -50, -15, true, 1, 'Min. referans ses seviyesi')"
+                      (keydown.enter)="onEnterBlur($event)"
+                      class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                    />
+                    <span class="text-[11px] font-mono-code text-slate-400">dB</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">-16 LUFS referans normalizasyonu</div>
+                  <div class="text-[11px] text-slate-400">TTS referans ses kliplerini göndermeden önce standart ses yüksekliğine dengeler.</div>
+                </div>
+                <button
+                  (click)="updateField('dubbing', 'normalizeRefLufs', !settings().dubbing.normalizeRefLufs, '-16 LUFS normalizasyonu')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                  [ngClass]="settings().dubbing.normalizeRefLufs
+                    ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+                >
+                  {{ settings().dubbing.normalizeRefLufs ? 'Açık' : 'Kapalı' }}
+                </button>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">LLM Trace Kayıt Modu</div>
+                  <div class="text-[11px] text-slate-400">Hata ayıklama ve izleme için istek/yanıt kayıt detayı.</div>
+                </div>
+                <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                  @for (opt of [
+                    { id: 'full', label: 'Tam Payload' },
+                    { id: 'summary', label: 'Özet' },
+                    { id: 'off', label: 'Kapalı' }
+                  ]; track opt.id) {
+                    <button
+                      (click)="updateField('dubbing', 'llmTraceMode', $any(opt.id), 'LLM Trace modu')"
+                      class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                      [ngClass]="settings().dubbing.llmTraceMode === opt.id
+                        ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  }
+                </div>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+
+    <!-- Tab Footer Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+      <span class="text-[11px] text-slate-400">
+        Değişiklikler anında kaydedilir ve sonraki stüdyo işlemlerine uygulanır.
+      </span>
+      <button
+        (click)="resetSection(activeTab())"
+        [disabled]="activeSectionModifiedCount() === 0 || isSaving()"
+        class="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-40 disabled:pointer-events-none border border-white/[0.08] text-[11px] text-slate-300 transition cursor-pointer"
+      >
+        Bu Grubu Varsayılana Sıfırla
+      </button>
+    </div>
+  </div>
+</section>
