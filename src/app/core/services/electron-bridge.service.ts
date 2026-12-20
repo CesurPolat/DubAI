@@ -68,6 +68,7 @@ import type {
   AppConfigSummary,
   MediaProbeResult,
   OpenRouterLlmModelInfo,
+  OpenRouterTaskModels,
   OpenRouterTtsModelInfo,
   PipelineProgressEvent,
   SelectedMediaFile,
@@ -130,6 +131,20 @@ export class ElectronBridgeService {
       return window.API.SetOpenRouterModel(model);
     }
     return true;
+  }
+
+  async setOpenRouterTaskModels(models: Partial<OpenRouterTaskModels>): Promise<OpenRouterTaskModels> {
+    if (this.isElectron && typeof window.API.SetOpenRouterTaskModels === 'function') {
+      return window.API.SetOpenRouterTaskModels(models);
+    }
+    const out: OpenRouterTaskModels = {};
+    for (const key of ['translate', 'analyze', 'shorten', 'embedding'] as const) {
+      const val = models[key];
+      if (typeof val === 'string' && val.trim()) {
+        out[key] = val.trim();
+      }
+    }
+    return out;
   }
 
   async setOpenRouterTtsModel(model: string): Promise<boolean> {
@@ -212,6 +227,7 @@ export class ElectronBridgeService {
       hasOpenRouterToken: false,
       maskedOpenRouterToken: '',
       openRouterModel: 'openai/gpt-4o-mini',
+      openRouterTaskModels: {},
       openRouterTtsModel: 'openai/gpt-4o-mini-tts-2025-12-15',
       openRouterTtsVoice: '',
       openRouterTtsInstructions: '',

@@ -3,6 +3,14 @@ import Store from 'electron-store';
 // Configuration keys interface for type safety
 export type AiProvider = 'openai' | 'openrouter';
 export type MangaProvider = 'openrouter' | 'openai' | 'local';
+export type LlmTaskKey = 'translate' | 'analyze' | 'shorten' | 'embedding';
+
+export interface OpenRouterTaskModels {
+    translate?: string;
+    analyze?: string;
+    shorten?: string;
+    embedding?: string;
+}
 
 export interface TranslationRule {
     id: string;
@@ -269,6 +277,7 @@ interface ConfigSchema {
     ttsProvider?: AiProvider;
     openRouterToken?: string;
     openRouterModel?: string;
+    openRouterTaskModels?: OpenRouterTaskModels;
     openRouterTtsModel?: string;
     openRouterTtsVoice?: string;
     openRouterTtsInstructions?: string;
@@ -577,6 +586,59 @@ export class ConfigService {
         const normalized = normalizeStudioSettings(next);
         this.set('studioSettings', normalized);
         return normalized;
+    }
+
+    static getOpenRouterTaskModels(): OpenRouterTaskModels {
+        const raw = this.get('openRouterTaskModels');
+        if (!raw || typeof raw !== 'object') return {};
+        const out: OpenRouterTaskModels = {};
+        const keys: LlmTaskKey[] = ['translate', 'analyze', 'shorten', 'embedding'];
+        for (const k of keys) {
+            const val = raw[k];
+            if (typeof val === 'string') {
+                const trimmed = val.trim();
+                if (trimmed) out[k] = trimmed;
+            }
+        }
+        return out;
+    }
+
+    static setOpenRouterTaskModels(models: Partial<OpenRouterTaskModels>): OpenRouterTaskModels {
+        const current = this.getOpenRouterTaskModels();
+        const next: OpenRouterTaskModels = { ...current };
+        const keys: LlmTaskKey[] = ['translate', 'analyze', 'shorten', 'embedding'];
+        if (models && typeof models === 'object') {
+            for (const k of keys) {
+                if (!(k in models)) continue;
+                const val = models[k];
+                const trimmed = typeof val === 'string' ? val.trim() : '';
+                if (trimmed) {
+                    next[k] = trimmed;
+                } else {
+                    delete next[k];
+                }
+            }
+        }
+        this.set('openRouterTaskModels', next);
+        return this.getOpenRouterTaskModels();
+    }
+
+    static resolveOpenRouterModel(task?: 'translate' | 'analyze' | 'shorten'): string {
+        if (task) {
+            const taskModels = this.getOpenRouterTaskModels();
+            if (taskModels[task]) {
+                return taskModels[task]!;
+            }
+        }
+        return (this.get('openRouterModel') || 'openai/gpt-4o-mini').trim() || 'openai/gpt-4o-mini';
+    }
+
+    static resolveEmbeddingModel(isOpenRouter: boolean): string {
+        const taskModels = this.getOpenRouterTaskModels();
+        if (taskModels.embedding) {
+            return taskModels.embedding;
+        }
+        return isOpenRouter ? 'openai/text-embedding-3-small' : 'text-embedding-3-small';
     }
 
     /**

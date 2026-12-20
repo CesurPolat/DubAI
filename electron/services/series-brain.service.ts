@@ -928,7 +928,7 @@ export class SeriesBrainService {
       return {
         endpoint: 'https://openrouter.ai/api/v1/embeddings',
         apiKey: openRouterKey,
-        model: 'openai/text-embedding-3-small',
+        model: ConfigService.resolveEmbeddingModel(true),
         extraHeaders: {
           'HTTP-Referer': 'https://dubai.local',
           'X-Title': 'DubAI Studio'
@@ -939,7 +939,7 @@ export class SeriesBrainService {
       return {
         endpoint: 'https://api.openai.com/v1/embeddings',
         apiKey: openAiKey,
-        model: 'text-embedding-3-small',
+        model: ConfigService.resolveEmbeddingModel(false),
         extraHeaders: {}
       };
     }
@@ -947,7 +947,7 @@ export class SeriesBrainService {
       return {
         endpoint: 'https://openrouter.ai/api/v1/embeddings',
         apiKey: openRouterKey,
-        model: 'openai/text-embedding-3-small',
+        model: ConfigService.resolveEmbeddingModel(true),
         extraHeaders: {
           'HTTP-Referer': 'https://dubai.local',
           'X-Title': 'DubAI Studio'

@@ -228,7 +228,7 @@
           <div
             (click)="toggleLlmPicker()"
             class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-black/35 border transition cursor-pointer"
-            [ngClass]="llmPickerOpen()
+            [ngClass]="activeLlmPickerTarget() === 'default'
               ? 'border-violet-400/60 bg-violet-500/[0.06]'
               : 'border-white/[0.1] hover:border-white/[0.2]'"
           >
@@ -257,13 +257,24 @@
               </div>
             </div>
             <span class="text-[11px] font-medium text-violet-300 shrink-0 px-2.5 py-1 rounded-lg bg-violet-500/15 border border-violet-400/25">
-              {{ llmPickerOpen() ? 'Kapat ▴' : 'Değiştir ▾' }}
+              {{ activeLlmPickerTarget() === 'default' ? 'Kapat ▴' : 'Değiştir ▾' }}
             </span>
           </div>
 
           <!-- Collapsible Searchable Picker Panel -->
           @if (llmPickerOpen()) {
             <div class="p-3 rounded-xl bg-black/50 border border-violet-400/25 space-y-2.5">
+              @if (activePickerTargetLabel()) {
+                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-violet-500/15 border border-violet-400/30 text-[11px]">
+                  <span class="text-violet-200 font-medium">Hedef Görev: {{ activePickerTargetLabel() }}</span>
+                  <button
+                    (click)="activeLlmPickerTarget.set(null)"
+                    class="text-[10px] text-violet-300 hover:text-white cursor-pointer"
+                  >
+                    Kapat ✕
+                  </button>
+                </div>
+              }
               <div class="flex flex-wrap items-center gap-1.5">
                 <input
                   type="text"
@@ -299,7 +310,7 @@
                   <button
                     (click)="saveOpenRouterModel(m.id)"
                     class="w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition cursor-pointer"
-                    [ngClass]="config()?.openRouterModel === m.id
+                    [ngClass]="activePickerSelectedModelId() === m.id
                       ? 'bg-violet-500/15 text-violet-100'
                       : 'hover:bg-white/[0.05] text-slate-300'"
                   >
@@ -353,6 +364,67 @@
               </div>
             </div>
           }
+
+          <!-- Task-Specific Model Overrides Accordion -->
+          <div class="rounded-xl bg-black/25 border border-white/[0.08] overflow-hidden">
+            <button
+              (click)="taskModelsOpen.set(!taskModelsOpen())"
+              class="w-full flex items-center justify-between gap-2 px-3.5 py-2 text-left hover:bg-white/[0.03] transition cursor-pointer"
+            >
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] font-medium text-slate-200">Görev Bazlı Model Seçimi (İsteğe Bağlı)</span>
+                @if (activeTaskOverridesCount() > 0) {
+                  <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-400/30 text-[9px] font-semibold">
+                    {{ activeTaskOverridesCount() }} özel
+                  </span>
+                }
+              </div>
+              <span class="text-[11px] text-slate-400">{{ taskModelsOpen() ? '▴' : '▾' }}</span>
+            </button>
+
+            @if (taskModelsOpen()) {
+              <div class="divide-y divide-white/[0.05] border-t border-white/[0.06] bg-black/20">
+                @for (row of llmTaskRows; track row.key) {
+                  <div class="flex items-center justify-between gap-3 px-3.5 py-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="text-[11px] font-medium text-slate-200">{{ row.label }}</span>
+                        <span class="text-[10px] text-slate-500">({{ row.hint }})</span>
+                      </div>
+                      @if (getTaskModelOverride(row.key)) {
+                        <div class="text-[10px] font-mono-code text-violet-300 truncate mt-0.5">
+                          {{ getTaskModelOverride(row.key) }}
+                        </div>
+                      } @else {
+                        <div class="text-[10px] italic text-slate-500 truncate mt-0.5">
+                          {{ row.defaultLabel }}
+                        </div>
+                      }
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      @if (getTaskModelOverride(row.key)) {
+                        <button
+                          (click)="clearTaskModel(row.key)"
+                          class="px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[10px] text-slate-300 transition cursor-pointer"
+                        >
+                          Varsayılan
+                        </button>
+                      }
+                      <button
+                        (click)="openTaskLlmPicker(row.key)"
+                        class="px-2.5 py-1 rounded-md text-[10px] font-medium border transition cursor-pointer"
+                        [ngClass]="activeLlmPickerTarget() === row.key
+                          ? 'bg-violet-500/25 border-violet-400/50 text-violet-200'
+                          : 'bg-violet-500/15 hover:bg-violet-500/25 border-violet-400/25 text-violet-300'"
+                      >
+                        {{ activeLlmPickerTarget() === row.key ? 'Kapat ▴' : 'Seç ▾' }}
+                      </button>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
         </div>
 
         <!-- TTS Model Selection (Compact Searchable Picker) -->

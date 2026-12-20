@@ -223,7 +223,7 @@ export class GptService {
     return this.validateAsciiKey(ConfigService.get('gptToken'), 'OpenAI API anahtarı', 'sk-...');
   }
 
-  private getTranslationConfig(): {
+  private getTranslationConfig(task?: 'translate' | 'analyze' | 'shorten'): {
     provider: AiProvider;
     endpoint: string;
     apiKey: string;
@@ -238,7 +238,7 @@ export class GptService {
         'OpenRouter API anahtarı',
         'sk-or-v1-...'
       );
-      const model = (ConfigService.get('openRouterModel') || 'openai/gpt-4o-mini').trim();
+      const model = ConfigService.resolveOpenRouterModel(task);
       return {
         provider: 'openrouter',
         endpoint: 'https://openrouter.ai/api/v1/chat/completions',
@@ -482,7 +482,7 @@ export class GptService {
   ): Promise<Record<string, string>> {
     if (items.length === 0) return {};
 
-    const cfg = this.getTranslationConfig();
+    const cfg = this.getTranslationConfig('translate');
     const translationSettings = ConfigService.getStudioSettings().translation;
     const srcName = LANG_NAMES[sourceLang] || sourceLang;
     const dstName = LANG_NAMES[targetLang] || targetLang;
@@ -755,7 +755,7 @@ export class GptService {
   ): Promise<Record<string, string>> {
     if (items.length === 0) return {};
 
-    const cfg = this.getTranslationConfig();
+    const cfg = this.getTranslationConfig('shorten');
     const studio = ConfigService.getStudioSettings();
     const dstName = LANG_NAMES[targetLang] || targetLang;
 
@@ -1012,7 +1012,7 @@ export class GptService {
     if (items.length === 0) return { characters: knownCharacters, lines: [] };
 
     const itemsById = new Map(items.map((i) => [i.id, i]));
-    const cfg = this.getTranslationConfig();
+    const cfg = this.getTranslationConfig('analyze');
     const hasRag = !!(ragContext?.ragPassages && ragContext.ragPassages.length > 0);
     const hasPrev = !!(ragContext?.previousLines && ragContext.previousLines.length > 0);
     const seriesCastRule =
