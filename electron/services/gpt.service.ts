@@ -72,7 +72,7 @@ export class GptService {
     segmentInstructions?: string,
     referenceAudioPaths?: TtsReferenceEntry[],
     forceInstructions = false
-  ): Promise<void> {
+  ): Promise<{ fallbackUsed: boolean }> {
     return this.ttsClient.synthesizeSpeech(
       text,
       voice,

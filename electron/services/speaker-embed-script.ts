@@ -190,7 +190,7 @@ def main() -> None:
     from sklearn.cluster import AgglomerativeClustering
 
     audio_path = req["audioPath"]
-    voiceprints_path = req.get("voiceprintsPath", "")
+    saved_voiceprints = req.get("voiceprints", [])
     segments = req.get("segments", [])
 
     wav = decode_audio_16k(audio_path)
@@ -199,6 +199,7 @@ def main() -> None:
 
     seg_embs = []
     seg_valid_ids = []
+    voiceprint_indices = set()
     seg_pitches = {}
 
     for seg in segments:
@@ -237,6 +238,8 @@ def main() -> None:
         norm = float(np.linalg.norm(emb))
         if norm > 1e-8:
             emb = emb / norm
+            if len(chunk) >= int(1.2 * sr) and float(seg["end"]) - float(seg["start"]) >= 1.2 - 1e-9:
+                voiceprint_indices.add(len(seg_embs))
             seg_embs.append(emb)
             seg_valid_ids.append(sid)
 
@@ -282,27 +285,21 @@ def main() -> None:
                 c = c / cn
                 best_ml = None
                 best_sim = -1.0
+                second_best_sim = -math.inf
                 for ml, mc in major_centroids.items():
                     sim = float(np.dot(c, mc))
                     if sim > best_sim:
+                        second_best_sim = best_sim
                         best_sim = sim
                         best_ml = ml
-                req_sim = 0.18 if cnt == 1 else absorb_sim
-                if best_ml is not None and best_sim >= req_sim:
+                    else:
+                        second_best_sim = max(second_best_sim, sim)
+                req_sim = max(0.50, 1.0 - dist_thresh) if cnt == 1 else absorb_sim
+                clear_match = cnt != 1 or best_sim - second_best_sim >= 0.08
+                if best_ml is not None and best_sim >= req_sim and clear_match:
                     labels[idxs] = best_ml
     else:
         labels = np.array([], dtype=np.int32)
-
-    # Load saved cross-episode voiceprints if present
-    saved_voiceprints = []
-    if voiceprints_path and os.path.exists(voiceprints_path):
-        try:
-            with open(voiceprints_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list):
-                    saved_voiceprints = data
-        except Exception:
-            saved_voiceprints = []
 
     if len(labels) > 0:
         by_label = {}
@@ -333,26 +330,35 @@ def main() -> None:
             med_pitch = float(np.median(member_pitches)) if member_pitches else 0.0
             g_hint = gender_from_pitch(med_pitch)
 
-            # Match against saved cross-episode voiceprints (cosine similarity >= 0.62)
-            matched_speaker = None
-            matched_voice = None
-            matched_gender = None
-            best_sim = 0.0
-            for vp in saved_voiceprints:
-                vec = vp.get("embedding")
-                if not isinstance(vec, list) or len(vec) != len(centroid):
-                    continue
-                vp_arr = np.asarray(vec, dtype=np.float32)
-                vp_norm = float(np.linalg.norm(vp_arr))
-                if vp_norm <= 1e-8:
-                    continue
-                sim = float(np.dot(centroid, vp_arr / vp_norm))
-                if sim > best_sim:
-                    best_sim = sim
-                    if sim >= 0.62:
-                        matched_speaker = vp.get("name")
-                        matched_voice = vp.get("voice")
-                        matched_gender = vp.get("gender")
+            voiceprint_members = [seg_embs[i] for i in member_indices if i in voiceprint_indices]
+            voiceprint_centroid = []
+            best_match = {}
+            best_sim = -math.inf
+            second_best_sim = -math.inf
+            if voiceprint_members:
+                vp_centroid = np.mean(voiceprint_members, axis=0)
+                vp_centroid_norm = float(np.linalg.norm(vp_centroid))
+                if vp_centroid_norm > 1e-8:
+                    vp_centroid /= vp_centroid_norm
+                    voiceprint_centroid = [round(float(x), 5) for x in vp_centroid]
+                    for vp in saved_voiceprints:
+                        vec = vp["embedding"]
+                        if len(vec) != len(vp_centroid):
+                            continue
+                        vp_arr = np.asarray(vec, dtype=np.float32)
+                        vp_norm = float(np.linalg.norm(vp_arr))
+                        if not math.isfinite(vp_norm) or vp_norm <= 1e-8:
+                            continue
+                        sim = float(np.dot(vp_centroid, vp_arr / vp_norm))
+                        if sim > best_sim:
+                            second_best_sim = best_sim
+                            best_sim = sim
+                            best_match = vp
+                        else:
+                            second_best_sim = max(second_best_sim, sim)
+
+            if best_sim < 0.62 or best_sim - second_best_sim < 0.05:
+                best_match = {}
 
             centroid_list.append(centroid)
             cluster_meta.append({
@@ -361,9 +367,11 @@ def main() -> None:
                 "med_pitch": med_pitch,
                 "g_hint": g_hint,
                 "centroid": centroid,
-                "matched_speaker": matched_speaker,
-                "matched_voice": matched_voice,
-                "matched_gender": matched_gender,
+                "voiceprint_centroid": voiceprint_centroid,
+                "voiceprint_sample_count": len(voiceprint_members),
+                "matched_speaker": best_match.get("name"),
+                "matched_voice": best_match.get("voice"),
+                "matched_gender": best_match.get("gender"),
                 "best_sim": best_sim,
             })
 
@@ -397,6 +405,8 @@ def main() -> None:
                 "medianPitchHz": round(med_pitch, 1) if med_pitch > 0 else None,
                 "genderHint": g_hint,
                 "centroid": [round(float(x), 5) for x in centroid.tolist()],
+                "voiceprintCentroid": cm["voiceprint_centroid"],
+                "voiceprintSampleCount": cm["voiceprint_sample_count"],
                 "x": round(float(cent_2d[c_idx, 0]), 4),
                 "y": round(float(cent_2d[c_idx, 1]), 4),
                 "similarities": similarities,
@@ -429,8 +439,9 @@ def main() -> None:
                     "clusterId": spk_id,
                     "pitchHz": round(p, 1) if p > 0 else (round(med_pitch, 1) if med_pitch > 0 else None),
                     "genderHint": g_hint if g_hint != "uncertain" else gender_from_pitch(p),
-                    "matchedSpeaker": matched_speaker,
-                    "matchedVoice": matched_voice,
+                    "matchedSpeaker": matched_speaker if i in voiceprint_indices else None,
+                    "matchedVoice": matched_voice if i in voiceprint_indices else None,
+                    "voiceprintEligible": i in voiceprint_indices,
                     "x": round(float(seg_2d[i, 0]), 4),
                     "y": round(float(seg_2d[i, 1]), 4),
                     "centroidSim": c_sim,
@@ -448,6 +459,7 @@ def main() -> None:
                 "genderHint": gender_from_pitch(p),
                 "matchedSpeaker": None,
                 "matchedVoice": None,
+                "voiceprintEligible": False,
             }
 
     sys.stdout.write(json.dumps({"segments": seg_results, "clusters": clusters_out}))

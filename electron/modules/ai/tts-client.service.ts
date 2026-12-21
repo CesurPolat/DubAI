@@ -33,7 +33,7 @@ export class TtsClientService {
     return {
       isFreeModel: isOpenRouter && model.toLowerCase().includes(':free'),
       isOpenRouter,
-      cacheSalt: `${ttsProvider}|${model}|${voice}|${instructions}`
+      cacheSalt: JSON.stringify([ttsProvider, model, voice, instructions])
     };
   }
 
@@ -85,7 +85,7 @@ export class TtsClientService {
     segmentInstructions?: string,
     referenceAudioPaths?: TtsReferenceEntry[],
     forceInstructions = false
-  ): Promise<void> {
+  ): Promise<{ fallbackUsed: boolean }> {
     const studio = ConfigService.getStudioSettings();
     const ttsProvider: AiProvider =
       ConfigService.get('ttsProvider') || ConfigService.get('aiProvider') || 'openai';
@@ -112,12 +112,14 @@ export class TtsClientService {
       | { type: 'input_audio'; input_audio: { data: string; format: string } }
       | { type: 'text'; text: string }
     > = [];
+    let referenceCount = 0;
     if (isOpenRouter && referenceAudioPaths && referenceAudioPaths.length > 0 && refCap.supportsAudioReference && refCap.maxAudioReferences > 0) {
       const effectiveMaxRefs = Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount);
       const usableRefs = referenceAudioPaths
         .map((r) => (typeof r === 'string' ? { path: r, text: undefined } : r))
         .filter((r) => r.path && fs.existsSync(r.path) && fs.statSync(r.path).size >= 4096)
         .slice(0, effectiveMaxRefs);
+      referenceCount = usableRefs.length;
       for (const ref of usableRefs) {
         const ext = path.extname(ref.path).toLowerCase();
         const format = ext === '.mp3' ? 'mp3' : ext === '.ogg' ? 'ogg' : 'wav';
@@ -233,10 +235,11 @@ export class TtsClientService {
       if (
         response.status === 400 &&
         inputReferences.length > 0 &&
-        /reference\s*audio/i.test(errText)
+        /reference[\s_-]*audio|audio[\s_-]*references?|input[\s_-]*references?/i.test(errText)
       ) {
         console.warn('[GptService] Reference audio rejected by TTS provider, retrying without input_references.');
-        return this.synthesizeSpeech(text, voice, outputPath, signal, segmentInstructions, undefined, forceInstructions);
+        await this.synthesizeSpeech(text, voice, outputPath, signal, segmentInstructions, undefined, forceInstructions);
+        return { fallbackUsed: true };
       }
       if (response.status === 429) {
         throw new RateLimitError(
@@ -307,5 +310,6 @@ export class TtsClientService {
       costUsd: recordedCostUsd,
       isEstimated: recordedIsEstimated
     });
+    return { fallbackUsed: referenceCount < (referenceAudioPaths?.length ?? 0) };
   }
 }
