@@ -362,17 +362,29 @@ export class AudioMixService {
         const keepOrigSegs = req.segments.filter(
           (s) => isKeepOriginalText(s.translatedText) && s.end - s.start >= 0.08
         );
+        const vocalDur = keepOrigSegs.length > 0 ? await this.ctx.probeAudioDuration(cleanVocalPath) : 0;
         for (const seg of keepOrigSegs) {
           if (signal.aborted) break;
           const clipStart = Math.max(0, seg.start - 0.04);
-          const clipDur = Math.max(0.12, seg.end - clipStart + 0.1);
+          if (vocalDur > 0 && clipStart >= vocalDur - 0.05) continue;
+          const rawClipDur = Math.max(0.12, seg.end - clipStart + 0.1);
+          const clipDur = vocalDur > 0 ? Math.min(rawClipDur, vocalDur - clipStart) : rawClipDur;
+          if (clipDur < 0.08) continue;
           const keepHash = crypto
             .createHash('md5')
             .update(`origkeep|${cleanVocalPath}|${clipStart.toFixed(2)}|${clipDur.toFixed(2)}`)
             .digest('hex')
             .slice(0, 12);
           const keepFile = path.join(workDir, `keep_orig_${keepHash}.mp3`);
-          if (!fs.existsSync(keepFile) || fs.statSync(keepFile).size < 256) {
+          const isValidKeepClip = async (p: string): Promise<boolean> => {
+            if (!fs.existsSync(p) || fs.statSync(p).size < 1024) return false;
+            const dur = await this.ctx.probeAudioDuration(p).catch(() => 0);
+            return Number.isFinite(dur) && dur >= 0.04;
+          };
+          if (!(await isValidKeepClip(keepFile))) {
+            try {
+              if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
+            } catch { /* ignore */ }
             try {
               await execFilePromise(
                 'ffmpeg',
@@ -400,10 +412,13 @@ export class AudioMixService {
                 { maxBuffer: 10 * 1024 * 1024 }
               );
             } catch {
+              try {
+                if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
+              } catch { /* ignore */ }
               continue;
             }
           }
-          if (fs.existsSync(keepFile) && fs.statSync(keepFile).size >= 256) {
+          if (await isValidKeepClip(keepFile)) {
             scheduledClips.push({
               segmentIds: [seg.id],
               startMs: Math.round(clipStart * 1000),
@@ -415,6 +430,10 @@ export class AudioMixService {
               isBackground: false,
               fit: { status: 'fit', tempo: 1 }
             });
+          } else {
+            try {
+              if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
+            } catch { /* ignore */ }
           }
         }
         scheduledClips.sort((a, b) => a.startMs - b.startMs);
@@ -666,17 +685,29 @@ export class AudioMixService {
       }
 
       if (cleanVocalPath && keepOrigTargets.length > 0) {
+        const vocalDur = await this.ctx.probeAudioDuration(cleanVocalPath);
+        const isValidKeepClip = async (p: string): Promise<boolean> => {
+          if (!fs.existsSync(p) || fs.statSync(p).size < 1024) return false;
+          const dur = await this.ctx.probeAudioDuration(p).catch(() => 0);
+          return Number.isFinite(dur) && dur >= 0.04;
+        };
         for (const seg of keepOrigTargets) {
           if (signal.aborted) break;
           const clipStart = Math.max(0, seg.start - 0.04);
-          const clipDur = Math.max(0.12, seg.end - clipStart + 0.1);
+          if (vocalDur > 0 && clipStart >= vocalDur - 0.05) continue;
+          const rawClipDur = Math.max(0.12, seg.end - clipStart + 0.1);
+          const clipDur = vocalDur > 0 ? Math.min(rawClipDur, vocalDur - clipStart) : rawClipDur;
+          if (clipDur < 0.08) continue;
           const keepHash = crypto
             .createHash('md5')
             .update(`origkeep|${cleanVocalPath}|${clipStart.toFixed(2)}|${clipDur.toFixed(2)}`)
             .digest('hex')
             .slice(0, 12);
           const keepFile = path.join(workDir, `keep_orig_${keepHash}.mp3`);
-          if (!fs.existsSync(keepFile) || fs.statSync(keepFile).size < 256) {
+          if (!(await isValidKeepClip(keepFile))) {
+            try {
+              if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
+            } catch { /* ignore */ }
             try {
               await execFilePromise(
                 'ffmpeg',
@@ -704,10 +735,13 @@ export class AudioMixService {
                 { maxBuffer: 10 * 1024 * 1024 }
               );
             } catch {
+              try {
+                if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
+              } catch { /* ignore */ }
               continue;
             }
           }
-          if (fs.existsSync(keepFile) && fs.statSync(keepFile).size >= 256) {
+          if (await isValidKeepClip(keepFile)) {
             scheduledClips.push({
               segmentId: seg.id,
               startMs: Math.round(clipStart * 1000),
@@ -721,6 +755,10 @@ export class AudioMixService {
               isBackground: false,
               fit: { status: 'fit', tempo: 1 }
             });
+          } else {
+            try {
+              if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
+            } catch { /* ignore */ }
           }
         }
       }
