@@ -231,13 +231,38 @@ export class TtsClientService {
     if (!response.ok) {
       const errText = await response.text().catch(() => response.statusText);
       const label = isOpenRouter ? 'OpenRouter TTS' : 'OpenAI TTS';
-      // If provider rejected reference audio (HTTP 400), fall back gracefully without reference cloning instead of aborting the whole dub
-      if (
+      // If provider rejected reference audio or flagged copyright/content restrictions (HTTP 400),
+      // step down gracefully (first try primary ref only if multiple refs were sent, then retry without refs)
+      // instead of aborting the whole dub.
+      const isRefOrPolicy400 =
         response.status === 400 &&
         inputReferences.length > 0 &&
-        /reference[\s_-]*audio|audio[\s_-]*references?|input[\s_-]*references?/i.test(errText)
-      ) {
-        console.warn('[GptService] Reference audio rejected by TTS provider, retrying without input_references.');
+        /reference[\s_-]*audio|audio[\s_-]*references?|input[\s_-]*references?|copyright|restriction|policy|safety|prohibited/i.test(
+          errText
+        );
+      if (isRefOrPolicy400) {
+        if (referenceAudioPaths && referenceAudioPaths.length > 1) {
+          console.warn(
+            `[GptService] Multi-ref TTS rejected (${errText.slice(0, 120)}), retrying with primary ref only.`
+          );
+          try {
+            const singleRes = await this.synthesizeSpeech(
+              text,
+              voice,
+              outputPath,
+              signal,
+              segmentInstructions,
+              [referenceAudioPaths[0]],
+              forceInstructions
+            );
+            return { fallbackUsed: Boolean(singleRes.fallbackUsed) };
+          } catch {
+            // Fall through to no-ref fallback below
+          }
+        }
+        console.warn(
+          `[GptService] Reference audio rejected by TTS provider (${errText.slice(0, 120)}), retrying without input_references.`
+        );
         await this.synthesizeSpeech(text, voice, outputPath, signal, segmentInstructions, undefined, forceInstructions);
         return { fallbackUsed: true };
       }

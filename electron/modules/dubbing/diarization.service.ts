@@ -40,7 +40,10 @@ function isVoiceprintName(name: unknown): name is string {
   const label = name.trim();
   return !(
     /^spk(?:[_\s-]|$)/i.test(label) ||
-    /^(speaker|unknown|bilinmeyen|anlat[ıi]c[ıi]|narrator|male|female|man|woman|boy|girl|child|crowd|chorus|koro|background)(?:[\s_-]|\d+$|$)/i.test(label) ||
+    /^(speaker|unknown|bilinmeyen|anlat[ıi]c[ıi]|narrator|crowd|chorus|koro|background)(?:[\s_-]|\d+$|$)/i.test(label) ||
+    /^(male|female|man|woman|boy|girl|child)(?:[\s_-]+(?:teenager|teen|adult|elder|old|young|voice|speaker|extra|student|villager|guard|soldier|maid|servant|noble|kid|person|character|1|2|3|4|5|6|7|8|9)|\s*\d*)$/i.test(
+      label
+    ) ||
     /^(konu[şs]mac[ıi]|erkek|kad[ıi]n|[çc]ocuk(?:\s+erkek|\s+k[ıi]z)?|k[ıi]z(?:\s+[çc]ocuk)?|o[ğg]lan|adam|gen[çc]|k[öo]yl[üu]|muhaf[ıi]z|asker|hizmet[çc]i|[öo][ğg]renci|soylu|fig[üu]ran|guard|soldier|villager|noble|extra)\s*\d*$/i.test(label) ||
     /\s+\d+$/.test(label)
   );
