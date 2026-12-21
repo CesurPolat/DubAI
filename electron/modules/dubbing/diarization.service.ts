@@ -26,6 +26,25 @@ export interface DiarizationDeps {
   findCachedUvrVocalPath: (projectId: string) => string | null;
 }
 
+interface Voiceprint {
+  name: string;
+  voice: string;
+  gender: 'female' | 'male';
+  embedding: number[];
+  samples: number;
+}
+
+function isVoiceprintName(name: unknown): name is string {
+  if (typeof name !== 'string' || !name.trim()) return false;
+  const label = name.trim();
+  return !(
+    /^spk(?:[_\s-]|$)/i.test(label) ||
+    /^(speaker|unknown|bilinmeyen|anlat[ıi]c[ıi]|narrator|male|female|man|woman|boy|girl|child|crowd|chorus|koro|background)(?:[\s_-]|\d+$|$)/i.test(label) ||
+    /^(konu[şs]mac[ıi]|erkek|kad[ıi]n|[çc]ocuk(?:\s+erkek|\s+k[ıi]z)?|k[ıi]z(?:\s+[çc]ocuk)?|o[ğg]lan|adam|gen[çc]|k[öo]yl[üu]|muhaf[ıi]z|asker|hizmet[çc]i|[öo][ğg]renci|soylu|fig[üu]ran|guard|soldier|villager|noble|extra)\s*\d*$/i.test(label) ||
+    /\s+\d+$/.test(label)
+  );
+}
+
 export class DiarizationService {
   constructor(
     private readonly ctx: DubbingContext,
@@ -183,7 +202,7 @@ export class DiarizationService {
       const srcTag = audioSource === 'original' ? ':orig' : '';
       const key = crypto
         .createHash('md5')
-        .update(`v6:${threshKey}${srcTag}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
+        .update(`v7:${threshKey}${srcTag}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
         .digest('hex')
         .slice(0, 16);
       return path.join(this.ctx.getVoiceVectorsCacheDir(), `vec_${key}.json`);
@@ -382,6 +401,7 @@ export class DiarizationService {
         genderHint: 'female' | 'male' | 'uncertain';
         matchedSpeaker: string | null;
         matchedVoice: string | null;
+        voiceprintEligible: boolean;
         x?: number;
         y?: number;
         centroidSim?: number;
@@ -394,6 +414,8 @@ export class DiarizationService {
       medianPitchHz: number | null;
       genderHint: 'female' | 'male' | 'uncertain';
       centroid: number[];
+      voiceprintCentroid: number[];
+      voiceprintSampleCount: number;
       x?: number;
       y?: number;
       similarities?: Record<string, number>;
@@ -406,7 +428,7 @@ export class DiarizationService {
     const modelsDir = this.ctx.getSpeakerModelsDir();
     const scriptPath = path.join(modelsDir, 'speaker_embed.py');
     const modelPath = path.join(modelsDir, 'voxceleb_CAM++.onnx');
-    const voiceprintsPath = this.ctx.getVoiceprintsPath(seriesId, projectId);
+    const voiceprints = Array.from(this.readVoiceprints(this.ctx.getVoiceprintsPath(seriesId, projectId)).values());
     fs.writeFileSync(scriptPath, SPEAKER_EMBED_PY, 'utf-8');
 
     const runWithPython = (pyCmd: string) =>
@@ -443,7 +465,7 @@ export class DiarizationService {
             JSON.stringify({
               audioPath,
               modelPath,
-              voiceprintsPath,
+              voiceprints,
               distanceThreshold,
               segments: segments.map((s) => ({ id: s.id, start: s.start, end: s.end }))
             })
@@ -467,6 +489,7 @@ export class DiarizationService {
             genderHint: 'female' | 'male' | 'uncertain';
             matchedSpeaker: string | null;
             matchedVoice: string | null;
+            voiceprintEligible: boolean;
             x?: number;
             y?: number;
             centroidSim?: number;
@@ -479,6 +502,8 @@ export class DiarizationService {
           medianPitchHz: number | null;
           genderHint: 'female' | 'male' | 'uncertain';
           centroid: number[];
+          voiceprintCentroid: number[];
+          voiceprintSampleCount: number;
           x?: number;
           y?: number;
           similarities?: Record<string, number>;
@@ -497,51 +522,54 @@ export class DiarizationService {
     }
   }
 
+  private readVoiceprints(filePath: string): Map<string, Voiceprint> {
+    const byName = new Map<string, Voiceprint>();
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      if (!Array.isArray(parsed)) return byName;
+
+      for (const entry of parsed) {
+        if (
+          !entry ||
+          !isVoiceprintName(entry.name) ||
+          typeof entry.voice !== 'string' || !entry.voice.trim() ||
+          !Array.isArray(entry.embedding) || !entry.embedding.length ||
+          !entry.embedding.every(Number.isFinite) ||
+          !Number.isFinite(entry.samples) || entry.samples <= 0
+        ) {
+          continue;
+        }
+        const name = entry.name.trim();
+        byName.set(name.toLowerCase(), { ...entry, name });
+      }
+    } catch {
+      // A missing or unreadable file provides no saved matches.
+    }
+    return byName;
+  }
+
   private saveClusterVoiceprints(
-    clusters: Array<{ clusterId: string; count: number; centroid: number[] }>,
+    clusters: Array<{ clusterId: string; voiceprintSampleCount: number; voiceprintCentroid: number[] }>,
     clusterIdentity: Map<string, { name: string; voice: string; gender: 'female' | 'male' }>,
     seriesId?: string,
     projectId?: string
   ): void {
     try {
       const vpPath = this.ctx.getVoiceprintsPath(seriesId, projectId);
-      let existing: Array<{
-        name: string;
-        voice: string;
-        gender: 'female' | 'male';
-        embedding: number[];
-        samples: number;
-      }> = [];
-      if (fs.existsSync(vpPath)) {
-        try {
-          const parsed = JSON.parse(fs.readFileSync(vpPath, 'utf-8'));
-          if (Array.isArray(parsed)) existing = parsed;
-        } catch {
-          existing = [];
-        }
-      }
-
-      const byName = new Map(existing.map((v) => [v.name.toLowerCase(), v]));
+      const byName = this.readVoiceprints(vpPath);
       for (const c of clusters) {
-        if (!c.centroid?.length || c.count < 2) continue;
+        const { voiceprintCentroid: centroid, voiceprintSampleCount: count } = c;
+        if (!centroid.length || count < 2) continue;
         const id = clusterIdentity.get(c.clusterId);
-        if (
-          !id ||
-          !id.name ||
-          /^(konuşmacı|konusmaci|erkek|kadın|kadin|çocuk(\s+erkek|\s+kız)?|cocuk(\s+erkek|\s+kiz)?|kız(\s+çocuk)?|kiz(\s+cocuk)?|speaker|man|woman|boy|girl)\s*\d*$/i.test(
-            id.name.trim()
-          )
-        ) {
-          continue;
-        }
+        if (!id || !isVoiceprintName(id.name)) continue;
 
         const key = id.name.toLowerCase();
         const prev = byName.get(key);
-        if (prev && prev.embedding.length === c.centroid.length) {
+        if (prev && prev.embedding.length === centroid.length) {
           // Weighted moving average of normalized embeddings
-          const total = prev.samples + c.count;
+          const total = prev.samples + count;
           const blended = prev.embedding.map(
-            (v, idx) => (v * prev.samples + c.centroid[idx] * c.count) / total
+            (v, idx) => (v * prev.samples + centroid[idx] * count) / total
           );
           const norm = Math.sqrt(blended.reduce((acc, x) => acc + x * x, 0)) || 1;
           prev.embedding = blended.map((x) => Math.round((x / norm) * 100000) / 100000);
@@ -553,20 +581,27 @@ export class DiarizationService {
             name: id.name,
             voice: id.voice,
             gender: id.gender,
-            embedding: c.centroid,
-            samples: c.count
+            embedding: centroid,
+            samples: count
           });
         }
       }
 
-      fs.writeFileSync(vpPath, JSON.stringify(Array.from(byName.values()), null, 2), 'utf-8');
+      if (byName.size || fs.existsSync(vpPath)) {
+        fs.writeFileSync(vpPath, JSON.stringify(Array.from(byName.values()), null, 2), 'utf-8');
+      }
     } catch {
       // Ignore voiceprint persistence errors
     }
   }
 
   async analyzeCharacters(req: AnalyzeCharactersRequest): Promise<AnalyzedLineResult[]> {
-    const valid = req.segments.filter((s) => s.text.trim().length > 0);
+    const valid = req.segments
+      .map((s) => {
+        const text = s.originalText?.trim() || s.text.trim();
+        return { ...s, text: this.ctx.cleanSubtitleText(text) || text };
+      })
+      .filter((s) => s.text.length > 0);
     if (valid.length === 0) {
       throw new Error('Analiz edilecek altyazı segmenti bulunamadı.');
     }
@@ -646,7 +681,7 @@ export class DiarizationService {
       // Seed knownCharacters with any clusters already recognized from saved cross-episode voiceprints
       if (diarization) {
         for (const c of diarization.clusters) {
-          if (c.matchedSpeaker && c.matchedVoice) {
+          if (isVoiceprintName(c.matchedSpeaker) && c.matchedVoice) {
             const key = c.matchedSpeaker.toLowerCase();
             if (!canonicalBySpeaker.has(key)) {
               const prof: CharacterProfile = {
@@ -669,7 +704,10 @@ export class DiarizationService {
             pitchHz: dSeg.pitchHz ?? undefined,
             audioGenderHint: dSeg.genderHint,
             clusterId: dSeg.clusterId ?? undefined,
-            matchedSpeaker: dSeg.matchedSpeaker ?? undefined
+            matchedSpeaker:
+              dSeg.voiceprintEligible && isVoiceprintName(dSeg.matchedSpeaker)
+                ? dSeg.matchedSpeaker
+                : undefined
           };
         }
         const pitch = this.estimateSegmentPitch(fallbackPitchFrames, seg.start, seg.end);
@@ -708,7 +746,7 @@ export class DiarizationService {
             seriesId: req.seriesId,
             episodeKey: req.episodeKey,
             volumeTag: req.volumeTag,
-            originalLines: valid.map((s) => this.ctx.cleanSubtitleText(s.originalText || s.text) || s.text),
+            originalLines: valid.map((s) => s.text),
             episodeTokenBudget: studio.rag.episodeTokenBudget
           })
           .catch(() => null);
@@ -763,10 +801,7 @@ export class DiarizationService {
           throw new Error('İşlem kullanıcı tarafından iptal edildi.');
         }
 
-        const slice = enriched.slice(i * batchSize, (i + 1) * batchSize).map((s) => ({
-          ...s,
-          text: this.ctx.cleanSubtitleText(s.text) || s.text
-        }));
+        const slice = enriched.slice(i * batchSize, (i + 1) * batchSize);
         const pct = Math.round((i / totalBatches) * 82) + 10;
         this.ctx.emitProgress(
           'analyze',
@@ -808,7 +843,7 @@ export class DiarizationService {
               ? await this.ctx.seriesBrainService
                   .buildAnimeTranslationContextWithTrace(
                     req.seriesId,
-                    slice.map((s) => s.originalText || s.text).join(' '),
+                    slice.map((s) => s.text).join(' '),
                     knownCharacters.map((c) => c.name),
                     req.volumeTag
                   )
@@ -858,7 +893,7 @@ export class DiarizationService {
           const key = c.name.toLowerCase();
           if (!canonicalBySpeaker.has(key)) {
             canonicalBySpeaker.set(key, c);
-            knownCharacters.push(c);
+            if (isVoiceprintName(c.name)) knownCharacters.push(c);
           }
         }
 
@@ -876,7 +911,7 @@ export class DiarizationService {
               gender: femaleVoices.has(voice) ? 'female' : 'male'
             };
             canonicalBySpeaker.set(key, prof);
-            knownCharacters.push(prof);
+            if (isVoiceprintName(prof.name)) knownCharacters.push(prof);
           }
 
           return { ...line, voice };
@@ -889,14 +924,19 @@ export class DiarizationService {
       // 2. Harmonize every acoustic voice cluster so all lines in SPK_k share the exact same speaker & voice,
       // and save their voiceprints for automatic cross-episode recognition!
       if (diarization && diarization.clusters.length > 0 && camMode === 'full') {
-        const votesByCluster = new Map<string, Map<string, { name: string; voice: string; count: number }>>();
+        const votesByCluster = new Map<
+          string,
+          Map<string, { name: string; voice: string; count: number; voiceprintVotes: number }>
+        >();
         for (const line of allResults) {
-          const cid = enrichedById.get(line.id)?.clusterId;
+          const segment = diarization.segments[line.id];
+          const cid = segment?.clusterId;
           if (!cid) continue;
           const map = votesByCluster.get(cid) ?? new Map();
           const key = line.speaker.toLowerCase();
-          const cur = map.get(key) ?? { name: line.speaker, voice: line.voice, count: 0 };
+          const cur = map.get(key) ?? { name: line.speaker, voice: line.voice, count: 0, voiceprintVotes: 0 };
           cur.count++;
+          if (segment.voiceprintEligible) cur.voiceprintVotes++;
           map.set(key, cur);
           votesByCluster.set(cid, map);
         }
@@ -938,6 +978,7 @@ export class DiarizationService {
         };
 
         const clusterIdentity = new Map<string, { name: string; voice: string; gender: 'female' | 'male' }>();
+        const voiceprintIdentity = new Map<string, { name: string; voice: string; gender: 'female' | 'male' }>();
         // Process clusters from largest (SPK_1) to smallest so lead characters keep the primary name/voice
         const sortedClusters = [...diarization.clusters].sort((a, b) => b.count - a.count);
 
@@ -980,11 +1021,14 @@ export class DiarizationService {
           });
           claimedBySpeaker.set(finalName.toLowerCase(), claimList);
 
-          clusterIdentity.set(cluster.clusterId, {
-            name: finalName,
-            voice: finalVoice,
-            gender
-          });
+          const identity = { name: finalName, voice: finalVoice, gender };
+          clusterIdentity.set(cluster.clusterId, identity);
+          if (
+            winner.voiceprintVotes > 0 &&
+            [...votes.values()].every((vote) => vote === winner || winner.voiceprintVotes > vote.voiceprintVotes)
+          ) {
+            voiceprintIdentity.set(cluster.clusterId, identity);
+          }
         }
 
         // Automatically calibrate (if missing) & match all clusters to the acoustically closest unique TTS voices
@@ -1074,7 +1118,7 @@ export class DiarizationService {
 
         this.saveClusterVoiceprints(
           diarization.clusters,
-          clusterIdentity,
+          voiceprintIdentity,
           req.seriesId,
           req.projectId
         );

@@ -34,82 +34,85 @@ export class TtsReferenceService {
     segments: Array<{ start: number; end: number; speaker?: string; originalText?: string; translatedText: string }>,
     maxRefsPerSpeaker: number
   ): Promise<Map<string, string[]>> {
-    type RefCandidateSeg = { start: number; end: number; speaker?: string; originalText?: string; translatedText: string };
     const result = new Map<string, string[]>();
     if (!sourceFilePath || !fs.existsSync(sourceFilePath) || maxRefsPerSpeaker <= 0) {
       return result;
     }
 
+    const MIN_REF_US = 1_200_000;
+    const MIN_SHORT_REF_US = 800_000;
     const refsDir = this.ctx.getProjectSubDir(projectId, 'refs');
-    const bySpeaker = new Map<string, RefCandidateSeg[]>();
-    for (const seg of segments) {
-      const dur = Math.max(0, (seg.end || 0) - (seg.start || 0));
-      if (dur < 0.4 || isKeepOriginalText(seg.translatedText)) continue;
+    const bySpeaker = new Map<string, Array<{ startUs: number; durationUs: number; score: number }>>();
+    const timeline = segments
+      .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start)
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    let previousEnd = 0;
+    for (const [index, seg] of timeline.entries()) {
+      const startUs = Math.ceil(Math.max(0, seg.start, previousEnd) * 1_000_000);
+      const endUs = Math.floor(Math.min(seg.end, timeline[index + 1]?.start ?? seg.end) * 1_000_000);
+      previousEnd = Math.max(previousEnd, seg.end);
+      const durationUs = Math.min(9_000_000, endUs - startUs);
+      if (durationUs < MIN_SHORT_REF_US || isKeepOriginalText(seg.translatedText)) continue;
+
       const key = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
       const arr = bySpeaker.get(key) || [];
-      arr.push(seg);
+      const idealDist = Math.abs(durationUs / 1_000_000 - 5.5);
+      const textLen = (seg.originalText || seg.translatedText || '').trim().length;
+      arr.push({ startUs, durationUs, score: 10 - idealDist + Math.min(textLen / 40, 2) });
       bySpeaker.set(key, arr);
     }
 
     const dubSettings = ConfigService.getStudioSettings().dubbing;
-    const MIN_VALID_REF_WAV_BYTES = 24_000; // >= ~0.5s of 24kHz 16-bit mono PCM
     const MIN_CLEAN_MEAN_DB = dubSettings.refMinVolumeDb;
     const MIN_CLEAN_MAX_DB = -16.0;
-    const MIN_FALLBACK_MAX_DB = -30.0;
     const normalizeRefLufs = dubSettings.normalizeRefLufs;
-    const normTag = normalizeRefLufs ? 'v2_norm' : 'v2_raw';
+    const sourceStat = fs.statSync(sourceFilePath);
+    const sourceSignature = JSON.stringify([
+      'v3', sourceFilePath, sourceStat.size, sourceStat.mtimeMs, normalizeRefLufs, MIN_CLEAN_MEAN_DB
+    ]);
 
     for (const [speakerKey, segs] of bySpeaker.entries()) {
-      // Score segments: prefer clean mid-length dialogue (3.0s - 8.5s) for best voice cloning quality
-      const scored = segs
-        .map((s) => {
-          const dur = Math.max(0, s.end - s.start);
-          const idealDist = Math.abs(dur - 5.5);
-          const textLen = (s.originalText || s.translatedText || '').trim().length;
-          const score = 10 - idealDist + Math.min(textLen / 40, 2);
-          return { seg: s, dur, score };
-        })
-        .sort((a, b) => b.score - a.score);
+      const preferred = segs.filter((s) => s.durationUs >= MIN_REF_US).sort((a, b) => b.score - a.score);
+      const shorter = segs.filter((s) => s.durationUs < MIN_REF_US).sort((a, b) => b.durationUs - a.durationUs);
 
       const speakerHash = crypto.createHash('md5').update(speakerKey).digest('hex').slice(0, 10);
       const clipPaths: string[] = [];
       const chosenStarts: number[] = [];
-      let bestQuietFallback: { file: string; meanDb: number; maxDb: number } | null = null;
 
-      // Inspect up to top 8 candidates so quiet/windy/silent clips (e.g. -34 dB / -51 dB) are skipped in favor of crisp dialogue
-      const maxAttempts = Math.min(scored.length, Math.max(maxRefsPerSpeaker * 4, 8));
-      for (let attempt = 0; attempt < maxAttempts && clipPaths.length < maxRefsPerSpeaker; attempt++) {
-        const { seg, dur } = scored[attempt];
-        if (chosenStarts.length > 0 && chosenStarts.some((st) => Math.abs(st - seg.start) < 5)) {
-          continue;
-        }
+      const preferredAttempts = Math.max(maxRefsPerSpeaker * 4, 8);
+      for (const [attempt, { startUs, durationUs }] of [...preferred, ...shorter].entries()) {
+        if (clipPaths.length >= maxRefsPerSpeaker) break;
+        if (clipPaths.length > 0 && (attempt >= preferredAttempts || durationUs < MIN_REF_US)) break;
+        if (chosenStarts.some((start) => Math.abs(start - startUs) < 5_000_000)) continue;
 
-        const clipDuration = Math.min(9.0, Math.max(1.2, dur));
+        // 24 kHz, 16-bit mono PCM, plus the minimum WAV header.
+        const minWavBytes = (durationUs >= MIN_REF_US ? MIN_REF_US : MIN_SHORT_REF_US) * 48_000 / 1_000_000 + 44;
         const clipHash = crypto
           .createHash('md5')
-          .update(`${normTag}|${sourceFilePath}|${seg.start.toFixed(2)}|${clipDuration.toFixed(2)}`)
+          .update(JSON.stringify([sourceSignature, startUs, durationUs]))
           .digest('hex')
           .slice(0, 8);
         const outWav = path.join(refsDir, `ref_${speakerHash}_${clipPaths.length}_${clipHash}.wav`);
 
-        if (fs.existsSync(outWav) && fs.statSync(outWav).size >= MIN_VALID_REF_WAV_BYTES) {
+        if (fs.existsSync(outWav) && fs.statSync(outWav).size >= minWavBytes) {
           clipPaths.push(outWav);
-          chosenStarts.push(seg.start);
+          chosenStarts.push(startUs);
           continue;
         }
 
-        const rawTmpWav = path.join(refsDir, `tmp_raw_${speakerHash}_${clipHash}.wav`);
+        const tempId = crypto.randomUUID();
+        const rawTmpWav = path.join(refsDir, `tmp_raw_${tempId}.wav`);
         try {
           await execFilePromise(
             'ffmpeg',
             [
               '-y',
               '-ss',
-              Math.max(0, seg.start).toFixed(3),
+              (startUs / 1_000_000).toFixed(6),
               '-i',
               sourceFilePath,
               '-t',
-              clipDuration.toFixed(3),
+              (durationUs / 1_000_000).toFixed(6),
               '-map',
               '0:a:0',
               '-vn',
@@ -128,72 +131,55 @@ export class TtsReferenceService {
           continue;
         }
 
-        if (!fs.existsSync(rawTmpWav) || fs.statSync(rawTmpWav).size < MIN_VALID_REF_WAV_BYTES) {
+        if (!fs.existsSync(rawTmpWav) || fs.statSync(rawTmpWav).size < minWavBytes) {
           try { if (fs.existsSync(rawTmpWav)) fs.unlinkSync(rawTmpWav); } catch {}
           continue;
         }
 
         const vol = await this.probeAudioVolumeDb(rawTmpWav);
-        const isCleanLoud = !vol || (vol.meanDb >= MIN_CLEAN_MEAN_DB && vol.maxDb >= MIN_CLEAN_MAX_DB);
-        const isCompletelySilent = vol ? vol.maxDb < MIN_FALLBACK_MAX_DB : false;
-
-        if (isCompletelySilent) {
+        if (!vol || vol.meanDb < MIN_CLEAN_MEAN_DB || vol.maxDb < MIN_CLEAN_MAX_DB) {
           try { fs.unlinkSync(rawTmpWav); } catch {}
           continue;
         }
 
-        // Normalize reference clip (-16 LUFS, highpass 80Hz) when enabled so voice cloning models get crisp, consistent timbre
+        const normalizedTmpWav = path.join(refsDir, `tmp_norm_${tempId}.wav`);
         try {
+          let readyWav = rawTmpWav;
           if (normalizeRefLufs) {
-            await execFilePromise(
-              'ffmpeg',
-              [
-                '-y',
-                '-i',
-                rawTmpWav,
-                '-af',
-                'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11',
-                '-ar',
-                '24000',
-                '-ac',
-                '1',
-                '-c:a',
-                'pcm_s16le',
-                outWav
-              ],
-              { maxBuffer: 10 * 1024 * 1024 }
-            );
-          } else {
-            fs.copyFileSync(rawTmpWav, outWav);
+            try {
+              await execFilePromise(
+                'ffmpeg',
+                [
+                  '-y',
+                  '-i',
+                  rawTmpWav,
+                  '-af',
+                  'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11',
+                  '-ar',
+                  '24000',
+                  '-ac',
+                  '1',
+                  '-c:a',
+                  'pcm_s16le',
+                  normalizedTmpWav
+                ],
+                { maxBuffer: 10 * 1024 * 1024 }
+              );
+              if (fs.statSync(normalizedTmpWav).size >= minWavBytes) readyWav = normalizedTmpWav;
+            } catch {
+              // The clean raw clip is still usable if normalization fails.
+            }
           }
+          fs.renameSync(readyWav, outWav);
         } catch {
-          try { fs.copyFileSync(rawTmpWav, outWav); } catch {}
-        } finally {
-          try { if (fs.existsSync(rawTmpWav)) fs.unlinkSync(rawTmpWav); } catch {}
-        }
-
-        if (!fs.existsSync(outWav) || fs.statSync(outWav).size < MIN_VALID_REF_WAV_BYTES) {
-          try { if (fs.existsSync(outWav)) fs.unlinkSync(outWav); } catch {}
           continue;
+        } finally {
+          try { fs.rmSync(rawTmpWav, { force: true }); } catch {}
+          try { fs.rmSync(normalizedTmpWav, { force: true }); } catch {}
         }
 
-        if (isCleanLoud) {
-          clipPaths.push(outWav);
-          chosenStarts.push(seg.start);
-        } else if (vol && (!bestQuietFallback || vol.meanDb > bestQuietFallback.meanDb)) {
-          if (bestQuietFallback && bestQuietFallback.file !== outWav) {
-            try { if (fs.existsSync(bestQuietFallback.file)) fs.unlinkSync(bestQuietFallback.file); } catch {}
-          }
-          bestQuietFallback = { file: outWav, meanDb: vol.meanDb, maxDb: vol.maxDb };
-        } else {
-          try { fs.unlinkSync(outWav); } catch {}
-        }
-      }
-
-      if (clipPaths.length === 0 && bestQuietFallback && fs.existsSync(bestQuietFallback.file)) {
-        clipPaths.push(bestQuietFallback.file);
-      } else if (clipPaths.length > 0 && bestQuietFallback && !clipPaths.includes(bestQuietFallback.file)) {
-        try { if (fs.existsSync(bestQuietFallback.file)) fs.unlinkSync(bestQuietFallback.file); } catch {}
+        clipPaths.push(outWav);
+        chosenStarts.push(startUs);
       }
 
       if (clipPaths.length > 0) {

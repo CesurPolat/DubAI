@@ -1306,7 +1306,7 @@ export class WorkspaceStoreService {
           id: s.id,
           start: s.start,
           end: s.end,
-          text: (s.translatedText || s.originalText).trim(),
+          text: s.originalText.trim() || s.translatedText.trim(),
           originalText: s.originalText.trim()
         }))
         .filter((s) => s.text.length > 0);

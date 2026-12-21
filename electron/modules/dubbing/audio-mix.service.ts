@@ -133,7 +133,7 @@ export class AudioMixService {
       speechThreshold
     );
 
-    // Load persistent text->clip index so previously synthesized lines are never wasted
+    // Look up clips by their full synthesis configuration.
     const indexPath = path.join(cacheDir, 'text_index.json');
     let textIndex: Record<string, string> = {};
     try {
@@ -164,10 +164,12 @@ export class AudioMixService {
     }> = [];
     let completed = 0;
     let cursor = 0;
+    let workerFailed = false;
+    const temporaryClips = new Set<string>();
 
     try {
       const worker = async () => {
-        while (true) {
+        while (!workerFailed) {
           await this.ctx.waitIfPaused(signal);
           if (signal.aborted) {
             throw new Error('İşlem kullanıcı tarafından iptal edildi.');
@@ -184,24 +186,8 @@ export class AudioMixService {
           const refPaths = speakerRefMap.get(speakerKey) || [];
           const refSalt = this.deps.buildRefCacheSalt(speakerKey, refPaths, forceInst);
 
-          const exactHash = crypto
-            .createHash('md5')
-            .update(`${cacheSalt}${refSalt}|${grp.voice}|${style}|${text}`)
-            .digest('hex')
-            .slice(0, 16);
-          const legacyHash = crypto
-            .createHash('md5')
-            .update(`${cacheSalt}${refSalt}|${grp.voice}|${text}`)
-            .digest('hex')
-            .slice(0, 16);
-          const textKey = crypto
-            .createHash('md5')
-            .update(`${grp.voice}${refSalt}|${text}`)
-            .digest('hex')
-            .slice(0, 16);
-
-          const exactFile = path.join(cacheDir, `clip_${exactHash}.mp3`);
-          const legacyFile = path.join(cacheDir, `clip_${legacyHash}.mp3`);
+          const textKey = this.getTtsCacheKey(cacheSalt, refSalt, grp.voice, style, forceInst, studio.dubbing.maxTtsSpeed, text);
+          const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
           const indexedName = textIndex[textKey];
           const indexedFile = indexedName ? path.join(cacheDir, indexedName) : '';
 
@@ -211,9 +197,6 @@ export class AudioMixService {
           if (fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0) {
             outFile = exactFile;
             isCached = true;
-          } else if (fs.existsSync(legacyFile) && fs.statSync(legacyFile).size > 0) {
-            outFile = legacyFile;
-            isCached = true;
           } else if (indexedFile && fs.existsSync(indexedFile) && fs.statSync(indexedFile).size > 0) {
             outFile = indexedFile;
             isCached = true;
@@ -222,31 +205,26 @@ export class AudioMixService {
           const pctBefore = 6 + Math.round((completed / groups.length) * 72);
 
           if (!isCached) {
-            let synthesizedOk = false;
+            const synthesize = (instructions: string, cacheResult: boolean) => this.synthesizeTtsClip(
+              exactFile, temporaryClips, cacheResult,
+              (stagedFile) => this.ctx.runWithRateLimitRetry(
+                () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, stagedFile, signal, instructions, refPaths, forceInst),
+                'dub', pctBefore, signal
+              )
+            );
+            let result: string | undefined;
             try {
-              await this.ctx.runWithRateLimitRetry(
-                () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, style, refPaths, forceInst),
-                'dub',
-                pctBefore,
-                signal
-              );
-              synthesizedOk = true;
+              result = await synthesize(style, true);
             } catch (err) {
               if (this.ctx.isModerationError(err)) {
                 if (style) {
                   try {
-                    await this.ctx.runWithRateLimitRetry(
-                      () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, '', refPaths, forceInst),
-                      'dub',
-                      pctBefore,
-                      signal
-                    );
-                    synthesizedOk = true;
+                    result = await synthesize('', false);
                   } catch (retryErr) {
                     if (!this.ctx.isModerationError(retryErr)) throw retryErr;
                   }
                 }
-                if (!synthesizedOk) {
+                if (!result) {
                   console.warn(`[DubAI] İçerik filtresi nedeniyle atlandı (${grp.segmentIds.join(',')}): ${text}`);
                   completed++;
                   const pctSkip = 6 + Math.round((completed / groups.length) * 72);
@@ -261,8 +239,11 @@ export class AudioMixService {
                 throw err;
               }
             }
-            textIndex[textKey] = path.basename(outFile);
-            saveTextIndex();
+            outFile = result;
+            if (outFile === exactFile) {
+              textIndex[textKey] = path.basename(outFile);
+              saveTextIndex();
+            }
             if (paceDelayMs > 0 && cursor < groups.length) {
               await this.ctx.sleepCancellable(paceDelayMs, signal);
             }
@@ -295,7 +276,15 @@ export class AudioMixService {
         }
       };
 
-      await Promise.all(Array.from({ length: Math.min(concurrency, groups.length) }, () => worker()));
+      const workers = await Promise.allSettled(Array.from(
+        { length: Math.min(concurrency, groups.length) },
+        () => worker().catch((err) => {
+          workerFailed = true;
+          throw err;
+        })
+      ));
+      const failedWorker = workers.find((result) => result.status === 'rejected');
+      if (failedWorker) throw failedWorker.reason;
 
       if (signal.aborted) {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
@@ -403,6 +392,7 @@ export class AudioMixService {
         fitBySegmentId
       };
     } finally {
+      this.removeTemporaryTtsClips(temporaryClips);
       this.ctx.endJob(controller);
     }
   }
@@ -451,6 +441,7 @@ export class AudioMixService {
           )
         : new Map<string, string[]>();
     const forceRegenerate = req.forceRegenerate !== false;
+    const temporaryClips = new Set<string>();
 
     const indexPath = path.join(cacheDir, 'text_index.json');
     let textIndex: Record<string, string> = {};
@@ -507,45 +498,30 @@ export class AudioMixService {
           pct
         );
 
-        const exactHash = crypto
-          .createHash('md5')
-          .update(`${cacheSalt}${refSalt}|${voice}|${style}|${text}`)
-          .digest('hex')
-          .slice(0, 16);
-        const textKey = crypto
-          .createHash('md5')
-          .update(`${voice}${refSalt}|${text}`)
-          .digest('hex')
-          .slice(0, 16);
-
-        const outFile = path.join(cacheDir, `clip_${exactHash}.mp3`);
-        const hasCached = !forceRegenerate && fs.existsSync(outFile) && fs.statSync(outFile).size > 0;
+        const textKey = this.getTtsCacheKey(cacheSalt, refSalt, voice, style, forceInst, studio.dubbing.maxTtsSpeed, text);
+        const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
+        let outFile = exactFile;
+        const hasCached = !forceRegenerate && fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0;
 
         if (!hasCached) {
-          let synthesizedOk = false;
+          const synthesize = (instructions: string, cacheResult: boolean) => this.synthesizeTtsClip(
+            exactFile, temporaryClips, cacheResult,
+            (stagedFile) => this.ctx.runWithRateLimitRetry(
+              () => this.ctx.gptService.synthesizeSpeech(text, voice, stagedFile, signal, instructions, refPaths, forceInst),
+              'dub', pct, signal
+            )
+          );
           try {
-            await this.ctx.runWithRateLimitRetry(
-              () => this.ctx.gptService.synthesizeSpeech(text, voice, outFile, signal, style, refPaths, forceInst),
-              'dub',
-              pct,
-              signal
-            );
-            synthesizedOk = true;
+            outFile = await synthesize(style, true);
           } catch (err) {
             if (this.ctx.isModerationError(err) && style) {
-              await this.ctx.runWithRateLimitRetry(
-                () => this.ctx.gptService.synthesizeSpeech(text, voice, outFile, signal, '', refPaths, forceInst),
-                'dub',
-                pct,
-                signal
-              );
-              synthesizedOk = true;
+              outFile = await synthesize('', false);
             } else {
               throw err;
             }
           }
 
-          if (synthesizedOk) {
+          if (outFile === exactFile) {
             textIndex[textKey] = path.basename(outFile);
             try {
               fs.writeFileSync(indexPath, JSON.stringify(textIndex), 'utf-8');
@@ -721,7 +697,47 @@ export class AudioMixService {
         fitBySegmentId
       };
     } finally {
+      this.removeTemporaryTtsClips(temporaryClips);
       this.ctx.endJob(controller);
+    }
+  }
+
+  private getTtsCacheKey(
+    providerSignature: string,
+    refSalt: string,
+    voice: string,
+    style: string,
+    forceInstructions: boolean,
+    maxTtsSpeed: number,
+    text: string
+  ): string {
+    // The provider signature includes the model, configured voice and global instructions.
+    // The reference salt also accounts for settings that control which instructions are sent.
+    return crypto.createHash('md5')
+      .update(JSON.stringify(['v2', providerSignature, refSalt, voice, style.trim(), forceInstructions, maxTtsSpeed, text]))
+      .digest('hex')
+      .slice(0, 16);
+  }
+
+  private async synthesizeTtsClip(
+    cacheFile: string,
+    temporaryClips: Set<string>,
+    cacheResult: boolean,
+    synthesize: (stagedFile: string) => Promise<{ fallbackUsed: boolean }>
+  ): Promise<string> {
+    const stagedFile = path.join(path.dirname(cacheFile), `tmp_tts_${crypto.randomUUID()}.mp3`);
+    temporaryClips.add(stagedFile);
+    const { fallbackUsed } = await synthesize(stagedFile);
+    if (fallbackUsed || !cacheResult) return stagedFile;
+
+    fs.renameSync(stagedFile, cacheFile);
+    temporaryClips.delete(stagedFile);
+    return cacheFile;
+  }
+
+  private removeTemporaryTtsClips(temporaryClips: Set<string>): void {
+    for (const clip of temporaryClips) {
+      try { fs.rmSync(clip, { force: true }); } catch {}
     }
   }
 
