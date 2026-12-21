@@ -1,0 +1,1164 @@
+import { spawn } from 'child_process';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { ConfigService } from '../../services/config.service';
+import type { AnalyzedLineResult, CharacterProfile } from '../../services/gpt.service';
+import type { LlmTraceRagInfo } from '../../services/llm-trace.service';
+import type { EpisodeSharedContext } from '../../services/series-brain.service';
+import { SPEAKER_EMBED_PY } from '../../services/speaker-embed-script';
+import type {
+  ClusterMatchInput,
+  ClusterMatchResult,
+  VoiceCatalogStatus
+} from '../../services/voice-calibration.service';
+import { FEMALE_VOICE_SET, MALE_VOICE_SET } from '../../services/voice-catalog';
+import type { DubbingContext } from './dubbing-context';
+import type {
+  AnalyzeCharactersRequest,
+  VoiceVectorCluster,
+  VoiceVectorMapResult,
+  VoiceVectorPoint,
+  VoiceVectorRequest
+} from './dubbing.types';
+
+export interface DiarizationDeps {
+  findCachedUvrVocalPath: (projectId: string) => string | null;
+}
+
+export class DiarizationService {
+  constructor(
+    private readonly ctx: DubbingContext,
+    private readonly deps: DiarizationDeps
+  ) {}
+
+  private async extractPitchFrames(filePath: string, signal?: AbortSignal): Promise<number[]> {
+    // Stream mono 8kHz PCM band-limited to human vocal fundamental range (75-400Hz)
+    // and compute normalized autocorrelation F0 every 50ms (400 samples)
+    const sampleRate = 8000;
+    const frameSize = 400; // 50ms
+    const minLag = 22; // ~363 Hz
+    const maxLag = 95; // ~84 Hz
+    const pitchFrames: number[] = [];
+
+    await new Promise<void>((resolve) => {
+      const child = spawn(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-i',
+          filePath,
+          '-map',
+          '0:a:0',
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          String(sampleRate),
+          '-af',
+          'highpass=f=75,lowpass=f=400',
+          '-f',
+          's16le',
+          'pipe:1'
+        ],
+        { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+      );
+
+      const onAbort = () => {
+        if (!child.killed) child.kill('SIGTERM');
+        resolve();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      const frameBuf = new Float32Array(frameSize);
+      let framePos = 0;
+      let leftover: Buffer | null = null;
+
+      const processFrame = () => {
+        let energy = 0;
+        for (let i = 0; i < frameSize; i++) {
+          energy += frameBuf[i] * frameBuf[i];
+        }
+        const rms = Math.sqrt(energy / frameSize);
+        if (rms < 0.015) {
+          pitchFrames.push(0);
+          return;
+        }
+
+        let bestLag = 0;
+        let bestCorr = 0;
+        for (let lag = minLag; lag <= maxLag; lag++) {
+          let sum = 0;
+          let e1 = 0;
+          let e2 = 0;
+          const len = frameSize - lag;
+          for (let i = 0; i < len; i++) {
+            const a = frameBuf[i];
+            const b = frameBuf[i + lag];
+            sum += a * b;
+            e1 += a * a;
+            e2 += b * b;
+          }
+          const denom = Math.sqrt(e1 * e2);
+          if (denom > 0) {
+            const corr = sum / denom;
+            if (corr > bestCorr) {
+              bestCorr = corr;
+              bestLag = lag;
+            }
+          }
+        }
+
+        if (bestCorr >= 0.56 && bestLag > 0) {
+          pitchFrames.push(Math.round(sampleRate / bestLag));
+        } else {
+          pitchFrames.push(0);
+        }
+      };
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        const buf = leftover ? Buffer.concat([leftover, chunk]) : chunk;
+        const evenLen = buf.length - (buf.length % 2);
+        leftover = evenLen < buf.length ? buf.subarray(evenLen) : null;
+
+        for (let i = 0; i < evenLen; i += 2) {
+          frameBuf[framePos++] = buf.readInt16LE(i) / 32768;
+          if (framePos >= frameSize) {
+            processFrame();
+            framePos = 0;
+          }
+        }
+      });
+
+      child.on('error', () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      });
+      child.on('close', () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      });
+    });
+
+    return pitchFrames;
+  }
+
+  private estimateSegmentPitch(
+    pitchFrames: number[],
+    startSec: number,
+    endSec: number
+  ): { pitchHz?: number; audioGenderHint: 'female' | 'male' | 'uncertain' } {
+    if (pitchFrames.length === 0) return { audioGenderHint: 'uncertain' };
+    const frameDur = 0.05; // 50ms per frame
+    const sIdx = Math.max(0, Math.floor(startSec / frameDur));
+    const eIdx = Math.min(pitchFrames.length - 1, Math.ceil(endSec / frameDur));
+
+    const voiced: number[] = [];
+    for (let i = sIdx; i <= eIdx; i++) {
+      if (pitchFrames[i] > 0) voiced.push(pitchFrames[i]);
+    }
+
+    if (voiced.length < 3) {
+      return { audioGenderHint: 'uncertain' };
+    }
+
+    voiced.sort((a, b) => a - b);
+    const median = voiced[Math.floor(voiced.length / 2)];
+    return { pitchHz: median, audioGenderHint: 'uncertain' };
+  }
+
+  private getVoiceVectorCachePath(
+    sourceFilePath: string,
+    segments: Array<{ id: string; start: number; end: number }>,
+    distanceThreshold = 0.5,
+    audioSource: 'uvr-vocal' | 'original' = 'uvr-vocal'
+  ): string | null {
+    try {
+      const stat = fs.statSync(sourceFilePath);
+      const segSig = segments
+        .map((s) => `${s.id}:${Math.round(s.start * 10)}-${Math.round(s.end * 10)}`)
+        .join('|');
+      const threshKey = Math.round(distanceThreshold * 100);
+      const srcTag = audioSource === 'original' ? ':orig' : '';
+      const key = crypto
+        .createHash('md5')
+        .update(`v6:${threshKey}${srcTag}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
+        .digest('hex')
+        .slice(0, 16);
+      return path.join(this.ctx.getVoiceVectorsCacheDir(), `vec_${key}.json`);
+    } catch {
+      return null;
+    }
+  }
+
+  private buildVoiceVectorMapFromDiarization(
+    diarization: NonNullable<Awaited<ReturnType<DiarizationService['runSpeakerEmbeddingDiarization']>>>,
+    totalSegments: number,
+    cached: boolean
+  ): VoiceVectorMapResult {
+    const points: VoiceVectorPoint[] = [];
+    for (const [segmentId, info] of Object.entries(diarization.segments)) {
+      if (
+        info.clusterId &&
+        typeof info.x === 'number' &&
+        typeof info.y === 'number' &&
+        Number.isFinite(info.x) &&
+        Number.isFinite(info.y)
+      ) {
+        points.push({
+          segmentId,
+          clusterId: info.clusterId,
+          x: info.x,
+          y: info.y,
+          pitchHz: info.pitchHz,
+          genderHint: info.genderHint,
+          centroidSim: typeof info.centroidSim === 'number' ? info.centroidSim : 1,
+          nearest: Array.isArray(info.nearest) ? info.nearest : [],
+          matchedSpeaker: info.matchedSpeaker
+        });
+      }
+    }
+
+    const clusters: VoiceVectorCluster[] = diarization.clusters
+      .filter((c) => typeof c.x === 'number' && typeof c.y === 'number')
+      .map((c) => ({
+        clusterId: c.clusterId,
+        count: c.count,
+        x: c.x!,
+        y: c.y!,
+        medianPitchHz: c.medianPitchHz,
+        genderHint: c.genderHint,
+        similarities: c.similarities || {},
+        matchedSpeaker: c.matchedSpeaker,
+        matchedVoice: c.matchedVoice,
+        matchScore: c.matchScore,
+        centroid: c.centroid
+      }));
+
+    return {
+      points,
+      clusters,
+      totalSegments,
+      embeddedSegments: points.length,
+      cached
+    };
+  }
+
+  getVoiceCatalogStatus(): VoiceCatalogStatus {
+    return this.ctx.voiceCalibrationService.getCatalogStatus();
+  }
+
+  async calibrateVoiceProfiles(force = false): Promise<VoiceCatalogStatus> {
+    const controller = this.ctx.beginJob();
+    this.ctx.gptService.setActiveUsageContext({ ttsOpOverride: 'calibrate' });
+    try {
+      return await this.ctx.voiceCalibrationService.calibrateActiveProvider({
+        force,
+        signal: controller.signal,
+        onProgress: (message, percent) => {
+          this.ctx.emitProgress('calibrate', message, percent);
+        }
+      });
+    } finally {
+      this.ctx.gptService.setActiveUsageContext({});
+      this.ctx.endJob(controller);
+    }
+  }
+
+  autoMatchClusterVoices(clusters: ClusterMatchInput[]): ClusterMatchResult {
+    return this.ctx.voiceCalibrationService.matchClustersToVoices(clusters);
+  }
+
+  async extractVoiceVectors(req: VoiceVectorRequest): Promise<VoiceVectorMapResult> {
+    if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
+      throw new Error('Ses vektörü çıkarmak için yerel video dosyası bulunamadı.');
+    }
+    const valid = (req.segments || []).filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start);
+    if (valid.length === 0) {
+      return {
+        points: [],
+        clusters: [],
+        totalSegments: 0,
+        embeddedSegments: 0,
+        cached: false
+      };
+    }
+
+    const studio = ConfigService.getStudioSettings();
+    if (studio.speaker.camMode === 'off') {
+      return {
+        points: [],
+        clusters: [],
+        totalSegments: valid.length,
+        embeddedSegments: 0,
+        cached: false
+      };
+    }
+
+    const distanceThreshold =
+      typeof req.distanceThreshold === 'number' && Number.isFinite(req.distanceThreshold)
+        ? Math.max(0.25, Math.min(0.75, req.distanceThreshold))
+        : studio.speaker.distanceThreshold;
+
+    const audioSource = studio.speaker.audioSource;
+    const cachePath = this.getVoiceVectorCachePath(
+      req.sourceFilePath,
+      valid,
+      distanceThreshold,
+      audioSource
+    );
+    if (!req.forceRefresh && cachePath && fs.existsSync(cachePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as VoiceVectorMapResult;
+        if (parsed && Array.isArray(parsed.points) && Array.isArray(parsed.clusters)) {
+          return { ...parsed, cached: true };
+        }
+      } catch {
+        // cache corrupted, regenerate
+      }
+    }
+
+    const controller = this.ctx.beginJob();
+    const { signal } = controller;
+    try {
+      const uvrVocalPath =
+        audioSource === 'uvr-vocal' && req.projectId
+          ? this.deps.findCachedUvrVocalPath(req.projectId)
+          : null;
+      const diarizationAudioPath =
+        uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
+      this.ctx.emitProgress(
+        'vectors',
+        uvrVocalPath
+          ? 'UVR vokal kanalından CAM++ ses vektörleri çıkarılıyor...'
+          : 'CAM++ ses vektörleri çıkarılıyor ve 2D uzaya yansıtılıyor...',
+        15
+      );
+      const diarization = await this.runSpeakerEmbeddingDiarization(
+        diarizationAudioPath,
+        valid,
+        signal,
+        distanceThreshold,
+        req.seriesId,
+        req.projectId
+      );
+      if (signal.aborted) {
+        throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+      }
+      if (!diarization) {
+        throw new Error(
+          'Ses vektörleri çıkarılamadı. Python ortamında onnxruntime, librosa ve scikit-learn kurulu olmalıdır.'
+        );
+      }
+      const result = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
+      if (cachePath) {
+        try {
+          fs.writeFileSync(cachePath, JSON.stringify(result), 'utf-8');
+        } catch {
+          // ignore cache write error
+        }
+      }
+      this.ctx.emitProgress('vectors', `${result.embeddedSegments} replik ses vektörü haritalandı.`, 100);
+      return result;
+    } finally {
+      this.ctx.endJob(controller);
+    }
+  }
+
+  private async runSpeakerEmbeddingDiarization(
+    audioPath: string,
+    segments: Array<{ id: string; start: number; end: number }>,
+    signal?: AbortSignal,
+    distanceThreshold = 0.5,
+    seriesId?: string,
+    projectId?: string
+  ): Promise<{
+    segments: Record<
+      string,
+      {
+        clusterId: string | null;
+        pitchHz: number | null;
+        genderHint: 'female' | 'male' | 'uncertain';
+        matchedSpeaker: string | null;
+        matchedVoice: string | null;
+        x?: number;
+        y?: number;
+        centroidSim?: number;
+        nearest?: Array<{ id: string; sim: number }>;
+      }
+    >;
+    clusters: Array<{
+      clusterId: string;
+      count: number;
+      medianPitchHz: number | null;
+      genderHint: 'female' | 'male' | 'uncertain';
+      centroid: number[];
+      x?: number;
+      y?: number;
+      similarities?: Record<string, number>;
+      matchedSpeaker: string | null;
+      matchedVoice: string | null;
+      matchedGender: 'female' | 'male' | null;
+      matchScore: number | null;
+    }>;
+  } | null> {
+    const modelsDir = this.ctx.getSpeakerModelsDir();
+    const scriptPath = path.join(modelsDir, 'speaker_embed.py');
+    const modelPath = path.join(modelsDir, 'voxceleb_CAM++.onnx');
+    const voiceprintsPath = this.ctx.getVoiceprintsPath(seriesId, projectId);
+    fs.writeFileSync(scriptPath, SPEAKER_EMBED_PY, 'utf-8');
+
+    const runWithPython = (pyCmd: string) =>
+      new Promise<string | null>((resolve) => {
+        const child = spawn(pyCmd, [scriptPath], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true
+        });
+        this.ctx.activeChildProcess = child;
+
+        const onAbort = () => {
+          if (!child.killed) child.kill('SIGTERM');
+          resolve(null);
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        let stdout = '';
+        child.stdout.on('data', (d: Buffer) => {
+          stdout += d.toString('utf-8');
+        });
+        child.on('error', () => {
+          signal?.removeEventListener('abort', onAbort);
+          if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
+          resolve(null);
+        });
+        child.on('close', (code) => {
+          signal?.removeEventListener('abort', onAbort);
+          if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
+          resolve(code === 0 && stdout.trim() ? stdout.trim() : null);
+        });
+
+        try {
+          child.stdin.write(
+            JSON.stringify({
+              audioPath,
+              modelPath,
+              voiceprintsPath,
+              distanceThreshold,
+              segments: segments.map((s) => ({ id: s.id, start: s.start, end: s.end }))
+            })
+          );
+          child.stdin.end();
+        } catch {
+          resolve(null);
+        }
+      });
+
+    const raw = (await runWithPython('py')) || (await runWithPython('python'));
+    if (!raw) return null;
+
+    try {
+      const parsed = JSON.parse(raw) as {
+        segments?: Record<
+          string,
+          {
+            clusterId: string | null;
+            pitchHz: number | null;
+            genderHint: 'female' | 'male' | 'uncertain';
+            matchedSpeaker: string | null;
+            matchedVoice: string | null;
+            x?: number;
+            y?: number;
+            centroidSim?: number;
+            nearest?: Array<{ id: string; sim: number }>;
+          }
+        >;
+        clusters?: Array<{
+          clusterId: string;
+          count: number;
+          medianPitchHz: number | null;
+          genderHint: 'female' | 'male' | 'uncertain';
+          centroid: number[];
+          x?: number;
+          y?: number;
+          similarities?: Record<string, number>;
+          matchedSpeaker: string | null;
+          matchedVoice: string | null;
+          matchedGender: 'female' | 'male' | null;
+          matchScore: number | null;
+        }>;
+      };
+      if (parsed && parsed.segments && Array.isArray(parsed.clusters)) {
+        return { segments: parsed.segments, clusters: parsed.clusters };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveClusterVoiceprints(
+    clusters: Array<{ clusterId: string; count: number; centroid: number[] }>,
+    clusterIdentity: Map<string, { name: string; voice: string; gender: 'female' | 'male' }>,
+    seriesId?: string,
+    projectId?: string
+  ): void {
+    try {
+      const vpPath = this.ctx.getVoiceprintsPath(seriesId, projectId);
+      let existing: Array<{
+        name: string;
+        voice: string;
+        gender: 'female' | 'male';
+        embedding: number[];
+        samples: number;
+      }> = [];
+      if (fs.existsSync(vpPath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(vpPath, 'utf-8'));
+          if (Array.isArray(parsed)) existing = parsed;
+        } catch {
+          existing = [];
+        }
+      }
+
+      const byName = new Map(existing.map((v) => [v.name.toLowerCase(), v]));
+      for (const c of clusters) {
+        if (!c.centroid?.length || c.count < 2) continue;
+        const id = clusterIdentity.get(c.clusterId);
+        if (
+          !id ||
+          !id.name ||
+          /^(konuşmacı|konusmaci|erkek|kadın|kadin|çocuk(\s+erkek|\s+kız)?|cocuk(\s+erkek|\s+kiz)?|kız(\s+çocuk)?|kiz(\s+cocuk)?|speaker|man|woman|boy|girl)\s*\d*$/i.test(
+            id.name.trim()
+          )
+        ) {
+          continue;
+        }
+
+        const key = id.name.toLowerCase();
+        const prev = byName.get(key);
+        if (prev && prev.embedding.length === c.centroid.length) {
+          // Weighted moving average of normalized embeddings
+          const total = prev.samples + c.count;
+          const blended = prev.embedding.map(
+            (v, idx) => (v * prev.samples + c.centroid[idx] * c.count) / total
+          );
+          const norm = Math.sqrt(blended.reduce((acc, x) => acc + x * x, 0)) || 1;
+          prev.embedding = blended.map((x) => Math.round((x / norm) * 100000) / 100000);
+          prev.samples = Math.min(total, 500);
+          prev.voice = id.voice;
+          prev.gender = id.gender;
+        } else {
+          byName.set(key, {
+            name: id.name,
+            voice: id.voice,
+            gender: id.gender,
+            embedding: c.centroid,
+            samples: c.count
+          });
+        }
+      }
+
+      fs.writeFileSync(vpPath, JSON.stringify(Array.from(byName.values()), null, 2), 'utf-8');
+    } catch {
+      // Ignore voiceprint persistence errors
+    }
+  }
+
+  async analyzeCharacters(req: AnalyzeCharactersRequest): Promise<AnalyzedLineResult[]> {
+    const valid = req.segments.filter((s) => s.text.trim().length > 0);
+    if (valid.length === 0) {
+      throw new Error('Analiz edilecek altyazı segmenti bulunamadı.');
+    }
+
+    const controller = this.ctx.beginJob();
+    const { signal } = controller;
+    this.ctx.gptService.setActiveUsageContext({
+      projectId: req.projectId,
+      projectName: req.projectName
+    });
+    const studio = ConfigService.getStudioSettings();
+    const batchSize = studio.translation.analyzeBatchSize;
+    const totalBatches = Math.ceil(valid.length / batchSize);
+    const knownCharacters: CharacterProfile[] = [];
+    const canonicalBySpeaker = new Map<string, CharacterProfile>();
+    const allResults: AnalyzedLineResult[] = [];
+    const femaleVoices = FEMALE_VOICE_SET;
+    const maleVoices = MALE_VOICE_SET;
+    const camMode = studio.speaker.camMode;
+    const ragMode = studio.rag.contextMode;
+
+    try {
+      // 1. Neural 512-dim CAM++ voice embedding diarization + F0 pitch (falls back to F0-only if Python unavailable)
+      let diarization: Awaited<ReturnType<DiarizationService['runSpeakerEmbeddingDiarization']>> = null;
+      let fallbackPitchFrames: number[] = [];
+
+      if (camMode !== 'off' && req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
+        const audioSource = studio.speaker.audioSource;
+        const uvrVocalPath =
+          audioSource === 'uvr-vocal' && req.projectId
+            ? this.deps.findCachedUvrVocalPath(req.projectId)
+            : null;
+        const diarizationAudioPath =
+          uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
+        this.ctx.emitProgress(
+          'analyze',
+          uvrVocalPath
+            ? 'UVR vokal kanalından CAM++ ses parmak izi ile konuşmacılar kümeleniyor...'
+            : 'Ses parmak izi (CAM++ Voice Embedding) ile konuşmacılar kümeleniyor...',
+          4
+        );
+        diarization = await this.runSpeakerEmbeddingDiarization(
+          diarizationAudioPath,
+          valid,
+          signal,
+          studio.speaker.distanceThreshold,
+          req.seriesId,
+          req.projectId
+        );
+        if (diarization) {
+          const vecCachePath = this.getVoiceVectorCachePath(
+            req.sourceFilePath,
+            valid,
+            studio.speaker.distanceThreshold,
+            audioSource
+          );
+          if (vecCachePath) {
+            try {
+              const vecMap = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
+              fs.writeFileSync(vecCachePath, JSON.stringify(vecMap), 'utf-8');
+            } catch {
+              // ignore cache write error
+            }
+          }
+        }
+
+        if (!diarization && !signal.aborted) {
+          this.ctx.emitProgress(
+            'analyze',
+            'Orijinal sesten konuşmacı ses tonu (kadın/erkek) analiz ediliyor...',
+            6
+          );
+          fallbackPitchFrames = await this.extractPitchFrames(diarizationAudioPath, signal);
+        }
+      }
+
+      // Seed knownCharacters with any clusters already recognized from saved cross-episode voiceprints
+      if (diarization) {
+        for (const c of diarization.clusters) {
+          if (c.matchedSpeaker && c.matchedVoice) {
+            const key = c.matchedSpeaker.toLowerCase();
+            if (!canonicalBySpeaker.has(key)) {
+              const prof: CharacterProfile = {
+                name: c.matchedSpeaker,
+                voice: c.matchedVoice,
+                gender: c.matchedGender ?? (femaleVoices.has(c.matchedVoice) ? 'female' : 'male')
+              };
+              canonicalBySpeaker.set(key, prof);
+              knownCharacters.push(prof);
+            }
+          }
+        }
+      }
+
+      const enriched = valid.map((seg) => {
+        const dSeg = diarization?.segments[seg.id];
+        if (dSeg) {
+          return {
+            ...seg,
+            pitchHz: dSeg.pitchHz ?? undefined,
+            audioGenderHint: dSeg.genderHint,
+            clusterId: dSeg.clusterId ?? undefined,
+            matchedSpeaker: dSeg.matchedSpeaker ?? undefined
+          };
+        }
+        const pitch = this.estimateSegmentPitch(fallbackPitchFrames, seg.start, seg.end);
+        return {
+          ...seg,
+          pitchHz: pitch.pitchHz,
+          audioGenderHint: pitch.audioGenderHint,
+          clusterId: undefined,
+          matchedSpeaker: undefined
+        };
+      });
+      const enrichedById = new Map(enriched.map((e) => [e.id, e]));
+
+      const rawSeriesCast =
+        req.seriesId && this.ctx.seriesBrainService
+          ? this.ctx.seriesBrainService.buildAnimeCastContext(req.seriesId)
+          : [];
+
+      // Resolve shared 2-layer Episode Context once per episode (Wiki Episode Blueprint + safe RAG Episode-Span fallback)
+      let episodeContext: EpisodeSharedContext | null = null;
+      let episodeContextFromCache = false;
+      if (
+        ragMode === 'auto' &&
+        req.seriesId &&
+        this.ctx.seriesBrainService &&
+        req.episodeKey !== 'off'
+      ) {
+        const hadCached = req.projectId
+          ? this.ctx.seriesBrainService.getCachedEpisodeSharedContext(req.projectId)
+          : null;
+        this.ctx.emitProgress('analyze', 'Bölüm Wiki & Light Novel bağlamı hazırlanıyor...', 8);
+        episodeContext = await this.ctx.seriesBrainService
+          .resolveEpisodeSharedContext({
+            projectId: req.projectId || '_global',
+            projectName: req.projectName,
+            seriesId: req.seriesId,
+            episodeKey: req.episodeKey,
+            volumeTag: req.volumeTag,
+            originalLines: valid.map((s) => this.ctx.cleanSubtitleText(s.originalText || s.text) || s.text),
+            episodeTokenBudget: studio.rag.episodeTokenBudget
+          })
+          .catch(() => null);
+        episodeContextFromCache = Boolean(
+          hadCached && episodeContext && hadCached.fingerprint === episodeContext.fingerprint
+        );
+      }
+
+      // Prioritize Wiki episode characters at top of seriesCast (without excluding other series characters)
+      let seriesCast = rawSeriesCast;
+      if (episodeContext && episodeContext.episodeCharacters.length > 0) {
+        const epNames = new Set(episodeContext.episodeCharacters.map((c) => c.name.toLowerCase()));
+        const prioritized = rawSeriesCast.filter(
+          (c) => epNames.has(c.name.toLowerCase()) || (c.aliases || []).some((a) => epNames.has(a.toLowerCase()))
+        );
+        const rest = rawSeriesCast.filter((c) => !prioritized.includes(c));
+        const existingLower = new Set(rawSeriesCast.map((c) => c.name.toLowerCase()));
+        const extraEpChars = episodeContext.episodeCharacters
+          .filter((c) => !existingLower.has(c.name.toLowerCase()))
+          .map((c) => ({
+            name: c.name,
+            aliases: [] as string[],
+            gender: (c.gender === 'female' || c.gender === 'male' ? c.gender : 'unknown') as
+              | 'female'
+              | 'male'
+              | 'unknown',
+            ageGroup: 'adult',
+            ...(c.personality ? { personality: c.personality } : {})
+          }));
+        seriesCast = [...prioritized, ...extraEpChars, ...rest];
+      }
+
+      const preferredVoiceByChar = new Map<string, string>();
+      for (const sc of seriesCast) {
+        if (sc.preferredVoice) {
+          preferredVoiceByChar.set(sc.name.toLowerCase(), sc.preferredVoice);
+          for (const al of sc.aliases || []) {
+            preferredVoiceByChar.set(al.toLowerCase(), sc.preferredVoice);
+          }
+        }
+      }
+
+      const clusterCountLabel = diarization?.clusters.length
+        ? ` (${diarization.clusters.length} akustik ses kümesi)`
+        : '';
+      const ttsRefCap = await this.ctx.gptService.getActiveTtsReferenceCapability();
+      const skipSpeakingStyle = Boolean(ttsRefCap.supportsAudioReference);
+
+      for (let i = 0; i < totalBatches; i++) {
+        await this.ctx.waitIfPaused(signal);
+        if (signal.aborted) {
+          throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+        }
+
+        const slice = enriched.slice(i * batchSize, (i + 1) * batchSize).map((s) => ({
+          ...s,
+          text: this.ctx.cleanSubtitleText(s.text) || s.text
+        }));
+        const pct = Math.round((i / totalBatches) * 82) + 10;
+        this.ctx.emitProgress(
+          'analyze',
+          skipSpeakingStyle
+            ? `Karakterler analiz ediliyor (Ref-Ses TTS: tonlama atlandı)${clusterCountLabel} (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`
+            : `Karakterler & konuşma tonları analiz ediliyor${clusterCountLabel} (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`,
+          pct
+        );
+
+        const useSharedEpisodeLn = Boolean(episodeContext && episodeContext.lnContextText);
+        let ragCtx: { ragPassages?: Array<{ docTitle: string; text: string }> } | null = null;
+        let ragTrace: LlmTraceRagInfo;
+
+        if (useSharedEpisodeLn && episodeContext) {
+          ragTrace = {
+            seriesId: episodeContext.seriesId,
+            seriesName: episodeContext.seriesName,
+            ...(episodeContext.volumeTag ? { volumeTag: episodeContext.volumeTag } : {}),
+            query: `[Episode Shared Context: ${episodeContext.episodeKey || 'auto'}${episodeContext.episodeTitle ? ` — ${episodeContext.episodeTitle}` : ''}]`,
+            mode: episodeContextFromCache ? 'cache-hit' : episodeContext.mode,
+            hitCount: episodeContext.lnSpans.length,
+            hits: episodeContext.lnSpans.map((sp) => ({
+              chunkId: `${sp.docId}_c${sp.startChunk}-${sp.endChunk}`,
+              docTitle: sp.docTitle,
+              ...(sp.volumeTag ? { volumeTag: sp.volumeTag } : {}),
+              score: sp.avgScore,
+              snippet: `${sp.kind} · ${sp.chunkCount} chunks (~${episodeContext!.estimatedTokens} tok toplam)`
+            })),
+            sentPassages: episodeContext.lnSpans.map((sp) => ({
+              docTitle: sp.docTitle,
+              ...(sp.volumeTag ? { volumeTag: sp.volumeTag } : {}),
+              text: `[Shared LN Span c${sp.startChunk}–c${sp.endChunk}, ${sp.chunkCount} chunks]`
+            })),
+            wikiCharacters: episodeContext.episodeCharacters.map((c) => c.name)
+          };
+        } else if (ragMode !== 'off') {
+          const ragResult =
+            req.seriesId && this.ctx.seriesBrainService
+              ? await this.ctx.seriesBrainService
+                  .buildAnimeTranslationContextWithTrace(
+                    req.seriesId,
+                    slice.map((s) => s.originalText || s.text).join(' '),
+                    knownCharacters.map((c) => c.name),
+                    req.volumeTag
+                  )
+                  .catch(() => null)
+              : null;
+          ragCtx = ragResult?.context ?? null;
+          ragTrace = ragResult?.ragTrace ?? {
+            query: '',
+            mode: 'disabled',
+            hitCount: 0,
+            hits: [],
+            sentPassages: [],
+            wikiCharacters: []
+          };
+        } else {
+          ragTrace = {
+            query: '',
+            mode: 'disabled',
+            hitCount: 0,
+            hits: [],
+            sentPassages: [],
+            wikiCharacters: []
+          };
+        }
+
+        const previousLines = allResults.slice(-6).map((r) => ({
+          speaker: r.speaker,
+          text: this.ctx.cleanSubtitleText(enrichedById.get(r.id)?.text || '')
+        }));
+
+        const res = await this.ctx.runWithRateLimitRetry(
+          () =>
+            this.ctx.gptService.analyzeCharactersBatch(slice, knownCharacters, signal, seriesCast, {
+              ragPassages: ragCtx?.ragPassages,
+              previousLines,
+              episodeContext: useSharedEpisodeLn ? episodeContext : null,
+              ragTrace,
+              skipSpeakingStyle,
+              camMode
+            }),
+          'analyze',
+          pct,
+          signal
+        );
+
+        for (const c of res.characters) {
+          const key = c.name.toLowerCase();
+          if (!canonicalBySpeaker.has(key)) {
+            canonicalBySpeaker.set(key, c);
+            knownCharacters.push(c);
+          }
+        }
+
+        const normalizedLines = res.lines.map((line) => {
+          const key = line.speaker.toLowerCase();
+          let voice = line.voice;
+
+          const canonical = canonicalBySpeaker.get(key);
+          if (canonical) {
+            voice = canonical.voice;
+          } else {
+            const prof: CharacterProfile = {
+              name: line.speaker,
+              voice,
+              gender: femaleVoices.has(voice) ? 'female' : 'male'
+            };
+            canonicalBySpeaker.set(key, prof);
+            knownCharacters.push(prof);
+          }
+
+          return { ...line, voice };
+        });
+
+        allResults.push(...normalizedLines);
+        this.ctx.emitAnalysisBatch(normalizedLines);
+      }
+
+      // 2. Harmonize every acoustic voice cluster so all lines in SPK_k share the exact same speaker & voice,
+      // and save their voiceprints for automatic cross-episode recognition!
+      if (diarization && diarization.clusters.length > 0 && camMode === 'full') {
+        const votesByCluster = new Map<string, Map<string, { name: string; voice: string; count: number }>>();
+        for (const line of allResults) {
+          const cid = enrichedById.get(line.id)?.clusterId;
+          if (!cid) continue;
+          const map = votesByCluster.get(cid) ?? new Map();
+          const key = line.speaker.toLowerCase();
+          const cur = map.get(key) ?? { name: line.speaker, voice: line.voice, count: 0 };
+          cur.count++;
+          map.set(key, cur);
+          votesByCluster.set(cid, map);
+        }
+
+        const dotCosine = (a: number[], b: number[]): number => {
+          if (!a?.length || a.length !== b?.length) return 0;
+          let dot = 0;
+          let na = 0;
+          let nb = 0;
+          for (let i = 0; i < a.length; i++) {
+            dot += a[i] * b[i];
+            na += a[i] * a[i];
+            nb += b[i] * b[i];
+          }
+          const denom = Math.sqrt(na) * Math.sqrt(nb);
+          return denom > 1e-8 ? dot / denom : 0;
+        };
+
+        const usedSpeakerNames = new Set<string>();
+        const claimedBySpeaker = new Map<
+          string,
+          Array<{ clusterId: string; centroid: number[]; voice: string; gender: 'female' | 'male' }>
+        >();
+
+        const isGenericSpeakerLabel = (name: string): boolean => {
+          const clean = (name || '').trim().toLowerCase();
+          return /^(erkek|kad[ıi]n|çocuk|cocuk|k[ıi]z|o[ğg]lan|adam|gen[çc]|konu[şs]mac[ıi]|k[öo]yl[üu]|muhaf[ıi]z|asker|hizmet[çc]i|[öo][ğg]renci|soylu|fig[üu]ran|speaker|man|woman|boy|girl|child|guard|soldier|villager|noble|extra)(\s+\d+)?$/i.test(
+            clean
+          );
+        };
+
+        const allocateUniqueName = (baseName: string): string => {
+          const stripped = baseName.replace(/\s+\d+$/, '').trim() || baseName;
+          let n = 2;
+          while (usedSpeakerNames.has(`${stripped} ${n}`.toLowerCase())) {
+            n++;
+          }
+          return `${stripped} ${n}`;
+        };
+
+        const clusterIdentity = new Map<string, { name: string; voice: string; gender: 'female' | 'male' }>();
+        // Process clusters from largest (SPK_1) to smallest so lead characters keep the primary name/voice
+        const sortedClusters = [...diarization.clusters].sort((a, b) => b.count - a.count);
+
+        for (const cluster of sortedClusters) {
+          const votes = votesByCluster.get(cluster.clusterId);
+          if (!votes || votes.size === 0) continue;
+          const winner = Array.from(votes.values()).sort((a, b) => b.count - a.count)[0];
+          let finalName = winner.name.trim();
+          const finalVoice = winner.voice;
+          const gender: 'female' | 'male' = femaleVoices.has(finalVoice.toLowerCase()) ? 'female' : 'male';
+
+          // Acoustic Collision Guard (DUB-02):
+          // Only force-split generic labels (e.g. "Erkek 1", "Kadın 1") when centroid sim < 0.72.
+          // Named canonical characters (e.g. "Child Rudeus", "Eris Greyrat") can naturally split across
+          // calm vs shouting/emotional acoustic clusters — keep them merged unless opposite gender + very distant (< 0.45).
+          const existingClaims = claimedBySpeaker.get(finalName.toLowerCase());
+          if (cluster.count >= 3 && existingClaims && existingClaims.length > 0 && cluster.centroid?.length) {
+            const maxSimToClaimed = existingClaims.reduce(
+              (best, claim) => Math.max(best, dotCosine(cluster.centroid, claim.centroid)),
+              -1
+            );
+            const isGeneric = isGenericSpeakerLabel(finalName);
+            const oppositeGenderMismatch =
+              existingClaims.every((c) => c.gender !== gender) && maxSimToClaimed < 0.45;
+            if (
+              ((isGeneric || studio.speaker.namedCollisionGuard) && maxSimToClaimed < 0.72) ||
+              oppositeGenderMismatch
+            ) {
+              finalName = allocateUniqueName(finalName);
+            }
+          }
+
+          usedSpeakerNames.add(finalName.toLowerCase());
+          const claimList = claimedBySpeaker.get(finalName.toLowerCase()) ?? [];
+          claimList.push({
+            clusterId: cluster.clusterId,
+            centroid: cluster.centroid || [],
+            voice: finalVoice,
+            gender
+          });
+          claimedBySpeaker.set(finalName.toLowerCase(), claimList);
+
+          clusterIdentity.set(cluster.clusterId, {
+            name: finalName,
+            voice: finalVoice,
+            gender
+          });
+        }
+
+        // Automatically calibrate (if missing) & match all clusters to the acoustically closest unique TTS voices
+        // using multi-emotion calibrated 512D CAM++ profiles + pitch-envelope matching (Hungarian 1-to-1).
+        // Skip entirely when the active TTS model uses stateless reference-audio cloning (Fish Audio, Qwen Next, etc.).
+        const usesAudioReferenceCloning =
+          ttsRefCap.supportsAudioReference && ttsRefCap.maxAudioReferences > 0;
+
+        if (!usesAudioReferenceCloning) {
+          const clustersToMatch: ClusterMatchInput[] = [];
+          for (const cluster of sortedClusters) {
+            const id = clusterIdentity.get(cluster.clusterId);
+            if (!id) continue;
+            // Preserve explicit Series Bible preferredVoice if configured for this canonical character
+            const seriesPrefVoice = preferredVoiceByChar.get(id.name.toLowerCase());
+            if (seriesPrefVoice) {
+              id.voice = seriesPrefVoice;
+              continue;
+            }
+            // Preserve cross-episode voiceprint voice if already matched from previous episode
+            if (cluster.matchedSpeaker && cluster.matchedVoice) continue;
+            clustersToMatch.push({
+              clusterId: cluster.clusterId,
+              centroid: cluster.centroid || [],
+              pitchHz: cluster.medianPitchHz ?? undefined,
+              count: cluster.count,
+              gender: id.gender
+            });
+          }
+
+          if (clustersToMatch.length > 0) {
+            const catalogStatus = this.ctx.voiceCalibrationService.getCatalogStatus();
+            if (
+              catalogStatus.totalVoices > 0 &&
+              catalogStatus.calibratedCount < catalogStatus.totalVoices
+            ) {
+              this.ctx.emitProgress(
+                'analyze',
+                `${catalogStatus.providerGroup.toUpperCase()} sesleri 4 duygu ile kalibre ediliyor...`,
+                92
+              );
+              try {
+                this.ctx.gptService.setActiveUsageContext({
+                  projectId: req.projectId,
+                  projectName: req.projectName,
+                  ttsOpOverride: 'calibrate'
+                });
+                await this.ctx.voiceCalibrationService.calibrateActiveProvider({
+                  force: false,
+                  signal,
+                  onProgress: (message, percent) => {
+                    this.ctx.emitProgress(
+                      'analyze',
+                      message,
+                      Math.min(97, 92 + Math.round((percent / 100) * 5))
+                    );
+                  }
+                });
+              } catch (err) {
+                if (signal.aborted) throw err;
+                console.warn('[DubAI] Auto 4-emotion voice calibration skipped:', err);
+              } finally {
+                this.ctx.gptService.setActiveUsageContext({
+                  projectId: req.projectId,
+                  projectName: req.projectName
+                });
+              }
+            }
+
+            const matchResult = this.ctx.voiceCalibrationService.matchClustersToVoices(clustersToMatch);
+            for (const [cid, matched] of Object.entries(matchResult.assignments)) {
+              const existing = clusterIdentity.get(cid);
+              if (existing && matched?.voice) {
+                existing.voice = matched.voice;
+              }
+            }
+          }
+        }
+
+        const harmonizedBase: AnalyzedLineResult[] = allResults.map((line) => {
+          const cid = enrichedById.get(line.id)?.clusterId;
+          const id = cid ? clusterIdentity.get(cid) : undefined;
+          if (!id) return line;
+          return { ...line, speaker: id.name, voice: id.voice };
+        });
+        const harmonized = this.assignOverlapVolumes(harmonizedBase, valid);
+
+        this.saveClusterVoiceprints(
+          diarization.clusters,
+          clusterIdentity,
+          req.seriesId,
+          req.projectId
+        );
+        this.ctx.emitAnalysisBatch(harmonized);
+
+        const uniqueSpeakers = new Set(harmonized.map((h) => h.speaker)).size;
+        this.ctx.emitProgress(
+          'analyze',
+          `${uniqueSpeakers} karakter (${diarization.clusters.length} ses kümesi) ve ${harmonized.length} satır tonu belirlendi.`,
+          100
+        );
+        return harmonized;
+      }
+
+      const withOverlapVol = this.assignOverlapVolumes(allResults, valid);
+      this.ctx.emitAnalysisBatch(withOverlapVol);
+      this.ctx.emitProgress(
+        'analyze',
+        `${knownCharacters.length} karakter ve ${withOverlapVol.length} satır tonu belirlendi.`,
+        100
+      );
+      return withOverlapVol;
+    } finally {
+      this.ctx.endJob(controller);
+    }
+  }
+
+  private assignOverlapVolumes(
+    lines: AnalyzedLineResult[],
+    segments: Array<{ id: string; start: number; end: number }>
+  ): AnalyzedLineResult[] {
+    const { autoDuckOverlap, overlapDuckLevel } = ConfigService.getStudioSettings().speaker;
+    if (!autoDuckOverlap) {
+      return lines.map((l) => ({ ...l, volume: 1.0 }));
+    }
+
+    const segById = new Map(segments.map((s) => [s.id, s]));
+    const speakerCounts = new Map<string, number>();
+    for (const l of lines) {
+      const k = (l.speaker || '').trim().toLowerCase();
+      if (k) speakerCounts.set(k, (speakerCounts.get(k) || 0) + 1);
+    }
+
+    const sorted = [...lines]
+      .filter((l) => segById.has(l.id))
+      .sort((a, b) => {
+        const sa = segById.get(a.id)!;
+        const sb = segById.get(b.id)!;
+        return sa.start - sb.start || sa.end - sb.end;
+      });
+
+    const duckedIds = new Set<string>();
+    for (let i = 0; i < sorted.length; i++) {
+      const a = sorted[i];
+      const sa = segById.get(a.id)!;
+      const durA = Math.max(0.1, sa.end - sa.start);
+      for (let j = i + 1; j < sorted.length; j++) {
+        const b = sorted[j];
+        const sb = segById.get(b.id)!;
+        if (sb.start >= sa.end - 0.15) break;
+        const overlap = Math.min(sa.end, sb.end) - sb.start;
+        if (overlap < 0.25) continue;
+
+        const durB = Math.max(0.1, sb.end - sb.start);
+        const spA = (a.speaker || '').trim().toLowerCase();
+        const spB = (b.speaker || '').trim().toLowerCase();
+        const cntA = speakerCounts.get(spA) || 1;
+        const cntB = speakerCounts.get(spB) || 1;
+
+        if (cntA > cntB) {
+          duckedIds.add(b.id);
+        } else if (cntB > cntA) {
+          duckedIds.add(a.id);
+        } else if (durB <= durA) {
+          duckedIds.add(b.id);
+        } else {
+          duckedIds.add(a.id);
+        }
+      }
+    }
+
+    return lines.map((l) => ({
+      ...l,
+      volume: duckedIds.has(l.id) ? overlapDuckLevel : 1.0
+    }));
+  }
+}

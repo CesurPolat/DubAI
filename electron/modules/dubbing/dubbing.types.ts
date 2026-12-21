@@ -1,0 +1,307 @@
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import type { PricingSource } from '../../services/usage-ledger.service';
+
+export {
+  KEEP_ORIGINAL_MARKER,
+  isKeepOriginalText,
+  isNonVerbalVocalization
+} from '../../services/gpt.service';
+
+export const execFilePromise = promisify(execFile);
+
+export interface EmbeddedSubtitleTrack {
+  streamIndex: number;
+  codec: string;
+  language: string;
+  title: string;
+  isTextBased: boolean;
+}
+
+export interface MediaProbeResult {
+  filePath: string;
+  fileName: string;
+  fileSize: number;
+  duration: number;
+  resolution: string;
+  videoCodec: string;
+  audioCodec: string;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  subtitleTracks: EmbeddedSubtitleTrack[];
+}
+
+export interface SubtitleSegmentDTO {
+  id: string;
+  start: number;
+  end: number;
+  speaker: string;
+  originalText: string;
+  translatedText: string;
+  voice: string;
+  speakingStyle?: string;
+  forceInstructions?: boolean;
+  status: 'draft' | 'translated' | 'dubbed';
+}
+
+export interface AnalyzeCharactersRequest {
+  projectId?: string;
+  projectName?: string;
+  sourceFilePath?: string;
+  seriesId?: string;
+  episodeKey?: string;
+  volumeTag?: string;
+  segments: Array<{ id: string; text: string; originalText?: string; start: number; end: number }>;
+}
+
+export interface TranslateRequest {
+  projectId?: string;
+  projectName?: string;
+  sourceFilePath?: string;
+  seriesId?: string;
+  episodeKey?: string;
+  volumeTag?: string;
+  segments: Array<{
+    id: string;
+    originalText: string;
+    start: number;
+    end: number;
+    speaker?: string;
+    speakingStyle?: string;
+  }>;
+  sourceLang: string;
+  targetLang: string;
+}
+
+export interface TranslatedSegmentDTO {
+  id: string;
+  translatedText: string;
+}
+
+export interface DubFitInfo {
+  status: 'fit' | 'sped' | 'clipped';
+  tempo: number;
+  trimmedSec?: number;
+  snappedStartDelta?: number;
+  snappedEndDelta?: number;
+}
+
+export interface SynthesizeDubRequest {
+  projectId: string;
+  projectName?: string;
+  sourceFilePath?: string;
+  segments: Array<{
+    id: string;
+    start: number;
+    end: number;
+    speaker?: string;
+    translatedText: string;
+    voice: string;
+    speakingStyle?: string;
+    forceInstructions?: boolean;
+    volume?: number;
+  }>;
+  duration: number;
+}
+
+export interface SynthesizeDubResult {
+  dubTrackPath: string;
+  synthesizedIds: string[];
+  groupCount?: number;
+  backgroundDuckCount?: number;
+  snappedCount?: number;
+  fitBySegmentId?: Record<string, DubFitInfo>;
+}
+
+export interface PartialDubRequest {
+  projectId: string;
+  projectName?: string;
+  sourceFilePath?: string;
+  existingDubTrackPath?: string;
+  targetSegmentIds: string[];
+  forceRegenerate?: boolean;
+  segments: SynthesizeDubRequest['segments'];
+  duration: number;
+}
+
+export interface PartialDubResult {
+  dubTrackPath: string;
+  synthesizedIds: string[];
+  patchedExisting: boolean;
+  fitBySegmentId?: Record<string, DubFitInfo>;
+}
+
+export interface SeparateVocalsRequest {
+  projectId: string;
+  sourceFilePath: string;
+  speechRanges?: Array<{ start: number; end: number }>;
+}
+
+export interface SeparateVocalsResult {
+  instrumentalPath: string;
+  vocalPath?: string;
+  selectiveMode?: boolean;
+  processedPct?: number;
+}
+
+export interface SnapSegmentsToVocalRequest {
+  projectId: string;
+  vocalPath?: string;
+  sourceFilePath?: string;
+  segments: Array<{
+    id: string;
+    start: number;
+    end: number;
+    originalText?: string;
+    translatedText?: string;
+  }>;
+}
+
+export interface SnapSegmentsToVocalResult {
+  snappedCount: number;
+  savedSilenceSec: number;
+  usedVocalTrack: boolean;
+  updates: Array<{
+    id: string;
+    start: number;
+    end: number;
+    startDelta: number;
+    endDelta: number;
+  }>;
+}
+
+export interface ExportVideoRequest {
+  projectId: string;
+  sourceFilePath: string;
+  dubTrackPath: string;
+  instrumentalPath?: string;
+  vocalPath?: string;
+  mixMode: 'original' | 'vocal' | 'instrumental' | 'mix' | 'dubbed';
+  defaultFileName: string;
+}
+
+export interface ExportSrtRequest {
+  projectId?: string;
+  content: string;
+  defaultFileName: string;
+}
+
+export interface ShortenClippedRequest {
+  projectId?: string;
+  projectName?: string;
+  targetLang: string;
+  segments: Array<{
+    id: string;
+    start: number;
+    end: number;
+    originalText: string;
+    translatedText: string;
+    speaker?: string;
+    trimmedSec?: number;
+    tempo?: number;
+  }>;
+}
+
+export interface EstimateStudioActionRequest {
+  mode: 'translate' | 'analyze' | 'dub';
+  projectId: string;
+  hasSeriesContext?: boolean;
+  seriesId?: string;
+  episodeKey?: string;
+  segments: Array<{
+    id: string;
+    start: number;
+    end: number;
+    originalText: string;
+    translatedText: string;
+    speaker?: string;
+    voice?: string;
+    speakingStyle?: string;
+  }>;
+}
+
+export interface StudioActionCostEstimate {
+  mode: 'translate' | 'analyze' | 'dub';
+  provider: string;
+  model: string;
+  isFree: boolean;
+  totalSegments: number;
+  billableSegments: number;
+  cachedSegments: number;
+  skippedSegments: number;
+  billableChars: number;
+  estimatedPromptTokens: number;
+  estimatedCompletionTokens: number;
+  estimatedCostUsd: number;
+  costPerUnitUsd: number;
+  priceSource: PricingSource;
+  priceDetail: string;
+  remainingCreditsUsd: number | null;
+  insufficientCredits: boolean;
+  isReasoningRisk: boolean;
+  warning?: string;
+}
+
+export interface PipelineProgressEvent {
+  stage: string;
+  label: string;
+  progress: number;
+  paused?: boolean;
+}
+
+export interface VoiceVectorRequest {
+  projectId: string;
+  seriesId?: string;
+  sourceFilePath: string;
+  segments: Array<{ id: string; start: number; end: number }>;
+  distanceThreshold?: number;
+  forceRefresh?: boolean;
+}
+
+export interface VoiceVectorPoint {
+  segmentId: string;
+  clusterId: string;
+  x: number;
+  y: number;
+  pitchHz: number | null;
+  genderHint: 'female' | 'male' | 'uncertain';
+  centroidSim: number;
+  nearest: Array<{ id: string; sim: number }>;
+  matchedSpeaker: string | null;
+}
+
+export interface VoiceVectorCluster {
+  clusterId: string;
+  count: number;
+  x: number;
+  y: number;
+  medianPitchHz: number | null;
+  genderHint: 'female' | 'male' | 'uncertain';
+  similarities: Record<string, number>;
+  matchedSpeaker: string | null;
+  matchedVoice: string | null;
+  matchScore: number | null;
+  centroid?: number[];
+}
+
+export interface VoiceVectorMapResult {
+  points: VoiceVectorPoint[];
+  clusters: VoiceVectorCluster[];
+  totalSegments: number;
+  embeddedSegments: number;
+  cached: boolean;
+}
+
+export const TEXT_SUBTITLE_CODECS = new Set([
+  'subrip',
+  'srt',
+  'ass',
+  'ssa',
+  'webvtt',
+  'mov_text',
+  'text'
+]);
+
+export const BROWSER_FRIENDLY_VIDEO = new Set(['h264', 'vp8', 'vp9', 'av1']);
+
+export const BROWSER_FRIENDLY_AUDIO = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac']);
