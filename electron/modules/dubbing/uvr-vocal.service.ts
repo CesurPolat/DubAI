@@ -760,10 +760,12 @@ if out_vocal is not None and req.get('outVocal'):
     const secPerBucket = totalDuration / peaks.length;
     const updates: SnapSegmentsToVocalResult['updates'] = [];
     let savedSilenceSec = 0;
+    const sortedSegments = segments.slice().sort((a, b) => a.start - b.start || a.end - b.end);
 
-    for (const seg of segments) {
+    for (let index = 0; index < sortedSegments.length; index++) {
+      const seg = sortedSegments[index];
       const rawDur = seg.end - seg.start;
-      if (rawDur < 0.7) continue;
+      if (rawDur < Math.max(0.7, minSafeDurationSec)) continue;
       if (isKeepOriginalText(seg.translatedText) || isNonVerbalVocalization(seg.originalText)) {
         continue;
       }
@@ -792,22 +794,25 @@ if out_vocal is not None and req.get('outVocal'):
 
       const textLen = (seg.originalText || seg.translatedText || '').trim().length;
       const minSafeDur = Math.max(minSafeDurationSec, Math.min(rawDur, textLen / minCharsPerSec));
+      const startBound = Math.max(seg.start, sortedSegments[index - 1]?.end ?? seg.start);
+      const endBound = Math.min(seg.end, sortedSegments[index + 1]?.start ?? seg.end);
+      if (endBound - startBound < minSafeDur) continue;
 
-      let newStart = seg.start;
-      let newEnd = seg.end;
+      let newStart = startBound;
+      let newEnd = endBound;
 
       const leadSilence = speechStartSec - seg.start;
       if (leadSilence > 0.14 && leadSilence <= 0.85) {
-        newStart = Math.min(seg.end - minSafeDur, Math.max(seg.start, speechStartSec - leadPadSec));
+        newStart = Math.min(endBound - minSafeDur, Math.max(startBound, speechStartSec - leadPadSec));
       }
 
       const tailSilence = seg.end - speechEndSec;
       if (tailSilence > 0.2) {
-        newEnd = Math.max(newStart + minSafeDur, Math.min(seg.end, speechEndSec + tailPadSec));
+        newEnd = Math.min(endBound, speechEndSec + tailPadSec);
       }
 
-      newStart = Math.round(newStart * 100) / 100;
-      newEnd = Math.round(newEnd * 100) / 100;
+      newStart = Math.max(startBound, Math.min(endBound - minSafeDur, Math.round(newStart * 100) / 100));
+      newEnd = Math.min(endBound, Math.max(newStart + minSafeDur, Math.round(newEnd * 100) / 100));
       const startDelta = Math.round((newStart - seg.start) * 100) / 100;
       const endDelta = Math.round((newEnd - seg.end) * 100) / 100;
 

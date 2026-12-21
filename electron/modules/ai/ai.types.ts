@@ -12,7 +12,28 @@ export interface TranslationInputItem {
   spokenDurationSec?: number;
   speaker?: string;
   speakingStyle?: string;
-  gapAfterSec?: number;
+  continuesNext?: boolean;
+}
+
+export function findTranslationBatchEnd(
+  items: ReadonlyArray<Pick<TranslationInputItem, 'continuesNext'>>,
+  start: number,
+  batchSize: number
+): number {
+  const preferredEnd = Math.min(start + batchSize, items.length);
+  let end = preferredEnd;
+  const extensionLimit = Math.min(preferredEnd + 6, items.length);
+  while (end < extensionLimit && items[end - 1].continuesNext) end++;
+  if (end === items.length || !items[end - 1].continuesNext) return end;
+
+  end = preferredEnd;
+  while (end > start && items[end - 1].continuesNext) end--;
+  if (end > start) return end;
+
+  // An oversized chain at the head of the batch must be sent intact.
+  end = extensionLimit;
+  while (end < items.length && items[end - 1].continuesNext) end++;
+  return end;
 }
 
 export interface TranslationContextWindow {
@@ -78,13 +99,18 @@ export function isNonVerbalVocalization(rawText: string | undefined | null): boo
     .trim();
   if (!cleaned) return true;
 
-  // Entirely bracketed/parenthesized SFX or stage direction: [sighs], (gasps), ♪...♪
-  if (/^(?:[\[\(][^\]\)]+[\]\)]|♪[^♪]*♪|\s|[.…,!?\-~–—])+$/.test(cleaned)) {
-    return true;
-  }
+  // Strip explicit music spans and recognized stage cues before checking what remains.
+  const soundCue =
+    /^(?:(?:soft|loud|quiet|gentle|dramatic|upbeat|background|distant|heavy|deep|nervous|crowd) ){0,2}(?:sfx|sound effects?|music|(?:theme|opening|ending) song|instrumental|singing|humming|laugh(?:s|ing|ter)?|chuckl(?:e|es|ing)|giggl(?:e|es|ing)|sigh(?:s|ing)?|gasp(?:s|ing)?|groan(?:s|ing)?|grunt(?:s|ing)?|sob(?:s|bing)?|crying|sniffl(?:e|es|ing)|panting|breathing|cough(?:s|ing)?|sneez(?:e|es|ing)|yawn(?:s|ing)?|scream(?:s|ing)?|cheer(?:s|ing)?|applause|clapping|footsteps|knock(?:s|ing)?|door (?:opens|closes|slams)|thunder|explosion)[.!…]*$/i;
+  const dialogue = cleaned
+    .replace(/♪[^♪]*♪/g, ' ')
+    .replace(/\[([^\[\]]+)\]|\(([^()]+)\)/g, (tag, bracketed, parenthesized) => {
+      const cue = (bracketed ?? parenthesized).trim().replace(/\s+/g, ' ');
+      return soundCue.test(cue) ? ' ' : tag;
+    });
 
   // Strip surrounding punctuation/whitespace and test pure vocalization tokens
-  const stripped = cleaned.replace(/[?!.,…\-~–—"'«»()\[\]♪]+/g, ' ').trim();
+  const stripped = dialogue.replace(/[?!.,…\-~–—"'«»()\[\]♪]+/g, ' ').trim();
   if (!stripped) return true;
 
   const tokens = stripped.split(/\s+/);

@@ -14,6 +14,10 @@ import type {
   ResolveEpisodeContextRequest
 } from './series-brain.types';
 
+export const FULL_WIKI_CHAPTER_CONFIDENCE = 0.96;
+
+type ChapterSlice = EpisodeLnSpan & { startOffset?: number; endOffset?: number };
+
 export class EpisodeContextService {
   private lastReadContext?: {
     path: string;
@@ -96,97 +100,93 @@ export class EpisodeContextService {
     return null;
   }
 
+  private getChunkOverlap(previous: SeriesRagChunk | undefined, current: SeriesRagChunk): number {
+    if (!previous || previous.chunkIndex + 1 !== current.chunkIndex) return 0;
+    // LN ingestion carries the previous chunk's last 180 characters into the next chunk.
+    const tail = previous.text.slice(-180).trim();
+    return current.text.startsWith(tail) ? tail.length : 0;
+  }
+
   private extractTextChapterSpans(
     chunks: SeriesRagChunk[],
     specs: WikiEpisodeChapterSpec[]
-  ): EpisodeLnSpan[] {
-    if (chunks.length === 0 || specs.length === 0) return [];
-    const spans: EpisodeLnSpan[] = [];
+  ): { spans: ChapterSlice[]; expectedCount: number } {
+    const spans: ChapterSlice[] = [];
+    const expected = new Set<string>();
+    const matched = new Set<string>();
 
     for (const spec of specs) {
+      const chapterKey = (chapter: WikiEpisodeChapterSpec['chapters'][number]) =>
+        JSON.stringify([spec.volumeTagHint?.toLowerCase() ?? spec.volumeNum, chapter.type, chapter.num]);
+      for (const chapter of spec.chapters) expected.add(chapterKey(chapter));
       if (!spec.volumeTagHint || spec.chapters.length === 0) continue;
-      const volChunks = chunks
-        .filter((c) => (c.volumeTag || '').toLowerCase() === spec.volumeTagHint!.toLowerCase())
-        .sort((a, b) => a.chunkIndex - b.chunkIndex);
-      if (volChunks.length < 10) continue;
 
-      const minBodyIdx = Math.max(2, Math.floor(volChunks.length * 0.04));
+      const byDoc = new Map<string, SeriesRagChunk[]>();
+      for (const chunk of chunks) {
+        if (chunk.volumeTag?.toLowerCase() !== spec.volumeTagHint.toLowerCase()) continue;
+        const docChunks = byDoc.get(chunk.docId) ?? [];
+        docChunks.push(chunk);
+        byDoc.set(chunk.docId, docChunks);
+      }
 
-      const headingPositions: Array<{
-        pos: number;
-        chunkIndex: number;
-        label: string;
-        type: string;
-        num?: number;
-      }> = [];
-      const headingRegex =
-        /(?:^|\n)\s*(Prologue|Epilogue|Interlude|Side\s*Story|Extra\s+Chapter|Chapter\s+(\d+))\b/gim;
-      for (let i = minBodyIdx; i < volChunks.length; i++) {
-        const text = volChunks[i].text;
-        headingRegex.lastIndex = 0;
-        let m: RegExpExecArray | null;
-        while ((m = headingRegex.exec(text)) !== null) {
-          const full = m[1].trim();
-          const num = m[2] ? Number(m[2]) : undefined;
-          const low = full.toLowerCase();
-          const type = low.startsWith('chapter')
-            ? 'chapter'
-            : low.startsWith('prologue')
-              ? 'prologue'
-              : low.startsWith('epilogue')
-                ? 'epilogue'
-                : low.startsWith('interlude')
-                  ? 'interlude'
-                  : low.startsWith('side')
-                    ? 'side'
-                    : 'extra';
-          headingPositions.push({ pos: i, chunkIndex: volChunks[i].chunkIndex, label: full, type, num });
+      for (const docChunks of byDoc.values()) {
+        docChunks.sort((a, b) => a.chunkIndex - b.chunkIndex);
+        const minBodyIdx = docChunks.length < 10 ? 0 : Math.max(2, Math.floor(docChunks.length * 0.04));
+        const headings: Array<{ pos: number; offset: number; label: string }> = [];
+        const headingRegex =
+          /(?:^|\n)[ \t]*(Prologue|Epilogue|Interlude|Side\s*Story|Extra\s+Chapter|Chapter\s+(\d+))\b/gim;
+        for (let pos = minBodyIdx; pos < docChunks.length; pos++) {
+          const overlap = pos > minBodyIdx ? this.getChunkOverlap(docChunks[pos - 1], docChunks[pos]) : 0;
+          for (const match of docChunks[pos].text.matchAll(headingRegex)) {
+            const offset = match.index + match[0].length - match[1].length;
+            if (offset < overlap) continue;
+            const label = match[1].toLowerCase();
+            headings.push({
+              pos,
+              offset,
+              label: match[2] ? `chapter ${Number(match[2])}` : label.replace(/\s/g, '')
+            });
+          }
         }
-      }
+        for (let i = 0; i < headings.length; i++) {
+          const heading = headings[i];
+          const chapter = spec.chapters.find((wanted) => {
+            const label = { side: 'sidestory', extra: 'extrachapter' };
+            if (wanted.type === 'chapter') return heading.label === `chapter ${wanted.num}`;
+            if (wanted.type === 'side' || wanted.type === 'extra') return heading.label === label[wanted.type];
+            return heading.label === wanted.type;
+          });
+          if (!chapter) continue;
+          const key = chapterKey(chapter);
+          if (matched.has(key)) continue;
+          matched.add(key);
 
-      if (headingPositions.length < 3) continue;
-
-      let matchedStartPos = -1;
-      let matchedEndPos = -1;
-      for (const wanted of spec.chapters) {
-        const hIdx = headingPositions.findIndex((h) =>
-          wanted.type === 'chapter'
-            ? h.type === 'chapter' && h.num === wanted.num
-            : h.type === wanted.type
-        );
-        if (hIdx < 0) continue;
-        const startPos = headingPositions[hIdx].pos;
-        const endPos =
-          hIdx + 1 < headingPositions.length
-            ? Math.max(startPos, headingPositions[hIdx + 1].pos - 1)
-            : volChunks.length - 1;
-        if (matchedStartPos < 0 || startPos < matchedStartPos) matchedStartPos = startPos;
-        if (endPos > matchedEndPos) matchedEndPos = endPos;
-      }
-
-      if (matchedStartPos >= 0 && matchedEndPos >= matchedStartPos) {
-        const first = volChunks[matchedStartPos];
-        const last = volChunks[matchedEndPos];
-        spans.push({
-          docId: first.docId,
-          docTitle: first.docTitle,
-          volumeTag: first.volumeTag,
-          startChunk: first.chunkIndex,
-          endChunk: last.chunkIndex,
-          chunkCount: matchedEndPos - matchedStartPos + 1,
-          hitCount: spec.chapters.length,
-          avgScore: 1,
-          kind: 'wiki-chapter'
-        });
+          const next = headings[i + 1];
+          const endPos = next?.pos ?? docChunks.length - 1;
+          const first = docChunks[heading.pos];
+          spans.push({
+            docId: first.docId,
+            docTitle: first.docTitle,
+            volumeTag: first.volumeTag,
+            startChunk: first.chunkIndex,
+            endChunk: docChunks[endPos].chunkIndex,
+            startOffset: heading.offset,
+            endOffset: next?.offset,
+            chunkCount: endPos - heading.pos + 1,
+            hitCount: 1,
+            avgScore: 1,
+            kind: 'wiki-chapter'
+          });
+        }
       }
     }
 
-    return spans;
+    return { spans, expectedCount: expected.size };
   }
 
   private mergeChunkTextsWithCap(
     allChunks: SeriesRagChunk[],
-    spans: EpisodeLnSpan[],
+    spans: ChapterSlice[],
     maxChars = 76_000
   ): { text: string; finalSpans: EpisodeLnSpan[]; estimatedTokens: number } {
     const byDoc = new Map<string, Map<number, SeriesRagChunk>>();
@@ -203,7 +203,7 @@ export class EpisodeContextService {
     const finalSpans: EpisodeLnSpan[] = [];
     let usedChars = 0;
 
-    for (const span of spans) {
+    for (const { startOffset, endOffset, ...span } of spans) {
       if (usedChars >= maxChars) break;
       const docMap = byDoc.get(span.docId);
       if (!docMap) continue;
@@ -216,12 +216,19 @@ export class EpisodeContextService {
       for (let idx = span.startChunk; idx <= span.endChunk; idx++) {
         const chunk = docMap.get(idx);
         if (!chunk) continue;
-        const body = includedCount > 0 && chunk.text.length > 220 ? chunk.text.slice(160) : chunk.text;
-        if (usedChars + header.length + body.length > maxChars && includedCount > 0) {
-          break;
-        }
-        chunkTexts.push(body);
-        usedChars += body.length + 1;
+        const start = idx === span.startChunk
+          ? startOffset ?? 0
+          : span.kind === 'wiki-chapter'
+            ? this.getChunkOverlap(docMap.get(idx - 1), chunk)
+            : includedCount > 0 && chunk.text.length > 220 ? 160 : 0;
+        const end = idx === span.endChunk ? endOffset : undefined;
+        const body = chunk.text.slice(start, end);
+        if (!body.trim()) continue;
+        const remaining = maxChars - usedChars - header.length - 1;
+        if (remaining <= 0 || (body.length > remaining && includedCount > 0)) break;
+        const excerpt = body.slice(0, remaining);
+        chunkTexts.push(excerpt);
+        usedChars += excerpt.length + 1;
         actualEnd = idx;
         includedCount++;
       }
@@ -279,7 +286,7 @@ export class EpisodeContextService {
     const fingerprint = crypto
       .createHash('sha1')
       .update(
-        `${req.seriesId}|${blueprint?.key || desiredKey || ''}|${req.volumeTag || ''}|${sampleSig}${tuningSig}`
+        `${req.seriesId}|${blueprint?.key || desiredKey || ''}|${req.volumeTag || ''}|${sampleSig}${tuningSig}|chapter-slices-v2`
       )
       .digest('hex')
       .slice(0, 16);
@@ -323,17 +330,19 @@ export class EpisodeContextService {
     const allChunks = this.rag.loadRagChunks(req.seriesId);
     const lnChunks = allChunks.filter((c) => (c.volumeTag || '').toLowerCase() !== 'wiki');
 
-    let spans: EpisodeLnSpan[] = [];
+    let spans: ChapterSlice[] = [];
+    let expectedChapterCount = 0;
     let mode: EpisodeSharedContext['mode'] = 'no-hit';
     let confidence = 0;
     let probeCount = 0;
     let probeHits = 0;
 
     if (blueprint && blueprint.chapterSpecs.length > 0) {
-      spans = this.extractTextChapterSpans(lnChunks, blueprint.chapterSpecs);
+      const chapters = this.extractTextChapterSpans(lnChunks, blueprint.chapterSpecs);
+      spans = chapters.spans;
+      expectedChapterCount = chapters.expectedCount;
       if (spans.length > 0) {
         mode = 'wiki-chapter';
-        confidence = 0.96;
       }
     }
 
@@ -473,6 +482,13 @@ export class EpisodeContextService {
       spans.length > 0
         ? this.mergeChunkTextsWithCap(lnChunks, spans, tokenBudget * 4)
         : { text: '', finalSpans: [], estimatedTokens: 0 };
+
+    if (mode === 'wiki-chapter') {
+      const includedChapters = merged.finalSpans.length;
+      confidence = includedChapters === expectedChapterCount
+        ? FULL_WIKI_CHAPTER_CONFIDENCE
+        : (FULL_WIKI_CHAPTER_CONFIDENCE * includedChapters) / expectedChapterCount;
+    }
 
     const result: EpisodeSharedContext = {
       version: 1,
