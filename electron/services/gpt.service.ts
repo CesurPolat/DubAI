@@ -1011,6 +1011,7 @@ export class GptService {
       episodeContext?: EpisodeSharedContext | null;
       ragTrace?: LlmTraceRagInfo | null;
       skipSpeakingStyle?: boolean;
+      camMode?: 'full' | 'hint-only' | 'off';
     }
   ): Promise<{ characters: CharacterProfile[]; lines: AnalyzedLineResult[] }> {
     if (items.length === 0) return { characters: knownCharacters, lines: [] };
@@ -1049,13 +1050,24 @@ export class GptService {
       }))
     };
 
+    const camMode = ragContext?.camMode || 'full';
+    const acousticRules =
+      camMode === 'off'
+        ? `- SPEAKER CONSISTENCY: Use the Light Novel / episode context, previousLines, dialogue flow, who is being addressed, and who is physically present in the scene to identify every speaker accurately. `
+        : camMode === 'hint-only'
+          ? `- PRIORITY HIERARCHY (CRITICAL): Dialogue logic, who is being addressed, and the Light Novel / Episode scene context ALWAYS OUTRANK acoustic hints ("voiceCluster", "matchedVoiceprint", "pitchHz"). ` +
+            `- NOISY ACOUSTIC HINTS: "voiceCluster" and "matchedVoiceprint" are OPTIONAL, NOISY audio hints that frequently misclassify short lines (<1.5s), shouting/emotional lines, group/chorus lines (like "Happy birthday!"), or lines with background music. ` +
+            `NEVER blindly copy "voiceCluster" or "matchedVoiceprint" when it contradicts the scene! (e.g. Nobody calls themselves "Young Master Rudeus" or wishes themselves "Happy birthday"; NEVER assign a character who is not physically present in this scene/episode just because "matchedVoiceprint" suggests them!) ` +
+            `Use "voiceCluster" / "matchedVoiceprint" / "pitchHz" ONLY as secondary tie-breakers when dialogue and LN context alone leave two plausible speakers in the scene. `
+          : `- PRIORITY HIERARCHY (CRITICAL): Dialogue logic, who is being addressed, and the Light Novel / Episode scene context ALWAYS OUTRANK acoustic hints when they clearly contradict (e.g. nobody addresses themselves as "Young Master" or wishes themselves "Happy birthday", and NEVER assign a character absent from the scene just because "matchedVoiceprint" matched them on a short/noisy clip). ` +
+            `- VOICE CLUSTER HINT: Lines sharing the same "voiceCluster" (e.g. "SPK_1") usually belong to the same speaker on clean lines, and different clusters usually indicate different speakers — use them to keep consistent speaker names/voices when consistent with the scene, but override them whenever LN context or dialogue logic proves otherwise. ` +
+            `- If "matchedVoiceprint" suggests a character who IS present in the current scene, prefer reusing that canonical name; ignore it if that character is absent from the scene or is a generic label. `;
+
     const systemPrompt =
       `You are an expert dubbing casting director and voice director. ` +
-      `Given sequential subtitle lines (with real neural voice-embedding speaker clusters "voiceCluster" and optional acoustic pitch "pitchHz" measured from the original video audio) and already-identified characters, infer WHO is speaking each line, their gender, and whether they are an adult or a child. ` +
+      `Given sequential subtitle lines (with optional acoustic hints "voiceCluster", "matchedVoiceprint", and "pitchHz") and already-identified characters, infer WHO is speaking each line, their gender, and whether they are an adult or a child. ` +
       `CRITICAL SPEAKER & GENDER RULES: ` +
-      `- VOICE CLUSTER RULE: Lines sharing the same "voiceCluster" (e.g. "SPK_1") were acoustically verified by a 512-dim CAM++ speaker embedding model to be the EXACT SAME PERSON. Always assign the exact same speaker name, gender, and voice to all lines with the same "voiceCluster"! ` +
-      `- DISTINCT VOICE CLUSTER RULE: Different "voiceCluster" IDs (e.g. "SPK_1" vs "SPK_2" vs "SPK_3") are acoustically DIFFERENT PEOPLE with distinct voices. NEVER assign the same generic speaker name (like "Erkek 1" or "Kadın 1") to two different "voiceCluster" IDs! Give each distinct cluster its own unique character name (actual name if known, or distinct labels like "Erkek 1", "Erkek 2", "Çocuk Erkek 1", "Kadın 1", "Kız Çocuk 1") and vary their voices ("echo" vs "onyx" vs "fable"; "nova" vs "shimmer" vs "alloy"). ` +
-      `- If a line includes "matchedVoiceprint" (matched from a previous episode's saved voiceprint), strongly prefer reusing that exact character name. ` +
+      acousticRules +
       seriesCastRule +
       nonDialogueRule +
       `- FEMALE voices ONLY: "nova" (natural adult), "shimmer" (young/energetic), "alloy" (calm/neutral), "coral" (warm/friendly), "sage" (mature/wise), "marin" (clear/young), "ballad" (soft/emotional). ` +

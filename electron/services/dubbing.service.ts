@@ -2094,7 +2094,8 @@ export class DubbingService {
               previousLines,
               episodeContext: useSharedEpisodeLn ? episodeContext : null,
               ragTrace,
-              skipSpeakingStyle
+              skipSpeakingStyle,
+              camMode
             }),
           'analyze',
           pct,
