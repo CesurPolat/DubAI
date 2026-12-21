@@ -1,31 +1,149 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService } from '../../services/config.service';
+import type { TtsReferenceEntry } from '../ai/ai.types';
+import { ConfigService, type StudioSettings } from '../../services/config.service';
 import type { DubbingContext } from './dubbing-context';
-import { execFilePromise, isKeepOriginalText } from './dubbing.types';
+import { execFilePromise, isKeepOriginalText, type SynthesizeDubRequest } from './dubbing.types';
+
+const REF_LOUDNESS_FILTER = 'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11';
+const MIN_PEAK_DB = -16;
+
+export interface CleanDubReference {
+  path: string;
+  text: string;
+  hash: string;
+}
+
+interface SegmentReferenceRequest {
+  projectId: string;
+  sourceFilePath?: string;
+  timeline: SynthesizeDubRequest['segments'];
+  group: { segmentIds: string[]; start: number; end: number };
+  speakerKey: string;
+  fixedRefs: string[];
+  previousDub?: CleanDubReference;
+  maxRefs: number;
+  settings: StudioSettings['dubbing'];
+  forceInstructions: boolean;
+}
+
+export function passesContinuityDriftGuard(
+  fallbackUsed: boolean,
+  clipped: boolean,
+  tempo: number,
+  effectiveDurationSec: number
+): boolean {
+  return !fallbackUsed && !clipped && tempo <= 1.15 && effectiveDurationSec >= 1.2;
+}
 
 export class TtsReferenceService {
   constructor(private readonly ctx: DubbingContext) {}
 
-  public buildRefCacheSalt(speakerKey: string, refPaths: string[], forceInstructions = false): string {
-    if (!refPaths || refPaths.length === 0) return '';
-    const dub = ConfigService.getStudioSettings().dubbing;
-    const flags: string[] = [];
-    if (dub.ttsRefSource !== 'uvr-vocal') flags.push(`src=${dub.ttsRefSource}`);
-    if (dub.ttsRefClipCount !== 3) flags.push(`cnt=${dub.ttsRefClipCount}`);
-    if (!dub.normalizeRefLufs) flags.push('raw');
-    if (!dub.sendRefTranscriptText) flags.push('notxt');
-    if (!dub.sendInstructionsWithRef) {
-      flags.push(forceInstructions ? 'forceinst' : 'noinst');
+  public async resolveSegmentReferences(
+    request: SegmentReferenceRequest
+  ): Promise<{ refs: TtsReferenceEntry[]; refHash: string }> {
+    const { maxRefs, fixedRefs, settings, previousDub } = request;
+    const identity = fixedRefs.slice(0, maxRefs);
+    const selected: Array<string | CleanDubReference> = [];
+    if (maxRefs > 0) {
+      if (settings.ttsRefMode === 'fixed') {
+        selected.push(...identity);
+      } else if (settings.ttsRefMode === 'per-line' || maxRefs === 1) {
+        const own = await this.prepareSegmentReference(request, 2_000_000);
+        if (own) selected.push(own);
+        else selected.push(...identity.slice(0, 1));
+      } else {
+        selected.push(...identity.slice(0, 1));
+        if (previousDub && fs.existsSync(previousDub.path)) selected.push(previousDub);
+        if (selected.length < maxRefs) {
+          const own = await this.prepareSegmentReference(request, 1_200_000);
+          if (own) selected.push(own);
+        }
+      }
     }
-    const flagSuffix = flags.length > 0 ? `|${flags.join(',')}` : '';
-    const sig = crypto
-      .createHash('md5')
-      .update(`${refPaths.map((p) => path.basename(p)).join('|')}${flagSuffix}`)
-      .digest('hex')
-      .slice(0, 8);
-    return `|ref:${speakerKey}:${sig}`;
+
+    const refs = selected.map((ref) => typeof ref === 'string' ? ref : {
+      path: ref.path,
+      ...(settings.sendRefTranscriptText && ref.text ? { text: ref.text } : {})
+    });
+    const signatures = selected.map((ref) => typeof ref === 'string'
+      ? [path.basename(ref)]
+      : [ref.hash, settings.sendRefTranscriptText ? ref.text : '']);
+    const refHash = crypto.createHash('sha256')
+      .update(JSON.stringify([
+        request.speakerKey, signatures, settings.ttsRefSource, settings.ttsRefClipCount,
+        settings.normalizeRefLufs, settings.sendRefTranscriptText,
+        settings.sendInstructionsWithRef || request.forceInstructions
+      ]))
+      .digest('hex');
+    return { refs, refHash };
+  }
+
+  private async prepareSegmentReference(
+    { projectId, sourceFilePath, timeline, group, settings }: SegmentReferenceRequest,
+    minDurationUs: number
+  ): Promise<CleanDubReference | undefined> {
+    if (!sourceFilePath || !fs.existsSync(sourceFilePath)) return undefined;
+
+    const memberIds = new Set(group.segmentIds);
+    const members = timeline.filter((seg) => memberIds.has(seg.id)).sort((a, b) => a.start - b.start);
+    if (members.length === 0) return undefined;
+
+    // Stay within the original subtitle bounds even if alignment extended the group.
+    const firstStart = members[0].start;
+    const lastEnd = Math.max(...members.map((seg) => seg.end));
+    let start = Math.max(0, group.start, firstStart);
+    let end = Math.min(group.end, lastEnd);
+    for (const seg of timeline) {
+      if (memberIds.has(seg.id) || !Number.isFinite(seg.start) ||
+          !Number.isFinite(seg.end) || seg.end <= seg.start) continue;
+      if (seg.start <= firstStart) start = Math.max(start, seg.end);
+      else end = Math.min(end, seg.start);
+    }
+    const startUs = Math.ceil(start * 1_000_000);
+    const durationUs = Math.floor(end * 1_000_000) - startUs;
+    if (!Number.isFinite(durationUs) || durationUs < minDurationUs) return undefined;
+
+    const originalTexts = members.map((seg) => seg.originalText?.trim());
+    const text = settings.sendRefTranscriptText && start === firstStart && end === lastEnd &&
+      originalTexts.every(Boolean) ? originalTexts.join(' ').replace(/\s+/g, ' ') : '';
+    const minMeanDb = Math.max(-31, settings.refMinVolumeDb);
+    const refsDir = this.ctx.getProjectSubDir(projectId, 'refs');
+    const tempId = crypto.randomUUID();
+    const raw = path.join(refsDir, `tmp_seg_raw_${tempId}.wav`);
+    const normalized = path.join(refsDir, `tmp_seg_norm_${tempId}.wav`);
+    try {
+      const sourceStat = fs.statSync(sourceFilePath);
+      const hash = crypto.createHash('sha256').update(JSON.stringify([
+        'segment-v1', sourceFilePath, sourceStat.size, sourceStat.mtimeMs, startUs, durationUs,
+        minDurationUs, minMeanDb, settings.normalizeRefLufs
+      ])).digest('hex').slice(0, 24);
+      const clipPath = path.join(refsDir, `seg_${hash}.wav`);
+      if (fs.existsSync(clipPath)) return { path: clipPath, text, hash };
+
+      const pcmArgs = ['-ar', '24000', '-ac', '1', '-c:a', 'pcm_s16le'];
+      await execFilePromise('ffmpeg', [
+        '-y', '-ss', (startUs / 1_000_000).toFixed(6), '-i', sourceFilePath,
+        '-t', (durationUs / 1_000_000).toFixed(6), '-map', '0:a:0', '-vn', ...pcmArgs, raw
+      ]);
+      const actualDuration = await this.ctx.probeAudioDuration(raw);
+      if (!(actualDuration >= minDurationUs / 1_000_000)) return undefined;
+      const vol = await this.probeAudioVolumeDb(raw);
+      if (!vol || vol.meanDb < minMeanDb || vol.maxDb < MIN_PEAK_DB) return undefined;
+
+      if (settings.normalizeRefLufs) {
+        await execFilePromise('ffmpeg', ['-y', '-i', raw, '-af', REF_LOUDNESS_FILTER, ...pcmArgs, normalized]);
+      }
+      fs.renameSync(settings.normalizeRefLufs ? normalized : raw, clipPath);
+      return { path: clipPath, text, hash };
+    } catch {
+      return undefined;
+    } finally {
+      for (const temporaryPath of [raw, normalized]) {
+        try { fs.rmSync(temporaryPath, { force: true }); } catch {}
+      }
+    }
   }
 
   public async prepareSpeakerReferenceClips(
@@ -64,7 +182,6 @@ export class TtsReferenceService {
 
     const dubSettings = ConfigService.getStudioSettings().dubbing;
     const MIN_CLEAN_MEAN_DB = dubSettings.refMinVolumeDb;
-    const MIN_CLEAN_MAX_DB = -16.0;
     const normalizeRefLufs = dubSettings.normalizeRefLufs;
     const sourceStat = fs.statSync(sourceFilePath);
     const sourceSignature = JSON.stringify([
@@ -137,7 +254,7 @@ export class TtsReferenceService {
         }
 
         const vol = await this.probeAudioVolumeDb(rawTmpWav);
-        if (!vol || vol.meanDb < MIN_CLEAN_MEAN_DB || vol.maxDb < MIN_CLEAN_MAX_DB) {
+        if (!vol || vol.meanDb < MIN_CLEAN_MEAN_DB || vol.maxDb < MIN_PEAK_DB) {
           try { fs.unlinkSync(rawTmpWav); } catch {}
           continue;
         }
@@ -154,7 +271,7 @@ export class TtsReferenceService {
                   '-i',
                   rawTmpWav,
                   '-af',
-                  'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11',
+                  REF_LOUDNESS_FILTER,
                   '-ar',
                   '24000',
                   '-ac',

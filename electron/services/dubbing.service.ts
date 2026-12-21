@@ -60,7 +60,7 @@ export class DubbingService {
       computeSpeechThreshold: uvr.computeSpeechThreshold.bind(uvr),
       snapSegmentsToSpeechEnvelope: uvr.snapSegmentsToSpeechEnvelope.bind(uvr),
       prepareSpeakerReferenceClips: ttsReference.prepareSpeakerReferenceClips.bind(ttsReference),
-      buildRefCacheSalt: ttsReference.buildRefCacheSalt.bind(ttsReference),
+      resolveSegmentReferences: ttsReference.resolveSegmentReferences.bind(ttsReference),
       inspectMedia: uvr.inspectMedia.bind(uvr)
     });
     this.initListeners();
