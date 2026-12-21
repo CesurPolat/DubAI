@@ -95,6 +95,7 @@ export interface SynthesizeDubRequest {
     start: number;
     end: number;
     speaker?: string;
+    originalText?: string;
     translatedText: string;
     voice: string;
     speakingStyle?: string;

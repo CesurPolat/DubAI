@@ -1400,15 +1400,15 @@ export class WorkspaceStoreService {
           start: s.start,
           end: s.end,
           speaker: s.speaker || '',
+          originalText: s.originalText,
           translatedText: (s.translatedText || s.originalText).trim(),
           voice: s.voice,
           speakingStyle: s.speakingStyle || '',
           forceInstructions: s.forceInstructions,
           volume: s.volume
-        }))
-        .filter((s) => s.translatedText.length > 0 && !isKeepOriginalText(s.translatedText));
+        }));
 
-      if (dubTargets.length === 0) {
+      if (!dubTargets.some((s) => s.translatedText.length > 0 && !isKeepOriginalText(s.translatedText))) {
         const msg = 'Dublaj üretmek için en az bir dolu altyazı segmenti gerekir.';
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
@@ -1533,12 +1533,12 @@ export class WorkspaceStoreService {
         forceRegenerate: options?.forceRegenerate !== false,
         duration: this.duration(),
         segments: project.segments
-          .filter((s) => s.translatedText.trim().length > 0)
           .map((s) => ({
             id: s.id,
             start: s.start,
             end: s.end,
             speaker: s.speaker,
+            originalText: s.originalText,
             translatedText: s.translatedText,
             voice: s.voice,
             speakingStyle: s.speakingStyle,

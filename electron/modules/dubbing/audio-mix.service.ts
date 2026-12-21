@@ -2,8 +2,9 @@ import { dialog } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { ConfigService } from '../../services/config.service';
+import { ConfigService, type StudioSettings } from '../../services/config.service';
 import type { DubbingContext } from './dubbing-context';
+import { passesContinuityDriftGuard, type CleanDubReference, type TtsReferenceService } from './tts-reference.service';
 import {
   execFilePromise,
   isKeepOriginalText,
@@ -42,7 +43,7 @@ export interface AudioMixDeps {
     }>,
     maxRefsPerSpeaker: number
   ) => Promise<Map<string, string[]>>;
-  buildRefCacheSalt: (speakerKey: string, refPaths: string[], forceInstructions?: boolean) => string;
+  resolveSegmentReferences: TtsReferenceService['resolveSegmentReferences'];
   inspectMedia: (filePath: string) => Promise<MediaProbeResult>;
 }
 
@@ -63,6 +64,25 @@ interface PlaybackWindow {
 interface DubMixGroup extends PlaybackWindow {
   groupId: string;
   segmentIds: string[];
+}
+
+interface ScheduleGroup {
+  segmentIds: string[];
+  start: number;
+  end: number;
+  speaker: string;
+  speakingStyle: string;
+  explicitVolume?: number;
+  text: string;
+}
+
+interface ScheduledClip extends MixClip {
+  segmentIds: string[];
+  tempo: number;
+  maxDurationSec?: number;
+  effectiveDurationSec?: number;
+  volume: number;
+  fit: DubFitInfo;
 }
 
 export class AudioMixService {
@@ -96,9 +116,11 @@ export class AudioMixService {
         ? req.sourceFilePath
         : cleanVocalPath || req.sourceFilePath;
     const refCap = await this.ctx.gptService.getActiveTtsReferenceCapability();
-    const effectiveMaxRefs = Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount);
+    const effectiveMaxRefs = refCap.supportsAudioReference
+      ? Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount)
+      : 0;
     const speakerRefMap =
-      refCap.supportsAudioReference && effectiveMaxRefs > 0
+      effectiveMaxRefs > 0
         ? await this.deps.prepareSpeakerReferenceClips(
             req.projectId,
             refSourcePath,
@@ -106,7 +128,8 @@ export class AudioMixService {
             effectiveMaxRefs
           )
         : new Map<string, string[]>();
-    const concurrency = isFreeModel || isOpenRouter ? 1 : 2;
+    const continuityMode = studio.dubbing.ttsRefMode === 'continuity-3ref';
+    const concurrency = continuityMode || isFreeModel || isOpenRouter ? 1 : 2;
     const paceDelayMs = isFreeModel ? 3200 : 0;
 
     // 1. Extract/load clean vocal (if UVR exists) or original audio waveform
@@ -141,7 +164,7 @@ export class AudioMixService {
     const snapResult = this.deps.snapSegmentsToSpeechEnvelope
       ? this.deps.snapSegmentsToSpeechEnvelope(rawTargets, origPeaks, totalDuration, speechThreshold)
       : this.snapSegmentsToSpeechEnvelope(rawTargets, origPeaks, totalDuration, speechThreshold);
-    const alignedTargets = snapResult.segments;
+    const alignedTargets = snapResult.segments.sort((a, b) => a.start - b.start || a.end - b.end);
 
     // 2. Smart waveform-aware SRT merging: merge consecutive same-speaker lines ONLY when
     // there is no real speech pause/silence gap in the original waveform between them.
@@ -170,17 +193,12 @@ export class AudioMixService {
       }
     };
 
-    const synthesizedGroups: Array<{
-      segmentIds: string[];
-      start: number;
-      end: number;
-      speaker: string;
-      speakingStyle: string;
-      explicitVolume?: number;
-      text: string;
-      filePath: string;
-      rawDurationSec: number;
-    }> = [];
+    const synthesizedGroups: Array<ScheduleGroup & { filePath: string; rawDurationSec: number }> = [];
+    const continuitySchedule = continuityMode
+      ? this.createClipScheduler(groups, origPeaks, totalDuration, speechThreshold, studio)
+      : undefined;
+    const continuityClips: ScheduledClip[] = [];
+    const lastCleanTrDubRef = new Map<string, CleanDubReference>();
     let completed = 0;
     let cursor = 0;
     let workerFailed = false;
@@ -202,16 +220,21 @@ export class AudioMixService {
           const style = grp.speakingStyle;
           const forceInst = Boolean(grp.forceInstructions);
           const speakerKey = (grp.speaker || 'konuşmacı 1').trim().toLowerCase();
-          const refPaths = speakerRefMap.get(speakerKey) || [];
-          const refSalt = this.deps.buildRefCacheSalt(speakerKey, refPaths, forceInst);
+          const { refs, refHash } = await this.deps.resolveSegmentReferences({
+            projectId: req.projectId, sourceFilePath: refSourcePath, timeline: req.segments,
+            group: grp, speakerKey, fixedRefs: speakerRefMap.get(speakerKey) || [],
+            previousDub: lastCleanTrDubRef.get(speakerKey), maxRefs: effectiveMaxRefs,
+            settings: studio.dubbing, forceInstructions: forceInst
+          });
 
-          const textKey = this.getTtsCacheKey(cacheSalt, refSalt, grp.voice, style, forceInst, studio.dubbing.maxTtsSpeed, text);
+          const textKey = this.getTtsCacheKey(cacheSalt, studio.dubbing.ttsRefMode, refHash, grp.voice, style, forceInst, studio.dubbing.maxTtsSpeed, text);
           const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
           const indexedName = textIndex[textKey];
           const indexedFile = indexedName ? path.join(cacheDir, indexedName) : '';
 
           let outFile = exactFile;
           let isCached = false;
+          let fallbackUsed = false;
 
           if (fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0) {
             outFile = exactFile;
@@ -227,11 +250,11 @@ export class AudioMixService {
             const synthesize = (instructions: string, cacheResult: boolean) => this.synthesizeTtsClip(
               exactFile, temporaryClips, cacheResult,
               (stagedFile) => this.ctx.runWithRateLimitRetry(
-                () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, stagedFile, signal, instructions, refPaths, forceInst),
+                () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, stagedFile, signal, instructions, refs, forceInst),
                 'dub', pctBefore, signal
               )
             );
-            let result: string | undefined;
+            let result: Awaited<ReturnType<AudioMixService['synthesizeTtsClip']>> | undefined;
             try {
               result = await synthesize(style, true);
             } catch (err) {
@@ -258,7 +281,7 @@ export class AudioMixService {
                 throw err;
               }
             }
-            outFile = result;
+            ({ filePath: outFile, fallbackUsed } = result);
             if (outFile === exactFile) {
               textIndex[textKey] = path.basename(outFile);
               saveTextIndex();
@@ -273,17 +296,16 @@ export class AudioMixService {
 
           const rawDurationSec = await this.ctx.probeAudioDuration(outFile);
 
-          synthesizedGroups.push({
-            segmentIds: grp.segmentIds,
-            start: grp.start,
-            end: grp.end,
-            speaker: grp.speaker,
-            speakingStyle: grp.speakingStyle,
-            explicitVolume: grp.explicitVolume,
-            text: grp.text,
-            filePath: outFile,
-            rawDurationSec
-          });
+          synthesizedGroups.push({ ...grp, filePath: outFile, rawDurationSec });
+          if (continuitySchedule) {
+            const clip = continuitySchedule(index, outFile, rawDurationSec);
+            continuityClips.push(clip);
+            if (effectiveMaxRefs > 1 && rawDurationSec > 0) {
+              await this.rememberCleanDubReference(
+                lastCleanTrDubRef, speakerKey, outFile, text, fallbackUsed, clip, workDir, temporaryClips, signal
+              );
+            }
+          }
 
           completed++;
           const pct = 6 + Math.round((completed / groups.length) * 72);
@@ -313,12 +335,14 @@ export class AudioMixService {
 
       // 3. Waveform-aware zero-overlap scheduling, natural tempo fitting & background speech ducking
       this.ctx.emitProgress('dub', 'Konuşmalar hizalanıyor ve arka plan konuşmaları dengeleniyor...', 81);
-      const scheduledClips = this.scheduleClipsWithoutOverlap(
-        synthesizedGroups,
-        origPeaks,
-        totalDuration,
-        speechThreshold
-      );
+      const scheduledClips = continuityClips;
+      if (!continuitySchedule) {
+        const schedule = this.createClipScheduler(synthesizedGroups, origPeaks, totalDuration, speechThreshold, studio);
+        for (const [index, group] of synthesizedGroups.entries()) {
+          scheduledClips.push(schedule(index, group.filePath, group.rawDurationSec));
+        }
+      }
+      scheduledClips.sort((a, b) => a.startMs - b.startMs);
       const backgroundDuckCount = scheduledClips.filter(
         (c) => c.isBackground || c.volume < 0.95
       ).length;
@@ -459,9 +483,11 @@ export class AudioMixService {
         ? req.sourceFilePath
         : cleanVocalPath || req.sourceFilePath;
     const refCap = await this.ctx.gptService.getActiveTtsReferenceCapability();
-    const effectiveMaxRefs = Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount);
+    const effectiveMaxRefs = refCap.supportsAudioReference
+      ? Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount)
+      : 0;
     const speakerRefMap =
-      refCap.supportsAudioReference && effectiveMaxRefs > 0
+      effectiveMaxRefs > 0
         ? await this.deps.prepareSpeakerReferenceClips(
             req.projectId,
             refSourcePath,
@@ -470,6 +496,7 @@ export class AudioMixService {
           )
         : new Map<string, string[]>();
     const forceRegenerate = req.forceRegenerate !== false;
+    const lastCleanTrDubRef = new Map<string, CleanDubReference>();
     const temporaryClips = new Set<string>();
 
     const indexPath = path.join(cacheDir, 'text_index.json');
@@ -514,8 +541,13 @@ export class AudioMixService {
         const forceInst = Boolean(seg.forceInstructions);
         const voice = (seg.voice || 'nova').trim();
         const speakerKey = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
-        const refPaths = speakerRefMap.get(speakerKey) || [];
-        const refSalt = this.deps.buildRefCacheSalt(speakerKey, refPaths, forceInst);
+        const { refs, refHash } = await this.deps.resolveSegmentReferences({
+          projectId: req.projectId, sourceFilePath: refSourcePath, timeline: req.segments,
+          group: { segmentIds: [seg.id], start: seg.start, end: seg.end },
+          speakerKey, fixedRefs: speakerRefMap.get(speakerKey) || [],
+          previousDub: lastCleanTrDubRef.get(speakerKey), maxRefs: effectiveMaxRefs,
+          settings: studio.dubbing, forceInstructions: forceInst
+        });
 
         const pct = Math.round(10 + (i / targets.length) * 65);
         this.ctx.emitProgress(
@@ -526,24 +558,25 @@ export class AudioMixService {
           pct
         );
 
-        const textKey = this.getTtsCacheKey(cacheSalt, refSalt, voice, style, forceInst, studio.dubbing.maxTtsSpeed, text);
+        const textKey = this.getTtsCacheKey(cacheSalt, studio.dubbing.ttsRefMode, refHash, voice, style, forceInst, studio.dubbing.maxTtsSpeed, text);
         const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
         let outFile = exactFile;
+        let fallbackUsed = false;
         const hasCached = !forceRegenerate && fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0;
 
         if (!hasCached) {
           const synthesize = (instructions: string, cacheResult: boolean) => this.synthesizeTtsClip(
             exactFile, temporaryClips, cacheResult,
             (stagedFile) => this.ctx.runWithRateLimitRetry(
-              () => this.ctx.gptService.synthesizeSpeech(text, voice, stagedFile, signal, instructions, refPaths, forceInst),
+              () => this.ctx.gptService.synthesizeSpeech(text, voice, stagedFile, signal, instructions, refs, forceInst),
               'dub', pct, signal
             )
           );
           try {
-            outFile = await synthesize(style, true);
+            ({ filePath: outFile, fallbackUsed } = await synthesize(style, true));
           } catch (err) {
             if (this.ctx.isModerationError(err) && style) {
-              outFile = await synthesize('', false);
+              ({ filePath: outFile, fallbackUsed } = await synthesize('', false));
             } else {
               throw err;
             }
@@ -624,6 +657,12 @@ export class AudioMixService {
           isBackground: segVolume <= 0.65,
           fit: { status: fitStatus, tempo: Math.round(tempo * 100) / 100, trimmedSec }
         });
+        if (studio.dubbing.ttsRefMode === 'continuity-3ref' && effectiveMaxRefs > 1) {
+          await this.rememberCleanDubReference(
+            lastCleanTrDubRef, speakerKey, outFile, text, fallbackUsed,
+            { tempo, maxDurationSec, effectiveDurationSec: fittedDur }, workDir, temporaryClips, signal
+          );
+        }
       }
 
       if (cleanVocalPath && keepOrigTargets.length > 0) {
@@ -745,7 +784,8 @@ export class AudioMixService {
 
   private getTtsCacheKey(
     providerSignature: string,
-    refSalt: string,
+    refMode: StudioSettings['dubbing']['ttsRefMode'],
+    refHash: string,
     voice: string,
     style: string,
     forceInstructions: boolean,
@@ -753,9 +793,9 @@ export class AudioMixService {
     text: string
   ): string {
     // The provider signature includes the model, configured voice and global instructions.
-    // The reference salt also accounts for settings that control which instructions are sent.
+    // The reference hash includes ordered audio and any reference transcripts.
     return crypto.createHash('md5')
-      .update(JSON.stringify(['v2', providerSignature, refSalt, voice, style.trim(), forceInstructions, maxTtsSpeed, text]))
+      .update(JSON.stringify(['v3', providerSignature, refMode, refHash, voice, style.trim(), forceInstructions, maxTtsSpeed, text]))
       .digest('hex')
       .slice(0, 16);
   }
@@ -765,15 +805,43 @@ export class AudioMixService {
     temporaryClips: Set<string>,
     cacheResult: boolean,
     synthesize: (stagedFile: string) => Promise<{ fallbackUsed: boolean }>
-  ): Promise<string> {
+  ): Promise<{ filePath: string; fallbackUsed: boolean }> {
     const stagedFile = path.join(path.dirname(cacheFile), `tmp_tts_${crypto.randomUUID()}.mp3`);
     temporaryClips.add(stagedFile);
     const { fallbackUsed } = await synthesize(stagedFile);
-    if (fallbackUsed || !cacheResult) return stagedFile;
+    if (fallbackUsed || !cacheResult) return { filePath: stagedFile, fallbackUsed };
 
     fs.renameSync(stagedFile, cacheFile);
     temporaryClips.delete(stagedFile);
-    return cacheFile;
+    return { filePath: cacheFile, fallbackUsed };
+  }
+
+  private async rememberCleanDubReference(
+    references: Map<string, CleanDubReference>,
+    speakerKey: string,
+    filePath: string,
+    text: string,
+    fallbackUsed: boolean,
+    clip: { tempo: number; maxDurationSec?: number; effectiveDurationSec?: number },
+    workDir: string,
+    temporaryClips: Set<string>,
+    signal: AbortSignal
+  ): Promise<void> {
+    if (!passesContinuityDriftGuard(
+      fallbackUsed, clip.maxDurationSec !== undefined, clip.tempo, clip.effectiveDurationSec ?? 0
+    )) return;
+
+    const [prepared] = await this.prepareMixClips(
+      [{ ...clip, startMs: 0, filePath }], workDir, temporaryClips, signal
+    );
+    if (prepared.durationSec < 1.2) {
+      this.removeTemporaryClips(new Set([prepared.filePath]));
+      return;
+    }
+    const hash = crypto.createHash('sha256').update(await fs.promises.readFile(prepared.filePath)).digest('hex');
+    const previous = references.get(speakerKey);
+    references.set(speakerKey, { path: prepared.filePath, text, hash });
+    if (previous) this.removeTemporaryClips(new Set([previous.path]));
   }
 
   private removeTemporaryClips(temporaryClips: Set<string>): void {
@@ -1190,33 +1258,13 @@ export class AudioMixService {
     return false;
   }
 
-  private scheduleClipsWithoutOverlap(
-    groups: Array<{
-      segmentIds: string[];
-      start: number;
-      end: number;
-      speaker: string;
-      speakingStyle: string;
-      explicitVolume?: number;
-      text: string;
-      filePath: string;
-      rawDurationSec: number;
-    }>,
+  private createClipScheduler(
+    groups: ScheduleGroup[],
     peaks: number[],
     totalDuration: number,
-    threshold: number
-  ): Array<{
-    segmentIds: string[];
-    startMs: number;
-    filePath: string;
-    tempo: number;
-    maxDurationSec?: number;
-    fadeInSec: number;
-    fadeOutSec: number;
-    volume: number;
-    isBackground: boolean;
-    fit: DubFitInfo;
-  }> {
+    threshold: number,
+    studio: StudioSettings
+  ): (index: number, filePath: string, rawDurationSec: number) => ScheduledClip {
     // 1. Count speaker prominence across the project so main characters are prioritized over one-off background voices
     const speakerCounts = new Map<string, number>();
     for (const g of groups) {
@@ -1266,34 +1314,20 @@ export class AudioMixService {
       }
     }
 
-    const scheduled: Array<{
-      segmentIds: string[];
-      startMs: number;
-      filePath: string;
-      tempo: number;
-      maxDurationSec?: number;
-      fadeInSec: number;
-      fadeOutSec: number;
-      volume: number;
-      isBackground: boolean;
-      fit: DubFitInfo;
-    }> = [];
-
-    const studio = ConfigService.getStudioSettings();
     const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
     const adjacentFadeSec = studio.dubbing.adjacentFadeMs / 1000;
     const bgDefaultVol = studio.speaker.autoDuckOverlap ? 0.42 : 1.0;
 
     let prevForegroundEndSec = 0;
 
-    for (let i = 0; i < groups.length; i++) {
+    return (i, filePath, rawDurationSec) => {
       const grp = groups[i];
       const overlappingBackground = isOverlappingBg[i];
       const cueBackground = isCueBg[i];
 
       const effectiveTtsDur =
-        grp.rawDurationSec > 0
-          ? Math.max(0.2, grp.rawDurationSec - 0.06)
+        rawDurationSec > 0
+          ? Math.max(0.2, rawDurationSec - 0.06)
           : Math.max(0.3, grp.end - grp.start);
 
       if (overlappingBackground) {
@@ -1313,12 +1347,13 @@ export class AudioMixService {
         const bgTrimmed = maxDurationSec
           ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
           : undefined;
-        scheduled.push({
+        return {
           segmentIds: grp.segmentIds,
           startMs: Math.max(0, Math.round(grp.start * 1000)),
-          filePath: grp.filePath,
-          tempo: Math.round(tempo * 1000) / 1000,
+          filePath,
+          tempo,
           maxDurationSec,
+          effectiveDurationSec: bgFinalDur,
           fadeInSec: 0.025,
           fadeOutSec: maxDurationSec ? adjacentFadeSec : 0.06,
           volume: bgVol,
@@ -1328,8 +1363,7 @@ export class AudioMixService {
             tempo: Math.round(tempo * 100) / 100,
             trimmedSec: bgTrimmed
           }
-        });
-        continue;
+        };
       }
 
       // Find next foreground group so background murmurs don't artificially constrain the main speaker
@@ -1397,12 +1431,14 @@ export class AudioMixService {
           ? 'sped'
           : 'fit';
 
-      scheduled.push({
+      prevForegroundEndSec = startSec + finalDur;
+      return {
         segmentIds: grp.segmentIds,
         startMs: Math.max(0, Math.round(startSec * 1000)),
-        filePath: grp.filePath,
-        tempo: Math.round(tempo * 1000) / 1000,
+        filePath,
+        tempo,
         maxDurationSec,
+        effectiveDurationSec: finalDur,
         fadeInSec,
         fadeOutSec,
         volume: finalVol,
@@ -1412,12 +1448,8 @@ export class AudioMixService {
           tempo: Math.round(tempo * 100) / 100,
           trimmedSec
         }
-      });
-
-      prevForegroundEndSec = startSec + finalDur;
-    }
-
-    return scheduled.sort((a, b) => a.startMs - b.startMs);
+      };
+    };
   }
 
   async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {

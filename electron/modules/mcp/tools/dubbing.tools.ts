@@ -488,6 +488,7 @@ async function toolRunPartialDub(context: McpToolHandlerContext, args: McpToolAr
       start: s.start,
       end: s.end,
       speaker: s.speaker,
+      originalText: s.originalText,
       translatedText: s.translatedText,
       voice: s.voice || 'nova',
       speakingStyle: s.speakingStyle,

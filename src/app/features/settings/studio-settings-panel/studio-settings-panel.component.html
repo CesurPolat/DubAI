@@ -406,6 +406,37 @@
             </div>
           </div>
 
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">TTS Referans Modu</div>
+              <div class="text-[11px] text-slate-400">
+                @switch (settings().dubbing.ttsRefMode) {
+                  @case ('per-line') { En az 2 sn temiz satırda kendi sesi, kısa satırda sabit kimlik. }
+                  @case ('continuity-3ref') { Orijinal kimlik · Önceki temiz TR dublaj (drift korumalı) · Satırın kendi sesi. }
+                  @default { Konuşmacının en temiz 1–3 orijinal klibi (varsayılan). }
+                }
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              @for (opt of [
+                { id: 'fixed', label: 'Sabit (Konuşmacı)' },
+                { id: 'per-line', label: 'Satır Bazlı (≥2sn + Fallback)' },
+                { id: 'continuity-3ref', label: '×3 Süreklilik (Kimlik + Önceki TR + Satır)' }
+              ]; track opt.id) {
+                <button
+                  (click)="updateField('dubbing', 'ttsRefMode', $any(opt.id), 'TTS referans modu')"
+                  [attr.aria-pressed]="settings().dubbing.ttsRefMode === opt.id"
+                  class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                  [ngClass]="settings().dubbing.ttsRefMode === opt.id
+                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                >
+                  {{ opt.label }}
+                </button>
+              }
+            </div>
+          </div>
+
           <!-- sendInstructionsWithRef -->
           <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
             <div>

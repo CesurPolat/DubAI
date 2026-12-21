@@ -133,6 +133,7 @@ export interface StudioTranslationSettings {
 export interface StudioDubbingSettings {
     ttsRefSource: 'uvr-vocal' | 'original';
     ttsRefClipCount: number;
+    ttsRefMode: 'fixed' | 'per-line' | 'continuity-3ref';
     sendInstructionsWithRef: boolean;
     sendRefTranscriptText: boolean;
     maxTtsSpeed: number;
@@ -191,6 +192,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     dubbing: {
         ttsRefSource: 'uvr-vocal',
         ttsRefClipCount: 3,
+        ttsRefMode: 'fixed',
         sendInstructionsWithRef: true,
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
@@ -258,6 +260,7 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
         },
         dubbing: {
             ttsRefSource: coerceEnum(dubbing.ttsRefSource, ['uvr-vocal', 'original'] as const, def.dubbing.ttsRefSource),
+            ttsRefMode: coerceEnum(dubbing.ttsRefMode, ['fixed', 'per-line', 'continuity-3ref'] as const, def.dubbing.ttsRefMode),
             ttsRefClipCount: clampNumber(dubbing.ttsRefClipCount, def.dubbing.ttsRefClipCount, 1, 3, true),
             sendInstructionsWithRef: coerceBoolean(dubbing.sendInstructionsWithRef, def.dubbing.sendInstructionsWithRef),
             sendRefTranscriptText: coerceBoolean(dubbing.sendRefTranscriptText, def.dubbing.sendRefTranscriptText),
