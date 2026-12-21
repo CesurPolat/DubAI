@@ -1,0 +1,1701 @@
+import { dialog } from 'electron';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as crypto from 'crypto';
+import { ConfigService } from '../../services/config.service';
+import type { DubbingContext } from './dubbing-context';
+import {
+  execFilePromise,
+  isKeepOriginalText,
+  type DubFitInfo,
+  type ExportVideoRequest,
+  type MediaProbeResult,
+  type PartialDubRequest,
+  type PartialDubResult,
+  type SynthesizeDubRequest,
+  type SynthesizeDubResult
+} from './dubbing.types';
+
+export interface AudioMixDeps {
+  findCachedUvrVocalPath: (projectId: string) => string | null;
+  extractWaveform: (filePath: string, maxSamples?: number, timelineSec?: number) => Promise<number[]>;
+  computeSpeechThreshold: (peaks: number[]) => number;
+  snapSegmentsToSpeechEnvelope?: (
+    segments: SynthesizeDubRequest['segments'],
+    peaks: number[],
+    totalDuration: number,
+    threshold: number
+  ) => {
+    segments: SynthesizeDubRequest['segments'];
+    snappedCount: number;
+    deltasById: Map<string, { snappedStartDelta?: number; snappedEndDelta?: number }>;
+  };
+  prepareSpeakerReferenceClips: (
+    projectId: string,
+    sourceFilePath: string | undefined,
+    segments: Array<{
+      start: number;
+      end: number;
+      speaker?: string;
+      originalText?: string;
+      translatedText: string;
+    }>,
+    maxRefsPerSpeaker: number
+  ) => Promise<Map<string, string[]>>;
+  buildRefCacheSalt: (speakerKey: string, refPaths: string[], forceInstructions?: boolean) => string;
+  inspectMedia: (filePath: string) => Promise<MediaProbeResult>;
+}
+
+export class AudioMixService {
+  constructor(private readonly ctx: DubbingContext, private readonly deps: AudioMixDeps) {}
+
+  async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
+    const rawTargets = req.segments
+      .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    if (rawTargets.length === 0) {
+      throw new Error('Dublaj üretmek için önce çevrilmiş altyazı segmentleri gerekir.');
+    }
+
+    const controller = this.ctx.beginJob();
+    const { signal } = controller;
+    this.ctx.gptService.setActiveUsageContext({
+      projectId: req.projectId,
+      projectName: req.projectName,
+      ttsOpOverride: 'tts'
+    });
+    const workDir = this.ctx.getProjectSubDir(req.projectId, 'dubs');
+    const cacheDir = this.ctx.getSharedTtsCacheDir();
+
+    const studio = ConfigService.getStudioSettings();
+    const { isFreeModel, isOpenRouter, cacheSalt } = this.ctx.gptService.getActiveTtsSignature();
+    const uvrVocalPath = this.deps.findCachedUvrVocalPath(req.projectId);
+    const cleanVocalPath =
+      uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
+    const refSourcePath =
+      studio.dubbing.ttsRefSource === 'original'
+        ? req.sourceFilePath
+        : cleanVocalPath || req.sourceFilePath;
+    const refCap = await this.ctx.gptService.getActiveTtsReferenceCapability();
+    const effectiveMaxRefs = Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount);
+    const speakerRefMap =
+      refCap.supportsAudioReference && effectiveMaxRefs > 0
+        ? await this.deps.prepareSpeakerReferenceClips(
+            req.projectId,
+            refSourcePath,
+            req.segments,
+            effectiveMaxRefs
+          )
+        : new Map<string, string[]>();
+    const concurrency = isFreeModel || isOpenRouter ? 1 : 2;
+    const paceDelayMs = isFreeModel ? 3200 : 0;
+
+    // 1. Extract/load clean vocal (if UVR exists) or original audio waveform
+    let origPeaks: number[] = [];
+    let speechThreshold = 0.12;
+    const totalDuration = Math.max(
+      req.duration || 0,
+      rawTargets[rawTargets.length - 1]?.end || 0
+    );
+
+    const waveSourcePath = cleanVocalPath || req.sourceFilePath;
+
+    if (waveSourcePath && fs.existsSync(waveSourcePath)) {
+      this.ctx.emitProgress(
+        'dub',
+        cleanVocalPath
+          ? 'UVR vokal dalga formu analiz ediliyor ve SRT hizalanıyor...'
+          : 'Orijinal ses dalga formu analiz ediliyor ve SRT hizalanıyor...',
+        3
+      );
+      try {
+        origPeaks = await this.deps.extractWaveform(waveSourcePath, 24000, totalDuration);
+        if (origPeaks.length > 0) {
+          speechThreshold = this.deps.computeSpeechThreshold(origPeaks);
+        }
+      } catch {
+        origPeaks = [];
+      }
+    }
+
+    // 1b. Pre-dub vocal waveform SRT snap: strip inflated SRT reading padding without breaking real overlaps
+    const snapResult = this.deps.snapSegmentsToSpeechEnvelope
+      ? this.deps.snapSegmentsToSpeechEnvelope(rawTargets, origPeaks, totalDuration, speechThreshold)
+      : this.snapSegmentsToSpeechEnvelope(rawTargets, origPeaks, totalDuration, speechThreshold);
+    const alignedTargets = snapResult.segments;
+
+    // 2. Smart waveform-aware SRT merging: merge consecutive same-speaker lines ONLY when
+    // there is no real speech pause/silence gap in the original waveform between them.
+    const groups = this.buildWaveformAwareUtteranceGroups(
+      alignedTargets,
+      origPeaks,
+      totalDuration,
+      speechThreshold
+    );
+
+    // Load persistent text->clip index so previously synthesized lines are never wasted
+    const indexPath = path.join(cacheDir, 'text_index.json');
+    let textIndex: Record<string, string> = {};
+    try {
+      if (fs.existsSync(indexPath)) {
+        textIndex = JSON.parse(fs.readFileSync(indexPath, 'utf-8')) as Record<string, string>;
+      }
+    } catch {
+      textIndex = {};
+    }
+    const saveTextIndex = () => {
+      try {
+        fs.writeFileSync(indexPath, JSON.stringify(textIndex), 'utf-8');
+      } catch {
+        // ignore index write errors
+      }
+    };
+
+    const synthesizedGroups: Array<{
+      segmentIds: string[];
+      start: number;
+      end: number;
+      speaker: string;
+      speakingStyle: string;
+      explicitVolume?: number;
+      text: string;
+      filePath: string;
+      rawDurationSec: number;
+    }> = [];
+    let completed = 0;
+    let cursor = 0;
+
+    try {
+      const worker = async () => {
+        while (true) {
+          await this.ctx.waitIfPaused(signal);
+          if (signal.aborted) {
+            throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+          }
+
+          const index = cursor++;
+          if (index >= groups.length) break;
+          const grp = groups[index];
+          if (!grp) break;
+          const text = grp.text;
+          const style = grp.speakingStyle;
+          const forceInst = Boolean(grp.forceInstructions);
+          const speakerKey = (grp.speaker || 'konuşmacı 1').trim().toLowerCase();
+          const refPaths = speakerRefMap.get(speakerKey) || [];
+          const refSalt = this.deps.buildRefCacheSalt(speakerKey, refPaths, forceInst);
+
+          const exactHash = crypto
+            .createHash('md5')
+            .update(`${cacheSalt}${refSalt}|${grp.voice}|${style}|${text}`)
+            .digest('hex')
+            .slice(0, 16);
+          const legacyHash = crypto
+            .createHash('md5')
+            .update(`${cacheSalt}${refSalt}|${grp.voice}|${text}`)
+            .digest('hex')
+            .slice(0, 16);
+          const textKey = crypto
+            .createHash('md5')
+            .update(`${grp.voice}${refSalt}|${text}`)
+            .digest('hex')
+            .slice(0, 16);
+
+          const exactFile = path.join(cacheDir, `clip_${exactHash}.mp3`);
+          const legacyFile = path.join(cacheDir, `clip_${legacyHash}.mp3`);
+          const indexedName = textIndex[textKey];
+          const indexedFile = indexedName ? path.join(cacheDir, indexedName) : '';
+
+          let outFile = exactFile;
+          let isCached = false;
+
+          if (fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0) {
+            outFile = exactFile;
+            isCached = true;
+          } else if (fs.existsSync(legacyFile) && fs.statSync(legacyFile).size > 0) {
+            outFile = legacyFile;
+            isCached = true;
+          } else if (indexedFile && fs.existsSync(indexedFile) && fs.statSync(indexedFile).size > 0) {
+            outFile = indexedFile;
+            isCached = true;
+          }
+
+          const pctBefore = 6 + Math.round((completed / groups.length) * 72);
+
+          if (!isCached) {
+            let synthesizedOk = false;
+            try {
+              await this.ctx.runWithRateLimitRetry(
+                () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, style, refPaths, forceInst),
+                'dub',
+                pctBefore,
+                signal
+              );
+              synthesizedOk = true;
+            } catch (err) {
+              if (this.ctx.isModerationError(err)) {
+                if (style) {
+                  try {
+                    await this.ctx.runWithRateLimitRetry(
+                      () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, outFile, signal, '', refPaths, forceInst),
+                      'dub',
+                      pctBefore,
+                      signal
+                    );
+                    synthesizedOk = true;
+                  } catch (retryErr) {
+                    if (!this.ctx.isModerationError(retryErr)) throw retryErr;
+                  }
+                }
+                if (!synthesizedOk) {
+                  console.warn(`[DubAI] İçerik filtresi nedeniyle atlandı (${grp.segmentIds.join(',')}): ${text}`);
+                  completed++;
+                  const pctSkip = 6 + Math.round((completed / groups.length) * 72);
+                  this.ctx.emitProgress(
+                    'dub',
+                    `Dublaj (${completed}/${groups.length}) — 1 konuşma filtre nedeniyle atlandı`,
+                    pctSkip
+                  );
+                  continue;
+                }
+              } else {
+                throw err;
+              }
+            }
+            textIndex[textKey] = path.basename(outFile);
+            saveTextIndex();
+            if (paceDelayMs > 0 && cursor < groups.length) {
+              await this.ctx.sleepCancellable(paceDelayMs, signal);
+            }
+          } else if (!textIndex[textKey]) {
+            textIndex[textKey] = path.basename(outFile);
+            saveTextIndex();
+          }
+
+          const rawDurationSec = await this.ctx.probeAudioDuration(outFile);
+
+          synthesizedGroups.push({
+            segmentIds: grp.segmentIds,
+            start: grp.start,
+            end: grp.end,
+            speaker: grp.speaker,
+            speakingStyle: grp.speakingStyle,
+            explicitVolume: grp.explicitVolume,
+            text: grp.text,
+            filePath: outFile,
+            rawDurationSec
+          });
+
+          completed++;
+          const pct = 6 + Math.round((completed / groups.length) * 72);
+          this.ctx.emitProgress(
+            'dub',
+            `Dublaj sesleri sentezleniyor (${completed}/${groups.length}${isCached ? ' • önbellek' : ''})...`,
+            pct
+          );
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(concurrency, groups.length) }, () => worker()));
+
+      if (signal.aborted) {
+        throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+      }
+
+      synthesizedGroups.sort((a, b) => a.start - b.start);
+
+      // 3. Waveform-aware zero-overlap scheduling, natural tempo fitting & background speech ducking
+      this.ctx.emitProgress('dub', 'Konuşmalar hizalanıyor ve arka plan konuşmaları dengeleniyor...', 81);
+      const scheduledClips = this.scheduleClipsWithoutOverlap(
+        synthesizedGroups,
+        origPeaks,
+        totalDuration,
+        speechThreshold
+      );
+      const backgroundDuckCount = scheduledClips.filter(
+        (c) => c.isBackground || c.volume < 0.95
+      ).length;
+      const fitBySegmentId: Record<string, DubFitInfo> = {};
+      for (const clip of scheduledClips) {
+        for (const sid of clip.segmentIds) {
+          const snapDelta = snapResult.deltasById.get(sid);
+          fitBySegmentId[sid] = {
+            ...clip.fit,
+            ...(snapDelta ? snapDelta : {})
+          };
+        }
+      }
+
+      // 3b. Restore original vocal audio for [ORİJİNAL] segments when UVR removed them from the instrumental track
+      if (cleanVocalPath) {
+        const keepOrigSegs = req.segments.filter(
+          (s) => isKeepOriginalText(s.translatedText) && s.end - s.start >= 0.08
+        );
+        for (const seg of keepOrigSegs) {
+          if (signal.aborted) break;
+          const clipStart = Math.max(0, seg.start - 0.04);
+          const clipDur = Math.max(0.12, seg.end - clipStart + 0.1);
+          const keepHash = crypto
+            .createHash('md5')
+            .update(`origkeep|${cleanVocalPath}|${clipStart.toFixed(2)}|${clipDur.toFixed(2)}`)
+            .digest('hex')
+            .slice(0, 12);
+          const keepFile = path.join(workDir, `keep_orig_${keepHash}.mp3`);
+          if (!fs.existsSync(keepFile) || fs.statSync(keepFile).size < 256) {
+            try {
+              await execFilePromise(
+                'ffmpeg',
+                [
+                  '-y',
+                  '-ss',
+                  clipStart.toFixed(3),
+                  '-i',
+                  cleanVocalPath,
+                  '-t',
+                  clipDur.toFixed(3),
+                  '-map',
+                  '0:a:0',
+                  '-vn',
+                  '-ar',
+                  '44100',
+                  '-ac',
+                  '2',
+                  '-c:a',
+                  'libmp3lame',
+                  '-b:a',
+                  '192k',
+                  keepFile
+                ],
+                { maxBuffer: 10 * 1024 * 1024 }
+              );
+            } catch {
+              continue;
+            }
+          }
+          if (fs.existsSync(keepFile) && fs.statSync(keepFile).size >= 256) {
+            scheduledClips.push({
+              segmentIds: [seg.id],
+              startMs: Math.round(clipStart * 1000),
+              filePath: keepFile,
+              tempo: 1,
+              effectiveDurSec: clipDur,
+              fadeInSec: 0.025,
+              fadeOutSec: 0.05,
+              volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0,
+              isBackground: false,
+              fit: { status: 'fit', tempo: 1 }
+            });
+          }
+        }
+        scheduledClips.sort((a, b) => a.startMs - b.startMs);
+      }
+
+      this.ctx.emitProgress('dub', 'Dublaj kanalı zaman kodlarına miksleniyor...', 85);
+      const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}.mp3`);
+      await this.mixSegmentsIntoTrack(scheduledClips, dubTrackPath, workDir, signal);
+
+      this.ctx.emitProgress('dub', 'Dublaj kanalı hazır.', 100);
+      return {
+        dubTrackPath,
+        synthesizedIds: synthesizedGroups.flatMap((g) => g.segmentIds),
+        groupCount: synthesizedGroups.length,
+        backgroundDuckCount,
+        snappedCount: snapResult.snappedCount,
+        fitBySegmentId
+      };
+    } finally {
+      this.ctx.endJob(controller);
+    }
+  }
+
+  async synthesizePartialDub(req: PartialDubRequest): Promise<PartialDubResult> {
+    const targetIdSet = new Set(req.targetSegmentIds || []);
+    const allSorted = req.segments
+      .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+
+    const targets = allSorted.filter((s) => targetIdSet.has(s.id));
+    const keepOrigTargets = req.segments.filter(
+      (s) => targetIdSet.has(s.id) && isKeepOriginalText(s.translatedText) && s.end - s.start >= 0.08
+    );
+    if (targets.length === 0 && keepOrigTargets.length === 0) {
+      throw new Error('Kısmi dublaj için çevrilmiş en az bir segment seçilmelidir.');
+    }
+
+    const controller = this.ctx.beginJob();
+    const { signal } = controller;
+    this.ctx.gptService.setActiveUsageContext({
+      projectId: req.projectId,
+      projectName: req.projectName,
+      ttsOpOverride: 'tts'
+    });
+    const workDir = this.ctx.getProjectSubDir(req.projectId, 'dubs');
+    const cacheDir = this.ctx.getSharedTtsCacheDir();
+    const studio = ConfigService.getStudioSettings();
+    const { isFreeModel, cacheSalt } = this.ctx.gptService.getActiveTtsSignature();
+    const uvrVocalPath = this.deps.findCachedUvrVocalPath(req.projectId);
+    const cleanVocalPath =
+      uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
+    const refSourcePath =
+      studio.dubbing.ttsRefSource === 'original'
+        ? req.sourceFilePath
+        : cleanVocalPath || req.sourceFilePath;
+    const refCap = await this.ctx.gptService.getActiveTtsReferenceCapability();
+    const effectiveMaxRefs = Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount);
+    const speakerRefMap =
+      refCap.supportsAudioReference && effectiveMaxRefs > 0
+        ? await this.deps.prepareSpeakerReferenceClips(
+            req.projectId,
+            refSourcePath,
+            req.segments,
+            effectiveMaxRefs
+          )
+        : new Map<string, string[]>();
+    const forceRegenerate = req.forceRegenerate !== false;
+
+    const indexPath = path.join(cacheDir, 'text_index.json');
+    let textIndex: Record<string, string> = {};
+    try {
+      if (fs.existsSync(indexPath)) {
+        textIndex = JSON.parse(fs.readFileSync(indexPath, 'utf-8')) as Record<string, string>;
+      }
+    } catch {
+      textIndex = {};
+    }
+
+    const scheduledClips: Array<{
+      segmentId: string;
+      startMs: number;
+      muteStartSec: number;
+      muteEndSec: number;
+      filePath: string;
+      tempo: number;
+      maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
+      volume: number;
+      isBackground: boolean;
+      fit: DubFitInfo;
+    }> = [];
+
+    try {
+      const totalDuration = Math.max(
+        req.duration || 0,
+        allSorted[allSorted.length - 1]?.end || 0
+      );
+
+      for (let i = 0; i < targets.length; i++) {
+        if (signal.aborted) {
+          throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+        }
+
+        const seg = targets[i];
+        const text = seg.translatedText.trim();
+        const style = (seg.speakingStyle || '').trim();
+        const forceInst = Boolean(seg.forceInstructions);
+        const voice = (seg.voice || 'nova').trim();
+        const speakerKey = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
+        const refPaths = speakerRefMap.get(speakerKey) || [];
+        const refSalt = this.deps.buildRefCacheSalt(speakerKey, refPaths, forceInst);
+
+        const pct = Math.round(10 + (i / targets.length) * 65);
+        this.ctx.emitProgress(
+          'dub',
+          targets.length === 1
+            ? `Seçili replik dublajlanıyor (${seg.speaker || 'Konuşmacı'})...`
+            : `Seçili replikler dublajlanıyor (${i + 1}/${targets.length})...`,
+          pct
+        );
+
+        const exactHash = crypto
+          .createHash('md5')
+          .update(`${cacheSalt}${refSalt}|${voice}|${style}|${text}`)
+          .digest('hex')
+          .slice(0, 16);
+        const textKey = crypto
+          .createHash('md5')
+          .update(`${voice}${refSalt}|${text}`)
+          .digest('hex')
+          .slice(0, 16);
+
+        const outFile = path.join(cacheDir, `clip_${exactHash}.mp3`);
+        const hasCached = !forceRegenerate && fs.existsSync(outFile) && fs.statSync(outFile).size > 0;
+
+        if (!hasCached) {
+          let synthesizedOk = false;
+          try {
+            await this.ctx.runWithRateLimitRetry(
+              () => this.ctx.gptService.synthesizeSpeech(text, voice, outFile, signal, style, refPaths, forceInst),
+              'dub',
+              pct,
+              signal
+            );
+            synthesizedOk = true;
+          } catch (err) {
+            if (this.ctx.isModerationError(err) && style) {
+              await this.ctx.runWithRateLimitRetry(
+                () => this.ctx.gptService.synthesizeSpeech(text, voice, outFile, signal, '', refPaths, forceInst),
+                'dub',
+                pct,
+                signal
+              );
+              synthesizedOk = true;
+            } else {
+              throw err;
+            }
+          }
+
+          if (synthesizedOk) {
+            textIndex[textKey] = path.basename(outFile);
+            try {
+              fs.writeFileSync(indexPath, JSON.stringify(textIndex), 'utf-8');
+            } catch {
+              // ignore
+            }
+          }
+
+          if (isFreeModel && i + 1 < targets.length) {
+            await this.ctx.sleepCancellable(2200, signal);
+          }
+        }
+
+        const rawDurationSec = await this.ctx.probeAudioDuration(outFile);
+        const allIdx = allSorted.findIndex((s) => s.id === seg.id);
+        const nextSeg = allIdx >= 0 && allIdx + 1 < allSorted.length ? allSorted[allIdx + 1] : null;
+        const slotDur = Math.max(0.4, seg.end - seg.start);
+        const hardSlotDur = nextSeg
+          ? Math.max(slotDur, Math.min(slotDur + 1.1, nextSeg.start - seg.start - 0.06))
+          : Math.max(slotDur, Math.min(slotDur + 1.5, totalDuration - seg.start + 1.0));
+
+        const effectiveDur = Math.max(0.25, rawDurationSec - 0.08);
+        const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
+        const partialMaxTempo = maxTtsSpeed === 1.42 ? 1.38 : maxTtsSpeed;
+        const adjacentFadeSec = studio.dubbing.adjacentFadeMs / 1000;
+        let tempo = 1.0;
+        let maxDurationSec: number | undefined;
+
+        if (effectiveDur > hardSlotDur * 1.04) {
+          tempo = Math.min(partialMaxTempo, Math.max(1.02, effectiveDur / hardSlotDur));
+          if (effectiveDur / tempo > hardSlotDur + 0.05) {
+            maxDurationSec = Math.max(0.35, hardSlotDur);
+          }
+        }
+
+        const fittedDur = maxDurationSec ?? effectiveDur / tempo;
+        const segVolume =
+          typeof seg.volume === 'number' && Number.isFinite(seg.volume)
+            ? Math.min(1.5, Math.max(0.15, seg.volume))
+            : 1.0;
+        const tightNext = Boolean(nextSeg && nextSeg.start - (seg.start + fittedDur) < 0.16);
+        const fadeOutSec = maxDurationSec || tightNext ? adjacentFadeSec : 0.045;
+        const trimmedSec = maxDurationSec
+          ? Math.max(0, Math.round((effectiveDur / tempo - maxDurationSec) * 100) / 100)
+          : undefined;
+        const fitStatus: DubFitInfo['status'] = maxDurationSec
+          ? 'clipped'
+          : tempo > 1.25
+            ? 'sped'
+            : 'fit';
+
+        const muteStartSec = Math.max(0, seg.start - 0.03);
+        const muteEndSec = Math.max(
+          seg.end + 0.04,
+          Math.min(
+            nextSeg ? Math.max(seg.end, nextSeg.start - 0.04) : seg.start + fittedDur + 0.08,
+            seg.start + Math.max(slotDur, fittedDur) + 0.04
+          )
+        );
+
+        scheduledClips.push({
+          segmentId: seg.id,
+          startMs: Math.max(0, Math.round(seg.start * 1000)),
+          muteStartSec,
+          muteEndSec,
+          filePath: outFile,
+          tempo,
+          maxDurationSec,
+          effectiveDurSec: fittedDur,
+          fadeInSec: 0.02,
+          fadeOutSec,
+          volume: segVolume,
+          isBackground: segVolume <= 0.65,
+          fit: { status: fitStatus, tempo: Math.round(tempo * 100) / 100, trimmedSec }
+        });
+      }
+
+      if (cleanVocalPath && keepOrigTargets.length > 0) {
+        for (const seg of keepOrigTargets) {
+          if (signal.aborted) break;
+          const clipStart = Math.max(0, seg.start - 0.04);
+          const clipDur = Math.max(0.12, seg.end - clipStart + 0.1);
+          const keepHash = crypto
+            .createHash('md5')
+            .update(`origkeep|${cleanVocalPath}|${clipStart.toFixed(2)}|${clipDur.toFixed(2)}`)
+            .digest('hex')
+            .slice(0, 12);
+          const keepFile = path.join(workDir, `keep_orig_${keepHash}.mp3`);
+          if (!fs.existsSync(keepFile) || fs.statSync(keepFile).size < 256) {
+            try {
+              await execFilePromise(
+                'ffmpeg',
+                [
+                  '-y',
+                  '-ss',
+                  clipStart.toFixed(3),
+                  '-i',
+                  cleanVocalPath,
+                  '-t',
+                  clipDur.toFixed(3),
+                  '-map',
+                  '0:a:0',
+                  '-vn',
+                  '-ar',
+                  '44100',
+                  '-ac',
+                  '2',
+                  '-c:a',
+                  'libmp3lame',
+                  '-b:a',
+                  '192k',
+                  keepFile
+                ],
+                { maxBuffer: 10 * 1024 * 1024 }
+              );
+            } catch {
+              continue;
+            }
+          }
+          if (fs.existsSync(keepFile) && fs.statSync(keepFile).size >= 256) {
+            scheduledClips.push({
+              segmentId: seg.id,
+              startMs: Math.round(clipStart * 1000),
+              muteStartSec: Math.max(0, seg.start - 0.03),
+              muteEndSec: seg.end + 0.06,
+              filePath: keepFile,
+              tempo: 1,
+              effectiveDurSec: clipDur,
+              fadeInSec: 0.025,
+              fadeOutSec: 0.05,
+              volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0,
+              isBackground: false,
+              fit: { status: 'fit', tempo: 1 }
+            });
+          }
+        }
+      }
+
+      if (signal.aborted) {
+        throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+      }
+
+      const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}.mp3`);
+      const canPatchExisting = Boolean(
+        req.existingDubTrackPath &&
+          fs.existsSync(req.existingDubTrackPath) &&
+          fs.statSync(req.existingDubTrackPath).size > 1024
+      );
+
+      if (canPatchExisting && req.existingDubTrackPath) {
+        this.ctx.emitProgress('dub', 'Mevcut dublaj kanalında sadece seçili replik değiştiriliyor...', 85);
+        await this.patchDubTrackWithClips(
+          req.existingDubTrackPath,
+          scheduledClips,
+          dubTrackPath,
+          workDir,
+          signal
+        );
+      } else {
+        this.ctx.emitProgress('dub', 'Kısmi dublaj kanalı oluşturuluyor...', 85);
+        await this.mixSegmentsIntoTrack(scheduledClips, dubTrackPath, workDir, signal);
+      }
+
+      this.ctx.emitProgress('dub', 'Kısmi dublaj tamamlandı.', 100);
+      const fitBySegmentId: Record<string, DubFitInfo> = {};
+      for (const c of scheduledClips) {
+        fitBySegmentId[c.segmentId] = c.fit;
+      }
+      return {
+        dubTrackPath,
+        synthesizedIds: scheduledClips.map((c) => c.segmentId),
+        patchedExisting: canPatchExisting,
+        fitBySegmentId
+      };
+    } finally {
+      this.ctx.endJob(controller);
+    }
+  }
+
+  private async patchDubTrackWithClips(
+    existingDubTrackPath: string,
+    clips: Array<{
+      startMs: number;
+      muteStartSec: number;
+      muteEndSec: number;
+      filePath: string;
+      tempo?: number;
+      maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
+      volume?: number;
+    }>,
+    outputPath: string,
+    workDir: string,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const args: string[] = ['-y', '-i', existingDubTrackPath];
+    const filterLines: string[] = [];
+
+    // Mute only the exact replaced segment time windows on the existing dub track
+    const muteExpr = clips
+      .map((c) => `between(t,${c.muteStartSec.toFixed(3)},${c.muteEndSec.toFixed(3)})`)
+      .join('+');
+    filterLines.push(`[0:a]volume=0:enable='${muteExpr}'[base]`);
+
+    const labels: string[] = ['[base]'];
+    clips.forEach((clip, idx) => {
+      const inputIdx = idx + 1;
+      args.push('-i', clip.filePath);
+
+      const chain: string[] = [
+        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
+        'areverse',
+        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
+        'areverse'
+      ];
+      if (clip.tempo && clip.tempo > 1.01) {
+        const clampedTempo = Math.min(2.0, Math.max(0.5, clip.tempo));
+        chain.push(`atempo=${clampedTempo.toFixed(3)}`);
+      }
+      if (clip.maxDurationSec && clip.maxDurationSec > 0.15) {
+        const dur = clip.maxDurationSec;
+        chain.push(`atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS`);
+      }
+      const clipDur = clip.maxDurationSec ?? clip.effectiveDurSec ?? 0;
+      const fadeIn = Math.min(clip.fadeInSec ?? 0.018, clipDur > 0 ? clipDur * 0.2 : 0.025);
+      if (fadeIn >= 0.008) {
+        chain.push(`afade=t=in:st=0:d=${fadeIn.toFixed(3)}:curve=qsin`);
+      }
+      if (clipDur > 0.18) {
+        const fadeOut = Math.min(clip.fadeOutSec ?? 0.045, clipDur * 0.25);
+        const fadeStart = Math.max(0, clipDur - fadeOut);
+        if (fadeOut >= 0.012) {
+          chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeOut.toFixed(3)}:curve=qsin`);
+        }
+      }
+      if (clip.volume !== undefined && Math.abs(clip.volume - 1) > 0.02) {
+        chain.push(`volume=${clip.volume.toFixed(2)}`);
+      }
+      if (clip.startMs > 0) {
+        chain.push(`adelay=${clip.startMs}|${clip.startMs}`);
+      }
+
+      filterLines.push(`[${inputIdx}:a]${chain.join(',')}[p${idx}]`);
+      labels.push(`[p${idx}]`);
+    });
+
+    filterLines.push(
+      `${labels.join('')}amix=inputs=${labels.length}:duration=longest:dropout_transition=0:normalize=0,aresample=44100[out]`
+    );
+
+    const scriptPath = path.join(workDir, `filter_patch_${Date.now()}.txt`);
+    fs.writeFileSync(scriptPath, filterLines.join(';\n'), 'utf-8');
+    args.push('-filter_complex_script', scriptPath, '-map', '[out]', '-c:a', 'libmp3lame', '-b:a', '192k', outputPath);
+
+    try {
+      await this.ctx.runFfmpegSimple(args, signal);
+    } finally {
+      try {
+        if (fs.existsSync(scriptPath)) fs.unlinkSync(scriptPath);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private hasSilenceGapInWaveform(
+    peaks: number[],
+    totalDuration: number,
+    fromSec: number,
+    toSec: number,
+    threshold: number,
+    minSilenceSec: number
+  ): boolean {
+    if (peaks.length === 0 || totalDuration <= 0 || toSec <= fromSec) return false;
+    const secPerBucket = totalDuration / peaks.length;
+    const startIdx = Math.max(0, Math.floor((fromSec / totalDuration) * peaks.length));
+    const endIdx = Math.min(peaks.length - 1, Math.ceil((toSec / totalDuration) * peaks.length));
+
+    let quietRun = 0;
+    let maxQuietRun = 0;
+    for (let i = startIdx; i <= endIdx; i++) {
+      if (peaks[i] < threshold) {
+        quietRun++;
+        if (quietRun > maxQuietRun) maxQuietRun = quietRun;
+      } else {
+        quietRun = 0;
+      }
+    }
+    return maxQuietRun * secPerBucket >= minSilenceSec;
+  }
+
+  private findSilenceAllowanceAfter(
+    peaks: number[],
+    totalDuration: number,
+    afterSec: number,
+    hardLimitSec: number,
+    threshold: number
+  ): number {
+    if (hardLimitSec <= afterSec) return afterSec;
+    if (peaks.length === 0 || totalDuration <= 0) {
+      return Math.min(hardLimitSec, afterSec + 0.75);
+    }
+
+    const secPerBucket = totalDuration / peaks.length;
+    const startIdx = Math.max(0, Math.floor((afterSec / totalDuration) * peaks.length));
+    const limitIdx = Math.min(peaks.length - 1, Math.floor((hardLimitSec / totalDuration) * peaks.length));
+
+    // Allow extending into trailing silence until a sustained new speech burst (~150ms) appears
+    let speechRun = 0;
+    const speechBurstBuckets = Math.max(2, Math.round(0.15 / secPerBucket));
+
+    for (let i = startIdx; i <= limitIdx; i++) {
+      if (peaks[i] >= threshold) {
+        speechRun++;
+        if (speechRun >= speechBurstBuckets) {
+          const burstStartSec = (i - speechRun) * secPerBucket;
+          return Math.max(afterSec, burstStartSec - 0.04);
+        }
+      } else {
+        speechRun = 0;
+      }
+    }
+    return hardLimitSec;
+  }
+
+  private snapSegmentsToSpeechEnvelope(
+    segments: SynthesizeDubRequest['segments'],
+    peaks: number[],
+    totalDuration: number,
+    threshold: number
+  ): {
+    segments: SynthesizeDubRequest['segments'];
+    snappedCount: number;
+    deltasById: Map<string, { snappedStartDelta?: number; snappedEndDelta?: number }>;
+  } {
+    const deltasById = new Map<string, { snappedStartDelta?: number; snappedEndDelta?: number }>();
+    if (!peaks.length || totalDuration <= 0) {
+      return { segments, snappedCount: 0, deltasById };
+    }
+
+    const uvrSettings = ConfigService.getStudioSettings().uvr;
+    const leadPadSec = uvrSettings.snapLeadPaddingMs / 1000;
+    const tailPadSec = uvrSettings.snapTailPaddingMs / 1000;
+    const minSafeDurationSec = uvrSettings.snapMinSafeDurationSec;
+
+    const secPerBucket = totalDuration / peaks.length;
+    let snappedCount = 0;
+    const snapped = segments.map((seg) => {
+      const rawDur = seg.end - seg.start;
+      if (rawDur < 0.7) return seg;
+
+      const sIdx = Math.max(0, Math.min(peaks.length - 1, Math.floor((seg.start / totalDuration) * peaks.length)));
+      const eIdx = Math.max(sIdx, Math.min(peaks.length - 1, Math.ceil((seg.end / totalDuration) * peaks.length)));
+
+      let firstActive = -1;
+      let lastActive = -1;
+      for (let i = sIdx; i <= eIdx; i++) {
+        if (peaks[i] >= threshold) {
+          if (firstActive === -1) firstActive = i;
+          lastActive = i;
+        }
+      }
+      if (firstActive === -1 || lastActive <= firstActive) return seg;
+
+      const speechStartSec = firstActive * secPerBucket;
+      const speechEndSec = (lastActive + 1) * secPerBucket;
+
+      let newStart = seg.start;
+      let newEnd = seg.end;
+
+      const leadSilence = speechStartSec - seg.start;
+      if (leadSilence > 0.14 && leadSilence <= 0.65) {
+        newStart = Math.min(seg.end - minSafeDurationSec, Math.max(seg.start, speechStartSec - leadPadSec));
+      }
+
+      const tailSilence = seg.end - speechEndSec;
+      if (tailSilence > 0.22) {
+        newEnd = Math.max(newStart + minSafeDurationSec, Math.min(seg.end, speechEndSec + tailPadSec));
+      }
+
+      const startDelta = Math.round((newStart - seg.start) * 100) / 100;
+      const endDelta = Math.round((newEnd - seg.end) * 100) / 100;
+      if (Math.abs(startDelta) >= 0.08 || Math.abs(endDelta) >= 0.12) {
+        snappedCount++;
+        deltasById.set(seg.id, {
+          ...(Math.abs(startDelta) >= 0.08 ? { snappedStartDelta: startDelta } : {}),
+          ...(Math.abs(endDelta) >= 0.12 ? { snappedEndDelta: endDelta } : {})
+        });
+        return { ...seg, start: newStart, end: newEnd };
+      }
+      return seg;
+    });
+
+    return { segments: snapped, snappedCount, deltasById };
+  }
+
+  private buildWaveformAwareUtteranceGroups(
+    segments: SynthesizeDubRequest['segments'],
+    peaks: number[],
+    totalDuration: number,
+    threshold: number
+  ): Array<{
+    segmentIds: string[];
+    start: number;
+    end: number;
+    speaker: string;
+    voice: string;
+    speakingStyle: string;
+    forceInstructions?: boolean;
+    explicitVolume?: number;
+    text: string;
+  }> {
+    const groups: Array<{
+      segmentIds: string[];
+      start: number;
+      end: number;
+      speaker: string;
+      speakerKey: string;
+      voice: string;
+      speakingStyle: string;
+      forceInstructions?: boolean;
+      explicitVolume?: number;
+      text: string;
+    }> = [];
+
+    for (const seg of segments) {
+      const text = seg.translatedText.trim();
+      if (!text) continue;
+
+      const speakerKey = (seg.speaker || '').trim().toLowerCase();
+      const style = (seg.speakingStyle || '').trim();
+      const prev = groups[groups.length - 1];
+
+      let canMerge = false;
+      if (prev) {
+        const sameVoice = prev.voice === seg.voice;
+        const isGenericSpeaker = !speakerKey || /^konuşmacı\s*1?$/i.test(speakerKey);
+        const sameIdentifiedSpeaker = !isGenericSpeaker && prev.speakerKey === speakerKey;
+        const startsWithDialogueDash = /^[-–—]\s*/.test(text);
+        const gap = seg.start - prev.end;
+        const combinedDuration = Math.max(prev.end, seg.end) - prev.start;
+        const combinedLength = prev.text.length + 1 + text.length;
+        const prevEndsSentence = /[.!?…]$/.test(prev.text);
+
+        // STRICT speaker guard:
+        // - Never merge different identified speakers
+        // - Never merge across a dialogue dash ("- ...")
+        // - If character analysis wasn't run (generic speaker), only merge clear mid-sentence continuations
+        const speakerAllowsMerge = sameIdentifiedSpeaker || (isGenericSpeaker && !prevEndsSentence);
+
+        const maxGap = prevEndsSentence ? 0.3 : 0.65;
+        const prevVol = prev.explicitVolume ?? 1.0;
+        const curVol = typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0;
+        const sameVolume = Math.abs(prevVol - curVol) <= 0.08;
+        if (
+          sameVoice &&
+          sameVolume &&
+          speakerAllowsMerge &&
+          !startsWithDialogueDash &&
+          gap >= -0.05 &&
+          gap <= maxGap &&
+          combinedDuration <= 14 &&
+          combinedLength <= 280
+        ) {
+          // Waveform check: never merge across a real speech silence gap (>= 300ms)
+          const hasPauseInWave = this.hasSilenceGapInWaveform(
+            peaks,
+            totalDuration,
+            Math.max(0, prev.end - 0.08),
+            seg.start + 0.08,
+            threshold,
+            0.3
+          );
+          if (!hasPauseInWave) {
+            canMerge = true;
+          }
+        }
+      }
+
+      if (canMerge && prev) {
+        prev.segmentIds.push(seg.id);
+        prev.end = Math.max(prev.end, seg.end);
+        prev.text = `${prev.text} ${text}`.replace(/\s+/g, ' ').trim();
+        if (!prev.speakingStyle && style) {
+          prev.speakingStyle = style;
+        }
+        if (seg.forceInstructions) {
+          prev.forceInstructions = true;
+        }
+      } else {
+        groups.push({
+          segmentIds: [seg.id],
+          start: seg.start,
+          end: Math.max(seg.start + 0.25, seg.end),
+          speaker: (seg.speaker || '').trim(),
+          speakerKey,
+          voice: seg.voice,
+          speakingStyle: style,
+          forceInstructions: Boolean(seg.forceInstructions),
+          explicitVolume:
+            typeof seg.volume === 'number' && Number.isFinite(seg.volume)
+              ? Math.min(1.5, Math.max(0.15, seg.volume))
+              : undefined,
+          text
+        });
+      }
+    }
+
+    return groups.map(({ speakerKey: _s, ...rest }) => rest);
+  }
+
+  private isLikelyBackgroundCue(speaker: string, style: string, text: string): boolean {
+    const sp = (speaker || '').toLowerCase();
+    const st = (style || '').toLowerCase();
+    const tx = (text || '').trim();
+    if (
+      /\b(kalabalık|kalabalik|arka plan|arkaplan|radyo|spiker|anons|dış ses|dis ses|fısıltı|fisilti|köylü|koylu|kalabalık|crowd|background|radio|tv|announcer|whisper|chatter|murmur|distant|pa system|passerby)\b/i.test(
+        sp
+      )
+    ) {
+      return true;
+    }
+    if (/\b(whisper|quietly|softly|distant|background|mutter|murmur|faintly)\b/i.test(st)) {
+      return true;
+    }
+    if (/^[\[(].*[\])]$/.test(tx)) {
+      return true;
+    }
+    return false;
+  }
+
+  private scheduleClipsWithoutOverlap(
+    groups: Array<{
+      segmentIds: string[];
+      start: number;
+      end: number;
+      speaker: string;
+      speakingStyle: string;
+      explicitVolume?: number;
+      text: string;
+      filePath: string;
+      rawDurationSec: number;
+    }>,
+    peaks: number[],
+    totalDuration: number,
+    threshold: number
+  ): Array<{
+    segmentIds: string[];
+    startMs: number;
+    filePath: string;
+    tempo: number;
+    maxDurationSec?: number;
+    effectiveDurSec: number;
+    fadeInSec: number;
+    fadeOutSec: number;
+    volume: number;
+    isBackground: boolean;
+    fit: DubFitInfo;
+  }> {
+    // 1. Count speaker prominence across the project so main characters are prioritized over one-off background voices
+    const speakerCounts = new Map<string, number>();
+    for (const g of groups) {
+      const key = g.speaker.trim().toLowerCase();
+      if (key) {
+        speakerCounts.set(key, (speakerCounts.get(key) || 0) + 1);
+      }
+    }
+
+    // 2. Detect genuinely overlapping speech pairs and classify the secondary voice as background
+    const isOverlappingBg = new Array<boolean>(groups.length).fill(false);
+    const isCueBg = groups.map((g) => this.isLikelyBackgroundCue(g.speaker, g.speakingStyle, g.text));
+
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = i + 1; j < groups.length; j++) {
+        const a = groups[i];
+        const b = groups[j];
+        if (b.start >= a.end - 0.1) break; // sorted by start
+
+        const overlapSec = Math.min(a.end, b.end) - Math.max(a.start, b.start);
+        const sameSpeaker =
+          a.speaker.trim().toLowerCase() !== '' &&
+          a.speaker.trim().toLowerCase() === b.speaker.trim().toLowerCase();
+
+        if (overlapSec >= 0.35 && !sameSpeaker) {
+          // Decide which of the two overlapping lines is the background speech
+          if (isCueBg[i] && !isCueBg[j]) {
+            isOverlappingBg[i] = true;
+          } else if (isCueBg[j] && !isCueBg[i]) {
+            isOverlappingBg[j] = true;
+          } else {
+            const countA = speakerCounts.get(a.speaker.trim().toLowerCase()) || 1;
+            const countB = speakerCounts.get(b.speaker.trim().toLowerCase()) || 1;
+            const durA = a.end - a.start;
+            const durB = b.end - b.start;
+
+            // Score foreground priority: speaker prominence + duration + started-earlier lead
+            const scoreA = countA * 2 + durA + 0.5;
+            const scoreB = countB * 2 + durB;
+            if (scoreA >= scoreB) {
+              isOverlappingBg[j] = true;
+            } else {
+              isOverlappingBg[i] = true;
+            }
+          }
+        }
+      }
+    }
+
+    const scheduled: Array<{
+      segmentIds: string[];
+      startMs: number;
+      filePath: string;
+      tempo: number;
+      maxDurationSec?: number;
+      effectiveDurSec: number;
+      fadeInSec: number;
+      fadeOutSec: number;
+      volume: number;
+      isBackground: boolean;
+      fit: DubFitInfo;
+    }> = [];
+
+    const studio = ConfigService.getStudioSettings();
+    const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
+    const adjacentFadeSec = studio.dubbing.adjacentFadeMs / 1000;
+    const bgDefaultVol = studio.speaker.autoDuckOverlap ? 0.42 : 1.0;
+
+    let prevForegroundEndSec = 0;
+
+    for (let i = 0; i < groups.length; i++) {
+      const grp = groups[i];
+      const overlappingBackground = isOverlappingBg[i];
+      const cueBackground = isCueBg[i];
+
+      const effectiveTtsDur =
+        grp.rawDurationSec > 0
+          ? Math.max(0.2, grp.rawDurationSec - 0.06)
+          : Math.max(0.3, grp.end - grp.start);
+
+      if (overlappingBackground) {
+        // Overlapping background speech: play at its true simultaneous timestamp with ducked volume (0.42)
+        // and cinema background EQ so it never drowns out the foreground speaker or shifts main dialogue
+        const slotDur = Math.max(0.35, grp.end - grp.start + 0.35);
+        let tempo = 1;
+        let maxDurationSec: number | undefined;
+        if (effectiveTtsDur > slotDur * 1.05) {
+          tempo = Math.min(Math.min(1.35, maxTtsSpeed), Math.max(1.02, effectiveTtsDur / slotDur));
+          if (effectiveTtsDur / tempo > slotDur + 0.15) {
+            maxDurationSec = slotDur + 0.1;
+          }
+        }
+        const bgVol = grp.explicitVolume !== undefined ? grp.explicitVolume : bgDefaultVol;
+        const bgFinalDur = maxDurationSec ?? effectiveTtsDur / tempo;
+        const bgTrimmed = maxDurationSec
+          ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
+          : undefined;
+        scheduled.push({
+          segmentIds: grp.segmentIds,
+          startMs: Math.max(0, Math.round(grp.start * 1000)),
+          filePath: grp.filePath,
+          tempo: Math.round(tempo * 1000) / 1000,
+          maxDurationSec,
+          effectiveDurSec: bgFinalDur,
+          fadeInSec: 0.025,
+          fadeOutSec: maxDurationSec ? adjacentFadeSec : 0.06,
+          volume: bgVol,
+          isBackground: true,
+          fit: {
+            status: maxDurationSec ? 'clipped' : tempo > 1.25 ? 'sped' : 'fit',
+            tempo: Math.round(tempo * 100) / 100,
+            trimmedSec: bgTrimmed
+          }
+        });
+        continue;
+      }
+
+      // Find next foreground group so background murmurs don't artificially constrain the main speaker
+      let nextFgGrp: (typeof groups)[number] | undefined;
+      for (let k = i + 1; k < groups.length; k++) {
+        if (!isOverlappingBg[k]) {
+          nextFgGrp = groups[k];
+          break;
+        }
+      }
+
+      // Never start before the previous foreground dubbed clip has finished (+ 50ms breathing room)
+      const startSec = Math.max(grp.start, prevForegroundEndSec > 0 ? prevForegroundEndSec + 0.05 : 0);
+
+      // Hard ceiling before the next foreground group starts (leave 70ms clean separation)
+      const hardCeilingSec = nextFgGrp
+        ? Math.max(startSec + 0.3, nextFgGrp.start - 0.07)
+        : Math.max(totalDuration + 2, startSec + effectiveTtsDur);
+
+      // Check waveform for trailing silence after grp.end so we don't needlessly speed up or cut off
+      const silenceEndSec = this.findSilenceAllowanceAfter(
+        peaks,
+        totalDuration,
+        grp.end,
+        Math.min(hardCeilingSec, grp.end + 1.4),
+        threshold
+      );
+      const preferredEndSec = Math.max(grp.end, silenceEndSec);
+      const preferredSlotDur = Math.max(0.3, preferredEndSec - startSec);
+      const hardSlotDur = Math.max(0.3, hardCeilingSec - startSec);
+
+      let tempo = 1;
+      let maxDurationSec: number | undefined;
+      let finalDur = effectiveTtsDur;
+      const softMaxTempo = Math.min(1.38, maxTtsSpeed);
+      const softSlotFactor = Math.min(1.35, maxTtsSpeed);
+
+      if (effectiveTtsDur <= preferredSlotDur) {
+        tempo = 1;
+        finalDur = effectiveTtsDur;
+      } else if (effectiveTtsDur <= hardSlotDur * softSlotFactor) {
+        const targetDur = Math.min(hardSlotDur, Math.max(preferredSlotDur, effectiveTtsDur / 1.18));
+        tempo = Math.min(softMaxTempo, Math.max(1.02, effectiveTtsDur / targetDur));
+        finalDur = effectiveTtsDur / tempo;
+      } else {
+        tempo = maxTtsSpeed;
+        finalDur = Math.min(hardSlotDur, effectiveTtsDur / tempo);
+        if (effectiveTtsDur / tempo > hardSlotDur + 0.04) {
+          maxDurationSec = hardSlotDur;
+        }
+      }
+
+      const tightPrev = prevForegroundEndSec > 0 && startSec - prevForegroundEndSec < 0.15;
+      const tightNext = Boolean(nextFgGrp && nextFgGrp.start - (startSec + finalDur) < 0.16);
+      const fadeInSec = tightPrev ? 0.025 : 0.018;
+      const fadeOutSec = maxDurationSec || tightNext ? adjacentFadeSec : 0.045;
+      const finalVol =
+        grp.explicitVolume !== undefined ? grp.explicitVolume : cueBackground ? 0.68 : 1.0;
+      const trimmedSec = maxDurationSec
+        ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
+        : undefined;
+      const fitStatus: DubFitInfo['status'] = maxDurationSec
+        ? 'clipped'
+        : tempo > 1.25
+          ? 'sped'
+          : 'fit';
+
+      scheduled.push({
+        segmentIds: grp.segmentIds,
+        startMs: Math.max(0, Math.round(startSec * 1000)),
+        filePath: grp.filePath,
+        tempo: Math.round(tempo * 1000) / 1000,
+        maxDurationSec,
+        effectiveDurSec: finalDur,
+        fadeInSec,
+        fadeOutSec,
+        volume: finalVol,
+        isBackground: cueBackground || finalVol <= 0.65,
+        fit: {
+          status: fitStatus,
+          tempo: Math.round(tempo * 100) / 100,
+          trimmedSec
+        }
+      });
+
+      prevForegroundEndSec = startSec + finalDur;
+    }
+
+    return scheduled.sort((a, b) => a.startMs - b.startMs);
+  }
+
+  async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {
+    if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
+      throw new Error('Kaynak video dosyası bulunamadı.');
+    }
+    if (req.mixMode === 'instrumental') {
+      if (!req.instrumentalPath || !fs.existsSync(req.instrumentalPath)) {
+        throw new Error('Arka plan müziği dışa aktarımı için önce UVR adımını çalıştırmalısınız.');
+      }
+    } else if (req.mixMode === 'vocal') {
+      if (!req.vocalPath || !fs.existsSync(req.vocalPath)) {
+        throw new Error('Vokal kanalı dışa aktarımı için önce UVR adımını çalıştırmalısınız.');
+      }
+    } else if (req.mixMode !== 'original' && (!req.dubTrackPath || !fs.existsSync(req.dubTrackPath))) {
+      throw new Error('Dışa aktarmak için önce dublaj kanalını üretmelisiniz.');
+    }
+
+    const baseDir = this.ctx.getProjectSubDir(req.projectId, 'exports');
+    const safeName = (req.defaultFileName || 'dubai_export').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const saveResult = await dialog.showSaveDialog({
+      title: 'Dublajlı Videoyu Kaydet',
+      defaultPath: path.join(baseDir, `${safeName}_dubbed.mp4`),
+      filters: [{ name: 'MP4 Video', extensions: ['mp4'] }]
+    });
+
+    if (saveResult.canceled || !saveResult.filePath) {
+      return null;
+    }
+
+    const probe = await this.deps.inspectMedia(req.sourceFilePath);
+    const outPath = saveResult.filePath;
+    const useGpu = Boolean(ConfigService.get('useGpu'));
+    const videoArgs =
+      probe.videoCodec === 'h264'
+        ? ['-c:v', 'copy']
+        : useGpu
+          ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '22', '-pix_fmt', 'yuv420p']
+          : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p'];
+
+    let args: string[];
+    if (req.mixMode === 'original') {
+      args = [
+        '-y',
+        '-i',
+        req.sourceFilePath,
+        '-map',
+        '0:v:0',
+        ...(probe.hasAudio ? ['-map', '0:a:0'] : []),
+        ...videoArgs,
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        outPath
+      ];
+    } else if (req.mixMode === 'vocal') {
+      args = [
+        '-y',
+        '-i',
+        req.sourceFilePath,
+        '-i',
+        req.vocalPath!,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        ...videoArgs,
+        '-af',
+        'apad',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        outPath
+      ];
+    } else if (req.mixMode === 'instrumental') {
+      args = [
+        '-y',
+        '-i',
+        req.sourceFilePath,
+        '-i',
+        req.instrumentalPath!,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        ...videoArgs,
+        '-af',
+        'apad',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        outPath
+      ];
+    } else if (req.mixMode === 'dubbed' || !probe.hasAudio) {
+      args = [
+        '-y',
+        '-i',
+        req.sourceFilePath,
+        '-i',
+        req.dubTrackPath,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        ...videoArgs,
+        // Pad short dialogue with silence so -shortest stops at the video end.
+        '-af',
+        'apad',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        outPath
+      ];
+    } else if (req.instrumentalPath && fs.existsSync(req.instrumentalPath)) {
+      // Studio-grade mix: UVR Instrumental (music + SFX, zero original vocals) + Dubbed track
+      args = [
+        '-y',
+        '-i',
+        req.sourceFilePath,
+        '-i',
+        req.instrumentalPath,
+        '-i',
+        req.dubTrackPath,
+        '-filter_complex',
+        '[1:a]volume=0.9[inst];[2:a]volume=1.0[dub];[inst][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]',
+        '-map',
+        '0:v:0',
+        '-map',
+        '[aout]',
+        ...videoArgs,
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        outPath
+      ];
+    } else {
+      args = [
+        '-y',
+        '-i',
+        req.sourceFilePath,
+        '-i',
+        req.dubTrackPath,
+        '-filter_complex',
+        '[0:a]volume=0.22[orig];[1:a]volume=1.0[dub];[orig][dub]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]',
+        '-map',
+        '0:v:0',
+        '-map',
+        '[aout]',
+        ...videoArgs,
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        outPath
+      ];
+    }
+
+    this.ctx.emitProgress('export', 'Dublajlı video dışa aktarılıyor...', 5);
+    await this.ctx.runFfmpegWithProgress(args, probe.duration, 'export', 'Dublajlı video dışa aktarılıyor...');
+    this.ctx.emitProgress('export', 'Video dışa aktarıldı.', 100);
+    return outPath;
+  }
+
+  private async mixSegmentsIntoTrack(
+    clips: Array<{
+      startMs: number;
+      filePath: string;
+      tempo?: number;
+      maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
+      volume?: number;
+      isBackground?: boolean;
+    }>,
+    outputPath: string,
+    workDir: string,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (clips.length === 0) {
+      throw new Error('Mikslenecek ses klibi yok.');
+    }
+
+    const chunkSize = 35;
+    if (clips.length <= chunkSize) {
+      this.ctx.emitProgress('dub', 'Dublaj kanalı birleştiriliyor...', 90);
+      await this.runAmixChunk(clips, outputPath, workDir, 'final', false, signal);
+      return;
+    }
+
+    const totalChunks = Math.ceil(clips.length / chunkSize);
+    const chunkFiles: Array<{
+      startMs: number;
+      filePath: string;
+      tempo?: number;
+      maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
+      volume?: number;
+      isBackground?: boolean;
+    }> = [];
+
+    for (let i = 0; i < clips.length; i += chunkSize) {
+      if (signal?.aborted) {
+        throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+      }
+      const chunkIdx = Math.floor(i / chunkSize) + 1;
+      const pct = 85 + Math.round((chunkIdx / (totalChunks + 1)) * 11);
+      this.ctx.emitProgress('dub', `Dublaj miksleniyor (parça ${chunkIdx}/${totalChunks})...`, pct);
+
+      const slice = clips.slice(i, i + chunkSize);
+      const chunkBaseMs = slice[0].startMs;
+      // Use relative offsets inside each chunk so FFmpeg doesn't encode minutes of leading silence
+      const relativeSlice = slice.map((c) => ({
+        startMs: Math.max(0, c.startMs - chunkBaseMs),
+        filePath: c.filePath,
+        tempo: c.tempo,
+        maxDurationSec: c.maxDurationSec,
+        effectiveDurSec: c.effectiveDurSec,
+        fadeInSec: c.fadeInSec,
+        fadeOutSec: c.fadeOutSec,
+        volume: c.volume,
+        isBackground: c.isBackground
+      }));
+      const chunkOut = path.join(workDir, `chunk_${i}.wav`);
+      await this.runAmixChunk(relativeSlice, chunkOut, workDir, `chunk_${i}`, true, signal);
+      chunkFiles.push({ startMs: chunkBaseMs, filePath: chunkOut });
+    }
+
+    this.ctx.emitProgress('dub', 'Final dublaj kanalı oluşturuluyor...', 96);
+    await this.runAmixChunk(chunkFiles, outputPath, workDir, 'final_merge', false, signal);
+
+    // Clean up temporary WAV chunks
+    for (const c of chunkFiles) {
+      try {
+        if (fs.existsSync(c.filePath)) fs.unlinkSync(c.filePath);
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+  }
+
+  private async runAmixChunk(
+    clips: Array<{
+      startMs: number;
+      filePath: string;
+      tempo?: number;
+      maxDurationSec?: number;
+      effectiveDurSec?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
+      volume?: number;
+      isBackground?: boolean;
+    }>,
+    outputPath: string,
+    workDir: string,
+    tag: string,
+    asWav: boolean,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const args: string[] = ['-y'];
+    const filterLines: string[] = [];
+    const labels: string[] = [];
+    const isFinalMerge = tag === 'final_merge';
+
+    clips.forEach((clip, idx) => {
+      args.push('-i', clip.filePath);
+      const chain: string[] = [];
+
+      // Trim dead leading & trailing silence from individual TTS clips (not merged WAV chunks)
+      if (!isFinalMerge) {
+        chain.push(
+          'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
+          'areverse',
+          'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
+          'areverse'
+        );
+      }
+
+      if (clip.tempo && clip.tempo > 1.01) {
+        const clampedTempo = Math.min(2.0, Math.max(0.5, clip.tempo));
+        chain.push(`atempo=${clampedTempo.toFixed(3)}`);
+      }
+
+      if (clip.maxDurationSec && clip.maxDurationSec > 0.15) {
+        const dur = clip.maxDurationSec;
+        chain.push(`atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS`);
+      }
+
+      if (!isFinalMerge) {
+        const clipDur = clip.maxDurationSec ?? clip.effectiveDurSec ?? 0;
+        const fadeIn = Math.min(clip.fadeInSec ?? 0.018, clipDur > 0 ? clipDur * 0.2 : 0.025);
+        if (fadeIn >= 0.008) {
+          chain.push(`afade=t=in:st=0:d=${fadeIn.toFixed(3)}:curve=qsin`);
+        }
+        if (clipDur > 0.18) {
+          const fadeOut = Math.min(clip.fadeOutSec ?? 0.045, clipDur * 0.25);
+          const fadeStart = Math.max(0, clipDur - fadeOut);
+          if (fadeOut >= 0.012) {
+            chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeOut.toFixed(3)}:curve=qsin`);
+          }
+        }
+      }
+
+      if (clip.isBackground && !isFinalMerge) {
+        // Subtle cinema background depth EQ so overlapping background voices sit behind the lead voice
+        chain.push('highpass=f=180,lowpass=f=4800');
+      }
+
+      if (clip.volume !== undefined && Math.abs(clip.volume - 1) > 0.02) {
+        chain.push(`volume=${clip.volume.toFixed(2)}`);
+      }
+
+      if (clip.startMs > 0) {
+        chain.push(`adelay=${clip.startMs}|${clip.startMs}`);
+      }
+
+      if (chain.length > 0) {
+        filterLines.push(`[${idx}:a]${chain.join(',')}[a${idx}]`);
+        labels.push(`[a${idx}]`);
+      } else {
+        labels.push(`[${idx}:a]`);
+      }
+    });
+
+    if (clips.length === 1) {
+      if (filterLines.length > 0) {
+        const scriptPath = path.join(workDir, `filter_${tag}.txt`);
+        fs.writeFileSync(scriptPath, `${filterLines.join(';\n')}`, 'utf-8');
+        args.push('-filter_complex_script', scriptPath, '-map', labels[0]);
+      }
+    } else {
+      filterLines.push(
+        `${labels.join('')}amix=inputs=${clips.length}:duration=longest:dropout_transition=0:normalize=0,aresample=44100[out]`
+      );
+      const scriptPath = path.join(workDir, `filter_${tag}.txt`);
+      fs.writeFileSync(scriptPath, filterLines.join(';\n'), 'utf-8');
+      args.push('-filter_complex_script', scriptPath, '-map', '[out]');
+    }
+
+    if (asWav) {
+      args.push('-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2', outputPath);
+    } else {
+      args.push('-c:a', 'libmp3lame', '-b:a', '192k', outputPath);
+    }
+
+    await this.ctx.runFfmpegSimple(args, signal);
+  }
+}

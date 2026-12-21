@@ -1,0 +1,990 @@
+import { dialog } from 'electron';
+import { execFile, spawn } from 'child_process';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { ConfigService } from '../../services/config.service';
+import type { DubbingContext } from './dubbing-context';
+import {
+  BROWSER_FRIENDLY_AUDIO,
+  BROWSER_FRIENDLY_VIDEO,
+  TEXT_SUBTITLE_CODECS,
+  execFilePromise,
+  isKeepOriginalText,
+  isNonVerbalVocalization,
+  type EmbeddedSubtitleTrack,
+  type ExportSrtRequest,
+  type MediaProbeResult,
+  type SeparateVocalsRequest,
+  type SeparateVocalsResult,
+  type SnapSegmentsToVocalRequest,
+  type SnapSegmentsToVocalResult,
+  type SubtitleSegmentDTO,
+  type SynthesizeDubRequest
+} from './dubbing.types';
+
+export class UvrVocalService {
+  constructor(private readonly ctx: DubbingContext) {}
+
+  public async extractWaveform(filePath: string, maxSamples = 120000, timelineSec = 0): Promise<number[]> {
+    if (!filePath || !fs.existsSync(filePath)) {
+      return [];
+    }
+
+    const stat = fs.statSync(filePath);
+    const clampedMax = Math.max(400, Math.min(180000, Math.round(maxSamples)));
+    const cacheKey = crypto
+      .createHash('sha1')
+      .update(`v4|${timelineSec}|${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}|${clampedMax}`)
+      .digest('hex');
+    const cachePath = path.join(this.ctx.getWaveformCacheDir(), `${cacheKey}.json`);
+
+    if (fs.existsSync(cachePath)) {
+      try {
+        const cached = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as number[];
+        if (Array.isArray(cached) && cached.length > 0) {
+          return cached;
+        }
+      } catch {
+        // Recompute if cache file is corrupted
+      }
+    }
+
+    // Stream mono 8kHz signed 16-bit PCM from FFmpeg and compute 10ms peak buckets on the fly
+    const sampleRate = 8000;
+    const samplesPerChunk = 80; // 10ms per raw peak bucket
+    const rawPeaks: number[] = [];
+
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-i',
+          filePath,
+          '-map',
+          '0:a:0',
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          String(sampleRate),
+          '-f',
+          's16le',
+          'pipe:1'
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] }
+      );
+
+      let leftover: Buffer | null = null;
+      let bucketMax = 0;
+      let bucketCount = 0;
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        const buf = leftover ? Buffer.concat([leftover, chunk]) : chunk;
+        const evenLen = buf.length - (buf.length % 2);
+        leftover = evenLen < buf.length ? buf.subarray(evenLen) : null;
+
+        for (let i = 0; i < evenLen; i += 2) {
+          const sample = Math.abs(buf.readInt16LE(i));
+          if (sample > bucketMax) bucketMax = sample;
+          bucketCount++;
+          if (bucketCount >= samplesPerChunk) {
+            rawPeaks.push(bucketMax / 32768);
+            bucketMax = 0;
+            bucketCount = 0;
+          }
+        }
+      });
+
+      child.on('error', (err) => reject(err));
+      child.on('close', (code) => {
+        if (bucketCount > 0) {
+          rawPeaks.push(bucketMax / 32768);
+        }
+        if (code === 0 || rawPeaks.length > 0) {
+          resolve();
+        } else {
+          reject(new Error(`FFmpeg waveform extraction exited with code ${code}`));
+        }
+      });
+    });
+
+    if (rawPeaks.length === 0) {
+      return [];
+    }
+
+    // Preserve the 10 ms time scale when dialogue ends before the video.
+    if (Number.isFinite(timelineSec) && timelineSec > 0) {
+      const buckets = Math.round(timelineSec * sampleRate / samplesPerChunk);
+      const previous = rawPeaks.length;
+      rawPeaks.length = buckets;
+      if (buckets > previous) rawPeaks.fill(0, previous);
+    }
+
+    // Downsample to clampedMax while preserving local maxima (speech bursts stay sharp)
+    let result: number[];
+    if (rawPeaks.length <= clampedMax) {
+      result = rawPeaks;
+    } else {
+      result = new Array<number>(clampedMax);
+      const step = rawPeaks.length / clampedMax;
+      for (let i = 0; i < clampedMax; i++) {
+        const start = Math.floor(i * step);
+        const end = Math.min(rawPeaks.length, Math.max(start + 1, Math.floor((i + 1) * step)));
+        let peak = 0;
+        for (let j = start; j < end; j++) {
+          if (rawPeaks[j] > peak) peak = rawPeaks[j];
+        }
+        result[i] = peak;
+      }
+    }
+
+    // Normalize relative to 98th-percentile-ish max so quiet videos are still readable
+    let maxPeak = 0;
+    for (let i = 0; i < result.length; i++) {
+      if (result[i] > maxPeak) maxPeak = result[i];
+    }
+    const norm = maxPeak > 0.01 ? 1 / maxPeak : 1;
+    const normalized = result.map((v) => Math.min(1, Math.round(v * norm * 1000) / 1000));
+
+    try {
+      fs.writeFileSync(cachePath, JSON.stringify(normalized), 'utf-8');
+    } catch {
+      // Ignore cache write errors
+    }
+
+    return normalized;
+  }
+
+  public async inspectMedia(filePath: string): Promise<MediaProbeResult> {
+    if (!filePath || !fs.existsSync(filePath)) {
+      throw new Error('Medya dosyası diskte bulunamadı.');
+    }
+
+    const stat = fs.statSync(filePath);
+    let stdout = '';
+    try {
+      const res = await execFilePromise(
+        'ffprobe',
+        ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
+        { encoding: 'utf-8', maxBuffer: 15 * 1024 * 1024 }
+      );
+      stdout = res.stdout;
+    } catch (err) {
+      const stderr = String((err as { stderr?: string })?.stderr || '').trim();
+      if (
+        stderr.includes('EBML header parsing failed') ||
+        stderr.includes('Invalid data found')
+      ) {
+        throw new Error(
+          `Bu video dosyası bozuk veya henüz tam indirilmemiş (ör. tamamlanmamış torrent/indirme): ${path.basename(filePath)}`
+        );
+      }
+      throw new Error(
+        `Medya analiz edilemedi (${path.basename(filePath)}): ${stderr || (err instanceof Error ? err.message : 'Bilinmeyen ffprobe hatası')}`
+      );
+    }
+
+    const parsed = JSON.parse(stdout) as {
+      format?: { duration?: string };
+      streams?: Array<{
+        index: number;
+        codec_type?: string;
+        codec_name?: string;
+        width?: number;
+        height?: number;
+        tags?: Record<string, string>;
+      }>;
+    };
+
+    const streams = parsed.streams || [];
+    const videoStream = streams.find((s) => s.codec_type === 'video');
+    const audioStream = streams.find((s) => s.codec_type === 'audio');
+    const subtitleStreams = streams.filter((s) => s.codec_type === 'subtitle');
+
+    const duration = Number(parsed.format?.duration) || 0;
+    const resolution =
+      videoStream?.width && videoStream?.height
+        ? `${videoStream.width}×${videoStream.height}`
+        : videoStream
+          ? 'Video'
+          : 'Audio';
+
+    const subtitleTracks: EmbeddedSubtitleTrack[] = subtitleStreams.map((s, idx) => {
+      const codec = (s.codec_name || 'unknown').toLowerCase();
+      const lang = s.tags?.['language'] || s.tags?.['LANGUAGE'] || 'und';
+      const title = s.tags?.['title'] || s.tags?.['TITLE'] || `Altyazı Kanalı ${idx + 1}`;
+      return {
+        streamIndex: s.index,
+        codec,
+        language: lang,
+        title,
+        isTextBased: TEXT_SUBTITLE_CODECS.has(codec)
+      };
+    });
+
+    return {
+      filePath,
+      fileName: path.basename(filePath),
+      fileSize: stat.size,
+      duration: Math.round(duration * 10) / 10,
+      resolution,
+      videoCodec: (videoStream?.codec_name || '').toLowerCase(),
+      audioCodec: (audioStream?.codec_name || '').toLowerCase(),
+      hasVideo: Boolean(videoStream),
+      hasAudio: Boolean(audioStream),
+      subtitleTracks
+    };
+  }
+
+  public async preparePreview(filePath: string, projectId: string): Promise<string> {
+    const probe = await this.inspectMedia(filePath);
+    const ext = path.extname(filePath).toLowerCase();
+
+    const isContainerFriendly = ext === '.mp4' || ext === '.webm' || ext === '.mp3' || ext === '.wav';
+    const isVideoFriendly = !probe.hasVideo || BROWSER_FRIENDLY_VIDEO.has(probe.videoCodec);
+    const isAudioFriendly = !probe.hasAudio || BROWSER_FRIENDLY_AUDIO.has(probe.audioCodec);
+
+    if (isContainerFriendly && isVideoFriendly && isAudioFriendly) {
+      return filePath;
+    }
+
+    const stat = fs.statSync(filePath);
+    const hash = crypto
+      .createHash('md5')
+      .update(`${filePath}:${stat.size}:${stat.mtimeMs}`)
+      .digest('hex')
+      .slice(0, 12);
+
+    const previewDir = this.ctx.getProjectSubDir(projectId, 'preview');
+    const previewPath = path.join(previewDir, `preview_${hash}.mp4`);
+
+    if (fs.existsSync(previewPath) && fs.statSync(previewPath).size > 0) {
+      return previewPath;
+    }
+
+    const useGpu = Boolean(ConfigService.get('useGpu'));
+    const buildPreviewArgs = (useNvenc: boolean): string[] => {
+      const a: string[] = ['-y', '-i', filePath];
+      if (probe.hasVideo) {
+        a.push('-map', '0:v:0');
+        if (probe.videoCodec === 'h264') {
+          a.push('-c:v', 'copy');
+        } else if (useNvenc) {
+          a.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '26', '-pix_fmt', 'yuv420p');
+        } else {
+          a.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p');
+        }
+      }
+      if (probe.hasAudio) {
+        a.push('-map', '0:a:0', '-c:a', 'aac', '-b:a', '128k', '-ac', '2');
+      }
+      a.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', previewPath);
+      return a;
+    };
+
+    this.ctx.emitProgress('preview', 'MKV önizleme için hazırlanıyor...', 5);
+    try {
+      await this.ctx.runFfmpegWithProgress(
+        buildPreviewArgs(useGpu && probe.videoCodec !== 'h264'),
+        probe.duration,
+        'preview',
+        useGpu && probe.videoCodec !== 'h264'
+          ? 'MKV önizleme hazırlanıyor (GPU NVENC)...'
+          : 'MKV önizleme hazırlanıyor...'
+      );
+    } catch (err) {
+      if (useGpu && probe.videoCodec !== 'h264') {
+        await this.ctx.runFfmpegWithProgress(
+          buildPreviewArgs(false),
+          probe.duration,
+          'preview',
+          'MKV önizleme hazırlanıyor (CPU fallback)...'
+        );
+      } else {
+        throw err;
+      }
+    }
+    this.ctx.emitProgress('preview', 'Önizleme hazır.', 100);
+    return previewPath;
+  }
+
+  public async extractSubtitleTrack(filePath: string, streamIndex: number): Promise<SubtitleSegmentDTO[]> {
+    this.ctx.emitProgress('subtitle', 'MKV gömülü altyazı çıkarılıyor...', 35);
+    const { stdout } = await execFilePromise(
+      'ffmpeg',
+      ['-v', 'error', '-i', filePath, '-map', `0:${streamIndex}`, '-f', 'srt', 'pipe:1'],
+      { encoding: 'utf-8', maxBuffer: 25 * 1024 * 1024 }
+    );
+    const segments = this.ctx.parseSrt(stdout);
+    this.ctx.emitProgress('subtitle', `${segments.length} altyazı segmenti çıkarıldı.`, 100);
+    return segments;
+  }
+
+  public async importSrtFile(filePath?: string): Promise<SubtitleSegmentDTO[] | null> {
+    let targetPath = filePath;
+    if (!targetPath) {
+      const picked = dialog.showOpenDialogSync({
+        properties: ['openFile'],
+        filters: [{ name: 'Altyazı Dosyaları', extensions: ['srt'] }]
+      })?.[0];
+      if (!picked) return null;
+      targetPath = picked;
+    }
+
+    const raw = fs.readFileSync(targetPath, 'utf-8');
+    return this.ctx.parseSrt(raw);
+  }
+
+  public async exportSrtFile(req: ExportSrtRequest): Promise<string | null> {
+    const baseDir = req.projectId
+      ? this.ctx.getProjectSubDir(req.projectId, 'exports')
+      : this.ctx.getVideosRoot();
+    const safeName = (req.defaultFileName || 'subtitles').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const saveResult = await dialog.showSaveDialog({
+      title: 'SRT Altyazı Dosyasını Kaydet',
+      defaultPath: path.join(baseDir, `${safeName}.srt`),
+      filters: [{ name: 'SubRip Altyazı (*.srt)', extensions: ['srt'] }]
+    });
+
+    if (saveResult.canceled || !saveResult.filePath) {
+      return null;
+    }
+
+    fs.writeFileSync(saveResult.filePath, req.content, 'utf-8');
+    return saveResult.filePath;
+  }
+
+  public async separateVocals(req: SeparateVocalsRequest): Promise<SeparateVocalsResult> {
+    if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
+      throw new Error('UVR için kaynak medya dosyası bulunamadı.');
+    }
+
+    const uvrModel = (ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx').trim();
+    const uvrMode = ConfigService.getStudioSettings().uvr.mode;
+    const effectiveSpeechRanges = uvrMode === 'full' ? undefined : req.speechRanges;
+    const stat = fs.statSync(req.sourceFilePath);
+    const rangesFingerprint =
+      effectiveSpeechRanges && effectiveSpeechRanges.length > 0
+        ? `sel:${crypto
+            .createHash('md5')
+            .update(
+              effectiveSpeechRanges
+                .map((r) => `${Math.round(r.start * 10)}-${Math.round(r.end * 10)}`)
+                .join(',')
+            )
+            .digest('hex')
+            .slice(0, 12)}`
+        : 'full';
+    const cacheKey = crypto
+      .createHash('md5')
+      .update(`${req.sourceFilePath}:${stat.size}:${stat.mtimeMs}:${uvrModel}:${rangesFingerprint}`)
+      .digest('hex')
+      .slice(0, 14);
+
+    const workDir = this.ctx.getProjectSubDir(req.projectId, 'uvr');
+    const finalInstPath = path.join(workDir, `uvr_${cacheKey}_instrumental.mp3`);
+    const finalVocalPath = path.join(workDir, `uvr_${cacheKey}_vocals.mp3`);
+
+    if (
+      fs.existsSync(finalInstPath) &&
+      fs.statSync(finalInstPath).size > 0 &&
+      fs.existsSync(finalVocalPath) &&
+      fs.statSync(finalVocalPath).size > 0
+    ) {
+      this.ctx.emitProgress('uvr', 'UVR arka plan ve vokal kanalları önbellekten yüklendi.', 100);
+      return { instrumentalPath: finalInstPath, vocalPath: finalVocalPath };
+    }
+
+    const uvrCmd = await this.resolveUvrCommand();
+    if (!uvrCmd) {
+      throw new Error(
+        'UVR CLI (audio-separator) kurulu değil. Ayarlar > Sistem Bağımlılıkları bölümünden "Kur" butonuna basarak kurabilirsiniz.'
+      );
+    }
+
+    const controller = this.ctx.beginJob();
+    const { signal } = controller;
+    const tmpDir = path.join(workDir, `uvr_tmp_${cacheKey}`);
+    const modelsDir = path.join(this.ctx.getBaseWorkRoot(), '_uvr_models');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.mkdirSync(modelsDir, { recursive: true });
+
+    const extractedWav = path.join(tmpDir, 'source_audio.wav');
+
+    try {
+      this.ctx.emitProgress('uvr', 'UVR: Videodan ses çıkarılıyor...', 8);
+      await this.ctx.runFfmpegSimple(
+        ['-y', '-i', req.sourceFilePath, '-map', '0:a:0', '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', extractedWav],
+        signal
+      );
+
+      if (signal.aborted) {
+        throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+      }
+
+      const totalDur = await this.ctx.probeAudioDuration(extractedWav);
+      const zones =
+        effectiveSpeechRanges && effectiveSpeechRanges.length > 0 && totalDur > 0
+          ? this.mergeSpeechZones(effectiveSpeechRanges, totalDur, 0.5, 1.6)
+          : [];
+      const speechTotalSec = zones.reduce((acc, z) => acc + (z.end - z.start), 0);
+      const coverageRatio = totalDur > 0 ? speechTotalSec / totalDur : 1;
+
+      // Use selective speech-zone UVR when dialogue covers < 88% of the video
+      let useSelective = zones.length > 0 && coverageRatio < 0.88;
+      let uvrInputWav = extractedWav;
+      const speechOnlyWav = path.join(tmpDir, 'speech_only.wav');
+      const manifestPath = path.join(tmpDir, 'zones_manifest.json');
+      const processedPct = Math.max(1, Math.min(100, Math.round(coverageRatio * 100)));
+
+      if (useSelective) {
+        this.ctx.emitProgress(
+          'uvr',
+          `UVR: Sadece konuşma bölgeleri seçiliyor (%${processedPct} • ${zones.length} bölge)...`,
+          16
+        );
+        const packPy = `
+import sys, json, numpy as np, soundfile as sf
+req = json.loads(sys.stdin.read())
+data, sr = sf.read(req['src'], dtype='float32', always_2d=True)
+total = data.shape[0]
+guard = int(0.15 * sr)
+silence = np.zeros((guard, data.shape[1]), dtype=np.float32)
+parts = []
+manifest = []
+cursor = 0
+for z in req['zones']:
+    s = max(0, min(total, int(round(z['start'] * sr))))
+    e = max(s, min(total, int(round(z['end'] * sr))))
+    if e - s < int(0.1 * sr):
+        continue
+    parts.append(data[s:e])
+    manifest.append({'origStart': s, 'origEnd': e, 'packedStart': cursor, 'packedEnd': cursor + (e - s)})
+    cursor += (e - s)
+    parts.append(silence)
+    cursor += guard
+if not parts:
+    sys.exit(2)
+packed = np.concatenate(parts, axis=0)
+sf.write(req['out'], packed, sr, subtype='PCM_16')
+with open(req['manifest'], 'w', encoding='utf-8') as f:
+    json.dump({'sr': sr, 'zones': manifest}, f)
+`;
+        const packedOk = await this.runPythonInline(
+          packPy,
+          { src: extractedWav, out: speechOnlyWav, manifest: manifestPath, zones },
+          signal
+        );
+        if (packedOk && fs.existsSync(speechOnlyWav) && fs.existsSync(manifestPath)) {
+          uvrInputWav = speechOnlyWav;
+        } else {
+          useSelective = false;
+        }
+      }
+
+      const useGpu = Boolean(ConfigService.get('useGpu'));
+      this.ctx.emitProgress(
+        'uvr',
+        useSelective
+          ? `UVR: Konuşma bölgeleri ayrıştırılıyor (%${processedPct} • ${uvrModel}${useGpu ? ' • GPU' : ' • CPU'})...`
+          : `UVR: Arka plan ayrıştırılıyor (${uvrModel}${useGpu ? ' • GPU' : ' • CPU'})...`,
+        24
+      );
+
+      const uvrOutDir = path.join(tmpDir, 'uvr_out');
+      fs.mkdirSync(uvrOutDir, { recursive: true });
+      const uvrArgs = [
+        ...uvrCmd.prefixArgs,
+        uvrInputWav,
+        '--output_dir',
+        uvrOutDir,
+        '--output_format',
+        useSelective ? 'wav' : 'mp3',
+        '--model_file_dir',
+        modelsDir,
+        '--model_filename',
+        uvrModel,
+        ...(useGpu ? ['--use_autocast'] : [])
+      ];
+
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(uvrCmd.cmd, uvrArgs, { windowsHide: true });
+        this.ctx.activeChildProcess = child;
+        let outputTail = '';
+        let fakePct = 24;
+
+        const onAbort = () => {
+          if (!child.killed) child.kill('SIGTERM');
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+
+        const handleOutput = (chunk: Buffer) => {
+          const text = chunk.toString('utf-8');
+          outputTail = (outputTail + text).slice(-1500);
+          const pctMatch = text.match(/(\d{1,3})%/);
+          if (pctMatch) {
+            const rawPct = Math.min(100, Number(pctMatch[1]));
+            const mapped = 24 + Math.round(rawPct * 0.64);
+            this.ctx.emitProgress('uvr', `UVR: Arka plan ayrıştırılıyor (${rawPct}%)...`, mapped);
+          } else if (fakePct < 86) {
+            fakePct = Math.min(86, fakePct + 1);
+            this.ctx.emitProgress('uvr', `UVR: Model çalışıyor (${uvrModel})...`, fakePct);
+          }
+        };
+
+        child.stdout.on('data', handleOutput);
+        child.stderr.on('data', handleOutput);
+
+        child.on('error', (err) => {
+          signal.removeEventListener('abort', onAbort);
+          if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
+          reject(err);
+        });
+
+        child.on('close', (code) => {
+          signal.removeEventListener('abort', onAbort);
+          if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
+          if (code === 0) {
+            resolve();
+          } else if (signal.aborted || child.killed) {
+            reject(new Error('İşlem kullanıcı tarafından iptal edildi.'));
+          } else {
+            reject(new Error(`UVR ayrıştırma başarısız (kod ${code}): ${outputTail.slice(-260)}`));
+          }
+        });
+      });
+
+      const targetExt = useSelective ? '.wav' : '.mp3';
+      const generated = fs
+        .readdirSync(uvrOutDir)
+        .filter((f) => f.toLowerCase().endsWith(targetExt))
+        .sort((a, b) => {
+          const aInst = a.toLowerCase().includes('instrumental') ? 0 : 1;
+          const bInst = b.toLowerCase().includes('instrumental') ? 0 : 1;
+          return aInst - bInst;
+        });
+
+      if (generated.length === 0) {
+        throw new Error('UVR çıktı dosyası üretilemedi.');
+      }
+
+      const instFile = generated.find((f) => /instrumental/i.test(f)) || generated[0];
+      const vocalFile =
+        generated.find((f) => /vocal/i.test(f) && f !== instFile) ||
+        generated.find((f) => f !== instFile);
+      const generatedPath = path.join(uvrOutDir, instFile);
+      const generatedVocalPath = vocalFile ? path.join(uvrOutDir, vocalFile) : null;
+
+      if (useSelective) {
+        this.ctx.emitProgress(
+          'uvr',
+          'UVR: Konuşma bölgeleri orijinal ses efektleriyle yumuşak geçişle birleştiriliyor...',
+          91
+        );
+        const splicedWav = path.join(tmpDir, 'spliced_inst.wav');
+        const splicedVocalWav = path.join(tmpDir, 'spliced_vocal.wav');
+        const splicePy = `
+import sys, json, numpy as np, soundfile as sf
+req = json.loads(sys.stdin.read())
+orig, sr = sf.read(req['orig'], dtype='float32', always_2d=True)
+sep, sr2 = sf.read(req['sep'], dtype='float32', always_2d=True)
+sep_vocal = None
+if req.get('sepVocal'):
+    sep_vocal, _ = sf.read(req['sepVocal'], dtype='float32', always_2d=True)
+with open(req['manifest'], 'r', encoding='utf-8') as f:
+    manifest = json.load(f)['zones']
+out = orig.copy()
+out_vocal = np.zeros_like(orig) if sep_vocal is not None else None
+fade_len = int(0.08 * sr)
+for z in manifest:
+    os_i, oe_i = z['origStart'], z['origEnd']
+    ps_i, pe_i = z['packedStart'], z['packedEnd']
+    length = min(oe_i - os_i, pe_i - ps_i, sep.shape[0] - ps_i, out.shape[0] - os_i)
+    if length <= 0:
+        continue
+    seg_orig = orig[os_i:os_i + length]
+    seg_sep = sep[ps_i:ps_i + length]
+    w = np.ones((length, 1), dtype=np.float32)
+    fl = min(fade_len, length // 3)
+    if fl > 1:
+        t = np.linspace(0.0, np.pi, fl, dtype=np.float32)[:, None]
+        ramp = 0.5 - 0.5 * np.cos(t)
+        w[:fl] = ramp
+        w[-fl:] = ramp[::-1]
+    out[os_i:os_i + length] = seg_orig * (1.0 - w) + seg_sep * w
+    if out_vocal is not None and sep_vocal is not None:
+        vlen = min(length, sep_vocal.shape[0] - ps_i)
+        if vlen > 0:
+            out_vocal[os_i:os_i + vlen] = sep_vocal[ps_i:ps_i + vlen] * w[:vlen]
+sf.write(req['out'], out, sr, subtype='PCM_16')
+if out_vocal is not None and req.get('outVocal'):
+    sf.write(req['outVocal'], out_vocal, sr, subtype='PCM_16')
+`;
+        const splicedOk = await this.runPythonInline(
+          splicePy,
+          {
+            orig: extractedWav,
+            sep: generatedPath,
+            sepVocal: generatedVocalPath,
+            manifest: manifestPath,
+            out: splicedWav,
+            outVocal: generatedVocalPath ? splicedVocalWav : null
+          },
+          signal
+        );
+        if (!splicedOk || !fs.existsSync(splicedWav)) {
+          throw new Error('UVR seçici ses birleştirme başarısız oldu.');
+        }
+
+        this.ctx.emitProgress('uvr', 'UVR arka plan ve vokal kanalları MP3 olarak kaydediliyor...', 96);
+        await this.ctx.runFfmpegSimple(
+          ['-y', '-i', splicedWav, '-c:a', 'libmp3lame', '-b:a', '192k', finalInstPath],
+          signal
+        );
+        if (generatedVocalPath && fs.existsSync(splicedVocalWav)) {
+          await this.ctx.runFfmpegSimple(
+            ['-y', '-i', splicedVocalWav, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', finalVocalPath],
+            signal
+          );
+        }
+      } else {
+        fs.copyFileSync(generatedPath, finalInstPath);
+        if (generatedVocalPath && fs.existsSync(generatedVocalPath)) {
+          try {
+            await this.ctx.runFfmpegSimple(
+              ['-y', '-i', generatedVocalPath, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '128k', finalVocalPath],
+              signal
+            );
+          } catch {
+            fs.copyFileSync(generatedVocalPath, finalVocalPath);
+          }
+        }
+      }
+
+      const savedVocalPath =
+        fs.existsSync(finalVocalPath) && fs.statSync(finalVocalPath).size > 0
+          ? finalVocalPath
+          : undefined;
+
+      this.ctx.emitProgress(
+        'uvr',
+        savedVocalPath ? 'UVR arka plan ve vokal kanalları hazır.' : 'UVR arka plan kanalı hazır.',
+        100
+      );
+      return {
+        instrumentalPath: finalInstPath,
+        ...(savedVocalPath ? { vocalPath: savedVocalPath } : {}),
+        selectiveMode: useSelective,
+        processedPct: useSelective ? processedPct : 100
+      };
+    } finally {
+      this.ctx.endJob(controller);
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore temp cleanup errors
+      }
+    }
+  }
+
+  public findCachedUvrVocalPath(projectId: string): string | null {
+    try {
+      const uvrDir = this.ctx.getProjectSubDir(projectId, 'uvr');
+      if (!fs.existsSync(uvrDir)) return null;
+      const vocals = fs
+        .readdirSync(uvrDir)
+        .filter((f) => /vocal/i.test(f) && /\.(wav|mp3|flac)$/i.test(f))
+        .map((f) => {
+          const full = path.join(uvrDir, f);
+          const stat = fs.statSync(full);
+          return { full, size: stat.size, mtimeMs: stat.mtimeMs };
+        })
+        .filter((item) => item.size > 0)
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      return vocals.length > 0 ? vocals[0].full : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public computeSpeechThreshold(peaks: number[]): number {
+    if (peaks.length === 0) return 0.12;
+    const sampleStep = Math.max(1, Math.floor(peaks.length / 2000));
+    const sampled: number[] = [];
+    for (let i = 0; i < peaks.length; i += sampleStep) {
+      sampled.push(peaks[i]);
+    }
+    sampled.sort((a, b) => a - b);
+    const p25 = sampled[Math.floor(sampled.length * 0.25)] ?? 0.03;
+    return Math.max(0.07, Math.min(0.24, p25 * 2.2 + 0.045));
+  }
+
+  public async snapSegmentsToVocal(req: SnapSegmentsToVocalRequest): Promise<SnapSegmentsToVocalResult> {
+    const segments = Array.isArray(req.segments) ? req.segments : [];
+    if (segments.length === 0) {
+      return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: false, updates: [] };
+    }
+
+    const cachedVocal = req.projectId ? this.findCachedUvrVocalPath(req.projectId) : null;
+    const vocalCandidate =
+      (req.vocalPath && fs.existsSync(req.vocalPath) ? req.vocalPath : null) ||
+      (cachedVocal && fs.existsSync(cachedVocal) ? cachedVocal : null);
+    const audioPath =
+      vocalCandidate || (req.sourceFilePath && fs.existsSync(req.sourceFilePath) ? req.sourceFilePath : null);
+    if (!audioPath) {
+      return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: false, updates: [] };
+    }
+
+    let totalDuration = segments.reduce((acc, s) => Math.max(acc, s.end), 0);
+    const probedDur = await this.ctx.probeAudioDuration(audioPath).catch(() => 0);
+    if (probedDur > 0) totalDuration = Math.max(totalDuration, probedDur);
+    if (totalDuration <= 0) {
+      return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: Boolean(vocalCandidate), updates: [] };
+    }
+
+    const peaks = await this.extractWaveform(audioPath, 24000, totalDuration).catch(() => [] as number[]);
+    if (!peaks.length) {
+      return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: Boolean(vocalCandidate), updates: [] };
+    }
+
+    const uvrSettings = ConfigService.getStudioSettings().uvr;
+    const leadPadSec = uvrSettings.snapLeadPaddingMs / 1000;
+    const tailPadSec = uvrSettings.snapTailPaddingMs / 1000;
+    const minSafeDurationSec = uvrSettings.snapMinSafeDurationSec;
+    const minCharsPerSec = uvrSettings.snapMinCharsPerSec;
+
+    const threshold = this.computeSpeechThreshold(peaks);
+    const secPerBucket = totalDuration / peaks.length;
+    const updates: SnapSegmentsToVocalResult['updates'] = [];
+    let savedSilenceSec = 0;
+
+    for (const seg of segments) {
+      const rawDur = seg.end - seg.start;
+      if (rawDur < 0.7) continue;
+      if (isKeepOriginalText(seg.translatedText) || isNonVerbalVocalization(seg.originalText)) {
+        continue;
+      }
+
+      const sIdx = Math.max(
+        0,
+        Math.min(peaks.length - 1, Math.floor((seg.start / totalDuration) * peaks.length))
+      );
+      const eIdx = Math.max(
+        sIdx,
+        Math.min(peaks.length - 1, Math.ceil((seg.end / totalDuration) * peaks.length))
+      );
+
+      let firstActive = -1;
+      let lastActive = -1;
+      for (let i = sIdx; i <= eIdx; i++) {
+        if (peaks[i] >= threshold) {
+          if (firstActive === -1) firstActive = i;
+          lastActive = i;
+        }
+      }
+      if (firstActive === -1 || lastActive <= firstActive) continue;
+
+      const speechStartSec = firstActive * secPerBucket;
+      const speechEndSec = (lastActive + 1) * secPerBucket;
+
+      const textLen = (seg.originalText || seg.translatedText || '').trim().length;
+      const minSafeDur = Math.max(minSafeDurationSec, Math.min(rawDur, textLen / minCharsPerSec));
+
+      let newStart = seg.start;
+      let newEnd = seg.end;
+
+      const leadSilence = speechStartSec - seg.start;
+      if (leadSilence > 0.14 && leadSilence <= 0.85) {
+        newStart = Math.min(seg.end - minSafeDur, Math.max(seg.start, speechStartSec - leadPadSec));
+      }
+
+      const tailSilence = seg.end - speechEndSec;
+      if (tailSilence > 0.2) {
+        newEnd = Math.max(newStart + minSafeDur, Math.min(seg.end, speechEndSec + tailPadSec));
+      }
+
+      newStart = Math.round(newStart * 100) / 100;
+      newEnd = Math.round(newEnd * 100) / 100;
+      const startDelta = Math.round((newStart - seg.start) * 100) / 100;
+      const endDelta = Math.round((newEnd - seg.end) * 100) / 100;
+
+      if (Math.abs(startDelta) >= 0.08 || Math.abs(endDelta) >= 0.12) {
+        const trimmed = Math.max(0, rawDur - (newEnd - newStart));
+        savedSilenceSec += trimmed;
+        updates.push({
+          id: seg.id,
+          start: newStart,
+          end: newEnd,
+          startDelta,
+          endDelta
+        });
+      }
+    }
+
+    return {
+      snappedCount: updates.length,
+      savedSilenceSec: Math.round(savedSilenceSec * 10) / 10,
+      usedVocalTrack: Boolean(vocalCandidate),
+      updates
+    };
+  }
+
+  public snapSegmentsToSpeechEnvelope(
+    segments: SynthesizeDubRequest['segments'],
+    peaks: number[],
+    totalDuration: number,
+    threshold: number
+  ): {
+    segments: SynthesizeDubRequest['segments'];
+    snappedCount: number;
+    deltasById: Map<string, { snappedStartDelta?: number; snappedEndDelta?: number }>;
+  } {
+    const deltasById = new Map<string, { snappedStartDelta?: number; snappedEndDelta?: number }>();
+    if (!peaks.length || totalDuration <= 0) {
+      return { segments, snappedCount: 0, deltasById };
+    }
+
+    const uvrSettings = ConfigService.getStudioSettings().uvr;
+    const leadPadSec = uvrSettings.snapLeadPaddingMs / 1000;
+    const tailPadSec = uvrSettings.snapTailPaddingMs / 1000;
+    const minSafeDurationSec = uvrSettings.snapMinSafeDurationSec;
+
+    const secPerBucket = totalDuration / peaks.length;
+    let snappedCount = 0;
+    const snapped = segments.map((seg) => {
+      const rawDur = seg.end - seg.start;
+      if (rawDur < 0.7) return seg;
+
+      const sIdx = Math.max(0, Math.min(peaks.length - 1, Math.floor((seg.start / totalDuration) * peaks.length)));
+      const eIdx = Math.max(sIdx, Math.min(peaks.length - 1, Math.ceil((seg.end / totalDuration) * peaks.length)));
+
+      let firstActive = -1;
+      let lastActive = -1;
+      for (let i = sIdx; i <= eIdx; i++) {
+        if (peaks[i] >= threshold) {
+          if (firstActive === -1) firstActive = i;
+          lastActive = i;
+        }
+      }
+      if (firstActive === -1 || lastActive <= firstActive) return seg;
+
+      const speechStartSec = firstActive * secPerBucket;
+      const speechEndSec = (lastActive + 1) * secPerBucket;
+
+      let newStart = seg.start;
+      let newEnd = seg.end;
+
+      const leadSilence = speechStartSec - seg.start;
+      if (leadSilence > 0.14 && leadSilence <= 0.65) {
+        newStart = Math.min(seg.end - minSafeDurationSec, Math.max(seg.start, speechStartSec - leadPadSec));
+      }
+
+      const tailSilence = seg.end - speechEndSec;
+      if (tailSilence > 0.22) {
+        newEnd = Math.max(newStart + minSafeDurationSec, Math.min(seg.end, speechEndSec + tailPadSec));
+      }
+
+      const startDelta = Math.round((newStart - seg.start) * 100) / 100;
+      const endDelta = Math.round((newEnd - seg.end) * 100) / 100;
+      if (Math.abs(startDelta) >= 0.08 || Math.abs(endDelta) >= 0.12) {
+        snappedCount++;
+        deltasById.set(seg.id, {
+          ...(Math.abs(startDelta) >= 0.08 ? { snappedStartDelta: startDelta } : {}),
+          ...(Math.abs(endDelta) >= 0.12 ? { snappedEndDelta: endDelta } : {})
+        });
+        return { ...seg, start: newStart, end: newEnd };
+      }
+      return seg;
+    });
+
+    return { segments: snapped, snappedCount, deltasById };
+  }
+
+  private async resolveUvrCommand(): Promise<{ cmd: string; prefixArgs: string[] } | null> {
+    const check = (cmd: string, args: string[]) =>
+      new Promise<boolean>((resolve) => {
+        execFile(cmd, args, (err) => resolve(!err));
+      });
+
+    if (await check('audio-separator', ['--version'])) {
+      return { cmd: 'audio-separator', prefixArgs: [] };
+    }
+    const pyEntry = 'from audio_separator.utils.cli import main; main()';
+    if (await check('py', ['-c', pyEntry, '--version'])) {
+      return { cmd: 'py', prefixArgs: ['-c', pyEntry] };
+    }
+    if (await check('python', ['-c', pyEntry, '--version'])) {
+      return { cmd: 'python', prefixArgs: ['-c', pyEntry] };
+    }
+    return null;
+  }
+
+  private mergeSpeechZones(
+    ranges: Array<{ start: number; end: number }>,
+    totalDuration: number,
+    padSec = 0.5,
+    mergeGapSec = 1.6
+  ): Array<{ start: number; end: number }> {
+    const cleaned = ranges
+      .filter((r) => Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start)
+      .map((r) => ({
+        start: Math.max(0, r.start - padSec),
+        end: Math.min(totalDuration, r.end + padSec)
+      }))
+      .sort((a, b) => a.start - b.start);
+
+    if (cleaned.length === 0) return [];
+    const merged: Array<{ start: number; end: number }> = [cleaned[0]];
+    for (let i = 1; i < cleaned.length; i++) {
+      const cur = cleaned[i];
+      const prev = merged[merged.length - 1];
+      if (cur.start <= prev.end + mergeGapSec) {
+        prev.end = Math.max(prev.end, cur.end);
+      } else {
+        merged.push({ ...cur });
+      }
+    }
+    return merged;
+  }
+
+  private async runPythonInline(
+    code: string,
+    payload: unknown,
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    const execPy = (pyCmd: string) =>
+      new Promise<boolean>((resolve) => {
+        const child = spawn(pyCmd, ['-c', code], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true
+        });
+        this.ctx.activeChildProcess = child;
+        const onAbort = () => {
+          if (!child.killed) child.kill('SIGTERM');
+          resolve(false);
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        child.on('error', () => {
+          signal?.removeEventListener('abort', onAbort);
+          if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
+          resolve(false);
+        });
+        child.on('close', (exitCode) => {
+          signal?.removeEventListener('abort', onAbort);
+          if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
+          resolve(exitCode === 0);
+        });
+        try {
+          child.stdin.write(JSON.stringify(payload));
+          child.stdin.end();
+        } catch {
+          resolve(false);
+        }
+      });
+
+    return (await execPy('py')) || (await execPy('python'));
+  }
+}
