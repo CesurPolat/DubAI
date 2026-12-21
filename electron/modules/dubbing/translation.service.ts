@@ -4,6 +4,7 @@ import * as crypto from 'crypto';
 import { ConfigService } from '../../services/config.service';
 import type { LlmTraceRagInfo } from '../../services/llm-trace.service';
 import type { EpisodeSharedContext } from '../../services/series-brain.service';
+import { findTranslationBatchEnd } from '../ai/ai.types';
 import { fetchOpenRouterLlmCatalog, fetchOpenRouterTtsCatalog } from '../../services/setup.service';
 import {
   estimateLlmCostUsd,
@@ -232,7 +233,7 @@ export class TranslationService {
 
     const nonEmpty = segments.filter((s) => (s.originalText || '').trim().length > 0);
     const billableList =
-      req.mode === 'translate'
+      req.mode === 'translate' && this.shouldKeepNonverbal()
         ? nonEmpty.filter((s) => !isNonVerbalVocalization(s.originalText))
         : nonEmpty;
     const billableSegments = billableList.length;
@@ -406,12 +407,12 @@ export class TranslationService {
         const maxTtsSpeed = ConfigService.getStudioSettings().dubbing.maxTtsSpeed;
         const items = slice.map((s) => {
           const dur = Math.max(0.5, s.end - s.start);
-          const trimmedSec = Math.max(0.1, Number(s.trimmedSec || 0.35));
+          const trimmedSec = Math.max(0, s.trimmedSec ?? 0.35);
           const tempo = Math.max(1, Number(s.tempo || maxTtsSpeed));
           const curLen = s.translatedText.trim().length;
-          // Reduce proportional to overflow + 15% breathing room
-          const keepRatio = Math.max(0.45, Math.min(0.82, dur / (dur + trimmedSec * tempo) * 0.92));
-          const targetMaxChars = Math.max(8, Math.round(curLen * keepRatio));
+          // The mixer reports overflow after applying tempo, on the same scale as the slot.
+          const keepRatio = 0.95 * dur / (dur + trimmedSec);
+          const targetMaxChars = Math.max(1, Math.floor(curLen * keepRatio));
           return {
             id: s.id,
             originalText: s.originalText,
@@ -432,10 +433,15 @@ export class TranslationService {
         );
 
         const batchOut: TranslatedSegmentDTO[] = [];
-        for (const seg of slice) {
-          const nextText = (map[seg.id] || '').trim();
-          if (nextText) {
-            const dto = { id: seg.id, translatedText: nextText };
+        for (const item of items) {
+          const nextText = (map[item.id] || '').trim();
+          if (
+            nextText &&
+            !isKeepOriginalText(nextText) &&
+            nextText.length < item.currentText.length &&
+            nextText.length <= item.targetMaxChars
+          ) {
+            const dto = { id: item.id, translatedText: nextText };
             results.push(dto);
             batchOut.push(dto);
           }
@@ -451,8 +457,19 @@ export class TranslationService {
     }
   }
 
+  private shouldKeepNonverbal(): boolean {
+    return ConfigService.getTranslationRules().some((r) => r.id === 'keep-nonverbal' && r.enabled);
+  }
+
   async translateSegments(req: TranslateRequest): Promise<TranslatedSegmentDTO[]> {
-    const validSegments = req.segments.filter((s) => s.originalText.trim().length > 0);
+    const validSegments = req.segments
+      .filter((s) => s.originalText.trim().length > 0)
+      .map((s, index) => ({
+        ...s,
+        index,
+        text: this.ctx.cleanSubtitleText(s.originalText) || s.originalText,
+        continuesNext: false
+      }));
     if (validSegments.length === 0) {
       throw new Error('Çevrilecek altyazı segmenti bulunamadı.');
     }
@@ -503,8 +520,8 @@ export class TranslationService {
 
     // Pre-mark pure non-verbal vocalizations ("Huh?", "Hmph!", "Ugh...", "[sighs]") to keep original audio
     const preSkipped: TranslatedSegmentDTO[] = [];
-    for (const seg of validSegments) {
-      if (isNonVerbalVocalization(seg.originalText)) {
+    if (this.shouldKeepNonverbal()) {
+      for (const seg of validSegments.filter((s) => isNonVerbalVocalization(s.originalText))) {
         const dto: TranslatedSegmentDTO = { id: seg.id, translatedText: KEEP_ORIGINAL_MARKER };
         translated.push(dto);
         translatedById.set(seg.id, KEEP_ORIGINAL_MARKER);
@@ -513,6 +530,23 @@ export class TranslationService {
     }
     if (preSkipped.length > 0) {
       this.ctx.emitTranslationBatch(preSkipped);
+    }
+
+    for (let i = 0; i < validSegments.length - 1; i++) {
+      const current = validSegments[i];
+      const next = validSegments[i + 1];
+      const currentSpeaker = current.speaker?.trim() || '';
+      const nextSpeaker = next.speaker?.trim() || '';
+      const terminal = /[.!?…]["'”’»）)\]}]*$/u.test(current.text);
+      // A lowercase start or a trailing comma gives evidence of continuation without speaker labels.
+      const clearContinuation = /[,，]["'”’»）)\]}]*$/u.test(current.text) || /^\p{Ll}/u.test(next.text);
+      current.continuesNext =
+        next.start - current.end <= 0.65 &&
+        !terminal &&
+        !translatedById.has(current.id) &&
+        !translatedById.has(next.id) &&
+        currentSpeaker === nextSpeaker &&
+        (currentSpeaker !== '' || clearContinuation);
     }
 
     // Resolve shared 2-layer Episode Context once per episode (reuses cache if already built in analyzeCharacters)
@@ -535,9 +569,7 @@ export class TranslationService {
           seriesId: req.seriesId,
           episodeKey: req.episodeKey,
           volumeTag: req.volumeTag,
-          originalLines: validSegments.map(
-            (s) => this.ctx.cleanSubtitleText(s.originalText) || s.originalText
-          ),
+          originalLines: validSegments.map((s) => s.text),
           episodeTokenBudget: studio.rag.episodeTokenBudget
         })
         .catch(() => null);
@@ -561,7 +593,7 @@ export class TranslationService {
         if (cursor >= validSegments.length) break;
 
         const startIdx = cursor;
-        const endIdx = Math.min(startIdx + batchSize, validSegments.length);
+        const endIdx = findTranslationBatchEnd(validSegments, startIdx, batchSize);
         const slice = validSegments.slice(startIdx, endIdx).filter((s) => !translatedById.has(s.id));
         if (slice.length === 0) {
           cursor = endIdx;
@@ -593,7 +625,10 @@ export class TranslationService {
           original: s.originalText
         }));
 
-        const useSharedEpisodeLn = Boolean(episodeContext && episodeContext.lnContextText);
+        const useSharedEpisodeLn = Boolean(episodeContext?.lnContextText?.trim());
+        const hasEpisodeContext = Boolean(
+          useSharedEpisodeLn || episodeContext?.plot?.trim() || episodeContext?.episodeCharacters.length
+        );
         let seriesContext = null;
         let ragTrace: LlmTraceRagInfo;
 
@@ -652,10 +687,7 @@ export class TranslationService {
         const map = await this.ctx.runWithRateLimitRetry(
           () =>
             this.ctx.gptService.translateBatch(
-              slice.map((s) => {
-                const segPos = validSegments.indexOf(s);
-                const nextSeg = segPos >= 0 ? validSegments[segPos + 1] : undefined;
-                const gapAfterSec = nextSeg ? Math.max(0, nextSeg.start - s.end) : undefined;
+              slice.map((s, i) => {
                 const spokenDurationSec = this.measureActiveSpeechDuration(
                   origPeaks,
                   totalDuration,
@@ -665,13 +697,13 @@ export class TranslationService {
                 );
                 return {
                   id: s.id,
-                  text: this.ctx.cleanSubtitleText(s.originalText) || s.originalText,
+                  text: s.text,
                   start: s.start,
                   end: s.end,
                   spokenDurationSec,
                   speaker: s.speaker,
                   speakingStyle: s.speakingStyle,
-                  gapAfterSec
+                  continuesNext: s.continuesNext && slice[i + 1]?.index === s.index + 1
                 };
               }),
               req.sourceLang,
@@ -681,7 +713,7 @@ export class TranslationService {
                 previous,
                 next,
                 seriesContext,
-                episodeContext: useSharedEpisodeLn ? episodeContext : null,
+                episodeContext: hasEpisodeContext ? episodeContext : null,
                 ragTrace
               }
             ),

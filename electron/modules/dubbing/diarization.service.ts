@@ -13,6 +13,7 @@ import type {
   VoiceCatalogStatus
 } from '../../services/voice-calibration.service';
 import { FEMALE_VOICE_SET, MALE_VOICE_SET } from '../../services/voice-catalog';
+import { FULL_WIKI_CHAPTER_CONFIDENCE } from '../series-brain/episode-context.service';
 import type { DubbingContext } from './dubbing-context';
 import type {
   AnalyzeCharactersRequest,
@@ -794,6 +795,19 @@ export class DiarizationService {
         : '';
       const ttsRefCap = await this.ctx.gptService.getActiveTtsReferenceCapability();
       const skipSpeakingStyle = Boolean(ttsRefCap.supportsAudioReference);
+      const hasSharedEpisodeLn = Boolean(episodeContext?.lnContextText?.trim());
+      const useEpisodeContext = Boolean(
+        hasSharedEpisodeLn ||
+        episodeContext?.plot?.trim() ||
+        episodeContext?.episodeTitle?.trim() ||
+        episodeContext?.adaptationRaw?.trim() ||
+        episodeContext?.episodeCharacters.length
+      );
+      const needsBatchRag = ragMode !== 'off' && (
+        !hasSharedEpisodeLn ||
+        (episodeContext?.mode === 'wiki-chapter' &&
+          episodeContext.confidence < FULL_WIKI_CHAPTER_CONFIDENCE)
+      );
 
       for (let i = 0; i < totalBatches; i++) {
         await this.ctx.waitIfPaused(signal);
@@ -811,11 +825,10 @@ export class DiarizationService {
           pct
         );
 
-        const useSharedEpisodeLn = Boolean(episodeContext && episodeContext.lnContextText);
         let ragCtx: { ragPassages?: Array<{ docTitle: string; text: string }> } | null = null;
         let ragTrace: LlmTraceRagInfo;
 
-        if (useSharedEpisodeLn && episodeContext) {
+        if (hasSharedEpisodeLn && episodeContext) {
           ragTrace = {
             seriesId: episodeContext.seriesId,
             seriesName: episodeContext.seriesName,
@@ -837,7 +850,18 @@ export class DiarizationService {
             })),
             wikiCharacters: episodeContext.episodeCharacters.map((c) => c.name)
           };
-        } else if (ragMode !== 'off') {
+        } else {
+          ragTrace = {
+            query: '',
+            mode: 'disabled',
+            hitCount: 0,
+            hits: [],
+            sentPassages: [],
+            wikiCharacters: []
+          };
+        }
+
+        if (needsBatchRag) {
           const ragResult =
             req.seriesId && this.ctx.seriesBrainService
               ? await this.ctx.seriesBrainService
@@ -850,23 +874,16 @@ export class DiarizationService {
                   .catch(() => null)
               : null;
           ragCtx = ragResult?.context ?? null;
-          ragTrace = ragResult?.ragTrace ?? {
-            query: '',
-            mode: 'disabled',
-            hitCount: 0,
-            hits: [],
-            sentPassages: [],
-            wikiCharacters: []
-          };
-        } else {
-          ragTrace = {
-            query: '',
-            mode: 'disabled',
-            hitCount: 0,
-            hits: [],
-            sentPassages: [],
-            wikiCharacters: []
-          };
+          if (ragResult) {
+            const fallbackTrace = ragResult.ragTrace;
+            ragTrace = {
+              ...fallbackTrace,
+              hitCount: ragTrace.hitCount + fallbackTrace.hitCount,
+              hits: [...ragTrace.hits, ...fallbackTrace.hits],
+              sentPassages: [...ragTrace.sentPassages, ...fallbackTrace.sentPassages],
+              wikiCharacters: [...new Set([...ragTrace.wikiCharacters, ...fallbackTrace.wikiCharacters])]
+            };
+          }
         }
 
         const previousLines = allResults.slice(-6).map((r) => ({
@@ -879,7 +896,7 @@ export class DiarizationService {
             this.ctx.gptService.analyzeCharactersBatch(slice, knownCharacters, signal, seriesCast, {
               ragPassages: ragCtx?.ragPassages,
               previousLines,
-              episodeContext: useSharedEpisodeLn ? episodeContext : null,
+              episodeContext: useEpisodeContext ? episodeContext : null,
               ragTrace,
               skipSpeakingStyle,
               camMode

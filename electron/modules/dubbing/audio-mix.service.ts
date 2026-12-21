@@ -46,6 +46,25 @@ export interface AudioMixDeps {
   inspectMedia: (filePath: string) => Promise<MediaProbeResult>;
 }
 
+interface MixClip {
+  startMs: number;
+  filePath: string;
+  fadeInSec?: number;
+  fadeOutSec?: number;
+  volume?: number;
+  isBackground?: boolean;
+}
+
+interface PlaybackWindow {
+  playStart: number;
+  playEnd: number;
+}
+
+interface DubMixGroup extends PlaybackWindow {
+  groupId: string;
+  segmentIds: string[];
+}
+
 export class AudioMixService {
   constructor(private readonly ctx: DubbingContext, private readonly deps: AudioMixDeps) {}
 
@@ -366,7 +385,6 @@ export class AudioMixService {
               startMs: Math.round(clipStart * 1000),
               filePath: keepFile,
               tempo: 1,
-              effectiveDurSec: clipDur,
               fadeInSec: 0.025,
               fadeOutSec: 0.05,
               volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0,
@@ -379,8 +397,10 @@ export class AudioMixService {
       }
 
       this.ctx.emitProgress('dub', 'Dublaj kanalı zaman kodlarına miksleniyor...', 85);
-      const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}.mp3`);
-      await this.mixSegmentsIntoTrack(scheduledClips, dubTrackPath, workDir, signal);
+      const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}_${crypto.randomUUID()}.mp3`);
+      const preparedClips = await this.prepareMixClips(scheduledClips, workDir, temporaryClips, signal);
+      await this.mixSegmentsIntoTrack(preparedClips, dubTrackPath, workDir, signal);
+      this.writeMixManifest(dubTrackPath, preparedClips);
 
       this.ctx.emitProgress('dub', 'Dublaj kanalı hazır.', 100);
       return {
@@ -392,13 +412,23 @@ export class AudioMixService {
         fitBySegmentId
       };
     } finally {
-      this.removeTemporaryTtsClips(temporaryClips);
+      this.removeTemporaryClips(temporaryClips);
       this.ctx.endJob(controller);
     }
   }
 
   async synthesizePartialDub(req: PartialDubRequest): Promise<PartialDubResult> {
     const targetIdSet = new Set(req.targetSegmentIds || []);
+    const workDir = this.ctx.getProjectSubDir(req.projectId, 'dubs');
+    const existingTrack = req.existingDubTrackPath;
+    const baseTrack = existingTrack && fs.existsSync(existingTrack) && fs.statSync(existingTrack).size > 1024
+      ? existingTrack
+      : undefined;
+    const previousGroups = baseTrack ? this.readMixManifest(workDir, baseTrack) : [];
+    const replacedGroups = previousGroups.filter((group) => group.segmentIds.some((id) => targetIdSet.has(id)));
+    const recordedIds = new Set(replacedGroups.flatMap((group) => group.segmentIds));
+    for (const id of recordedIds) targetIdSet.add(id);
+
     const allSorted = req.segments
       .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
       .sort((a, b) => a.start - b.start || a.end - b.end);
@@ -418,7 +448,6 @@ export class AudioMixService {
       projectName: req.projectName,
       ttsOpOverride: 'tts'
     });
-    const workDir = this.ctx.getProjectSubDir(req.projectId, 'dubs');
     const cacheDir = this.ctx.getSharedTtsCacheDir();
     const studio = ConfigService.getStudioSettings();
     const { isFreeModel, cacheSalt } = this.ctx.gptService.getActiveTtsSignature();
@@ -461,7 +490,6 @@ export class AudioMixService {
       filePath: string;
       tempo: number;
       maxDurationSec?: number;
-      effectiveDurSec?: number;
       fadeInSec?: number;
       fadeOutSec?: number;
       volume: number;
@@ -590,7 +618,6 @@ export class AudioMixService {
           filePath: outFile,
           tempo,
           maxDurationSec,
-          effectiveDurSec: fittedDur,
           fadeInSec: 0.02,
           fadeOutSec,
           volume: segVolume,
@@ -649,7 +676,6 @@ export class AudioMixService {
               muteEndSec: seg.end + 0.06,
               filePath: keepFile,
               tempo: 1,
-              effectiveDurSec: clipDur,
               fadeInSec: 0.025,
               fadeOutSec: 0.05,
               volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0,
@@ -664,26 +690,41 @@ export class AudioMixService {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
       }
 
-      const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}.mp3`);
-      const canPatchExisting = Boolean(
-        req.existingDubTrackPath &&
-          fs.existsSync(req.existingDubTrackPath) &&
-          fs.statSync(req.existingDubTrackPath).size > 1024
-      );
-
-      if (canPatchExisting && req.existingDubTrackPath) {
+      const dubTrackPath = path.join(workDir, `dub_track_${Date.now()}_${crypto.randomUUID()}.mp3`);
+      const preparedClips = await this.prepareMixClips(scheduledClips, workDir, temporaryClips, signal);
+      if (baseTrack) {
+        const muteWindows: PlaybackWindow[] = [
+          ...replacedGroups.map(({ playStart, playEnd }) => ({
+            playStart: Math.max(0, playStart - 0.003),
+            playEnd: playEnd + 0.003
+          })),
+          ...req.segments.filter((seg) => recordedIds.has(seg.id)).map((seg) => ({
+            playStart: Math.max(0, seg.start),
+            playEnd: seg.end
+          })),
+          ...scheduledClips.filter((clip) => !recordedIds.has(clip.segmentId)).map((clip) => ({
+            playStart: clip.muteStartSec,
+            playEnd: clip.muteEndSec
+          }))
+        ];
         this.ctx.emitProgress('dub', 'Mevcut dublaj kanalında sadece seçili replik değiştiriliyor...', 85);
         await this.patchDubTrackWithClips(
-          req.existingDubTrackPath,
-          scheduledClips,
+          baseTrack,
+          preparedClips,
+          muteWindows,
           dubTrackPath,
           workDir,
           signal
         );
       } else {
         this.ctx.emitProgress('dub', 'Kısmi dublaj kanalı oluşturuluyor...', 85);
-        await this.mixSegmentsIntoTrack(scheduledClips, dubTrackPath, workDir, signal);
+        await this.mixSegmentsIntoTrack(preparedClips, dubTrackPath, workDir, signal);
       }
+      this.writeMixManifest(
+        dubTrackPath,
+        preparedClips.map((clip) => ({ ...clip, segmentIds: [clip.segmentId] })),
+        previousGroups.filter((group) => !replacedGroups.includes(group))
+      );
 
       this.ctx.emitProgress('dub', 'Kısmi dublaj tamamlandı.', 100);
       const fitBySegmentId: Record<string, DubFitInfo> = {};
@@ -693,11 +734,11 @@ export class AudioMixService {
       return {
         dubTrackPath,
         synthesizedIds: scheduledClips.map((c) => c.segmentId),
-        patchedExisting: canPatchExisting,
+        patchedExisting: Boolean(baseTrack),
         fitBySegmentId
       };
     } finally {
-      this.removeTemporaryTtsClips(temporaryClips);
+      this.removeTemporaryClips(temporaryClips);
       this.ctx.endJob(controller);
     }
   }
@@ -735,26 +776,108 @@ export class AudioMixService {
     return cacheFile;
   }
 
-  private removeTemporaryTtsClips(temporaryClips: Set<string>): void {
+  private removeTemporaryClips(temporaryClips: Set<string>): void {
     for (const clip of temporaryClips) {
       try { fs.rmSync(clip, { force: true }); } catch {}
     }
   }
 
+  private readMixManifest(workDir: string, trackPath: string): DubMixGroup[] {
+    try {
+      const manifestPath = path.join(workDir, `${path.basename(trackPath)}.mix-manifest.json`);
+      const groups = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+      if (!Array.isArray(groups)) return [];
+      return groups.filter((group): group is DubMixGroup =>
+        group && typeof group.groupId === 'string' && Array.isArray(group.segmentIds) &&
+        group.segmentIds.length > 0 && group.segmentIds.every((id: unknown) => typeof id === 'string') &&
+        Number.isFinite(group.playStart) && group.playStart >= 0 &&
+        Number.isFinite(group.playEnd) && group.playEnd > group.playStart
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  private writeMixManifest(
+    trackPath: string,
+    clips: Array<{ segmentIds: string[]; startMs: number; durationSec: number }>,
+    retainedGroups: DubMixGroup[] = []
+  ): void {
+    const groups: DubMixGroup[] = clips.map((clip) => ({
+      groupId: clip.segmentIds[0],
+      segmentIds: clip.segmentIds,
+      playStart: clip.startMs / 1000,
+      playEnd: clip.startMs / 1000 + clip.durationSec
+    }));
+    fs.writeFileSync(`${trackPath}.mix-manifest.json`, JSON.stringify([...retainedGroups, ...groups]), 'utf-8');
+  }
+
+  private async prepareMixClips<T extends MixClip & { tempo: number; maxDurationSec?: number }>(
+    clips: T[],
+    workDir: string,
+    temporaryClips: Set<string>,
+    signal: AbortSignal
+  ): Promise<Array<T & { durationSec: number }>> {
+    const prepared: Array<T & { durationSec: number }> = [];
+    for (const clip of clips) {
+      const filePath = path.join(workDir, `tmp_mix_${crypto.randomUUID()}.wav`);
+      temporaryClips.add(filePath);
+      const chain = [
+        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
+        'areverse',
+        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
+        'areverse'
+      ];
+      if (clip.tempo > 1.01) {
+        chain.push(`atempo=${Math.min(2, clip.tempo).toFixed(3)}`);
+      }
+      if (clip.maxDurationSec && clip.maxDurationSec > 0.15) {
+        chain.push(`atrim=duration=${clip.maxDurationSec.toFixed(3)}`);
+      }
+      chain.push('asetpts=N/SR/TB');
+      await this.ctx.runFfmpegSimple([
+        '-y', '-i', clip.filePath, '-vn', '-af', chain.join(','), '-c:a', 'pcm_f32le', filePath
+      ], signal);
+      const durationSec = await this.ctx.probeAudioDuration(filePath);
+      if (durationSec <= 0) {
+        throw new Error('Miks için hazırlanan ses klibinin süresi ölçülemedi.');
+      }
+      prepared.push({ ...clip, filePath, durationSec });
+    }
+    return prepared;
+  }
+
+  private buildMixFilters(clip: MixClip & { durationSec?: number }, applyBackgroundEq: boolean): string[] {
+    const chain: string[] = [];
+    if (clip.durationSec !== undefined) {
+      const duration = clip.durationSec;
+      const fadeIn = Math.min(clip.fadeInSec ?? 0.018, duration * 0.2);
+      if (fadeIn >= 0.008) {
+        chain.push(`afade=t=in:st=0:d=${fadeIn.toFixed(6)}:curve=qsin`);
+      }
+      if (duration > 0.18) {
+        const fadeOut = Math.min(clip.fadeOutSec ?? 0.045, duration * 0.25);
+        if (fadeOut >= 0.012) {
+          chain.push(`afade=t=out:st=${(duration - fadeOut).toFixed(6)}:d=${fadeOut.toFixed(6)}:curve=qsin`);
+        }
+      }
+    }
+    if (applyBackgroundEq && clip.isBackground) {
+      chain.push('highpass=f=180,lowpass=f=4800');
+    }
+    if (clip.volume !== undefined && Math.abs(clip.volume - 1) > 0.02) {
+      chain.push(`volume=${clip.volume.toFixed(2)}`);
+    }
+    if (clip.startMs > 0) {
+      chain.push(`adelay=${clip.startMs}:all=1`);
+    }
+    return chain;
+  }
+
   private async patchDubTrackWithClips(
     existingDubTrackPath: string,
-    clips: Array<{
-      startMs: number;
-      muteStartSec: number;
-      muteEndSec: number;
-      filePath: string;
-      tempo?: number;
-      maxDurationSec?: number;
-      effectiveDurSec?: number;
-      fadeInSec?: number;
-      fadeOutSec?: number;
-      volume?: number;
-    }>,
+    clips: Array<MixClip & { durationSec: number }>,
+    muteWindows: PlaybackWindow[],
     outputPath: string,
     workDir: string,
     signal?: AbortSignal
@@ -762,59 +885,31 @@ export class AudioMixService {
     const args: string[] = ['-y', '-i', existingDubTrackPath];
     const filterLines: string[] = [];
 
-    // Mute only the exact replaced segment time windows on the existing dub track
-    const muteExpr = clips
-      .map((c) => `between(t,${c.muteStartSec.toFixed(3)},${c.muteEndSec.toFixed(3)})`)
+    const muteExpr = muteWindows
+      .map(({ playStart, playEnd }) => `between(t,${playStart.toFixed(6)},${playEnd.toFixed(6)})`)
       .join('+');
-    filterLines.push(`[0:a]volume=0:enable='${muteExpr}'[base]`);
+    // Evaluate the mute on short frames so MP3 decoder frame boundaries don't leave old syllables audible.
+    filterLines.push(`[0:a]asetnsamples=n=64:p=0,volume=0:enable='${muteExpr || '0'}'[base]`);
 
     const labels: string[] = ['[base]'];
     clips.forEach((clip, idx) => {
       const inputIdx = idx + 1;
       args.push('-i', clip.filePath);
 
-      const chain: string[] = [
-        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
-        'areverse',
-        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
-        'areverse'
-      ];
-      if (clip.tempo && clip.tempo > 1.01) {
-        const clampedTempo = Math.min(2.0, Math.max(0.5, clip.tempo));
-        chain.push(`atempo=${clampedTempo.toFixed(3)}`);
+      const chain = this.buildMixFilters(clip, false);
+      if (chain.length > 0) {
+        filterLines.push(`[${inputIdx}:a]${chain.join(',')}[p${idx}]`);
+        labels.push(`[p${idx}]`);
+      } else {
+        labels.push(`[${inputIdx}:a]`);
       }
-      if (clip.maxDurationSec && clip.maxDurationSec > 0.15) {
-        const dur = clip.maxDurationSec;
-        chain.push(`atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS`);
-      }
-      const clipDur = clip.maxDurationSec ?? clip.effectiveDurSec ?? 0;
-      const fadeIn = Math.min(clip.fadeInSec ?? 0.018, clipDur > 0 ? clipDur * 0.2 : 0.025);
-      if (fadeIn >= 0.008) {
-        chain.push(`afade=t=in:st=0:d=${fadeIn.toFixed(3)}:curve=qsin`);
-      }
-      if (clipDur > 0.18) {
-        const fadeOut = Math.min(clip.fadeOutSec ?? 0.045, clipDur * 0.25);
-        const fadeStart = Math.max(0, clipDur - fadeOut);
-        if (fadeOut >= 0.012) {
-          chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeOut.toFixed(3)}:curve=qsin`);
-        }
-      }
-      if (clip.volume !== undefined && Math.abs(clip.volume - 1) > 0.02) {
-        chain.push(`volume=${clip.volume.toFixed(2)}`);
-      }
-      if (clip.startMs > 0) {
-        chain.push(`adelay=${clip.startMs}|${clip.startMs}`);
-      }
-
-      filterLines.push(`[${inputIdx}:a]${chain.join(',')}[p${idx}]`);
-      labels.push(`[p${idx}]`);
     });
 
     filterLines.push(
       `${labels.join('')}amix=inputs=${labels.length}:duration=longest:dropout_transition=0:normalize=0,aresample=44100[out]`
     );
 
-    const scriptPath = path.join(workDir, `filter_patch_${Date.now()}.txt`);
+    const scriptPath = path.join(workDir, `filter_${path.basename(outputPath)}.txt`);
     fs.writeFileSync(scriptPath, filterLines.join(';\n'), 'utf-8');
     args.push('-filter_complex_script', scriptPath, '-map', '[out]', '-c:a', 'libmp3lame', '-b:a', '192k', outputPath);
 
@@ -1116,7 +1211,6 @@ export class AudioMixService {
     filePath: string;
     tempo: number;
     maxDurationSec?: number;
-    effectiveDurSec: number;
     fadeInSec: number;
     fadeOutSec: number;
     volume: number;
@@ -1178,7 +1272,6 @@ export class AudioMixService {
       filePath: string;
       tempo: number;
       maxDurationSec?: number;
-      effectiveDurSec: number;
       fadeInSec: number;
       fadeOutSec: number;
       volume: number;
@@ -1226,7 +1319,6 @@ export class AudioMixService {
           filePath: grp.filePath,
           tempo: Math.round(tempo * 1000) / 1000,
           maxDurationSec,
-          effectiveDurSec: bgFinalDur,
           fadeInSec: 0.025,
           fadeOutSec: maxDurationSec ? adjacentFadeSec : 0.06,
           volume: bgVol,
@@ -1266,8 +1358,8 @@ export class AudioMixService {
         threshold
       );
       const preferredEndSec = Math.max(grp.end, silenceEndSec);
-      const preferredSlotDur = Math.max(0.3, preferredEndSec - startSec);
       const hardSlotDur = Math.max(0.3, hardCeilingSec - startSec);
+      const preferredSlotDur = Math.min(hardSlotDur, Math.max(0.3, preferredEndSec - startSec));
 
       let tempo = 1;
       let maxDurationSec: number | undefined;
@@ -1311,7 +1403,6 @@ export class AudioMixService {
         filePath: grp.filePath,
         tempo: Math.round(tempo * 1000) / 1000,
         maxDurationSec,
-        effectiveDurSec: finalDur,
         fadeInSec,
         fadeOutSec,
         volume: finalVol,
@@ -1529,17 +1620,7 @@ export class AudioMixService {
   }
 
   private async mixSegmentsIntoTrack(
-    clips: Array<{
-      startMs: number;
-      filePath: string;
-      tempo?: number;
-      maxDurationSec?: number;
-      effectiveDurSec?: number;
-      fadeInSec?: number;
-      fadeOutSec?: number;
-      volume?: number;
-      isBackground?: boolean;
-    }>,
+    clips: Array<MixClip & { durationSec: number }>,
     outputPath: string,
     workDir: string,
     signal?: AbortSignal
@@ -1551,22 +1632,12 @@ export class AudioMixService {
     const chunkSize = 35;
     if (clips.length <= chunkSize) {
       this.ctx.emitProgress('dub', 'Dublaj kanalı birleştiriliyor...', 90);
-      await this.runAmixChunk(clips, outputPath, workDir, 'final', false, signal);
+      await this.runAmixChunk(clips, outputPath, workDir, false, signal);
       return;
     }
 
     const totalChunks = Math.ceil(clips.length / chunkSize);
-    const chunkFiles: Array<{
-      startMs: number;
-      filePath: string;
-      tempo?: number;
-      maxDurationSec?: number;
-      effectiveDurSec?: number;
-      fadeInSec?: number;
-      fadeOutSec?: number;
-      volume?: number;
-      isBackground?: boolean;
-    }> = [];
+    const chunkFiles: MixClip[] = [];
 
     for (let i = 0; i < clips.length; i += chunkSize) {
       if (signal?.aborted) {
@@ -1579,24 +1650,14 @@ export class AudioMixService {
       const slice = clips.slice(i, i + chunkSize);
       const chunkBaseMs = slice[0].startMs;
       // Use relative offsets inside each chunk so FFmpeg doesn't encode minutes of leading silence
-      const relativeSlice = slice.map((c) => ({
-        startMs: Math.max(0, c.startMs - chunkBaseMs),
-        filePath: c.filePath,
-        tempo: c.tempo,
-        maxDurationSec: c.maxDurationSec,
-        effectiveDurSec: c.effectiveDurSec,
-        fadeInSec: c.fadeInSec,
-        fadeOutSec: c.fadeOutSec,
-        volume: c.volume,
-        isBackground: c.isBackground
-      }));
-      const chunkOut = path.join(workDir, `chunk_${i}.wav`);
-      await this.runAmixChunk(relativeSlice, chunkOut, workDir, `chunk_${i}`, true, signal);
+      const relativeSlice = slice.map((clip) => ({ ...clip, startMs: clip.startMs - chunkBaseMs }));
+      const chunkOut = path.join(workDir, `${path.basename(outputPath)}.chunk_${i}.wav`);
+      await this.runAmixChunk(relativeSlice, chunkOut, workDir, true, signal);
       chunkFiles.push({ startMs: chunkBaseMs, filePath: chunkOut });
     }
 
     this.ctx.emitProgress('dub', 'Final dublaj kanalı oluşturuluyor...', 96);
-    await this.runAmixChunk(chunkFiles, outputPath, workDir, 'final_merge', false, signal);
+    await this.runAmixChunk(chunkFiles, outputPath, workDir, false, signal);
 
     // Clean up temporary WAV chunks
     for (const c of chunkFiles) {
@@ -1609,79 +1670,19 @@ export class AudioMixService {
   }
 
   private async runAmixChunk(
-    clips: Array<{
-      startMs: number;
-      filePath: string;
-      tempo?: number;
-      maxDurationSec?: number;
-      effectiveDurSec?: number;
-      fadeInSec?: number;
-      fadeOutSec?: number;
-      volume?: number;
-      isBackground?: boolean;
-    }>,
+    clips: Array<MixClip & { durationSec?: number }>,
     outputPath: string,
     workDir: string,
-    tag: string,
     asWav: boolean,
     signal?: AbortSignal
   ): Promise<void> {
     const args: string[] = ['-y'];
     const filterLines: string[] = [];
     const labels: string[] = [];
-    const isFinalMerge = tag === 'final_merge';
 
     clips.forEach((clip, idx) => {
       args.push('-i', clip.filePath);
-      const chain: string[] = [];
-
-      // Trim dead leading & trailing silence from individual TTS clips (not merged WAV chunks)
-      if (!isFinalMerge) {
-        chain.push(
-          'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
-          'areverse',
-          'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
-          'areverse'
-        );
-      }
-
-      if (clip.tempo && clip.tempo > 1.01) {
-        const clampedTempo = Math.min(2.0, Math.max(0.5, clip.tempo));
-        chain.push(`atempo=${clampedTempo.toFixed(3)}`);
-      }
-
-      if (clip.maxDurationSec && clip.maxDurationSec > 0.15) {
-        const dur = clip.maxDurationSec;
-        chain.push(`atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS`);
-      }
-
-      if (!isFinalMerge) {
-        const clipDur = clip.maxDurationSec ?? clip.effectiveDurSec ?? 0;
-        const fadeIn = Math.min(clip.fadeInSec ?? 0.018, clipDur > 0 ? clipDur * 0.2 : 0.025);
-        if (fadeIn >= 0.008) {
-          chain.push(`afade=t=in:st=0:d=${fadeIn.toFixed(3)}:curve=qsin`);
-        }
-        if (clipDur > 0.18) {
-          const fadeOut = Math.min(clip.fadeOutSec ?? 0.045, clipDur * 0.25);
-          const fadeStart = Math.max(0, clipDur - fadeOut);
-          if (fadeOut >= 0.012) {
-            chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeOut.toFixed(3)}:curve=qsin`);
-          }
-        }
-      }
-
-      if (clip.isBackground && !isFinalMerge) {
-        // Subtle cinema background depth EQ so overlapping background voices sit behind the lead voice
-        chain.push('highpass=f=180,lowpass=f=4800');
-      }
-
-      if (clip.volume !== undefined && Math.abs(clip.volume - 1) > 0.02) {
-        chain.push(`volume=${clip.volume.toFixed(2)}`);
-      }
-
-      if (clip.startMs > 0) {
-        chain.push(`adelay=${clip.startMs}|${clip.startMs}`);
-      }
+      const chain = this.buildMixFilters(clip, true);
 
       if (chain.length > 0) {
         filterLines.push(`[${idx}:a]${chain.join(',')}[a${idx}]`);
@@ -1691,19 +1692,15 @@ export class AudioMixService {
       }
     });
 
-    if (clips.length === 1) {
-      if (filterLines.length > 0) {
-        const scriptPath = path.join(workDir, `filter_${tag}.txt`);
-        fs.writeFileSync(scriptPath, `${filterLines.join(';\n')}`, 'utf-8');
-        args.push('-filter_complex_script', scriptPath, '-map', labels[0]);
-      }
-    } else {
+    if (clips.length > 1) {
       filterLines.push(
         `${labels.join('')}amix=inputs=${clips.length}:duration=longest:dropout_transition=0:normalize=0,aresample=44100[out]`
       );
-      const scriptPath = path.join(workDir, `filter_${tag}.txt`);
+    }
+    const scriptPath = path.join(workDir, `filter_${path.basename(outputPath)}.txt`);
+    if (filterLines.length > 0) {
       fs.writeFileSync(scriptPath, filterLines.join(';\n'), 'utf-8');
-      args.push('-filter_complex_script', scriptPath, '-map', '[out]');
+      args.push('-filter_complex_script', scriptPath, '-map', clips.length === 1 ? labels[0] : '[out]');
     }
 
     if (asWav) {
@@ -1712,6 +1709,12 @@ export class AudioMixService {
       args.push('-c:a', 'libmp3lame', '-b:a', '192k', outputPath);
     }
 
-    await this.ctx.runFfmpegSimple(args, signal);
+    try {
+      await this.ctx.runFfmpegSimple(args, signal);
+    } finally {
+      if (filterLines.length > 0) {
+        this.removeTemporaryClips(new Set([scriptPath]));
+      }
+    }
   }
 }

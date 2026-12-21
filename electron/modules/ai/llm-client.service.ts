@@ -307,9 +307,7 @@ export class LlmClientService {
         ...(hasDurationBudget
           ? { maxChars: Math.max(8, Math.round(durationSec * translationSettings.charsPerSecTarget)) }
           : {}),
-        ...(item.gapAfterSec !== undefined && item.gapAfterSec <= 0.65
-          ? { continuesNext: true }
-          : {}),
+        ...(item.continuesNext ? { continuesNext: true } : {}),
         text: item.text
       };
     });
@@ -468,8 +466,16 @@ export class LlmClientService {
       return parsed;
     }
 
-    // If model returned malformed JSON on a multi-item batch, split in half and retry automatically
+    // Retry malformed batches at a sentence boundary near the midpoint.
     if (items.length > 1) {
+      const midpoint = Math.ceil(items.length / 2);
+      let mid = midpoint;
+      while (mid > 0 && items[mid - 1].continuesNext) mid--;
+      if (mid === 0) {
+        mid = midpoint;
+        while (mid < items.length && items[mid - 1].continuesNext) mid++;
+      }
+      const canSplit = mid < items.length;
       llmTraceService.record({
         projectId: this.getUsageContext().projectId || '_global',
         projectName: this.getUsageContext().projectName,
@@ -488,11 +494,13 @@ export class LlmClientService {
         userPayload: userPayloadStr,
         rawResponse: rawContent,
         fallbackUsed: true,
-        error: 'Malformed JSON — batch ikiye bölünüp yeniden denendi.',
+        error: canSplit
+          ? 'Malformed JSON — batch cümle sınırında bölünüp yeniden denendi.'
+          : 'Malformed JSON — kesintisiz cümle zinciri bölünemedi.',
         ...usageMetrics,
         latencyMs: Date.now() - startedAt
       });
-      const mid = Math.ceil(items.length / 2);
+      if (!canSplit) return {};
       const left = await this.translateBatch(
         items.slice(0, mid),
         sourceLang,
@@ -560,12 +568,13 @@ export class LlmClientService {
       currentDub: it.currentText,
       currentChars: it.currentText.length,
       targetMaxChars: it.targetMaxChars,
-      overflowSec: it.trimmedSec
+      overflowSec: it.trimmedSec,
+      tempo: it.tempo
     }));
 
     const systemPrompt =
       `You are a senior ${dstName} dubbing script editor tightening lines that were clipped during TTS playback. ` +
-      `Each item's "currentDub" exceeded its time slot by "overflowSec" seconds even at ${studio.dubbing.maxTtsSpeed}x speed. ` +
+      `Each item's "currentDub" exceeded its time slot by "overflowSec" seconds at the playback speed given by "tempo". ` +
       `Rewrite each "currentDub" into a SHORTER, punchier, completely natural spoken ${dstName} line that fits at or below "targetMaxChars" characters while preserving the exact core meaning, emotion, and sen/siz register. ` +
       `Drop redundant pronouns, filler words, and verbose phrasing. Never leave a line longer than "currentChars". ` +
       `Return ONLY raw valid JSON (no markdown fences) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`;
