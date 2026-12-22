@@ -135,17 +135,54 @@ export function detectShortWordTtsAnomaly({ cleanText, rawDurationSec, wordTimin
   return undefined;
 }
 
-export function getTtsTrimWindow(rawDurationSec: number, words?: TtsWordTiming[]): {
+export function detectTtsWordCoverageAnomaly({ cleanText, wordTimings }: {
+  cleanText: string;
+  wordTimings?: TtsWordTiming[];
+}): 'low-word-coverage' | undefined {
+  if (!wordTimings?.length) return undefined;
+  const expected = tokenizeComparableWords(cleanText);
+  if (expected.length < 4) return undefined;
+
+  const got = wordTimings.flatMap((w) => tokenizeComparableWords(w.word));
+  if (got.length === 0) return 'low-word-coverage';
+
+  const bag = new Map<string, number>();
+  for (const token of got) bag.set(token, (bag.get(token) || 0) + 1);
+  let matched = 0;
+  for (const token of expected) {
+    const count = bag.get(token) || 0;
+    if (count > 0) {
+      matched++;
+      bag.set(token, count - 1);
+    }
+  }
+  return matched / expected.length < 0.6 ? 'low-word-coverage' : undefined;
+}
+
+export function getTtsTrimWindow(
+  rawDurationSec: number,
+  words?: TtsWordTiming[],
+  expectedText?: string
+): {
   trimStart: number;
   trimEnd: number;
   wordTimings: TtsWordTiming[];
 } | undefined {
-  if (!words?.length) return undefined;
+  if (!words?.length || !Number.isFinite(rawDurationSec) || rawDurationSec <= 0) return undefined;
   const firstWordStart = words[0].start;
   const lastWordEnd = words[words.length - 1].end;
-  if (firstWordStart <= 0.08 && rawDurationSec - lastWordEnd <= 0.22) return undefined;
-  const trimStart = Math.max(0, firstWordStart - 0.04);
-  const trimEnd = Math.min(rawDurationSec, lastWordEnd + 0.12);
+
+  // Never amputate the start or end of a clip when TTS word_timings dropped the first or last expected word.
+  const expected = expectedText ? tokenizeComparableWords(expectedText) : [];
+  const firstTokens = tokenizeComparableWords(words[0].word);
+  const lastTokens = tokenizeComparableWords(words[words.length - 1].word);
+  const canTrimStart = expected.length === 0 || (firstTokens.length > 0 && firstTokens[0] === expected[0]);
+  const canTrimEnd =
+    expected.length === 0 || (lastTokens.length > 0 && lastTokens[lastTokens.length - 1] === expected[expected.length - 1]);
+
+  const trimStart = canTrimStart && firstWordStart > 0.08 ? Math.max(0, firstWordStart - 0.04) : 0;
+  const trimEnd = canTrimEnd && rawDurationSec - lastWordEnd > 0.22 ? Math.min(rawDurationSec, lastWordEnd + 0.12) : rawDurationSec;
+  if (trimStart <= 0 && trimEnd >= rawDurationSec) return undefined;
   if (trimEnd - trimStart < 0.15 || firstWordStart >= trimEnd) return undefined;
   const wordTimings = words.map(({ word, start, end }) => ({
     word,
@@ -1240,16 +1277,20 @@ export class AudioMixService {
     const switchRef = Boolean(fixedRef && (refs.length > 1 || refs.some((ref) =>
       (typeof ref === 'string' ? ref : ref.path) !== fixedRef
     )));
-    const anomaly = (clip: TtsClip) => detectShortWordTtsAnomaly({ cleanText, ...clip });
+    const anomaly = (clip: TtsClip) =>
+      detectShortWordTtsAnomaly({ cleanText, ...clip }) ??
+      detectTtsWordCoverageAnomaly({ cleanText, wordTimings: clip.wordTimings });
     const isShort = cleanText.length > 0 && cleanText.length <= 12;
     let bestValid: { clip: TtsClip; speed?: number } | undefined;
     let shortestAnomalous: TtsClip | undefined;
-    const maxAttempts = isShort ? 3 : 1;
+    // Allow 1 fallback retry (switching away from per-line source audio to fixedRef) when a normal line
+    // exhibits severe word-coverage drop (e.g. zero-shot language echo like ep9 #274).
+    const maxAttempts = isShort ? 3 : switchRef ? 2 : 1;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       signal.throwIfAborted();
       const filePath = stage();
       const useFixed = attempt > 0 && switchRef;
-      const speed = attempt > 0 && supportsSpeed ? 1.05 : ttsSpeed;
+      const speed = attempt > 0 && isShort && supportsSpeed ? 1.05 : ttsSpeed;
       let result: TtsSynthesisResult;
       try {
         result = await synthesize(filePath, useFixed ? [fixedRef!] : refs, {
@@ -1265,7 +1306,7 @@ export class AudioMixService {
         rawDurationSec: await this.ctx.probeAudioDuration(filePath),
         fallbackUsed: result.fallbackUsed || useFixed
       };
-      const trim = getTtsTrimWindow(clip.rawDurationSec, clip.wordTimings);
+      const trim = getTtsTrimWindow(clip.rawDurationSec, clip.wordTimings, cleanText);
       if (trim) {
         const trimmed = await trimClip(clip, 'atrim=start=' + trim.trimStart + ':end=' + trim.trimEnd + ',asetpts=PTS-STARTPTS');
         if (trimmed !== clip) clip = { ...trimmed, wordTimings: trim.wordTimings };

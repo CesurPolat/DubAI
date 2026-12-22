@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   AudioMixService,
   detectShortWordTtsAnomaly,
+  detectTtsWordCoverageAnomaly,
   getTtsTrimWindow,
   planGroupedClipSplits
 } from '../modules/dubbing/audio-mix.service';
@@ -283,6 +284,68 @@ test('trims leading and trailing silence and shifts word times to the new clip o
   ]);
   assert.equal(getTtsTrimWindow(1, [{ word: 'Merhaba', start: 0.05, end: 0.85 }]), undefined);
   assert.equal(getTtsTrimWindow(1), undefined);
+});
+
+test('DUB-41 getTtsTrimWindow never amputates first or last word when word_timings drops edge words', () => {
+  // ep9 #275 regression: "Mızraklar mı?" only returned timing for "mı" at 0.90-1.06s
+  const missingFirst = getTtsTrimWindow(
+    1.5,
+    [{ word: 'mı', start: 0.9, end: 1.06 }],
+    'Mızraklar mı?'
+  );
+  // Must NOT trim start (0.90), only allowed to trim trailing silence after "mı"
+  assert.ok(missingFirst);
+  assert.equal(missingFirst.trimStart, 0);
+  assert.equal(Number(missingFirst.trimEnd.toFixed(2)), 1.18);
+
+  // ep9 #25 / #167 regression: "Kopartıp alayım!" only returned timing for "Kopartıp" at 0.04-0.55s
+  const missingLast = getTtsTrimWindow(
+    1.4,
+    [{ word: 'Kopartıp', start: 0.04, end: 0.55 }],
+    'Kopartıp alayım!'
+  );
+  // Neither start (<=0.08) nor end (missing last word "alayım") may be trimmed
+  assert.equal(missingLast, undefined);
+});
+
+test('DUB-41 detectTtsWordCoverageAnomaly catches ep9 #274 language-echo drop without flagging healthy lines', () => {
+  // Exact ep9 #274 Japanese echo case (5/9 = 55.5% words aligned)
+  assert.equal(
+    detectTtsWordCoverageAnomaly({
+      cleanText: 'Ruijerd bana tarihin karanlık yüzünden bir hikaye anlatmaya başladı.',
+      wordTimings: [
+        { word: 'Ruijerd', start: 0, end: 0.48 },
+        { word: 'bana', start: 0.48, end: 0.64 },
+        { word: 'tarihin', start: 1.36, end: 1.76 },
+        { word: 'hikaye', start: 1.92, end: 2.24 },
+        { word: 'anlatmaya', start: 2.24, end: 3.12 }
+      ]
+    }),
+    'low-word-coverage'
+  );
+
+  // Healthy Turkish line with 1 dropped filler word (4/5 = 80%) passes cleanly
+  assert.equal(
+    detectTtsWordCoverageAnomaly({
+      cleanText: 'Oldukça ilginç bir hayat yaşıyorsun.',
+      wordTimings: [
+        { word: 'Oldukça', start: 0, end: 0.4 },
+        { word: 'ilginç', start: 0.42, end: 0.8 },
+        { word: 'hayat', start: 0.9, end: 1.2 },
+        { word: 'yaşıyorsun', start: 1.22, end: 1.8 }
+      ]
+    }),
+    undefined
+  );
+
+  // Short lines (<4 words) are handled by detectShortWordTtsAnomaly, not word-coverage
+  assert.equal(
+    detectTtsWordCoverageAnomaly({
+      cleanText: 'Mızraklar mı?',
+      wordTimings: [{ word: 'mı', start: 0.4, end: 0.6 }]
+    }),
+    undefined
+  );
 });
 
 test('vocal snap keeps a text-length floor when detection misses quiet or deep speech', () => {
