@@ -38,19 +38,28 @@ export function passesContinuityDriftGuard(
 }
 
 export class TtsReferenceService {
+  private readonly durationByPath = new Map<string, { stamp: string; duration: Promise<number | null> }>();
   constructor(private readonly ctx: DubbingContext) {}
 
   public async resolveSegmentReferences(
     request: SegmentReferenceRequest
-  ): Promise<{ refs: TtsReferenceEntry[]; refHash: string }> {
+  ): Promise<{
+    refs: TtsReferenceEntry[];
+    refHash: string;
+    shortestRefSec: number | null;
+    fellBackFromPerLine: boolean;
+    autoForceInstructions: boolean;
+  }> {
     const { maxRefs, fixedRefs, settings, previousDub } = request;
     const identity = fixedRefs.slice(0, maxRefs);
     const selected: Array<string | CleanDubReference> = [];
+    let usedOwnLineRef = false;
     if (maxRefs > 0) {
       if (settings.ttsRefMode === 'fixed') {
         selected.push(...identity);
       } else if (settings.ttsRefMode === 'per-line' || maxRefs === 1) {
         const own = await this.prepareSegmentReference(request, 2_000_000);
+        usedOwnLineRef = Boolean(own);
         if (own) selected.push(own);
         else selected.push(...identity.slice(0, 1));
       } else {
@@ -67,6 +76,13 @@ export class TtsReferenceService {
       path: ref.path,
       ...(settings.sendRefTranscriptText && ref.text ? { text: ref.text } : {})
     });
+    const durations = await Promise.all(refs.map((ref) => this.getReferenceDuration(typeof ref === 'string' ? ref : ref.path)));
+    const knownDurations = durations.filter((duration): duration is number => duration !== null);
+    const shortestRefSec = knownDurations.length ? Math.min(...knownDurations) : null;
+    const fellBackFromPerLine = (settings.ttsRefMode === 'per-line' || maxRefs === 1) &&
+      !usedOwnLineRef && selected.length > 0;
+    const autoForceInstructions = Boolean(settings.autoForceInstructionsShortRef) &&
+      ((shortestRefSec !== null && shortestRefSec < 2) || fellBackFromPerLine);
     const signatures = selected.map((ref) => typeof ref === 'string'
       ? [path.basename(ref)]
       : [ref.hash, settings.sendRefTranscriptText ? ref.text : '']);
@@ -74,10 +90,59 @@ export class TtsReferenceService {
       .update(JSON.stringify([
         request.speakerKey, signatures, settings.ttsRefSource, settings.ttsRefClipCount,
         settings.normalizeRefLufs, settings.sendRefTranscriptText,
-        settings.sendInstructionsWithRef || request.forceInstructions
+        settings.sendInstructionsWithRef || request.forceInstructions || autoForceInstructions
       ]))
       .digest('hex');
-    return { refs, refHash };
+    return { refs, refHash, shortestRefSec, fellBackFromPerLine, autoForceInstructions };
+  }
+
+  private async getReferenceDuration(filePath: string): Promise<number | null> {
+    const stat = await fs.promises.stat(filePath).catch(() => null);
+    if (!stat) return null;
+    const stamp = `${stat.size}:${stat.mtimeMs}`;
+    const cached = this.durationByPath.get(filePath);
+    if (cached?.stamp === stamp) return cached.duration;
+    const duration = this.readPcmWavDuration(filePath, stat.size)
+      .catch(() => null)
+      .then(async (wavDuration) => {
+        if (wavDuration !== null) return wavDuration;
+        const probed = await this.ctx.probeAudioDuration(filePath).catch(() => 0);
+        return Number.isFinite(probed) && probed > 0 ? probed : null;
+      });
+    this.durationByPath.set(filePath, { stamp, duration });
+    if (await duration === null && this.durationByPath.get(filePath)?.duration === duration) {
+      this.durationByPath.delete(filePath);
+    }
+    return duration;
+  }
+
+  private async readPcmWavDuration(filePath: string, size: number): Promise<number | null> {
+    if (path.extname(filePath).toLowerCase() !== '.wav') return null;
+    const file = await fs.promises.open(filePath, 'r');
+    try {
+      const buffer = Buffer.alloc(4096);
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+      if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WAVE') return null;
+
+      let isExpectedPcm = false;
+      // FFmpeg may put metadata chunks between the format and audio data headers.
+      for (let offset = 12; offset + 8 <= bytesRead;) {
+        const tag = buffer.toString('ascii', offset, offset + 4);
+        const length = buffer.readUInt32LE(offset + 4);
+        const data = offset + 8;
+        if (tag === 'fmt ' && length >= 16 && data + 16 <= bytesRead) {
+          isExpectedPcm = buffer.readUInt16LE(data) === 1 && buffer.readUInt16LE(data + 2) === 1 &&
+            buffer.readUInt32LE(data + 4) === 24000 && buffer.readUInt16LE(data + 14) === 16;
+        }
+        if (tag === 'data') {
+          return isExpectedPcm && length > 0 && data + length <= size ? length / 48000 : null;
+        }
+        offset = data + length + (length % 2);
+      }
+      return null;
+    } finally {
+      await file.close();
+    }
   }
 
   private async prepareSegmentReference(

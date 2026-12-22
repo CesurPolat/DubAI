@@ -708,7 +708,8 @@ export class LlmClientService {
   private parseAnalysisJson(
     rawContent: string,
     itemsById?: Map<string, CharacterAnalysisItem>,
-    skipSpeakingStyle = false
+    skipSpeakingStyle = false,
+    includeSpeakerReason = true
   ): { characters: CharacterProfile[]; lines: AnalyzedLineResult[] } | null {
     const cleaned = rawContent
       .trim()
@@ -726,6 +727,7 @@ export class LlmClientService {
             voice?: string;
             gender?: string;
             speakingStyle?: string;
+            speakerReason?: string;
           }>;
         };
         if (!Array.isArray(parsed?.lines)) return null;
@@ -778,9 +780,11 @@ export class LlmClientService {
               id: l.id!,
               speaker,
               voice,
-              speakingStyle: skipSpeakingStyle
-                ? ''
-                : (l.speakingStyle || 'Speak naturally').trim()
+              speakingStyle: (typeof l.speakingStyle === 'string' && l.speakingStyle.trim()) ||
+                (!skipSpeakingStyle || item?.needsStyle ? 'Speak naturally' : ''),
+              ...(includeSpeakerReason && typeof l.speakerReason === 'string' && l.speakerReason.trim()
+                ? { speakerReason: l.speakerReason.trim().split(/\s+/).slice(0, 14).join(' ') }
+                : {})
             };
           });
         return { characters, lines };
@@ -813,6 +817,8 @@ export class LlmClientService {
     if (items.length === 0) return { characters: knownCharacters, lines: [] };
 
     const skipSpeakingStyle = Boolean(ragContext?.skipSpeakingStyle);
+    const requestStyle = !skipSpeakingStyle || items.some((item) => item.needsStyle);
+    const includeSpeakerReason = Boolean(ragContext?.includeSpeakerReason);
 
     const itemsById = new Map(items.map((i) => [i.id, i]));
     const cfg = this.getTranslationConfig('analyze');
@@ -842,7 +848,10 @@ export class LlmClientService {
         text: i.text,
         ...(i.clusterId ? { voiceCluster: i.clusterId } : {}),
         ...(i.matchedSpeaker ? { matchedVoiceprint: i.matchedSpeaker } : {}),
-        ...(i.pitchHz && i.pitchHz > 0 ? { pitchHz: Math.round(i.pitchHz) } : {})
+        ...(i.pitchHz && i.pitchHz > 0 ? { pitchHz: Math.round(i.pitchHz) } : {}),
+        ...(i.loudnessDb !== undefined ? { loudnessDb: i.loudnessDb } : {}),
+        ...(i.energyHint ? { energyHint: i.energyHint } : {}),
+        ...(skipSpeakingStyle && i.needsStyle ? { needsStyle: true } : {})
       }))
     };
 
@@ -865,19 +874,28 @@ export class LlmClientService {
       `CRITICAL SPEAKER & GENDER RULES: ` +
       acousticRules +
       seriesCastRule +
+      'Combine dialogue and LN/Wiki scene context with available "pitchHz", "loudnessDb" (RMS dBFS), and "energyHint" when inferring the speaker and delivery. ' +
+      '"quiet" may indicate whispering, soft speech or inner thought. "loud" may indicate shouting, urgency or anger. Energy is supporting evidence because recording levels and background sound vary. ' +
       nonDialogueRule +
       `- FEMALE voices ONLY: "nova" (natural adult), "shimmer" (young/energetic), "alloy" (calm/neutral), "coral" (warm/friendly), "sage" (mature/wise), "marin" (clear/young), "ballad" (soft/emotional). ` +
       `- MALE voices ONLY: "echo" (warm adult), "onyx" (deep/authoritative), "fable" (young/boy/expressive), "ash" (raspy/strong), "verse" (dynamic/youthful), "cedar" (grounded/mature). ` +
       `- NEVER assign a male voice to a female character, and NEVER assign a female voice to a male character! ` +
       `- DO NOT assume high "pitchHz" means female: boys and young male anime/cartoon characters often have high pitch (>=180Hz). Determine gender and age (adult vs child) primarily from dialogue context, names, family terms, and relationships; use "pitchHz" only as a secondary tone clue (e.g., deeper adult male vs younger boy). ` +
       `Assign each distinct character a consistent name (actual character name if mentioned or inferred from Wiki/RAG, or "Kadın 1", "Erkek 1", "Doktor", etc. only for truly unnamed extras) and reuse the exact same speaker name and voice from knownCharacters. ` +
-      (skipSpeakingStyle
-        ? ''
-        : `Also write a vivid, scene-specific English delivery instruction ("speakingStyle", 3-7 words) that guides BOTH dialogue adaptation and TTS voice acting — specify emotion, vocal intensity, and mode (inner monologue vs spoken) whenever relevant (e.g. "Calm, sarcastic inner monologue", "Shout indignantly with noble pride", "Whisper nervously, hesitating", "Speak warmly and reassuringly"). Avoid generic "Speak naturally" when emotion or subtext is clear from the scene or Light Novel. `) +
-      `Return ONLY raw valid JSON (no markdown fences) in this exact shape: ` +
-      (skipSpeakingStyle
-        ? `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova"}]}.`
-        : `{"characters":[{"name":"Elif","gender":"female","voice":"nova"},{"name":"Kerem","gender":"male","voice":"echo"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova","speakingStyle":"Speak urgently"}]}.`);
+      (requestStyle
+        ? (skipSpeakingStyle ? 'Include "speakingStyle" ONLY on lines marked "needsStyle": true. Omit it on other lines. ' : '') +
+          'Write a vivid, scene-specific English "speakingStyle" (3–7 words) for the requested lines to guide dialogue adaptation and TTS. ' +
+          'Specify emotion, intensity and inner monologue vs spoken delivery, e.g. "Whisper nervously, hesitating", "Calm, sarcastic inner monologue", or "Shout indignantly with noble pride". ' +
+          'Avoid generic "Speak naturally" when the scene or Light Novel provides clear subtext. '
+        : 'Omit "speakingStyle" from all lines. ') +
+      (includeSpeakerReason
+        ? 'Include a short Turkish "speakerReason" per line (at most 14 words) naming the strongest evidence, e.g. "CAM++ SPK_4 baskın + LN sahnesi". Use only evidence supplied for the line or scene. '
+        : 'Omit "speakerReason" from all lines. ') +
+      'Return only raw JSON with "characters" and "lines" arrays. ' +
+      '{"characters":[{"name":"Elif","gender":"female","voice":"nova"}],"lines":[{"id":"...","speaker":"Elif","gender":"female","voice":"nova"' +
+      (requestStyle ? ',"speakingStyle":"Speak urgently"' : '') +
+      (includeSpeakerReason ? ',"speakerReason":"LN sahnesinde Elif yanıt veriyor"' : '') +
+      '}]}';
     const userPayloadStr = JSON.stringify(userAnalysisPayload);
     const startedAt = Date.now();
     const analyzeContextCounts = {
@@ -965,14 +983,15 @@ export class LlmClientService {
       throw new Error('Karakter analizi yanıtı boş döndü.');
     }
 
-    const parsed = this.parseAnalysisJson(rawContent, itemsById, skipSpeakingStyle);
+    const parsed = this.parseAnalysisJson(rawContent, itemsById, skipSpeakingStyle, includeSpeakerReason);
     if (parsed) {
       const savedBySeg: Record<string, unknown> = {};
       for (const line of parsed.lines) {
         savedBySeg[line.id] = {
           speaker: line.speaker,
           voice: line.voice,
-          speakingStyle: line.speakingStyle
+          speakingStyle: line.speakingStyle,
+          speakerReason: line.speakerReason
         };
       }
       llmTraceService.record({
@@ -1034,7 +1053,7 @@ export class LlmClientService {
       id: items[0].id,
       speaker: knownCharacters[0]?.name || 'Konuşmacı 1',
       voice: knownCharacters[0]?.voice || 'nova',
-      speakingStyle: skipSpeakingStyle ? '' : 'Speak naturally'
+      speakingStyle: requestStyle ? 'Speak naturally' : ''
     };
     llmTraceService.record({
       projectId: this.getUsageContext().projectId || '_global',

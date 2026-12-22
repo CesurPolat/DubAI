@@ -61,6 +61,10 @@ export class DubbingInspectorComponent {
   readonly traceModalOpen = signal<boolean>(false);
   readonly traceLoading = signal<boolean>(false);
   readonly traceSegmentId = signal<string | null>(null);
+  readonly traceSpeakerReason = computed(() => {
+    const id = this.traceSegmentId();
+    return id ? this.store.activeProject().segments.find((seg) => seg.id === id)?.speakerReason : undefined;
+  });
   readonly traceSegmentIndex = signal<number | null>(null);
   readonly traceStageFilter = signal<'all' | LlmTraceStage>('all');
   readonly traceEntries = signal<LlmTraceEntry[]>([]);

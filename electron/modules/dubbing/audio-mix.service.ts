@@ -222,14 +222,16 @@ export class AudioMixService {
           const style = grp.speakingStyle;
           const forceInst = Boolean(grp.forceInstructions);
           const speakerKey = (grp.speaker || 'konuşmacı 1').trim().toLowerCase();
-          const { refs, refHash } = await this.deps.resolveSegmentReferences({
+          const refResult = await this.deps.resolveSegmentReferences({
             projectId: req.projectId, sourceFilePath: refSourcePath, timeline: req.segments,
             group: grp, speakerKey, fixedRefs: speakerRefMap.get(speakerKey) || [],
             previousDub: lastCleanTrDubRef.get(speakerKey), maxRefs: effectiveMaxRefs,
             settings: studio.dubbing, forceInstructions: forceInst
           });
+          const { refs, refHash } = refResult;
+          const effectiveForceInst = Boolean(forceInst) || Boolean(refResult.autoForceInstructions);
 
-          const textKey = this.getTtsCacheKey(cacheSalt, studio.dubbing.ttsRefMode, refHash, grp.voice, style, forceInst, studio.dubbing.maxTtsSpeed, text);
+          const textKey = this.getTtsCacheKey(cacheSalt, studio.dubbing.ttsRefMode, refHash, grp.voice, style, effectiveForceInst, studio.dubbing.maxTtsSpeed, text);
           const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
           const indexedName = textIndex[textKey];
           const indexedFile = indexedName ? path.join(cacheDir, indexedName) : '';
@@ -252,7 +254,7 @@ export class AudioMixService {
             const synthesize = (instructions: string, cacheResult: boolean) => this.synthesizeTtsClip(
               exactFile, temporaryClips, cacheResult,
               (stagedFile) => this.ctx.runWithRateLimitRetry(
-                () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, stagedFile, signal, instructions, refs, forceInst),
+                () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, stagedFile, signal, instructions, refs, effectiveForceInst),
                 'dub', pctBefore, signal
               )
             );
@@ -562,13 +564,15 @@ export class AudioMixService {
         const forceInst = Boolean(seg.forceInstructions);
         const voice = (seg.voice || 'nova').trim();
         const speakerKey = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
-        const { refs, refHash } = await this.deps.resolveSegmentReferences({
+        const refResult = await this.deps.resolveSegmentReferences({
           projectId: req.projectId, sourceFilePath: refSourcePath, timeline: req.segments,
           group: { segmentIds: [seg.id], start: seg.start, end: seg.end },
           speakerKey, fixedRefs: speakerRefMap.get(speakerKey) || [],
           previousDub: lastCleanTrDubRef.get(speakerKey), maxRefs: effectiveMaxRefs,
           settings: studio.dubbing, forceInstructions: forceInst
         });
+        const { refs, refHash } = refResult;
+        const effectiveForceInst = Boolean(forceInst) || Boolean(refResult.autoForceInstructions);
 
         const pct = Math.round(10 + (i / targets.length) * 65);
         this.ctx.emitProgress(
@@ -579,7 +583,7 @@ export class AudioMixService {
           pct
         );
 
-        const textKey = this.getTtsCacheKey(cacheSalt, studio.dubbing.ttsRefMode, refHash, voice, style, forceInst, studio.dubbing.maxTtsSpeed, text);
+        const textKey = this.getTtsCacheKey(cacheSalt, studio.dubbing.ttsRefMode, refHash, voice, style, effectiveForceInst, studio.dubbing.maxTtsSpeed, text);
         const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
         let outFile = exactFile;
         let fallbackUsed = false;
@@ -589,7 +593,7 @@ export class AudioMixService {
           const synthesize = (instructions: string, cacheResult: boolean) => this.synthesizeTtsClip(
             exactFile, temporaryClips, cacheResult,
             (stagedFile) => this.ctx.runWithRateLimitRetry(
-              () => this.ctx.gptService.synthesizeSpeech(text, voice, stagedFile, signal, instructions, refs, forceInst),
+              () => this.ctx.gptService.synthesizeSpeech(text, voice, stagedFile, signal, instructions, refs, effectiveForceInst),
               'dub', pct, signal
             )
           );

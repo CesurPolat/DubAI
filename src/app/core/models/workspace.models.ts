@@ -113,6 +113,7 @@ export interface SubtitleSegment {
   translatedText: string;
   voice: string;
   speakingStyle?: string;
+  speakerReason?: string;
   forceInstructions?: boolean;
   volume?: number; // 0.15..1.50 (1.0 = 100% / 0 dB)
   dubFit?: DubFitInfo;

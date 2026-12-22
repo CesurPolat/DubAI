@@ -32,6 +32,7 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     overlapDuckLevel: 0.45,
     namedCollisionGuard: false
   },
+  diarization: { includeSpeakerReason: true },
   translation: {
     charsPerSecTarget: 13.5,
     translateBatchSize: 80,
@@ -45,6 +46,7 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     ttsRefClipCount: 3,
     ttsRefMode: 'fixed',
     sendInstructionsWithRef: true,
+    autoForceInstructionsShortRef: true,
     sendRefTranscriptText: true,
     maxTtsSpeed: 1.42,
     adjacentFadeMs: 140,
@@ -62,7 +64,7 @@ interface StudioTabItem {
 const STUDIO_TABS: readonly StudioTabItem[] = [
   { id: 'uvr', label: 'UVR & SRT' },
   { id: 'rag', label: 'LN & RAG' },
-  { id: 'speaker', label: 'Ses & CAM++' },
+  { id: 'speaker', label: 'Ses & Karakter' },
   { id: 'translation', label: 'Çeviri & Süre' },
   { id: 'dubbing', label: 'Dublaj & İz' }
 ];
@@ -71,6 +73,7 @@ const ADVANCED_KEYS: Record<StudioSettingsSection, readonly string[]> = {
   uvr: ['snapLeadPaddingMs', 'snapTailPaddingMs', 'snapMinSafeDurationSec', 'snapMinCharsPerSec'],
   rag: ['clusterMaxGapChunks', 'clusterMinProbeVotes'],
   speaker: ['distanceThreshold', 'namedCollisionGuard'],
+  diarization: [],
   translation: ['translateTemperature', 'analyzeTemperature', 'shortenTemperature'],
   dubbing: ['adjacentFadeMs', 'refMinVolumeDb', 'normalizeRefLufs', 'llmTraceMode']
 };
@@ -87,6 +90,7 @@ function cloneDefaultSettings(): StudioSettings {
     uvr: { ...DEFAULT_STUDIO_SETTINGS.uvr },
     rag: { ...DEFAULT_STUDIO_SETTINGS.rag },
     speaker: { ...DEFAULT_STUDIO_SETTINGS.speaker },
+    diarization: { ...DEFAULT_STUDIO_SETTINGS.diarization },
     translation: { ...DEFAULT_STUDIO_SETTINGS.translation },
     dubbing: { ...DEFAULT_STUDIO_SETTINGS.dubbing }
   };
@@ -120,12 +124,14 @@ export class StudioSettingsPanelComponent implements OnInit {
       const defSec = DEFAULT_STUDIO_SETTINGS[sec] as unknown as Record<string, unknown>;
       counts[sec] = Object.keys(defSec).filter((k) => valuesDiffer(curSec[k], defSec[k])).length;
     }
+    counts.diarization = Number(this.isFieldModified('diarization', 'includeSpeakerReason'));
+    counts.speaker += counts.diarization;
     return counts;
   });
 
   readonly totalModifiedCount = computed<number>(() => {
     const counts = this.sectionModifiedCounts();
-    return Object.values(counts).reduce((sum, n) => sum + n, 0);
+    return this.tabs.reduce((sum, tab) => sum + counts[tab.id], 0);
   });
 
   readonly activeSectionModifiedCount = computed<number>(

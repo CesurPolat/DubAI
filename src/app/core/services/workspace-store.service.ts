@@ -16,6 +16,7 @@ import {
 } from '../models/workspace.models';
 import { ElectronBridgeService } from './electron-bridge.service';
 import { Content } from '../../../../electron/DTOs/content';
+import type { AnalyzedLineResult } from '../../../../electron/services/gpt.service';
 import { stripInlineAudioTags } from '../../../../shared/inline-audio-tags';
 import type {
   ClusterMatchInput,
@@ -291,9 +292,7 @@ export class WorkspaceStoreService {
     this.statusMessage.set('İşlem iptal edildi.');
   }
 
-  private applyAnalysisBatch(
-    batch: Array<{ id: string; speaker: string; voice: string; speakingStyle: string; volume?: number }>
-  ): void {
+  private applyAnalysisBatch(batch: AnalyzedLineResult[]): void {
     if (!batch.length) return;
     const byId = new Map(batch.map((r) => [r.id, r]));
     const activeId = this.activeProjectId();
@@ -311,6 +310,7 @@ export class WorkspaceStoreService {
               speaker: info.speaker,
               voice: info.voice,
               speakingStyle: info.speakingStyle,
+              speakerReason: info.speakerReason,
               ...(typeof info.volume === 'number' ? { volume: info.volume } : {})
             };
           })
@@ -899,7 +899,11 @@ export class WorkspaceStoreService {
       list.map((p) => {
         if (p.id !== activeId) return p;
         const segments = p.segments
-          .map((s) => (s.id === segmentId ? { ...s, ...patch } : s))
+          .map((s) => s.id === segmentId ? {
+            ...s,
+            ...(patch.speaker !== undefined && patch.speaker !== s.speaker ? { speakerReason: undefined } : {}),
+            ...patch
+          } : s)
           .sort((a, b) => a.start - b.start);
         return { ...p, segments, updatedAt: 'Az önce' };
       })
@@ -916,7 +920,11 @@ export class WorkspaceStoreService {
     this.projects.update((list) =>
       list.map((p) => {
         if (p.id !== activeId) return p;
-        const segments = p.segments.map((s) => (idSet.has(s.id) ? { ...s, ...patch } : s));
+        const segments = p.segments.map((s) => idSet.has(s.id) ? {
+          ...s,
+          ...patch,
+          speakerReason: patch.speaker !== undefined && patch.speaker !== s.speaker ? undefined : s.speakerReason
+        } : s);
         return { ...p, segments, updatedAt: 'Az önce' };
       })
     );

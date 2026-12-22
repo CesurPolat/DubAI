@@ -2,6 +2,7 @@ import { spawn } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import type { EnergyHint } from '../ai/ai.types';
 import { ConfigService } from '../../services/config.service';
 import type { AnalyzedLineResult, CharacterProfile } from '../../services/gpt.service';
 import type { LlmTraceRagInfo } from '../../services/llm-trace.service';
@@ -49,17 +50,42 @@ function isVoiceprintName(name: unknown): name is string {
   );
 }
 
+const ACOUSTIC_FRAME_SEC = 0.05;
+
+function median(values: number[]): number | undefined {
+  if (!values.length) return undefined;
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+}
+
+function classifyEnergy(loudnessDb: number, baselineDb?: number): EnergyHint {
+  const deltaDb = loudnessDb - (baselineDb ?? loudnessDb);
+  if (deltaDb <= -4.5 || loudnessDb <= -27) return 'quiet';
+  if (deltaDb >= 4 || loudnessDb >= -14) return 'loud';
+  return 'normal';
+}
+
+interface EnergyFrame {
+  meanSquare: number;
+  duration: number;
+}
+
 export class DiarizationService {
   constructor(
     private readonly ctx: DubbingContext,
     private readonly deps: DiarizationDeps
   ) {}
 
-  private async extractPitchFrames(filePath: string, signal?: AbortSignal): Promise<number[]> {
-    // Stream mono 8kHz PCM band-limited to human vocal fundamental range (75-400Hz)
-    // and compute normalized autocorrelation F0 every 50ms (400 samples)
+  private async extractAcousticFrames(filePath: string, estimatePitch: boolean, signal: AbortSignal) {
     const sampleRate = 8000;
-    const frameSize = 400; // 50ms
+    const frameSize = sampleRate * ACOUSTIC_FRAME_SEC;
+    const energyFrames: EnergyFrame[] = [];
+    if (signal.aborted) return { pitchFrames: [], energyFrames };
+
+    // Apply the vocal band only to the pitch samples. RMS uses the unfiltered PCM.
+    const highPass = Math.exp(-2 * Math.PI * 75 / sampleRate);
+    const lowPass = Math.exp(-2 * Math.PI * 400 / sampleRate);
     const minLag = 22; // ~363 Hz
     const maxLag = 95; // ~84 Hz
     const pitchFrames: number[] = [];
@@ -79,8 +105,6 @@ export class DiarizationService {
           '1',
           '-ar',
           String(sampleRate),
-          '-af',
-          'highpass=f=75,lowpass=f=400',
           '-f',
           's16le',
           'pipe:1'
@@ -90,12 +114,14 @@ export class DiarizationService {
 
       const onAbort = () => {
         if (!child.killed) child.kill('SIGTERM');
-        resolve();
       };
       signal?.addEventListener('abort', onAbort, { once: true });
 
       const frameBuf = new Float32Array(frameSize);
       let framePos = 0;
+      let frameEnergy = 0;
+      let slow = 0;
+      let band = 0;
       let leftover: Buffer | null = null;
 
       const processFrame = () => {
@@ -141,15 +167,25 @@ export class DiarizationService {
       };
 
       child.stdout.on('data', (chunk: Buffer) => {
+        if (signal.aborted) return;
         const buf = leftover ? Buffer.concat([leftover, chunk]) : chunk;
         const evenLen = buf.length - (buf.length % 2);
         leftover = evenLen < buf.length ? buf.subarray(evenLen) : null;
 
         for (let i = 0; i < evenLen; i += 2) {
-          frameBuf[framePos++] = buf.readInt16LE(i) / 32768;
-          if (framePos >= frameSize) {
-            processFrame();
+          const sample = buf.readInt16LE(i) / 32768;
+          frameEnergy += sample * sample;
+          if (estimatePitch) {
+            slow = highPass * slow + (1 - highPass) * sample;
+            band = lowPass * band + (1 - lowPass) * (sample - slow);
+            frameBuf[framePos] = band;
+          }
+          framePos++;
+          if (framePos === frameSize) {
+            energyFrames.push({ meanSquare: frameEnergy / frameSize, duration: ACOUSTIC_FRAME_SEC });
+            if (estimatePitch) processFrame();
             framePos = 0;
+            frameEnergy = 0;
           }
         }
       });
@@ -158,13 +194,35 @@ export class DiarizationService {
         signal?.removeEventListener('abort', onAbort);
         resolve();
       });
-      child.on('close', () => {
-        signal?.removeEventListener('abort', onAbort);
+      child.on('close', (code) => {
+        signal.removeEventListener('abort', onAbort);
+        if (code === 0 && !signal.aborted && framePos > 0) {
+          energyFrames.push({ meanSquare: frameEnergy / framePos, duration: framePos / sampleRate });
+        }
+        if (code !== 0 || signal.aborted) {
+          energyFrames.length = 0;
+          pitchFrames.length = 0;
+        }
         resolve();
       });
     });
 
-    return pitchFrames;
+    return { pitchFrames, energyFrames };
+  }
+
+  private estimateSegmentLoudness(frames: EnergyFrame[], start: number, end: number): number | undefined {
+    const first = Math.max(0, Math.floor(start / ACOUSTIC_FRAME_SEC));
+    const last = Math.min(frames.length, Math.ceil(end / ACOUSTIC_FRAME_SEC));
+    let energy = 0;
+    let duration = 0;
+    for (let i = first; i < last; i++) {
+      const frameStart = i * ACOUSTIC_FRAME_SEC;
+      const overlap = Math.max(0, Math.min(end, frameStart + frames[i].duration) - Math.max(start, frameStart));
+      energy += frames[i].meanSquare * overlap;
+      duration += overlap;
+    }
+    if (duration === 0) return undefined;
+    return Math.round(100 * Math.log10(Math.max(1e-10, energy / duration))) / 10;
   }
 
   private estimateSegmentPitch(
@@ -631,8 +689,9 @@ export class DiarizationService {
       // 1. Neural 512-dim CAM++ voice embedding diarization + F0 pitch (falls back to F0-only if Python unavailable)
       let diarization: Awaited<ReturnType<DiarizationService['runSpeakerEmbeddingDiarization']>> = null;
       let fallbackPitchFrames: number[] = [];
+      let energyFrames: EnergyFrame[] = [];
 
-      if (camMode !== 'off' && req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
+      if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
         const audioSource = studio.speaker.audioSource;
         const uvrVocalPath =
           audioSource === 'uvr-vocal' && req.projectId
@@ -640,46 +699,46 @@ export class DiarizationService {
             : null;
         const diarizationAudioPath =
           uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
-        this.ctx.emitProgress(
-          'analyze',
-          uvrVocalPath
-            ? 'UVR vokal kanalından CAM++ ses parmak izi ile konuşmacılar kümeleniyor...'
-            : 'Ses parmak izi (CAM++ Voice Embedding) ile konuşmacılar kümeleniyor...',
-          4
-        );
-        diarization = await this.runSpeakerEmbeddingDiarization(
-          diarizationAudioPath,
-          valid,
-          signal,
-          studio.speaker.distanceThreshold,
-          req.seriesId,
-          req.projectId
-        );
-        if (diarization) {
-          const vecCachePath = this.getVoiceVectorCachePath(
-            req.sourceFilePath,
-            valid,
-            studio.speaker.distanceThreshold,
-            audioSource
+        if (camMode !== 'off') {
+          this.ctx.emitProgress(
+            'analyze',
+            uvrVocalPath
+              ? 'UVR vokal kanalından CAM++ ses parmak izi ile konuşmacılar kümeleniyor...'
+              : 'Ses parmak izi (CAM++ Voice Embedding) ile konuşmacılar kümeleniyor...',
+            4
           );
-          if (vecCachePath) {
-            try {
-              const vecMap = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
-              fs.writeFileSync(vecCachePath, JSON.stringify(vecMap), 'utf-8');
-            } catch {
-              // ignore cache write error
+          diarization = await this.runSpeakerEmbeddingDiarization(
+            diarizationAudioPath,
+            valid,
+            signal,
+            studio.speaker.distanceThreshold,
+            req.seriesId,
+            req.projectId
+          );
+          if (diarization) {
+            const vecCachePath = this.getVoiceVectorCachePath(
+              req.sourceFilePath,
+              valid,
+              studio.speaker.distanceThreshold,
+              audioSource
+            );
+            if (vecCachePath) {
+              try {
+                const vecMap = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
+                fs.writeFileSync(vecCachePath, JSON.stringify(vecMap), 'utf-8');
+              } catch {
+                // ignore cache write error
+              }
             }
           }
         }
-
-        if (!diarization && !signal.aborted) {
-          this.ctx.emitProgress(
-            'analyze',
-            'Orijinal sesten konuşmacı ses tonu (kadın/erkek) analiz ediliyor...',
-            6
-          );
-          fallbackPitchFrames = await this.extractPitchFrames(diarizationAudioPath, signal);
+        if (!signal.aborted) {
+          this.ctx.emitProgress('analyze', 'Repliklerin ses seviyesi analiz ediliyor...', 6);
+          const frames = await this.extractAcousticFrames(diarizationAudioPath, camMode !== 'off' && !diarization, signal);
+          fallbackPitchFrames = frames.pitchFrames;
+          energyFrames = frames.energyFrames;
         }
+        if (signal.aborted) throw new Error('İşlem kullanıcı tarafından iptal edildi.');
       }
 
       // Seed knownCharacters with any clusters already recognized from saved cross-episode voiceprints
@@ -700,11 +759,24 @@ export class DiarizationService {
         }
       }
 
-      const enriched = valid.map((seg) => {
+      const voicedLevels: number[] = [];
+      const levelsByCluster = new Map<string, number[]>();
+      const acousticSegments = valid.map((seg) => {
         const dSeg = diarization?.segments[seg.id];
+        const loudnessDb = this.estimateSegmentLoudness(energyFrames, seg.start, seg.end);
+        // Exclude silence from baselines even when a timed subtitle covers it.
+        if (loudnessDb !== undefined && loudnessDb > -60) {
+          voicedLevels.push(loudnessDb);
+          if (dSeg?.clusterId) {
+            const levels = levelsByCluster.get(dSeg.clusterId) ?? [];
+            levels.push(loudnessDb);
+            levelsByCluster.set(dSeg.clusterId, levels);
+          }
+        }
         if (dSeg) {
           return {
             ...seg,
+            loudnessDb,
             pitchHz: dSeg.pitchHz ?? undefined,
             audioGenderHint: dSeg.genderHint,
             clusterId: dSeg.clusterId ?? undefined,
@@ -717,12 +789,22 @@ export class DiarizationService {
         const pitch = this.estimateSegmentPitch(fallbackPitchFrames, seg.start, seg.end);
         return {
           ...seg,
+          loudnessDb,
           pitchHz: pitch.pitchHz,
           audioGenderHint: pitch.audioGenderHint,
           clusterId: undefined,
           matchedSpeaker: undefined
         };
       });
+      const episodeMedian = median(voicedLevels);
+      const clusterMedians = new Map([...levelsByCluster].map(([id, levels]) => [id, median(levels)]));
+      const enriched = acousticSegments.map((seg) => ({
+        ...seg,
+        energyHint: seg.loudnessDb === undefined ? undefined : classifyEnergy(
+          seg.loudnessDb,
+          (seg.clusterId ? clusterMedians.get(seg.clusterId) : undefined) ?? episodeMedian
+        )
+      }));
       const enrichedById = new Map(enriched.map((e) => [e.id, e]));
 
       const rawSeriesCast =
@@ -818,11 +900,14 @@ export class DiarizationService {
           throw new Error('İşlem kullanıcı tarafından iptal edildi.');
         }
 
-        const slice = enriched.slice(i * batchSize, (i + 1) * batchSize);
+        const slice = enriched.slice(i * batchSize, (i + 1) * batchSize).map((seg) => ({
+          ...seg,
+          needsStyle: skipSpeakingStyle && studio.dubbing.autoForceInstructionsShortRef && seg.end < seg.start + 2
+        }));
         const pct = Math.round((i / totalBatches) * 82) + 10;
         this.ctx.emitProgress(
           'analyze',
-          skipSpeakingStyle
+          skipSpeakingStyle && !slice.some((seg) => seg.needsStyle)
             ? `Karakterler analiz ediliyor (Ref-Ses TTS: tonlama atlandı)${clusterCountLabel} (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`
             : `Karakterler & konuşma tonları analiz ediliyor${clusterCountLabel} (${i * batchSize + 1}–${Math.min((i + 1) * batchSize, enriched.length)} / ${enriched.length})...`,
           pct
@@ -902,6 +987,7 @@ export class DiarizationService {
               episodeContext: useEpisodeContext ? episodeContext : null,
               ragTrace,
               skipSpeakingStyle,
+              includeSpeakerReason: studio.diarization.includeSpeakerReason,
               camMode
             }),
           'analyze',
@@ -1132,7 +1218,14 @@ export class DiarizationService {
           const cid = enrichedById.get(line.id)?.clusterId;
           const id = cid ? clusterIdentity.get(cid) : undefined;
           if (!id) return line;
-          return { ...line, speaker: id.name, voice: id.voice };
+          return {
+            ...line,
+            speaker: id.name,
+            voice: id.voice,
+            speakerReason: studio.diarization.includeSpeakerReason && id.name !== line.speaker
+              ? `CAM++ ${cid} kümesinin ortak konuşmacısı`
+              : line.speakerReason
+          };
         });
         const harmonized = this.assignOverlapVolumes(harmonizedBase, valid);
 

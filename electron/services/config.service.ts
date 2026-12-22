@@ -159,6 +159,7 @@ export interface StudioDubbingSettings {
     ttsRefClipCount: number;
     ttsRefMode: 'fixed' | 'per-line' | 'continuity-3ref';
     sendInstructionsWithRef: boolean;
+    autoForceInstructionsShortRef: boolean;
     sendRefTranscriptText: boolean;
     maxTtsSpeed: number;
     adjacentFadeMs: number;
@@ -171,6 +172,7 @@ export interface StudioSettings {
     uvr: StudioUvrSettings;
     rag: StudioRagSettings;
     speaker: StudioSpeakerSettings;
+    diarization: { includeSpeakerReason: boolean };
     translation: StudioTranslationSettings;
     dubbing: StudioDubbingSettings;
 }
@@ -205,6 +207,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         overlapDuckLevel: 0.45,
         namedCollisionGuard: false
     },
+    diarization: { includeSpeakerReason: true },
     translation: {
         charsPerSecTarget: 13.5,
         translateBatchSize: 80,
@@ -218,6 +221,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         ttsRefClipCount: 3,
         ttsRefMode: 'fixed',
         sendInstructionsWithRef: true,
+        autoForceInstructionsShortRef: true,
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
         adjacentFadeMs: 140,
@@ -246,6 +250,7 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
     const uvr = raw?.uvr ?? {};
     const rag = raw?.rag ?? {};
     const speaker = raw?.speaker ?? {};
+    const diarization = raw?.diarization ?? {};
     const translation = raw?.translation ?? {};
     const dubbing = raw?.dubbing ?? {};
     const def = DEFAULT_STUDIO_SETTINGS;
@@ -274,6 +279,9 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             overlapDuckLevel: clampNumber(speaker.overlapDuckLevel, def.speaker.overlapDuckLevel, 0.15, 0.9),
             namedCollisionGuard: coerceBoolean(speaker.namedCollisionGuard, def.speaker.namedCollisionGuard)
         },
+        diarization: {
+            includeSpeakerReason: coerceBoolean(diarization.includeSpeakerReason, def.diarization.includeSpeakerReason)
+        },
         translation: {
             charsPerSecTarget: clampNumber(translation.charsPerSecTarget, def.translation.charsPerSecTarget, 8, 22),
             translateBatchSize: clampNumber(translation.translateBatchSize, def.translation.translateBatchSize, 15, 120, true),
@@ -287,6 +295,7 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             ttsRefMode: coerceEnum(dubbing.ttsRefMode, ['fixed', 'per-line', 'continuity-3ref'] as const, def.dubbing.ttsRefMode),
             ttsRefClipCount: clampNumber(dubbing.ttsRefClipCount, def.dubbing.ttsRefClipCount, 1, 3, true),
             sendInstructionsWithRef: coerceBoolean(dubbing.sendInstructionsWithRef, def.dubbing.sendInstructionsWithRef),
+            autoForceInstructionsShortRef: coerceBoolean(dubbing.autoForceInstructionsShortRef, def.dubbing.autoForceInstructionsShortRef),
             sendRefTranscriptText: coerceBoolean(dubbing.sendRefTranscriptText, def.dubbing.sendRefTranscriptText),
             maxTtsSpeed: clampNumber(dubbing.maxTtsSpeed, def.dubbing.maxTtsSpeed, 1.0, 1.8),
             adjacentFadeMs: clampNumber(dubbing.adjacentFadeMs, def.dubbing.adjacentFadeMs, 0, 300, true),
@@ -595,6 +604,7 @@ export class ConfigService {
             uvr: { ...current.uvr, ...(partial?.uvr ?? {}) },
             rag: { ...current.rag, ...(partial?.rag ?? {}) },
             speaker: { ...current.speaker, ...(partial?.speaker ?? {}) },
+            diarization: { ...current.diarization, ...(partial?.diarization ?? {}) },
             translation: { ...current.translation, ...(partial?.translation ?? {}) },
             dubbing: { ...current.dubbing, ...(partial?.dubbing ?? {}) }
         };
@@ -611,6 +621,7 @@ export class ConfigService {
         const current = this.getStudioSettings();
         const next: StudioSettings = {
             ...current,
+            ...(section === 'speaker' ? { diarization: { ...DEFAULT_STUDIO_SETTINGS.diarization } } : {}),
             [section]: { ...DEFAULT_STUDIO_SETTINGS[section] }
         };
         const normalized = normalizeStudioSettings(next);

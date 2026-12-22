@@ -210,6 +210,26 @@
             </div>
           </div>
 
+          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Konuşmacı gerekçesi</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Ses analizinde, konuşmacının hangi ipuçlarıyla seçildiğini kaydeder.</div>
+            </div>
+            <button
+              type="button"
+              aria-label="Konuşmacı gerekçesi"
+              [attr.aria-pressed]="settings().diarization.includeSpeakerReason"
+              [disabled]="isSaving()"
+              (click)="updateField('diarization', 'includeSpeakerReason', !settings().diarization.includeSpeakerReason, 'Konuşmacı gerekçesi')"
+              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+              [ngClass]="settings().diarization.includeSpeakerReason
+                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+            >
+              {{ settings().diarization.includeSpeakerReason ? 'Açık' : 'Kapalı' }}
+            </button>
+          </div>
+
           <!-- audioSource -->
           <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
             <div>
@@ -451,6 +471,26 @@
                 : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
             >
               {{ settings().dubbing.sendInstructionsWithRef ? 'Açık' : 'Kapalı' }}
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Kısa referansta tonlama talimatı</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">2 saniyeden kısa kliplerde veya satır referansı yerine yedek klip kullanıldığında tonlama talimatını otomatik gönderir.</div>
+            </div>
+            <button
+              type="button"
+              aria-label="Kısa referansta tonlama talimatı"
+              [attr.aria-pressed]="settings().dubbing.autoForceInstructionsShortRef"
+              [disabled]="isSaving()"
+              (click)="updateField('dubbing', 'autoForceInstructionsShortRef', !settings().dubbing.autoForceInstructionsShortRef, 'Kısa referansta tonlama talimatı')"
+              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+              [ngClass]="settings().dubbing.autoForceInstructionsShortRef
+                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+            >
+              {{ settings().dubbing.autoForceInstructionsShortRef ? 'Açık' : 'Kapalı' }}
             </button>
           </div>
 

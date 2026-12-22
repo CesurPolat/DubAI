@@ -376,6 +376,7 @@ export class ElectronBridgeService {
         overlapDuckLevel: 0.45,
         namedCollisionGuard: false
       },
+      diarization: { includeSpeakerReason: true },
       translation: {
         charsPerSecTarget: 13.5,
         translateBatchSize: 80,
@@ -389,6 +390,7 @@ export class ElectronBridgeService {
         ttsRefClipCount: 3,
         ttsRefMode: 'fixed',
         sendInstructionsWithRef: true,
+        autoForceInstructionsShortRef: true,
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
         adjacentFadeMs: 140,
@@ -415,6 +417,7 @@ export class ElectronBridgeService {
       uvr: { ...base.uvr, ...(partial?.uvr ?? {}) },
       rag: { ...base.rag, ...(partial?.rag ?? {}) },
       speaker: { ...base.speaker, ...(partial?.speaker ?? {}) },
+      diarization: { ...base.diarization, ...(partial?.diarization ?? {}) },
       translation: { ...base.translation, ...(partial?.translation ?? {}) },
       dubbing: { ...base.dubbing, ...(partial?.dubbing ?? {}) }
     };

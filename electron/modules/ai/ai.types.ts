@@ -54,11 +54,16 @@ export interface SeriesCastHint {
   preferredVoice?: string;
 }
 
+export type EnergyHint = 'quiet' | 'normal' | 'loud';
+
 export interface CharacterAnalysisItem {
   id: string;
   text: string;
   start: number;
   end: number;
+  loudnessDb?: number;
+  energyHint?: EnergyHint;
+  needsStyle?: boolean;
   pitchHz?: number;
   audioGenderHint?: 'female' | 'male' | 'uncertain';
   clusterId?: string;
@@ -76,6 +81,7 @@ export interface AnalyzedLineResult {
   speaker: string;
   voice: string;
   speakingStyle: string;
+  speakerReason?: string;
   volume?: number;
 }
 
@@ -174,6 +180,7 @@ export interface CharacterAnalysisContext {
   episodeContext?: EpisodeSharedContext | null;
   ragTrace?: LlmTraceRagInfo | null;
   skipSpeakingStyle?: boolean;
+  includeSpeakerReason?: boolean;
   camMode?: 'full' | 'hint-only' | 'off';
 }
 
