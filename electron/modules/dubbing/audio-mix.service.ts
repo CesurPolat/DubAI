@@ -2,11 +2,13 @@ import { dialog } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { stripInlineAudioTags } from '../../../shared/inline-audio-tags';
 import { ConfigService, type StudioSettings } from '../../services/config.service';
 import type { DubbingContext } from './dubbing-context';
 import { passesContinuityDriftGuard, type CleanDubReference, type TtsReferenceService } from './tts-reference.service';
 import {
   execFilePromise,
+  getMinSafeSnapDuration,
   isKeepOriginalText,
   type DubFitInfo,
   type ExportVideoRequest,
@@ -1114,7 +1116,8 @@ export class AudioMixService {
     let snappedCount = 0;
     const snapped = segments.map((seg) => {
       const rawDur = seg.end - seg.start;
-      if (rawDur < 0.7) return seg;
+      if (rawDur < Math.max(0.7, minSafeDurationSec)) return seg;
+      const minSafeDur = getMinSafeSnapDuration(seg, rawDur, uvrSettings);
 
       const sIdx = Math.max(0, Math.min(peaks.length - 1, Math.floor((seg.start / totalDuration) * peaks.length)));
       const eIdx = Math.max(sIdx, Math.min(peaks.length - 1, Math.ceil((seg.end / totalDuration) * peaks.length)));
@@ -1137,12 +1140,12 @@ export class AudioMixService {
 
       const leadSilence = speechStartSec - seg.start;
       if (leadSilence > 0.14 && leadSilence <= 0.65) {
-        newStart = Math.min(seg.end - minSafeDurationSec, Math.max(seg.start, speechStartSec - leadPadSec));
+        newStart = Math.min(seg.end - minSafeDur, Math.max(seg.start, speechStartSec - leadPadSec));
       }
 
       const tailSilence = seg.end - speechEndSec;
       if (tailSilence > 0.22) {
-        newEnd = Math.max(newStart + minSafeDurationSec, Math.min(seg.end, speechEndSec + tailPadSec));
+        newEnd = Math.min(seg.end, Math.max(newStart + minSafeDur, speechEndSec + tailPadSec));
       }
 
       const startDelta = Math.round((newStart - seg.start) * 100) / 100;
@@ -1203,11 +1206,13 @@ export class AudioMixService {
         const sameVoice = prev.voice === seg.voice;
         const isGenericSpeaker = !speakerKey || /^konuşmacı\s*1?$/i.test(speakerKey);
         const sameIdentifiedSpeaker = !isGenericSpeaker && prev.speakerKey === speakerKey;
-        const startsWithDialogueDash = /^[-–—]\s*/.test(text);
+        const plainText = stripInlineAudioTags(text);
+        const previousPlainText = stripInlineAudioTags(prev.text);
+        const startsWithDialogueDash = /^[-–—]\s*/.test(plainText);
         const gap = seg.start - prev.end;
         const combinedDuration = Math.max(prev.end, seg.end) - prev.start;
-        const combinedLength = prev.text.length + 1 + text.length;
-        const prevEndsSentence = /[.!?…]$/.test(prev.text);
+        const combinedLength = previousPlainText.length + 1 + plainText.length;
+        const prevEndsSentence = /[.!?…]$/.test(previousPlainText);
 
         // STRICT speaker guard:
         // - Never merge different identified speakers
@@ -1279,7 +1284,7 @@ export class AudioMixService {
   private isLikelyBackgroundCue(speaker: string, style: string, text: string): boolean {
     const sp = (speaker || '').toLowerCase();
     const st = (style || '').toLowerCase();
-    const tx = (text || '').trim();
+    const tx = stripInlineAudioTags(text || '');
     if (
       /\b(kalabalık|kalabalik|arka plan|arkaplan|radyo|spiker|anons|dış ses|dis ses|fısıltı|fisilti|köylü|koylu|kalabalık|crowd|background|radio|tv|announcer|whisper|chatter|murmur|distant|pa system|passerby)\b/i.test(
         sp

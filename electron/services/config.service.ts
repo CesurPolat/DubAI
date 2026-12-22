@@ -21,6 +21,19 @@ export interface TranslationRule {
     builtIn: boolean;
 }
 
+// Recognize saved copies of the previous defaults while keeping user-edited prompts.
+const previousDefaultPrompts = new Map([
+    ['tr-natural-dub',
+        `Adapt every line the way a real Turkish native actor in a professional studio dubbing booth would actually say it in that exact situation and emotion — NEVER word-for-word "translate-ese"! ` +
+        `Rewrite the underlying meaning in natural Turkish rather than mirroring English grammar/modals (like "won't have to", "be going to", "make sure to"). ` +
+        `Prefer natural "-emem/-amam" over stiff "-meyeceğim" in emotional/protective lines; match intimacy ("Özür dilerim" vs "Affedersiniz", consistent "sen/siz"); use natural Turkish idioms ("Geçti, geçti", "Helal sana!", "Çeneni kapa!", "Hıncını benden çıkarma!", "Ben geldim!", "Yok artık!", "Boş ver", "Hay Allah"); keep recurring world/fantasy terms strictly consistent; ignore inline fansub/editor comments inside {braces}.`],
+    ['duration-budget',
+        `STRICT DUBBING LENGTH BUDGET: Each item includes a target "maxChars" derived from its real spoken duration (~13.5 Turkish chars/sec). ` +
+        `NEVER exceed "maxChars" by more than ~10% on tight lines (< 2.8s). Drop redundant pronouns ("ben/sen/biz/o" when already in the verb suffix) and filler words, and choose punchy, concise spoken Turkish phrases so the voice actor NEVER rushes or gets clipped at the end.`],
+    ['honorifics-strip',
+        `VOCATIVES & HONORIFICS: NEVER keep Japanese suffixes (-chan, -kun, -san, -sama) in Turkish dubbing (e.g. "Rudy-chan" -> "Rudy"). "Dear!" / "Honey!" -> "Canım!" / "Hayatım!" (NEVER adjective-only "Sevgili!"). For maids/servants, translate "Master / Young Master" as "Efendim / Genç Efendi" (NOT "Usta", which is for martial/magic masters).`]
+]);
+
 export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
     {
         id: 'tr-natural-dub',
@@ -29,9 +42,8 @@ export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
         enabled: true,
         builtIn: true,
         promptText:
-            `Adapt every line the way a real Turkish native actor in a professional studio dubbing booth would actually say it in that exact situation and emotion — NEVER word-for-word "translate-ese"! ` +
-            `Rewrite the underlying meaning in natural Turkish rather than mirroring English grammar/modals (like "won't have to", "be going to", "make sure to"). ` +
-            `Prefer natural "-emem/-amam" over stiff "-meyeceğim" in emotional/protective lines; match intimacy ("Özür dilerim" vs "Affedersiniz", consistent "sen/siz"); use natural Turkish idioms ("Geçti, geçti", "Helal sana!", "Çeneni kapa!", "Hıncını benden çıkarma!", "Ben geldim!", "Yok artık!", "Boş ver", "Hay Allah"); keep recurring world/fantasy terms strictly consistent; ignore inline fansub/editor comments inside {braces}.`
+            previousDefaultPrompts.get('tr-natural-dub') +
+            ` Keep comma-separated vocatives (e.g. "..., Eris?!") as second-person direct address ("sen/sana" where explicit). Keep "Eris" as the person being addressed and never turn it into a third-person reference such as "Eris'e".`
     },
     {
         id: 'duration-budget',
@@ -41,7 +53,8 @@ export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
         builtIn: true,
         promptText:
             `STRICT DUBBING LENGTH BUDGET: Each item includes a target "maxChars" derived from its real spoken duration (~13.5 Turkish chars/sec). ` +
-            `NEVER exceed "maxChars" by more than ~10% on tight lines (< 2.8s). Drop redundant pronouns ("ben/sen/biz/o" when already in the verb suffix) and filler words, and choose punchy, concise spoken Turkish phrases so the voice actor NEVER rushes or gets clipped at the end.`
+            `When durationSec >= 2.0, preserve the verbs and full meaning. Choose natural phrasing that fits "maxChars". ` +
+            `Only compress tight lines (durationSec < 2.0): stay within about 10% of "maxChars" by dropping redundant pronouns and filler words and choosing shorter spoken phrases.`
     },
     {
         id: 'prosody-pauses',
@@ -82,7 +95,8 @@ export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
         enabled: true,
         builtIn: true,
         promptText:
-            `VOCATIVES & HONORIFICS: NEVER keep Japanese suffixes (-chan, -kun, -san, -sama) in Turkish dubbing (e.g. "Rudy-chan" -> "Rudy"). "Dear!" / "Honey!" -> "Canım!" / "Hayatım!" (NEVER adjective-only "Sevgili!"). For maids/servants, translate "Master / Young Master" as "Efendim / Genç Efendi" (NOT "Usta", which is for martial/magic masters).`
+            `VOCATIVES & HONORIFICS: NEVER keep Japanese suffixes (-chan, -kun, -san, -sama) in Turkish dubbing (e.g. "Rudy-chan" -> "Rudy"). "Dear!" / "Honey!" -> "Canım!" / "Hayatım!" (NEVER adjective-only "Sevgili!"). ` +
+            `Do not drop "Master" or "Young Master" arbitrarily. Match the relationship: maid or servant addressing a noble, "Efendi / Genç Efendi / Efendim"; student addressing a teacher or mentor, "Usta / Hocam"; knight or retainer addressing a lord, "Lord / Efendim".`
     },
     {
         id: 'continuous-split',
@@ -92,6 +106,16 @@ export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
         builtIn: true,
         promptText:
             `CONTINUOUS SENTENCES: When consecutive lines by the same speaker form one continuous sentence (especially when "continuesNext": true), adapt the FULL sentence naturally in Turkish word order first, then split it smoothly across those line IDs so it flows seamlessly when spoken aloud.`
+    },
+    {
+        id: 'inline-emotion-tags',
+        title: 'TTS Duygu ve Ses Efekti Etiketleri',
+        description: 'Güçlü oyunculuk gerektiren repliklere [angry] veya [sighs] gibi kısa İngilizce ses etiketleri ekler.',
+        enabled: false,
+        builtIn: true,
+        promptText:
+            `INLINE PERFORMANCE TAGS: When strong vocal acting is warranted, optionally place one concise English square-bracket tag directly before the phrase it affects, e.g. [angry], [sighs], [whispering], [softly], or [laughs]. ` +
+            `Use tags sparingly and do not stack them. Count only spoken text toward "maxChars". Leave standalone "[ORİJİNAL]" markers unchanged.`
     }
 ];
 
@@ -512,11 +536,14 @@ export class ConfigService {
         const merged: TranslationRule[] = DEFAULT_TRANSLATION_RULES.map((def) => {
             const override = savedById.get(def.id);
             if (!override) return { ...def };
+            const savedPrompt = override.promptText?.trim();
             return {
                 ...def,
                 title: (override.title || def.title).trim(),
                 description: override.description ?? def.description,
-                promptText: (override.promptText || def.promptText).trim(),
+                promptText: savedPrompt && savedPrompt !== previousDefaultPrompts.get(def.id)
+                    ? savedPrompt
+                    : def.promptText,
                 enabled: typeof override.enabled === 'boolean' ? override.enabled : def.enabled,
                 builtIn: true
             };

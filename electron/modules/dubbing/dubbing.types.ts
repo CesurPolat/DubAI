@@ -1,5 +1,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { stripInlineAudioTags } from '../../../shared/inline-audio-tags';
+import type { StudioUvrSettings } from '../../services/config.service';
 import type { PricingSource } from '../../services/usage-ledger.service';
 
 export {
@@ -9,6 +11,15 @@ export {
 } from '../../services/gpt.service';
 
 export const execFilePromise = promisify(execFile);
+
+export function getMinSafeSnapDuration(
+  seg: { originalText?: string; translatedText?: string },
+  rawDur: number,
+  settings: StudioUvrSettings
+): number {
+  const textLen = (seg.originalText?.trim() || stripInlineAudioTags(seg.translatedText ?? '')).length;
+  return Math.max(settings.snapMinSafeDurationSec, Math.min(rawDur, textLen / settings.snapMinCharsPerSec));
+}
 
 export interface EmbeddedSubtitleTrack {
   streamIndex: number;

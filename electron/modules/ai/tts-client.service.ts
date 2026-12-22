@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
+import { modelSupportsInlineAudioTags, stripInlineAudioTags } from '../../../shared/inline-audio-tags';
 import { ConfigService, type AiProvider } from '../../services/config.service';
 import { fetchOpenRouterTtsCatalog } from '../../services/setup.service';
 import { estimateTtsCostUsd, usageLedger } from '../../services/usage-ledger.service';
@@ -198,9 +199,10 @@ export class TtsClientService {
     const lineInstructions = (segmentInstructions || '').trim();
     const combinedInstructions = [globalInstructions, lineInstructions].filter(Boolean).join('. ');
 
+    const input = modelSupportsInlineAudioTags(model) ? text : stripInlineAudioTags(text) || text.trim();
     const payload: Record<string, unknown> = {
       model,
-      input: text,
+      input,
       response_format: responseFormat
     };
     if (resolvedVoice) {
@@ -318,7 +320,7 @@ export class TtsClientService {
           catalogPricePerM = null;
         }
       }
-      const est = estimateTtsCostUsd(model, text.length, catalogPricePerM);
+      const est = estimateTtsCostUsd(model, input.length, catalogPricePerM);
       recordedCostUsd = est.costUsd;
       recordedIsEstimated = est.isEstimated;
     }
@@ -331,7 +333,7 @@ export class TtsClientService {
       model,
       units: 1,
       unitLabel: ttsOp === 'calibrate' ? 'ses' : 'replik',
-      chars: text.length,
+      chars: input.length,
       costUsd: recordedCostUsd,
       isEstimated: recordedIsEstimated
     });

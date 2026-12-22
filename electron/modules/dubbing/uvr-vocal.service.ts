@@ -10,6 +10,7 @@ import {
   BROWSER_FRIENDLY_VIDEO,
   TEXT_SUBTITLE_CODECS,
   execFilePromise,
+  getMinSafeSnapDuration,
   isKeepOriginalText,
   isNonVerbalVocalization,
   type EmbeddedSubtitleTrack,
@@ -754,7 +755,6 @@ if out_vocal is not None and req.get('outVocal'):
     const leadPadSec = uvrSettings.snapLeadPaddingMs / 1000;
     const tailPadSec = uvrSettings.snapTailPaddingMs / 1000;
     const minSafeDurationSec = uvrSettings.snapMinSafeDurationSec;
-    const minCharsPerSec = uvrSettings.snapMinCharsPerSec;
 
     const threshold = this.computeSpeechThreshold(peaks);
     const secPerBucket = totalDuration / peaks.length;
@@ -792,8 +792,7 @@ if out_vocal is not None and req.get('outVocal'):
       const speechStartSec = firstActive * secPerBucket;
       const speechEndSec = (lastActive + 1) * secPerBucket;
 
-      const textLen = (seg.originalText || seg.translatedText || '').trim().length;
-      const minSafeDur = Math.max(minSafeDurationSec, Math.min(rawDur, textLen / minCharsPerSec));
+      const minSafeDur = getMinSafeSnapDuration(seg, rawDur, uvrSettings);
       const startBound = Math.max(seg.start, sortedSegments[index - 1]?.end ?? seg.start);
       const endBound = Math.min(seg.end, sortedSegments[index + 1]?.start ?? seg.end);
       if (endBound - startBound < minSafeDur) continue;
@@ -861,7 +860,8 @@ if out_vocal is not None and req.get('outVocal'):
     let snappedCount = 0;
     const snapped = segments.map((seg) => {
       const rawDur = seg.end - seg.start;
-      if (rawDur < 0.7) return seg;
+      if (rawDur < Math.max(0.7, minSafeDurationSec)) return seg;
+      const minSafeDur = getMinSafeSnapDuration(seg, rawDur, uvrSettings);
 
       const sIdx = Math.max(0, Math.min(peaks.length - 1, Math.floor((seg.start / totalDuration) * peaks.length)));
       const eIdx = Math.max(sIdx, Math.min(peaks.length - 1, Math.ceil((seg.end / totalDuration) * peaks.length)));
@@ -884,12 +884,12 @@ if out_vocal is not None and req.get('outVocal'):
 
       const leadSilence = speechStartSec - seg.start;
       if (leadSilence > 0.14 && leadSilence <= 0.65) {
-        newStart = Math.min(seg.end - minSafeDurationSec, Math.max(seg.start, speechStartSec - leadPadSec));
+        newStart = Math.min(seg.end - minSafeDur, Math.max(seg.start, speechStartSec - leadPadSec));
       }
 
       const tailSilence = seg.end - speechEndSec;
       if (tailSilence > 0.22) {
-        newEnd = Math.max(newStart + minSafeDurationSec, Math.min(seg.end, speechEndSec + tailPadSec));
+        newEnd = Math.min(seg.end, Math.max(newStart + minSafeDur, speechEndSec + tailPadSec));
       }
 
       const startDelta = Math.round((newStart - seg.start) * 100) / 100;

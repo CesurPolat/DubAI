@@ -16,6 +16,7 @@ import {
 } from '../models/workspace.models';
 import { ElectronBridgeService } from './electron-bridge.service';
 import { Content } from '../../../../electron/DTOs/content';
+import { stripInlineAudioTags } from '../../../../shared/inline-audio-tags';
 import type {
   ClusterMatchInput,
   VoiceCatalogStatus
@@ -1873,7 +1874,10 @@ export class WorkspaceStoreService {
     }
 
     const lines = project.segments.map((seg, index) => {
-      const text = which === 'translated' ? (seg.translatedText || seg.originalText) : seg.originalText;
+      const translated = which === 'translated'
+        ? seg.translatedText.split(/\r?\n/).map(stripInlineAudioTags).filter(Boolean).join('\n')
+        : '';
+      const text = translated || seg.originalText;
       return `${index + 1}\n${formatSrtTimestamp(seg.start)} --> ${formatSrtTimestamp(seg.end)}\n${text}\n`;
     });
     const content = lines.join('\n');
