@@ -72,6 +72,7 @@ interface DubMixGroup extends PlaybackWindow {
 
 interface ScheduleGroup {
   segmentIds: string[];
+  segments?: GroupSegmentSpan[];
   start: number;
   end: number;
   speaker: string;
@@ -80,8 +81,31 @@ interface ScheduleGroup {
   text: string;
 }
 
+export interface GroupSegmentSpan {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface PlannedClipSplit {
+  segmentId: string;
+  startSec: number;
+  sourceStartSec: number;
+  sourceEndSec: number;
+  tempo: number;
+  maxDurationSec?: number;
+  effectiveDurationSec: number;
+  fadeInSec: number;
+  fadeOutSec: number;
+  fit: DubFitInfo;
+}
+
 interface ScheduledClip extends MixClip {
   segmentIds: string[];
+  sourceStartSec?: number;
+  sourceEndSec?: number;
+  hardCeilingSec?: number;
   tempo: number;
   maxDurationSec?: number;
   effectiveDurationSec?: number;
@@ -138,6 +162,214 @@ function fitWordTimings(words: TtsWordTiming[] | undefined, tempo: number, limit
   return fitted?.length ? fitted : undefined;
 }
 
+function normalizeComparableWord(raw: string): string {
+  return raw
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+    .toLocaleLowerCase('tr-TR');
+}
+
+function tokenizeComparableWords(text: string): string[] {
+  return stripInlineAudioTags(text)
+    .split(/\s+/)
+    .map(normalizeComparableWord)
+    .filter((token) => token.length > 0);
+}
+
+/**
+ * Splits a grouped multi-segment TTS clip at sentence/segment boundaries using TTS word_timings
+ * so each sub-segment lands on its original start timestamp with natural instrumental silence in between.
+ * Returns undefined when timings are missing, misaligned, or splitting adds no alignment benefit.
+ */
+export function planGroupedClipSplits(params: {
+  segments: GroupSegmentSpan[];
+  rawDurationSec: number;
+  wordTimings?: TtsWordTiming[];
+  groupStartSec: number;
+  hardCeilingSec: number;
+  maxTtsSpeed: number;
+  adjacentFadeSec: number;
+}): PlannedClipSplit[] | undefined {
+  const { segments, rawDurationSec, wordTimings, groupStartSec, hardCeilingSec, maxTtsSpeed, adjacentFadeSec } = params;
+  if (segments.length < 2 || !wordTimings?.length || !Number.isFinite(rawDurationSec) || rawDurationSec <= 0) {
+    return undefined;
+  }
+
+  const segWords = segments.map((seg) => tokenizeComparableWords(seg.text));
+  if (segWords.some((words) => words.length === 0)) return undefined;
+
+  const timings = wordTimings
+    .filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > w.start)
+    .map((w) => ({ ...w, token: normalizeComparableWord(w.word) }))
+    .filter((w) => w.token.length > 0);
+  if (timings.length < segments.length) return undefined;
+
+  // Locate the last word index in `timings` for each sub-segment (except the last, which runs to the end).
+  const totalExpected = segWords.reduce((sum, words) => sum + words.length, 0);
+  const boundaryEndIndices: number[] = [];
+
+  if (timings.length === totalExpected) {
+    let cursor = 0;
+    for (let i = 0; i < segWords.length - 1; i++) {
+      cursor += segWords[i].length;
+      boundaryEndIndices.push(cursor - 1);
+    }
+  } else {
+    // Allow small ±2 token drift (e.g. hyphenated words) ONLY when boundary word tokens match verbatim.
+    let expectedCursor = 0;
+    let prevBoundary = -1;
+    for (let i = 0; i < segWords.length - 1; i++) {
+      expectedCursor += segWords[i].length;
+      const expectedEnd = expectedCursor - 1;
+      const prevToken = segWords[i][segWords[i].length - 1];
+      const nextToken = segWords[i + 1][0];
+      const minIdx = Math.max(prevBoundary + 1, expectedEnd - 2);
+      const maxIdx = Math.min(timings.length - 2, expectedEnd + 2);
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let idx = minIdx; idx <= maxIdx; idx++) {
+        if (timings[idx].token === prevToken && timings[idx + 1].token === nextToken) {
+          const dist = Math.abs(idx - expectedEnd);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = idx;
+          }
+        }
+      }
+      if (bestIdx < 0) return undefined;
+      boundaryEndIndices.push(bestIdx);
+      prevBoundary = bestIdx;
+    }
+  }
+
+  // Convert word boundaries into clean audio slice windows [sourceStartSec, sourceEndSec].
+  const slices: Array<{ sourceStartSec: number; sourceEndSec: number; words: TtsWordTiming[] }> = [];
+  let sliceStart = 0;
+  let wordStartIdx = 0;
+
+  for (let i = 0; i < segments.length; i++) {
+    const isLast = i === segments.length - 1;
+    let sliceEnd = rawDurationSec;
+    let nextSliceStart = rawDurationSec;
+    const wordEndIdx = isLast ? timings.length - 1 : boundaryEndIndices[i];
+
+    if (!isLast) {
+      const prevWordEnd = timings[wordEndIdx].end;
+      const nextWordStart = timings[wordEndIdx + 1].start;
+      if (nextWordStart < prevWordEnd - 0.05) return undefined; // inverted/overlapping timings
+      if (nextWordStart > prevWordEnd) {
+        const mid = (prevWordEnd + nextWordStart) / 2;
+        sliceEnd = Math.min(mid, prevWordEnd + 0.06);
+        nextSliceStart = Math.max(mid, nextWordStart - 0.04);
+      } else {
+        sliceEnd = prevWordEnd;
+        nextSliceStart = Math.max(prevWordEnd, nextWordStart);
+      }
+    }
+
+    sliceEnd = Math.min(rawDurationSec, Math.max(sliceStart, sliceEnd));
+    if (sliceEnd - sliceStart < 0.12) return undefined;
+
+    const sliceWords = timings
+      .slice(wordStartIdx, wordEndIdx + 1)
+      .map(({ word, start, end }) => ({
+        word,
+        start: Math.max(0, start - sliceStart),
+        end: Math.max(0, Math.min(sliceEnd, end) - sliceStart)
+      }))
+      .filter(({ start, end }) => end > start);
+
+    slices.push({ sourceStartSec: sliceStart, sourceEndSec: sliceEnd, words: sliceWords });
+    sliceStart = Math.min(rawDurationSec, Math.max(sliceEnd, nextSliceStart));
+    wordStartIdx = wordEndIdx + 1;
+  }
+
+  // Only split when re-timing meaningfully improves alignment (>= 80ms drift on at least one sub-segment).
+  const needsRetiming = slices.some(
+    (slice, i) => i > 0 && Math.abs(groupStartSec + slice.sourceStartSec - segments[i].start) >= 0.08
+  );
+  if (!needsRetiming) return undefined;
+
+  const softMaxTempo = Math.min(1.38, maxTtsSpeed);
+  const gentleSplitTempo = Math.min(1.15, softMaxTempo);
+  const planned: PlannedClipSplit[] = [];
+  let prevEndSec = 0;
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const slice = slices[i];
+    const isLast = i === segments.length - 1;
+    const subRawDur = slice.sourceEndSec - slice.sourceStartSec;
+    const startSec = i === 0 ? groupStartSec : Math.max(seg.start, prevEndSec + 0.04);
+
+    const remainingRaw = slices
+      .slice(i + 1)
+      .reduce((sum, s) => sum + (s.sourceEndSec - s.sourceStartSec) + 0.04, 0);
+    const maxAllowedEnd = isLast
+      ? hardCeilingSec
+      : Math.max(startSec + 0.25, hardCeilingSec - remainingRaw / softMaxTempo);
+    const preferredEnd = isLast
+      ? Math.min(hardCeilingSec, Math.max(seg.end, startSec + subRawDur))
+      : Math.min(maxAllowedEnd, Math.max(startSec + 0.25, segments[i + 1].start - 0.04));
+
+    const maxSlotDur = Math.max(0.25, maxAllowedEnd - startSec);
+    const preferredSlotDur = Math.max(0.25, preferredEnd - startSec);
+
+    let tempo = 1;
+    let maxDurationSec: number | undefined;
+    let finalDur = subRawDur;
+
+    if (subRawDur <= preferredSlotDur) {
+      tempo = 1;
+      finalDur = subRawDur;
+    } else if (!isLast && subRawDur <= maxSlotDur) {
+      // Gently speed up toward next segment's start (<=1.15x) before letting next segment shift slightly.
+      tempo = Math.min(gentleSplitTempo, Math.max(1.02, subRawDur / preferredSlotDur));
+      finalDur = subRawDur / tempo;
+    } else if (subRawDur <= maxSlotDur * softMaxTempo) {
+      tempo = Math.min(softMaxTempo, Math.max(1.02, subRawDur / maxSlotDur));
+      finalDur = subRawDur / tempo;
+    } else {
+      tempo = maxTtsSpeed;
+      finalDur = Math.min(maxSlotDur, subRawDur / tempo);
+      if (subRawDur / tempo > maxSlotDur + 0.04) {
+        maxDurationSec = maxSlotDur;
+      }
+    }
+
+    const trimmedSec = maxDurationSec
+      ? Math.max(0, Math.round((subRawDur / tempo - maxDurationSec) * 100) / 100)
+      : undefined;
+    const fitStatus: DubFitInfo['status'] = maxDurationSec ? 'clipped' : tempo > 1.25 ? 'sped' : 'fit';
+
+    planned.push({
+      segmentId: seg.id,
+      startSec,
+      sourceStartSec: slice.sourceStartSec,
+      sourceEndSec: slice.sourceEndSec,
+      tempo,
+      maxDurationSec,
+      effectiveDurationSec: finalDur,
+      fadeInSec: i === 0 ? 0.018 : 0.015,
+      fadeOutSec: maxDurationSec || !isLast ? Math.min(adjacentFadeSec, 0.025) : 0.045,
+      fit: {
+        status: fitStatus,
+        tempo: Math.round(tempo * 100) / 100,
+        trimmedSec,
+        wordTimings: fitWordTimings(slice.words, tempo, maxDurationSec ?? subRawDur / tempo)
+      }
+    });
+    prevEndSec = startSec + finalDur;
+  }
+
+  // Guard: never accept a split that causes clipping when the unsplit group fit cleanly.
+  const unsplitFitsCleanly = groupStartSec + rawDurationSec / softMaxTempo <= hardCeilingSec + 0.04;
+  if (unsplitFitsCleanly && planned.some((p) => p.maxDurationSec !== undefined)) {
+    return undefined;
+  }
+
+  return planned;
+}
+
 function estimateTtsSpeed(cleanText: string, charsPerSec: number, hardSlotDur: number, supportsSpeed: boolean): number | undefined {
   const ratio = cleanText.length / charsPerSec / hardSlotDur;
   return supportsSpeed && ratio > 1.04 ? Math.round(Math.min(1.22, ratio) * 100) / 100 : undefined;
@@ -147,9 +379,8 @@ export class AudioMixService {
   constructor(private readonly ctx: DubbingContext, private readonly deps: AudioMixDeps) {}
 
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
-    const rawTargets = req.segments
-      .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
-      .sort((a, b) => a.start - b.start || a.end - b.end);
+    const timeline = [...req.segments].sort((a, b) => a.start - b.start || a.end - b.end);
+    const rawTargets = timeline.filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText));
     if (rawTargets.length === 0) {
       throw new Error('Dublaj üretmek için önce çevrilmiş altyazı segmentleri gerekir.');
     }
@@ -230,7 +461,8 @@ export class AudioMixService {
       alignedTargets,
       origPeaks,
       totalDuration,
-      speechThreshold
+      speechThreshold,
+      timeline
     );
 
     // Look up clips by their full synthesis configuration.
@@ -401,11 +633,50 @@ export class AudioMixService {
 
       // 3. Waveform-aware zero-overlap scheduling, natural tempo fitting & background speech ducking
       this.ctx.emitProgress('dub', 'Konuşmalar hizalanıyor ve arka plan konuşmaları dengeleniyor...', 81);
-      const scheduledClips = continuityClips;
+      const rawScheduledClips = continuityClips;
       if (!continuitySchedule) {
         const { schedule } = this.createClipScheduler(synthesizedGroups, origPeaks, totalDuration, speechThreshold, studio);
         for (const [index, group] of synthesizedGroups.entries()) {
-          scheduledClips.push(schedule(index, group.filePath, group.rawDurationSec, group.wordTimings));
+          rawScheduledClips.push(schedule(index, group.filePath, group.rawDurationSec, group.wordTimings));
+        }
+      }
+      const groupByFirstId = new Map(synthesizedGroups.map((g) => [g.segmentIds[0], g]));
+      const adjacentFadeSec = studio.dubbing.adjacentFadeMs / 1000;
+      const scheduledClips: ScheduledClip[] = [];
+      for (const clip of rawScheduledClips) {
+        const grp = groupByFirstId.get(clip.segmentIds[0]);
+        const splits =
+          grp && grp.segments && grp.segments.length >= 2 && !clip.isBackground && grp.wordTimings?.length
+            ? planGroupedClipSplits({
+                segments: grp.segments,
+                rawDurationSec: grp.rawDurationSec,
+                wordTimings: grp.wordTimings,
+                groupStartSec: clip.startMs / 1000,
+                hardCeilingSec: clip.hardCeilingSec ?? (clip.startMs / 1000 + Math.max(grp.end - grp.start, grp.rawDurationSec) + 0.5),
+                maxTtsSpeed: studio.dubbing.maxTtsSpeed,
+                adjacentFadeSec
+              })
+            : undefined;
+        if (splits) {
+          for (const part of splits) {
+            scheduledClips.push({
+              segmentIds: [part.segmentId],
+              startMs: Math.max(0, Math.round(part.startSec * 1000)),
+              filePath: clip.filePath,
+              sourceStartSec: part.sourceStartSec,
+              sourceEndSec: part.sourceEndSec,
+              tempo: part.tempo,
+              maxDurationSec: part.maxDurationSec,
+              effectiveDurationSec: part.effectiveDurationSec,
+              fadeInSec: part.fadeInSec,
+              fadeOutSec: part.fadeOutSec,
+              volume: clip.volume,
+              isBackground: clip.isBackground,
+              fit: part.fit
+            });
+          }
+        } else {
+          scheduledClips.push(clip);
         }
       }
       scheduledClips.sort((a, b) => a.startMs - b.startMs);
@@ -1104,7 +1375,7 @@ export class AudioMixService {
     fs.writeFileSync(`${trackPath}.mix-manifest.json`, JSON.stringify([...retainedGroups, ...groups]), 'utf-8');
   }
 
-  private async prepareMixClips<T extends MixClip & { tempo: number; maxDurationSec?: number; fit?: DubFitInfo }>(
+  private async prepareMixClips<T extends MixClip & { sourceStartSec?: number; sourceEndSec?: number; tempo: number; maxDurationSec?: number; fit?: DubFitInfo }>(
     clips: T[],
     workDir: string,
     temporaryClips: Set<string>,
@@ -1114,13 +1385,21 @@ export class AudioMixService {
     for (const clip of clips) {
       const filePath = path.join(workDir, `tmp_mix_${crypto.randomUUID()}.wav`);
       temporaryClips.add(filePath);
+      const hasExplicitSlice =
+        clip.sourceStartSec !== undefined &&
+        clip.sourceEndSec !== undefined &&
+        clip.sourceEndSec > clip.sourceStartSec;
       // Timed clips already have a measured trim window. Keep their time origin intact.
-      const chain = clip.fit?.wordTimings?.length ? [] : [
-        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
-        'areverse',
-        'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
-        'areverse'
-      ];
+      const chain = hasExplicitSlice
+        ? [`atrim=start=${clip.sourceStartSec!.toFixed(4)}:end=${clip.sourceEndSec!.toFixed(4)}`, 'asetpts=PTS-STARTPTS']
+        : clip.fit?.wordTimings?.length
+          ? []
+          : [
+              'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
+              'areverse',
+              'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
+              'areverse'
+            ];
       if (clip.tempo > 1.01) {
         chain.push(`atempo=${Math.min(2, clip.tempo).toFixed(3)}`);
       }
@@ -1353,9 +1632,11 @@ export class AudioMixService {
     segments: SynthesizeDubRequest['segments'],
     peaks: number[],
     totalDuration: number,
-    threshold: number
+    threshold: number,
+    timeline = segments
   ): Array<{
     segmentIds: string[];
+    segments: GroupSegmentSpan[];
     start: number;
     end: number;
     speaker: string;
@@ -1367,6 +1648,7 @@ export class AudioMixService {
   }> {
     const groups: Array<{
       segmentIds: string[];
+      segments: GroupSegmentSpan[];
       start: number;
       end: number;
       speaker: string;
@@ -1378,18 +1660,26 @@ export class AudioMixService {
       text: string;
     }> = [];
 
+    // Preserve source adjacency even when snapping filters or reorders cues.
+    const positions = new Map(timeline.map((cue, index) => [cue.id, index]));
+    let previousIndex = -2;
+    let groupHasShortCue = false;
     for (const seg of segments) {
       const text = seg.translatedText.trim();
-      if (!text) continue;
+      if (!text || isKeepOriginalText(text)) continue;
+      const index = positions.get(seg.id);
+      const adjacent = index !== undefined && index === previousIndex + 1;
+      previousIndex = index ?? -2;
+      const shortCue = seg.end - seg.start < 2;
 
       const speakerKey = (seg.speaker || '').trim().toLowerCase();
       const style = (seg.speakingStyle || '').trim();
       const prev = groups[groups.length - 1];
 
       let canMerge = false;
-      if (prev) {
+      if (prev && adjacent) {
         const sameVoice = prev.voice === seg.voice;
-        const isGenericSpeaker = !speakerKey || /^konuşmacı\s*1?$/i.test(speakerKey);
+        const isGenericSpeaker = !speakerKey || /^(?:konuşmacı|speaker|spk)[ _-]*\d*$/i.test(speakerKey);
         const sameIdentifiedSpeaker = !isGenericSpeaker && prev.speakerKey === speakerKey;
         const plainText = stripInlineAudioTags(text);
         const previousPlainText = stripInlineAudioTags(prev.text);
@@ -1399,34 +1689,46 @@ export class AudioMixService {
         const combinedLength = previousPlainText.length + 1 + plainText.length;
         const prevEndsSentence = /[.!?…]$/.test(previousPlainText);
 
-        // STRICT speaker guard:
-        // - Never merge different identified speakers
-        // - Never merge across a dialogue dash ("- ...")
-        // - If character analysis wasn't run (generic speaker), only merge clear mid-sentence continuations
-        const speakerAllowsMerge = sameIdentifiedSpeaker || (isGenericSpeaker && !prevEndsSentence);
-
-        const maxGap = prevEndsSentence ? 0.3 : 0.65;
         const prevVol = prev.explicitVolume ?? 1.0;
         const curVol = typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0;
-        const sameVolume = Math.abs(prevVol - curVol) <= 0.08;
+        const shortGroup = groupHasShortCue || shortCue;
+
+        // Path A (classic): mid-sentence continuation (<=0.65s, <=14s) or tight sentence follow-up (<=0.30s, <=14s)
+        const baseMaxGap = prevEndsSentence ? 0.3 : 0.65;
+        const classicSpeakerAllows =
+          sameIdentifiedSpeaker || (isGenericSpeaker && prev.speakerKey === speakerKey && !prevEndsSentence);
+        const classicVolumeAllows = Math.abs(prevVol - curVol) <= 0.08;
+        const classicCandidate =
+          classicSpeakerAllows &&
+          classicVolumeAllows &&
+          gap <= baseMaxGap + 1e-9 &&
+          combinedDuration <= 14 + 1e-9;
+
+        // Path B (DUB-40): same identified speaker short-neighbor merge (<=0.45s gap, <=6.5s total, exact volume)
+        const shortNeighborCandidate =
+          shortGroup &&
+          sameIdentifiedSpeaker &&
+          prevVol === curVol &&
+          gap <= 0.45 + 1e-9 &&
+          combinedDuration <= 6.5 + 1e-9;
+
         if (
           sameVoice &&
-          sameVolume &&
-          speakerAllowsMerge &&
           !startsWithDialogueDash &&
           gap >= -0.05 &&
-          gap <= maxGap &&
-          combinedDuration <= 14 &&
-          combinedLength <= 280
+          combinedLength <= 280 &&
+          (classicCandidate || shortNeighborCandidate)
         ) {
-          // Waveform check: never merge across a real speech silence gap (>= 300ms)
+          // Classic path blocks >=300ms silence; DUB-40 short-neighbor path allows natural 300-450ms breath pauses
+          // (which word_timings splitting re-times cleanly) while still blocking dead silence >=500ms.
+          const minSilenceSec = shortNeighborCandidate && !classicCandidate ? 0.5 : 0.3;
           const hasPauseInWave = this.hasSilenceGapInWaveform(
             peaks,
             totalDuration,
             Math.max(0, prev.end - 0.08),
             seg.start + 0.08,
             threshold,
-            0.3
+            minSilenceSec
           );
           if (!hasPauseInWave) {
             canMerge = true;
@@ -1434,8 +1736,10 @@ export class AudioMixService {
         }
       }
 
+      groupHasShortCue = shortCue || (canMerge && groupHasShortCue);
       if (canMerge && prev) {
         prev.segmentIds.push(seg.id);
+        prev.segments.push({ id: seg.id, start: seg.start, end: Math.max(seg.start + 0.25, seg.end), text });
         prev.end = Math.max(prev.end, seg.end);
         prev.text = `${prev.text} ${text}`.replace(/\s+/g, ' ').trim();
         if (!prev.speakingStyle && style) {
@@ -1445,10 +1749,12 @@ export class AudioMixService {
           prev.forceInstructions = true;
         }
       } else {
+        const segEnd = Math.max(seg.start + 0.25, seg.end);
         groups.push({
           segmentIds: [seg.id],
+          segments: [{ id: seg.id, start: seg.start, end: segEnd, text }],
           start: seg.start,
-          end: Math.max(seg.start + 0.25, seg.end),
+          end: segEnd,
           speaker: (seg.speaker || '').trim(),
           speakerKey,
           voice: seg.voice,
@@ -1675,6 +1981,7 @@ export class AudioMixService {
       return {
         segmentIds: grp.segmentIds,
         startMs: Math.max(0, Math.round(startSec * 1000)),
+        hardCeilingSec,
         filePath,
         tempo,
         maxDurationSec,
