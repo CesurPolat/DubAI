@@ -116,6 +116,7 @@ interface ScheduledClip extends MixClip {
 interface TtsClip extends TtsSynthesisResult {
   filePath: string;
   rawDurationSec: number;
+  appliedTtsSpeed?: number;
 }
 
 export function detectShortWordTtsAnomaly({ cleanText, rawDurationSec, wordTimings }: {
@@ -224,9 +225,10 @@ export function planGroupedClipSplits(params: {
   groupStartSec: number;
   hardCeilingSec: number;
   maxTtsSpeed: number;
+  appliedTtsSpeed?: number;
   adjacentFadeSec: number;
 }): PlannedClipSplit[] | undefined {
-  const { segments, rawDurationSec, wordTimings, groupStartSec, hardCeilingSec, maxTtsSpeed, adjacentFadeSec } = params;
+  const { segments, rawDurationSec, wordTimings, groupStartSec, hardCeilingSec, maxTtsSpeed, appliedTtsSpeed, adjacentFadeSec } = params;
   if (segments.length < 2 || !wordTimings?.length || !Number.isFinite(rawDurationSec) || rawDurationSec <= 0) {
     return undefined;
   }
@@ -326,7 +328,8 @@ export function planGroupedClipSplits(params: {
   );
   if (!needsRetiming) return undefined;
 
-  const softMaxTempo = Math.min(1.38, maxTtsSpeed);
+  const { appliedTtsSpeed: ttsFactor, maxAtempo, softMaxAtempo: softMaxTempo } =
+    computeRemainingTempoBudget(maxTtsSpeed, appliedTtsSpeed);
   const gentleSplitTempo = Math.min(1.15, softMaxTempo);
   const planned: PlannedClipSplit[] = [];
   let prevEndSec = 0;
@@ -366,17 +369,18 @@ export function planGroupedClipSplits(params: {
       tempo = Math.min(softMaxTempo, Math.max(1.02, subRawDur / maxSlotDur));
       finalDur = subRawDur / tempo;
     } else {
-      tempo = maxTtsSpeed;
+      tempo = maxAtempo;
       finalDur = Math.min(maxSlotDur, subRawDur / tempo);
       if (subRawDur / tempo > maxSlotDur + 0.04) {
         maxDurationSec = maxSlotDur;
       }
     }
 
+    const totalEffectiveTempo = Math.round(tempo * ttsFactor * 100) / 100;
     const trimmedSec = maxDurationSec
       ? Math.max(0, Math.round((subRawDur / tempo - maxDurationSec) * 100) / 100)
       : undefined;
-    const fitStatus: DubFitInfo['status'] = maxDurationSec ? 'clipped' : tempo > 1.25 ? 'sped' : 'fit';
+    const fitStatus: DubFitInfo['status'] = maxDurationSec ? 'clipped' : totalEffectiveTempo > 1.25 ? 'sped' : 'fit';
 
     planned.push({
       segmentId: seg.id,
@@ -390,7 +394,7 @@ export function planGroupedClipSplits(params: {
       fadeOutSec: maxDurationSec || !isLast ? Math.min(adjacentFadeSec, 0.025) : 0.045,
       fit: {
         status: fitStatus,
-        tempo: Math.round(tempo * 100) / 100,
+        tempo: totalEffectiveTempo,
         trimmedSec,
         wordTimings: fitWordTimings(slice.words, tempo, maxDurationSec ?? subRawDur / tempo)
       }
@@ -407,9 +411,32 @@ export function planGroupedClipSplits(params: {
   return planned;
 }
 
-function estimateTtsSpeed(cleanText: string, charsPerSec: number, hardSlotDur: number, supportsSpeed: boolean): number | undefined {
+export function computeRemainingTempoBudget(maxTotalSpeed: number, appliedTtsSpeed?: number): {
+  appliedTtsSpeed: number;
+  maxAtempo: number;
+  softMaxAtempo: number;
+} {
+  const safeMax = Number.isFinite(maxTotalSpeed) && maxTotalSpeed >= 1 ? maxTotalSpeed : 1.38;
+  const tts = Number.isFinite(appliedTtsSpeed) && (appliedTtsSpeed ?? 1) > 1 ? appliedTtsSpeed! : 1;
+  const maxAtempo = Math.max(1, Math.round((safeMax / tts) * 1000) / 1000);
+  const softCeiling = Math.min(1.38, safeMax);
+  const softMaxAtempo = Math.max(1, Math.min(maxAtempo, Math.round((softCeiling / tts) * 1000) / 1000));
+  return { appliedTtsSpeed: tts, maxAtempo, softMaxAtempo };
+}
+
+export function estimateTtsSpeed(
+  cleanText: string,
+  charsPerSec: number,
+  hardSlotDur: number,
+  supportsSpeed: boolean,
+  maxTotalSpeed = 1.38
+): number | undefined {
+  if (!supportsSpeed || !Number.isFinite(hardSlotDur) || hardSlotDur <= 0 || !Number.isFinite(charsPerSec) || charsPerSec <= 0) {
+    return undefined;
+  }
+  const cap = Math.max(1, Math.min(1.22, Number.isFinite(maxTotalSpeed) ? maxTotalSpeed : 1.22));
   const ratio = cleanText.length / charsPerSec / hardSlotDur;
-  return supportsSpeed && ratio > 1.04 ? Math.round(Math.min(1.22, ratio) * 100) / 100 : undefined;
+  return ratio > 1.04 && cap > 1.04 ? Math.round(Math.min(cap, ratio) * 100) / 100 : undefined;
 }
 
 export class AudioMixService {
@@ -556,7 +583,13 @@ export class AudioMixService {
           const effectiveForceInst = Boolean(forceInst) || Boolean(refResult.autoForceInstructions);
 
           const cleanText = stripInlineAudioTags(text).trim();
-          const ttsSpeed = estimateTtsSpeed(cleanText, studio.translation.charsPerSecTarget, initialScheduler.estimateHardSlot(index), refCap.supportsSpeed);
+          const ttsSpeed = estimateTtsSpeed(
+            cleanText,
+            studio.translation.charsPerSecTarget,
+            initialScheduler.estimateHardSlot(index),
+            refCap.supportsSpeed,
+            studio.dubbing.maxTtsSpeed
+          );
           const textKey = this.getTtsCacheKey(cacheSalt, studio.dubbing.ttsRefMode, refHash, grp.voice, style, effectiveForceInst, studio.dubbing.maxTtsSpeed, text, ttsSpeed, refCap.supportsWordTimings);
           const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
           const indexedName = textIndex[textKey];
@@ -629,11 +662,11 @@ export class AudioMixService {
             saveTextIndex();
           }
 
-          const prepared = clipResult ?? await this.readCachedTtsClip(outFile);
-          const { rawDurationSec, fallbackUsed, wordTimings } = prepared;
+          const prepared = clipResult ?? { ...(await this.readCachedTtsClip(outFile)), appliedTtsSpeed: ttsSpeed };
+          const { rawDurationSec, fallbackUsed, wordTimings, appliedTtsSpeed } = prepared;
           synthesizedGroups.push({ ...grp, ...prepared });
           if (continuitySchedule) {
-            const clip = continuitySchedule(index, outFile, rawDurationSec, wordTimings);
+            const clip = continuitySchedule(index, outFile, rawDurationSec, wordTimings, appliedTtsSpeed);
             continuityClips.push(clip);
             if (effectiveMaxRefs > 1 && rawDurationSec > 0) {
               await this.rememberCleanDubReference(
@@ -674,7 +707,7 @@ export class AudioMixService {
       if (!continuitySchedule) {
         const { schedule } = this.createClipScheduler(synthesizedGroups, origPeaks, totalDuration, speechThreshold, studio);
         for (const [index, group] of synthesizedGroups.entries()) {
-          rawScheduledClips.push(schedule(index, group.filePath, group.rawDurationSec, group.wordTimings));
+          rawScheduledClips.push(schedule(index, group.filePath, group.rawDurationSec, group.wordTimings, group.appliedTtsSpeed));
         }
       }
       const groupByFirstId = new Map(synthesizedGroups.map((g) => [g.segmentIds[0], g]));
@@ -691,6 +724,7 @@ export class AudioMixService {
                 groupStartSec: clip.startMs / 1000,
                 hardCeilingSec: clip.hardCeilingSec ?? (clip.startMs / 1000 + Math.max(grp.end - grp.start, grp.rawDurationSec) + 0.5),
                 maxTtsSpeed: studio.dubbing.maxTtsSpeed,
+                appliedTtsSpeed: grp.appliedTtsSpeed,
                 adjacentFadeSec
               })
             : undefined;
@@ -961,7 +995,13 @@ export class AudioMixService {
           : Math.max(slotDur, Math.min(slotDur + 1.5, totalDuration - seg.start + 1.0));
 
         const cleanText = stripInlineAudioTags(text).trim();
-        const ttsSpeed = estimateTtsSpeed(cleanText, studio.translation.charsPerSecTarget, hardSlotDur, refCap.supportsSpeed);
+        const ttsSpeed = estimateTtsSpeed(
+          cleanText,
+          studio.translation.charsPerSecTarget,
+          hardSlotDur,
+          refCap.supportsSpeed,
+          studio.dubbing.maxTtsSpeed
+        );
         const textKey = this.getTtsCacheKey(cacheSalt, studio.dubbing.ttsRefMode, refHash, voice, style, effectiveForceInst, studio.dubbing.maxTtsSpeed, text, ttsSpeed, refCap.supportsWordTimings);
         const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
         let outFile = exactFile;
@@ -1005,10 +1045,13 @@ export class AudioMixService {
           }
         }
 
-        const { rawDurationSec, fallbackUsed, wordTimings } = clipResult ?? await this.readCachedTtsClip(outFile);
+        const { rawDurationSec, fallbackUsed, wordTimings, appliedTtsSpeed } =
+          clipResult ?? { ...(await this.readCachedTtsClip(outFile)), appliedTtsSpeed: ttsSpeed };
         const effectiveDur = wordTimings?.length ? rawDurationSec : Math.max(0.25, rawDurationSec - 0.08);
         const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
-        const partialMaxTempo = maxTtsSpeed === 1.42 ? 1.38 : maxTtsSpeed;
+        const partialMaxTotal = maxTtsSpeed === 1.42 ? 1.38 : maxTtsSpeed;
+        const { appliedTtsSpeed: ttsFactor, maxAtempo: partialMaxTempo } =
+          computeRemainingTempoBudget(partialMaxTotal, appliedTtsSpeed);
         const adjacentFadeSec = studio.dubbing.adjacentFadeMs / 1000;
         let tempo = 1.0;
         let maxDurationSec: number | undefined;
@@ -1030,9 +1073,10 @@ export class AudioMixService {
         const trimmedSec = maxDurationSec
           ? Math.max(0, Math.round((effectiveDur / tempo - maxDurationSec) * 100) / 100)
           : undefined;
+        const totalEffectiveTempo = Math.round(tempo * ttsFactor * 100) / 100;
         const fitStatus: DubFitInfo['status'] = maxDurationSec
           ? 'clipped'
-          : tempo > 1.25
+          : totalEffectiveTempo > 1.25
             ? 'sped'
             : 'fit';
 
@@ -1058,7 +1102,7 @@ export class AudioMixService {
           volume: segVolume,
           isBackground: segVolume <= 0.65,
           fit: {
-            status: fitStatus, tempo: Math.round(tempo * 100) / 100, trimmedSec,
+            status: fitStatus, tempo: totalEffectiveTempo, trimmedSec,
             wordTimings: fitWordTimings(wordTimings, tempo, maxDurationSec ?? rawDurationSec / tempo)
           }
         });
@@ -1304,7 +1348,8 @@ export class AudioMixService {
       let clip: TtsClip = {
         ...result, filePath,
         rawDurationSec: await this.ctx.probeAudioDuration(filePath),
-        fallbackUsed: result.fallbackUsed || useFixed
+        fallbackUsed: result.fallbackUsed || useFixed,
+        appliedTtsSpeed: supportsSpeed ? speed : undefined
       };
       const trim = getTtsTrimWindow(clip.rawDurationSec, clip.wordTimings, cleanText);
       if (trim) {
@@ -1840,7 +1885,7 @@ export class AudioMixService {
     threshold: number,
     studio: StudioSettings
   ): {
-    schedule: (index: number, filePath: string, rawDurationSec: number, wordTimings?: TtsWordTiming[]) => ScheduledClip;
+    schedule: (index: number, filePath: string, rawDurationSec: number, wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number) => ScheduledClip;
     estimateHardSlot: (index: number) => number;
   } {
     // 1. Count speaker prominence across the project so main characters are prioritized over one-off background voices
@@ -1912,10 +1957,12 @@ export class AudioMixService {
       return Math.max(0.3, (next ? next.start - 0.07 : totalDuration + 2) - group.start);
     };
 
-    const schedule = (i: number, filePath: string, rawDurationSec: number, wordTimings?: TtsWordTiming[]): ScheduledClip => {
+    const schedule = (i: number, filePath: string, rawDurationSec: number, wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number): ScheduledClip => {
       const grp = groups[i];
       const overlappingBackground = isOverlappingBg[i];
       const cueBackground = isCueBg[i];
+      const { appliedTtsSpeed: ttsFactor, maxAtempo, softMaxAtempo } =
+        computeRemainingTempoBudget(maxTtsSpeed, appliedTtsSpeed);
 
       const effectiveTtsDur =
         rawDurationSec > 0
@@ -1926,10 +1973,11 @@ export class AudioMixService {
         // Overlapping background speech: play at its true simultaneous timestamp with ducked volume (0.42)
         // and cinema background EQ so it never drowns out the foreground speaker or shifts main dialogue
         const slotDur = bgSlotDuration(grp);
+        const bgMaxAtempo = Math.min(computeRemainingTempoBudget(1.35, appliedTtsSpeed).maxAtempo, maxAtempo);
         let tempo = 1;
         let maxDurationSec: number | undefined;
         if (effectiveTtsDur > slotDur * 1.05) {
-          tempo = Math.min(Math.min(1.35, maxTtsSpeed), Math.max(1.02, effectiveTtsDur / slotDur));
+          tempo = Math.min(bgMaxAtempo, Math.max(1.02, effectiveTtsDur / slotDur));
           if (effectiveTtsDur / tempo > slotDur + 0.15) {
             maxDurationSec = slotDur + 0.1;
           }
@@ -1939,6 +1987,7 @@ export class AudioMixService {
         const bgTrimmed = maxDurationSec
           ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
           : undefined;
+        const bgTotalTempo = Math.round(tempo * ttsFactor * 100) / 100;
         return {
           segmentIds: grp.segmentIds,
           startMs: Math.max(0, Math.round(grp.start * 1000)),
@@ -1951,8 +2000,8 @@ export class AudioMixService {
           volume: bgVol,
           isBackground: true,
           fit: {
-            status: maxDurationSec ? 'clipped' : tempo > 1.25 ? 'sped' : 'fit',
-            tempo: Math.round(tempo * 100) / 100,
+            status: maxDurationSec ? 'clipped' : bgTotalTempo > 1.25 ? 'sped' : 'fit',
+            tempo: bgTotalTempo,
             trimmedSec: bgTrimmed,
             wordTimings: fitWordTimings(wordTimings, tempo, maxDurationSec ?? rawDurationSec / tempo)
           }
@@ -1985,8 +2034,8 @@ export class AudioMixService {
       let tempo = 1;
       let maxDurationSec: number | undefined;
       let finalDur = effectiveTtsDur;
-      const softMaxTempo = Math.min(1.38, maxTtsSpeed);
-      const softSlotFactor = Math.min(1.35, maxTtsSpeed);
+      const softMaxTempo = softMaxAtempo;
+      const softSlotFactor = Math.min(1.35 / ttsFactor, maxAtempo);
 
       if (effectiveTtsDur <= preferredSlotDur) {
         tempo = 1;
@@ -1996,7 +2045,7 @@ export class AudioMixService {
         tempo = Math.min(softMaxTempo, Math.max(1.02, effectiveTtsDur / targetDur));
         finalDur = effectiveTtsDur / tempo;
       } else {
-        tempo = maxTtsSpeed;
+        tempo = maxAtempo;
         finalDur = Math.min(hardSlotDur, effectiveTtsDur / tempo);
         if (effectiveTtsDur / tempo > hardSlotDur + 0.04) {
           maxDurationSec = hardSlotDur;
@@ -2012,9 +2061,10 @@ export class AudioMixService {
       const trimmedSec = maxDurationSec
         ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
         : undefined;
+      const totalEffectiveTempo = Math.round(tempo * ttsFactor * 100) / 100;
       const fitStatus: DubFitInfo['status'] = maxDurationSec
         ? 'clipped'
-        : tempo > 1.25
+        : totalEffectiveTempo > 1.25
           ? 'sped'
           : 'fit';
 
@@ -2033,7 +2083,7 @@ export class AudioMixService {
         isBackground: cueBackground || finalVol <= 0.65,
         fit: {
           status: fitStatus,
-          tempo: Math.round(tempo * 100) / 100,
+          tempo: totalEffectiveTempo,
           trimmedSec,
           wordTimings: fitWordTimings(wordTimings, tempo, maxDurationSec ?? rawDurationSec / tempo)
         }

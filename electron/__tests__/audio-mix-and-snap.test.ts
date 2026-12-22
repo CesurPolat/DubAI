@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   AudioMixService,
+  computeRemainingTempoBudget,
   detectShortWordTtsAnomaly,
   detectTtsWordCoverageAnomaly,
+  estimateTtsSpeed,
   getTtsTrimWindow,
   planGroupedClipSplits
 } from '../modules/dubbing/audio-mix.service';
@@ -346,6 +348,47 @@ test('DUB-41 detectTtsWordCoverageAnomaly catches ep9 #274 language-echo drop wi
     }),
     undefined
   );
+});
+
+test('DUB-42 computeRemainingTempoBudget prevents TTS speed x FFmpeg atempo compounding', () => {
+  // Without TTS speed, full budget is available to FFmpeg atempo
+  const plain = computeRemainingTempoBudget(1.42);
+  assert.equal(plain.appliedTtsSpeed, 1);
+  assert.equal(plain.maxAtempo, 1.42);
+  assert.equal(plain.softMaxAtempo, 1.38);
+
+  // With TTS speed 1.22x and maxTotalSpeed 1.42x, FFmpeg atempo is capped at 1.42 / 1.22 = 1.164x (NOT 1.42x -> 1.73x!)
+  const compounded = computeRemainingTempoBudget(1.42, 1.22);
+  assert.equal(compounded.appliedTtsSpeed, 1.22);
+  assert.equal(compounded.maxAtempo, 1.164);
+  assert.equal(compounded.softMaxAtempo, 1.131);
+  assert.ok(compounded.appliedTtsSpeed * compounded.maxAtempo <= 1.421);
+
+  // If user lowers maxTtsSpeed below 1.22 (e.g. 1.15), estimateTtsSpeed also respects the cap
+  assert.equal(estimateTtsSpeed('Oldukça uzun bir cümle söylüyorum şimdi.', 15, 1.0, true, 1.15), 1.15);
+  assert.equal(estimateTtsSpeed('Kısa.', 15, 2.0, true, 1.38), undefined);
+});
+
+test('DUB-42 createClipScheduler honors unified total speed budget and reports combined tempo in fit', () => {
+  const svc = new AudioMixService({} as never, {} as never);
+  const { schedule } = svc['createClipScheduler'](
+    [
+      { segmentIds: ['a'], start: 0, end: 1.5, speaker: 'Eris', speakingStyle: '', text: 'Şeytan Kıtası! Oh ne ala!' },
+      { segmentIds: ['b'], start: 1.7, end: 3.0, speaker: 'Rudeus', speakingStyle: '', text: 'Sakin ol.' }
+    ],
+    [],
+    10,
+    0.1,
+    { ...DEFAULT_STUDIO_SETTINGS, dubbing: { ...DEFAULT_STUDIO_SETTINGS.dubbing, maxTtsSpeed: 1.42 } }
+  );
+
+  // Raw TTS clip is 2.2s (already generated at ttsSpeed = 1.22x) for a ~1.63s hard slot
+  const scheduled = schedule(0, 'clip.mp3', 2.2, undefined, 1.22);
+  // FFmpeg atempo must stay <= 1.164 (so 1.22 * atempo <= 1.42), NOT 1.42!
+  assert.ok(scheduled.tempo <= 1.164, `expected atempo <= 1.164, got ${scheduled.tempo}`);
+  assert.ok(scheduled.tempo * 1.22 <= 1.421);
+  // fit.tempo honestly reports the combined effective speed (~1.42x)
+  assert.ok(scheduled.fit.tempo >= 1.35 && scheduled.fit.tempo <= 1.43, `got fit.tempo=${scheduled.fit.tempo}`);
 });
 
 test('vocal snap keeps a text-length floor when detection misses quiet or deep speech', () => {
