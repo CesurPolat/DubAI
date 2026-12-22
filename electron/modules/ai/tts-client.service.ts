@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -12,10 +13,110 @@ import {
   resolveGeminiVoice,
   resolveOpenAiVoiceForModel
 } from '../../services/voice-catalog';
-import { RateLimitError, type GptUsageContext, type TtsReferenceEntry } from './ai.types';
+import { RateLimitError, type GptUsageContext, type TtsOptions, type TtsReferenceEntry, type TtsSynthesisResult, type TtsWordTiming } from './ai.types';
 import { getOpenAiApiKey, parseRetryAfterMs, validateAsciiKey } from './llm-client.service';
 
 const execFilePromise = promisify(execFile);
+
+function timingSeconds(value: unknown, scale: number): number {
+  return typeof value === 'number' || (typeof value === 'string' && value.trim())
+    ? Number(value) * scale
+    : NaN;
+}
+
+function normalizeWordTimings(value: unknown, unit?: unknown): TtsWordTiming[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const timings: TtsWordTiming[] = [];
+  for (const entry of value) {
+    const item = asRecord(entry);
+    const word = item['word'] ?? item['text'];
+    const scale = /^(ms|milliseconds?)$/i.test(String(item['unit'] ?? unit)) ? 0.001 : 1;
+    const startMs = item['start_ms'] ?? item['startMs'] ?? item['start_time_ms'];
+    const endMs = item['end_ms'] ?? item['endMs'] ?? item['end_time_ms'];
+    const start = startMs !== undefined ? timingSeconds(startMs, 0.001)
+      : timingSeconds(item['start'] ?? item['start_time'] ?? item['start_seconds'], scale);
+    const end = endMs !== undefined ? timingSeconds(endMs, 0.001)
+      : timingSeconds(item['end'] ?? item['end_time'] ?? item['end_seconds'], scale);
+    if (typeof word === 'string' && word.trim() && Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) {
+      timings.push({ word: word.trim(), start, end });
+    }
+  }
+  return timings.length ? timings.sort((a, b) => a.start - b.start || a.end - b.end) : undefined;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+export function parseTtsJsonResponse(buffer: Buffer): {
+  audio: Buffer;
+  mediaType?: string;
+  wordTimings?: TtsWordTiming[];
+} {
+  const root = asRecord(JSON.parse(buffer.toString('utf8').replace(/^\uFEFF/, '')));
+  const containers = [root, asRecord(root['output']), asRecord(root['data']), ...(
+    Array.isArray(root['data']) ? root['data'].map(asRecord) : []
+  )];
+  let encoded: string | undefined;
+  let mediaType: string | undefined;
+  let wordTimings: TtsWordTiming[] | undefined;
+  for (const container of containers) {
+    const audio = [container['audio'], container['audio_base64'], container['data'], container['b64_json']]
+      .find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+    if (!encoded && audio) {
+      encoded = audio.trim();
+      const type = container['media_type'] ?? root['media_type'];
+      mediaType = typeof type === 'string' ? type.toLowerCase() : undefined;
+    }
+    const unit = container['timestamp_unit'] ?? container['time_unit'] ?? container['unit']
+      ?? root['timestamp_unit'] ?? root['time_unit'] ?? root['unit'];
+    for (const field of [container['words'], container['word_timings'], container['timestamps'], container['alignment']]) {
+      const nested = asRecord(field);
+      wordTimings ??= normalizeWordTimings(
+        nested['words'] ?? nested['word_timings'] ?? field,
+        nested['timestamp_unit'] ?? nested['time_unit'] ?? nested['unit'] ?? unit
+      );
+    }
+  }
+  const prefix = encoded?.match(/^data:(audio\/[^;,]+);base64,/i);
+  if (prefix) {
+    mediaType = prefix[1].toLowerCase();
+    encoded = encoded!.slice(prefix[0].length);
+  }
+  const base64 = encoded?.replace(/\s+/g, '') ?? '';
+  const audio = /^[A-Za-z0-9+/]+={0,2}$/.test(base64) ? Buffer.from(base64, 'base64') : Buffer.alloc(0);
+  if (!audio.length) throw new Error('TTS JSON response did not contain valid base64 audio.');
+  return { audio, mediaType, wordTimings };
+}
+
+function audioStamp(audioPath: string): string {
+  const { ino, size, mtimeMs } = fs.statSync(audioPath);
+  return JSON.stringify([ino, size, mtimeMs]);
+}
+
+export function readTtsWordTimings(audioPath: string): TtsWordTiming[] | undefined {
+  try {
+    const sidecar = asRecord(JSON.parse(fs.readFileSync(audioPath + '.timings.json', 'utf8')));
+    return sidecar['audioStamp'] === audioStamp(audioPath) ? normalizeWordTimings(sidecar['words']) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeTtsWordTimings(audioPath: string, words?: TtsWordTiming[]): void {
+  const sidecar = audioPath + '.timings.json';
+  if (!words?.length) {
+    fs.rmSync(sidecar, { force: true });
+    return;
+  }
+  const staged = sidecar + '.' + randomUUID() + '.tmp';
+  try {
+    fs.writeFileSync(staged, JSON.stringify({ audioStamp: audioStamp(audioPath), words }));
+    fs.renameSync(staged, sidecar);
+  } finally {
+    fs.rmSync(staged, { force: true });
+  }
+}
 
 export class TtsClientService {
   constructor(private readonly getUsageContext: () => GptUsageContext) {}
@@ -42,11 +143,15 @@ export class TtsClientService {
     supportsAudioReference: boolean;
     maxAudioReferences: number;
     model: string;
+    supportsSpeed: boolean;
+    speedMin?: number;
+    speedMax?: number;
+    supportsWordTimings: boolean;
   }> {
     const ttsProvider: AiProvider =
       ConfigService.get('ttsProvider') || ConfigService.get('aiProvider') || 'openai';
     if (ttsProvider !== 'openrouter') {
-      return { supportsAudioReference: false, maxAudioReferences: 0, model: 'tts-1' };
+      return { supportsAudioReference: false, maxAudioReferences: 0, model: 'tts-1', supportsSpeed: false, supportsWordTimings: false };
     }
     const model = (ConfigService.get('openRouterTtsModel') || 'openai/gpt-4o-mini-tts-2025-12-15').trim();
     try {
@@ -56,26 +161,32 @@ export class TtsClientService {
         return {
           supportsAudioReference: found.supportsAudioReference,
           maxAudioReferences: found.maxAudioReferences,
+          supportsSpeed: found.supportsSpeed,
+          speedMin: found.speedMin,
+          speedMax: found.speedMax,
+          supportsWordTimings: found.supportsWordTimings,
           model
         };
       }
     } catch {
-      // Offline fallback: infer known stateless audio-reference model families
-      const lower = model.toLowerCase();
-      if (
-        lower.startsWith('fish-audio/') ||
-        lower.includes('qwen-audio-3.1-tts-next') ||
-        lower.startsWith('bytedance-seed/seed-audio') ||
-        lower.startsWith('heygen/heygen-voice')
-      ) {
-        return {
-          supportsAudioReference: true,
-          maxAudioReferences: lower.includes('qwen-audio-3.1-tts-next') || lower.includes('seed-audio') ? 3 : 1,
-          model
-        };
-      }
+      // Use known model families while the catalog is unavailable.
     }
-    return { supportsAudioReference: false, maxAudioReferences: 0, model };
+    const lower = model.toLowerCase().split(':')[0];
+    const fishDrama = lower === 'fish-audio/drama-3';
+    const qwenNext = lower === 'qwen/qwen-audio-3.1-tts-next';
+    const seedAudio = lower.startsWith('bytedance-seed/seed-audio');
+    const supportsAudioReference =
+      lower.startsWith('fish-audio/') || qwenNext || seedAudio || lower.startsWith('heygen/heygen-voice');
+    const supportsSpeed = fishDrama || qwenNext;
+    return {
+      model,
+      supportsAudioReference,
+      maxAudioReferences: qwenNext || seedAudio ? 3 : supportsAudioReference ? 1 : 0,
+      supportsSpeed,
+      speedMin: supportsSpeed ? 0.5 : undefined,
+      speedMax: supportsSpeed ? 2 : undefined,
+      supportsWordTimings: fishDrama || lower.startsWith('elevenlabs/eleven-v4')
+    };
   }
 
   async synthesizeSpeech(
@@ -85,8 +196,9 @@ export class TtsClientService {
     signal?: AbortSignal,
     segmentInstructions?: string,
     referenceAudioPaths?: TtsReferenceEntry[],
-    forceInstructions = false
-  ): Promise<{ fallbackUsed: boolean }> {
+    forceInstructions = false,
+    options?: TtsOptions
+  ): Promise<TtsSynthesisResult> {
     const studio = ConfigService.getStudioSettings();
     const ttsProvider: AiProvider =
       ConfigService.get('ttsProvider') || ConfigService.get('aiProvider') || 'openai';
@@ -108,7 +220,7 @@ export class TtsClientService {
       : 'tts-1';
 
     // Check dynamic reference-audio (stateless voice cloning) capability
-    const refCap = isOpenRouter ? await this.getActiveTtsReferenceCapability() : { supportsAudioReference: false, maxAudioReferences: 0, model };
+    const refCap = await this.getActiveTtsReferenceCapability();
     let inputReferences: Array<
       | { type: 'input_audio'; input_audio: { data: string; format: string } }
       | { type: 'text'; text: string }
@@ -191,7 +303,7 @@ export class TtsClientService {
       headers['X-Title'] = 'DubAI Studio';
     }
 
-    const wantsPcm = isGeminiModel;
+    const wantsPcm = isGeminiModel && !(refCap.supportsWordTimings && options?.requestWordTimings);
     const responseFormat = wantsPcm ? 'pcm' : 'mp3';
     const globalInstructions = isOpenRouter
       ? (ConfigService.get('openRouterTtsInstructions') || '').trim()
@@ -205,6 +317,12 @@ export class TtsClientService {
       input,
       response_format: responseFormat
     };
+    if (refCap.supportsSpeed && options?.speed !== undefined && Number.isFinite(options.speed)) {
+      payload['speed'] = Math.min(refCap.speedMax ?? 2, Math.max(refCap.speedMin ?? 0.5, options.speed));
+    }
+    if (refCap.supportsWordTimings && options?.requestWordTimings) {
+      payload['timestamp_granularities'] = ['word'];
+    }
     if (resolvedVoice) {
       payload['voice'] = resolvedVoice;
     }
@@ -223,15 +341,28 @@ export class TtsClientService {
       );
     }
 
-    const response = await fetch(endpoint, {
+    const request = () => fetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
       signal
     });
+    let response = await request();
+    const readError = (failed: Response) => failed.text().catch(() => failed.statusText);
+    let errText = response.ok ? '' : await readError(response);
+    if (
+      (response.status === 400 || response.status === 404) &&
+      ('speed' in payload || 'timestamp_granularities' in payload) &&
+      (/timestamp[_\s-]*granularities|\bspeed\b/i.test(errText) ||
+        ('timestamp_granularities' in payload && /no endpoints found/i.test(errText)))
+    ) {
+      delete payload['speed'];
+      delete payload['timestamp_granularities'];
+      response = await request();
+      errText = response.ok ? '' : await readError(response);
+    }
 
     if (!response.ok) {
-      const errText = await response.text().catch(() => response.statusText);
       const label = isOpenRouter ? 'OpenRouter TTS' : 'OpenAI TTS';
       // If provider rejected reference audio or flagged copyright/content restrictions (HTTP 400),
       // step down gracefully (first try primary ref only if multiple refs were sent, then retry without refs)
@@ -255,18 +386,20 @@ export class TtsClientService {
               signal,
               segmentInstructions,
               [referenceAudioPaths[0]],
-              forceInstructions
+              forceInstructions,
+              options
             );
-            return { fallbackUsed: Boolean(singleRes.fallbackUsed) };
-          } catch {
+            return { ...singleRes, fallbackUsed: true };
+          } catch (error) {
+            if (signal?.aborted) throw error;
             // Fall through to no-ref fallback below
           }
         }
         console.warn(
           `[GptService] Reference audio rejected by TTS provider (${errText.slice(0, 120)}), retrying without input_references.`
         );
-        await this.synthesizeSpeech(text, voice, outputPath, signal, segmentInstructions, undefined, forceInstructions);
-        return { fallbackUsed: true };
+        const noRef = await this.synthesizeSpeech(text, voice, outputPath, signal, segmentInstructions, undefined, forceInstructions, options);
+        return { ...noRef, fallbackUsed: true };
       }
       if (response.status === 429) {
         throw new RateLimitError(
@@ -278,15 +411,22 @@ export class TtsClientService {
     }
 
     const contentType = (response.headers.get('content-type') || '').toLowerCase();
-    const audioBuffer = Buffer.from(await response.arrayBuffer());
-
-    if (wantsPcm || contentType.includes('pcm') || contentType.includes('l16')) {
+    const responseBuffer = Buffer.from(await response.arrayBuffer());
+    const isJson = contentType.includes('application/json') ||
+      /^\s*\{/.test(responseBuffer.subarray(0, 64).toString('utf8'));
+    const parsed = isJson ? parseTtsJsonResponse(responseBuffer) : undefined;
+    const audioBuffer = parsed?.audio ?? responseBuffer;
+    if (!audioBuffer.length) throw new Error('TTS response did not contain audio.');
+    const mediaType = parsed?.mediaType ?? contentType;
+    const rawPcm = mediaType.includes('pcm') || mediaType.includes('l16') ||
+      (wantsPcm && !parsed?.mediaType);
+    if (rawPcm || (parsed?.mediaType && !/^audio\/(?:mpeg|mp3)(?:;|$)/.test(mediaType))) {
       const tmpPcm = `${outputPath}.pcm`;
       fs.writeFileSync(tmpPcm, audioBuffer);
       try {
         await execFilePromise(
           'ffmpeg',
-          ['-y', '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', tmpPcm, '-c:a', 'libmp3lame', '-b:a', '192k', outputPath],
+          ['-y', ...(rawPcm ? ['-f', 's16le', '-ar', '24000', '-ac', '1'] : []), '-i', tmpPcm, '-c:a', 'libmp3lame', '-b:a', '192k', outputPath],
           { maxBuffer: 10 * 1024 * 1024 }
         );
       } finally {
@@ -337,6 +477,6 @@ export class TtsClientService {
       costUsd: recordedCostUsd,
       isEstimated: recordedIsEstimated
     });
-    return { fallbackUsed: referenceCount < (referenceAudioPaths?.length ?? 0) };
+    return { fallbackUsed: referenceCount < (referenceAudioPaths?.length ?? 0), wordTimings: parsed?.wordTimings };
   }
 }

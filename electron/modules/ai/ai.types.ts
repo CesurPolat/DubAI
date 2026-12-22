@@ -184,4 +184,20 @@ export interface CharacterAnalysisContext {
   camMode?: 'full' | 'hint-only' | 'off';
 }
 
+export interface TtsWordTiming {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface TtsOptions {
+  speed?: number;
+  requestWordTimings?: boolean;
+}
+
+export interface TtsSynthesisResult {
+  fallbackUsed: boolean;
+  wordTimings?: TtsWordTiming[];
+}
+
 export type TtsReferenceEntry = string | { path: string; text?: string };

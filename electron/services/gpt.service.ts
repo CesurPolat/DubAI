@@ -8,6 +8,8 @@ import type {
   ShortenInputItem,
   TranslationContextWindow,
   TranslationInputItem,
+  TtsOptions,
+  TtsSynthesisResult,
   TtsReferenceEntry
 } from '../modules/ai/ai.types';
 import { LlmClientService } from '../modules/ai/llm-client.service';
@@ -28,11 +30,7 @@ export class GptService {
     return this.ttsClient.getActiveTtsSignature();
   }
 
-  getActiveTtsReferenceCapability(): Promise<{
-    supportsAudioReference: boolean;
-    maxAudioReferences: number;
-    model: string;
-  }> {
+  getActiveTtsReferenceCapability(): ReturnType<TtsClientService['getActiveTtsReferenceCapability']> {
     return this.ttsClient.getActiveTtsReferenceCapability();
   }
 
@@ -71,8 +69,9 @@ export class GptService {
     signal?: AbortSignal,
     segmentInstructions?: string,
     referenceAudioPaths?: TtsReferenceEntry[],
-    forceInstructions = false
-  ): Promise<{ fallbackUsed: boolean }> {
+    forceInstructions = false,
+    options?: TtsOptions
+  ): Promise<TtsSynthesisResult> {
     return this.ttsClient.synthesizeSpeech(
       text,
       voice,
@@ -80,7 +79,8 @@ export class GptService {
       signal,
       segmentInstructions,
       referenceAudioPaths,
-      forceInstructions
+      forceInstructions,
+      options
     );
   }
 }

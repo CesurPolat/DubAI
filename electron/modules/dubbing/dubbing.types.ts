@@ -1,3 +1,4 @@
+import type { TtsWordTiming } from '../ai/ai.types';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { stripInlineAudioTags } from '../../../shared/inline-audio-tags';
@@ -90,6 +91,8 @@ export interface TranslatedSegmentDTO {
 }
 
 export interface DubFitInfo {
+  /** Seconds from the start of the fitted audio clip. */
+  wordTimings?: TtsWordTiming[];
   status: 'fit' | 'sped' | 'clipped';
   tempo: number;
   trimmedSec?: number;

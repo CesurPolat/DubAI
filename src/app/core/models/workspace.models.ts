@@ -95,6 +95,8 @@ export interface PipelineProgressEvent {
 }
 
 export interface DubFitInfo {
+  /** Seconds from the start of the fitted audio clip. */
+  wordTimings?: Array<{ word: string; start: number; end: number }>;
   status: 'fit' | 'sped' | 'clipped';
   tempo: number;
   trimmedSec?: number;

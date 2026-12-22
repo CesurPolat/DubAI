@@ -26,6 +26,10 @@ export interface OpenRouterTtsModelInfo {
   supportedVoices: string[];
   supportsAudioReference: boolean;
   maxAudioReferences: number;
+  supportsSpeed: boolean;
+  speedMin?: number;
+  speedMax?: number;
+  supportsWordTimings: boolean;
   pricePerMillionChars: number | null;
   isFree: boolean;
 }
@@ -137,6 +141,8 @@ export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<O
         type?: string;
         supported_parameters?: {
           voice?: { type?: string; values?: string[] };
+          speed?: { min?: number; max?: number };
+          timestamp_granularities?: { values?: string[] };
         };
       }>;
     }>;
@@ -148,7 +154,11 @@ export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<O
     .map((m) => {
       const id = m.id!;
       const speechOut = (m.output_modalities || []).find((o) => o.type === 'speech');
-      const enumVoices = speechOut?.supported_parameters?.voice?.values || [];
+      const parameters = speechOut?.supported_parameters;
+      const enumVoices = parameters?.voice?.values || [];
+      const speed = parameters?.speed;
+      const speedMin = typeof speed?.min === 'number' && Number.isFinite(speed.min) ? speed.min : undefined;
+      const speedMax = typeof speed?.max === 'number' && Number.isFinite(speed.max) ? speed.max : undefined;
       const legacyVoices = (m.supported_voices || [])
         .map((v) => (typeof v === 'string' ? v : v.id || v.voice_id || v.name || ''))
         .filter(Boolean);
@@ -173,6 +183,10 @@ export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<O
         supportedVoices,
         supportsAudioReference,
         maxAudioReferences: supportsAudioReference ? refMax : 0,
+        supportsSpeed: Boolean(speed),
+        speedMin,
+        speedMax,
+        supportsWordTimings: parameters?.timestamp_granularities?.values?.includes('word') ?? false,
         pricePerMillionChars,
         isFree: id.toLowerCase().includes(':free') || pricePerMillionChars === 0
       };
