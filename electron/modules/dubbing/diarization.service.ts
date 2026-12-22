@@ -36,7 +36,7 @@ interface Voiceprint {
   samples: number;
 }
 
-function isVoiceprintName(name: unknown): name is string {
+export function isVoiceprintName(name: unknown): name is string {
   if (typeof name !== 'string' || !name.trim()) return false;
   const label = name.trim();
   return !(
@@ -64,6 +64,32 @@ function classifyEnergy(loudnessDb: number, baselineDb?: number): EnergyHint {
   if (deltaDb <= -4.5 || loudnessDb <= -27) return 'quiet';
   if (deltaDb >= 4 || loudnessDb >= -14) return 'loud';
   return 'normal';
+}
+
+export function withEnergyHints<T extends { loudnessDb?: number; clusterId?: string }>(
+  segments: readonly T[]
+): Array<T & { energyHint: EnergyHint | undefined }> {
+  const voicedLevels: number[] = [];
+  const levelsByCluster = new Map<string, number[]>();
+  for (const { loudnessDb, clusterId } of segments) {
+    // Exclude silence from baselines even when a timed subtitle covers it.
+    if (loudnessDb === undefined || !(loudnessDb > -60)) continue;
+    voicedLevels.push(loudnessDb);
+    if (clusterId) {
+      const levels = levelsByCluster.get(clusterId) ?? [];
+      levels.push(loudnessDb);
+      levelsByCluster.set(clusterId, levels);
+    }
+  }
+  const episodeMedian = median(voicedLevels);
+  const clusterMedians = new Map([...levelsByCluster].map(([id, levels]) => [id, median(levels)]));
+  return segments.map((seg) => ({
+    ...seg,
+    energyHint: seg.loudnessDb === undefined ? undefined : classifyEnergy(
+      seg.loudnessDb,
+      (seg.clusterId ? clusterMedians.get(seg.clusterId) : undefined) ?? episodeMedian
+    )
+  }));
 }
 
 interface EnergyFrame {
@@ -759,20 +785,9 @@ export class DiarizationService {
         }
       }
 
-      const voicedLevels: number[] = [];
-      const levelsByCluster = new Map<string, number[]>();
       const acousticSegments = valid.map((seg) => {
         const dSeg = diarization?.segments[seg.id];
         const loudnessDb = this.estimateSegmentLoudness(energyFrames, seg.start, seg.end);
-        // Exclude silence from baselines even when a timed subtitle covers it.
-        if (loudnessDb !== undefined && loudnessDb > -60) {
-          voicedLevels.push(loudnessDb);
-          if (dSeg?.clusterId) {
-            const levels = levelsByCluster.get(dSeg.clusterId) ?? [];
-            levels.push(loudnessDb);
-            levelsByCluster.set(dSeg.clusterId, levels);
-          }
-        }
         if (dSeg) {
           return {
             ...seg,
@@ -796,15 +811,7 @@ export class DiarizationService {
           matchedSpeaker: undefined
         };
       });
-      const episodeMedian = median(voicedLevels);
-      const clusterMedians = new Map([...levelsByCluster].map(([id, levels]) => [id, median(levels)]));
-      const enriched = acousticSegments.map((seg) => ({
-        ...seg,
-        energyHint: seg.loudnessDb === undefined ? undefined : classifyEnergy(
-          seg.loudnessDb,
-          (seg.clusterId ? clusterMedians.get(seg.clusterId) : undefined) ?? episodeMedian
-        )
-      }));
+      const enriched = withEnergyHints(acousticSegments);
       const enrichedById = new Map(enriched.map((e) => [e.id, e]));
 
       const rawSeriesCast =

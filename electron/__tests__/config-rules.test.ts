@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ConfigService, DEFAULT_STUDIO_SETTINGS, type TranslationRule } from '../services/config.service';
+
+test('migrates saved defaults and preserves edited and custom rules', (t) => {
+  const saved: TranslationRule[] = [
+    {
+      id: 'duration-budget', title: 'Length', description: '', enabled: false, builtIn: true,
+      promptText: 'STRICT DUBBING LENGTH BUDGET: Each item includes a target "maxChars" derived from its real spoken duration (~13.5 Turkish chars/sec). ' +
+        'NEVER exceed "maxChars" by more than ~10% on tight lines (< 2.8s). Drop redundant pronouns ("ben/sen/biz/o" when already in the verb suffix) and filler words, and choose punchy, concise spoken Turkish phrases so the voice actor NEVER rushes or gets clipped at the end.'
+    },
+    {
+      id: 'prosody-pauses', title: 'My prosody', description: 'Custom edit',
+      promptText: 'Only pause between clauses.', enabled: false, builtIn: true
+    },
+    {
+      id: 'custom', title: 'Glossary', description: 'Series terms',
+      promptText: 'Keep character names unchanged.', enabled: true, builtIn: false
+    }
+  ];
+  t.mock.method(ConfigService, 'get', (key: string) => {
+    assert.equal(key, 'translationRules');
+    return saved;
+  });
+
+  const rules = ConfigService.getTranslationRules();
+  const byId = new Map(rules.map((rule) => [rule.id, rule]));
+  assert.deepEqual(byId.get('prosody-pauses'), saved[1]);
+  assert.deepEqual(byId.get('custom'), saved[2]);
+  assert.equal(byId.get('inline-emotion-tags')?.enabled, false);
+  assert.equal(byId.get('inline-emotion-tags')?.builtIn, true);
+  assert.equal(byId.get('duration-budget')?.enabled, false);
+  assert.match(byId.get('duration-budget')!.promptText, /durationSec >= 2\.0, preserve the verbs and full meaning/);
+  assert.match(byId.get('duration-budget')!.promptText, /Only compress tight lines \(durationSec < 2\.0\)/);
+  assert.match(byId.get('tr-natural-dub')!.promptText, /comma-separated vocatives.*second-person direct address/);
+  assert.match(byId.get('honorifics-strip')!.promptText, /noble, "Efendi .*teacher or mentor, "Usta/);
+});
+
+test('fills missing settings and preserves valid booleans and reference modes', (t) => {
+  t.mock.method(ConfigService, 'get', (key: string) => {
+    assert.equal(key, 'studioSettings');
+    return {
+      diarization: { includeSpeakerReason: false },
+      dubbing: { autoForceInstructionsShortRef: false, ttsRefMode: 'continuity-3ref' }
+    };
+  });
+  assert.deepEqual(ConfigService.getStudioSettings(), {
+    ...DEFAULT_STUDIO_SETTINGS,
+    diarization: { includeSpeakerReason: false },
+    dubbing: {
+      ...DEFAULT_STUDIO_SETTINGS.dubbing,
+      autoForceInstructionsShortRef: false,
+      ttsRefMode: 'continuity-3ref'
+    }
+  });
+});
+
+test('defaults invalid booleans and modes and clamps legacy numeric settings', (t) => {
+  t.mock.method(ConfigService, 'get', () => ({
+    diarization: { includeSpeakerReason: 'false' },
+    dubbing: { autoForceInstructionsShortRef: 0, ttsRefMode: 'unknown', ttsRefClipCount: '4', maxTtsSpeed: '1.25' },
+    uvr: { snapMinCharsPerSec: '7' }
+  }));
+  const settings = ConfigService.getStudioSettings();
+  assert.equal(settings.diarization.includeSpeakerReason, true);
+  assert.equal(settings.dubbing.autoForceInstructionsShortRef, true);
+  assert.equal(settings.dubbing.ttsRefMode, 'fixed');
+  assert.equal(settings.dubbing.ttsRefClipCount, 3);
+  assert.equal(settings.dubbing.maxTtsSpeed, 1.25);
+  assert.equal(settings.uvr.snapMinCharsPerSec, 10);
+});

@@ -110,7 +110,8 @@ npm run build:electron
 ### Tests
 
 ```bash
-npm test
+npm test              # Angular
+npm run test:electron # Headless Electron backend and shared utilities
 ```
 
 ---

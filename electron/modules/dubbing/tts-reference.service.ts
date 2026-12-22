@@ -39,7 +39,7 @@ export function passesContinuityDriftGuard(
 
 export class TtsReferenceService {
   private readonly durationByPath = new Map<string, { stamp: string; duration: Promise<number | null> }>();
-  constructor(private readonly ctx: DubbingContext) {}
+  constructor(private readonly ctx: Pick<DubbingContext, 'getProjectSubDir' | 'probeAudioDuration'>) {}
 
   public async resolveSegmentReferences(
     request: SegmentReferenceRequest

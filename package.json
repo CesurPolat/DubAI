@@ -10,7 +10,8 @@
     "dev:electron": "npm run build:electron && wait-on http://localhost:4200 && electron .",
     "dev": "concurrently -k \"ng serve\" \"npm run dev:electron\"",
     "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "test": "ng test",
+    "test:electron": "node scripts/run-electron-tests.mjs"
   },
   "private": true,
   "dependencies": {
