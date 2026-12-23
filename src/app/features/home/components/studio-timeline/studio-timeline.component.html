@@ -6,41 +6,41 @@
   <!-- Slim Timeline Toolbar -->
   <div class="h-8 px-3 bg-[#0d1322] border-b border-white/[0.06] flex items-center justify-between gap-2 text-xs shrink-0">
     <div class="flex items-center gap-2.5 min-w-0">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">Ses Dalga Formu</span>
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">{{ 'timeline.heading' | translate }}</span>
 
       <!-- Compact Audio Mute / Solo Controls -->
       <div class="flex items-center gap-1.5 text-[10px] shrink-0">
         @if (originalTrack(); as a1) {
           <div class="flex items-center gap-0.5 bg-white/[0.03] border border-white/[0.07] rounded px-1.5 py-0.5">
-            <span class="text-slate-400 mr-0.5">Orijinal</span>
+            <span class="text-slate-400 mr-0.5">{{ 'timeline.original' | translate }}</span>
             <button
               (click)="store.toggleTrackFlag('originalAudio', 'muted')"
               class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
               [ngClass]="a1.muted ? 'bg-rose-500/30 text-rose-300' : 'text-slate-500 hover:text-slate-200'"
-              title="Orijinal Sesi Sustur (Mute)"
+              [title]="'timeline.muteOriginal' | translate"
             >M</button>
             <button
               (click)="store.toggleTrackFlag('originalAudio', 'solo')"
               class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
               [ngClass]="a1.solo ? 'bg-amber-500/30 text-amber-300' : 'text-slate-500 hover:text-slate-200'"
-              title="Sadece Orijinal Ses (Solo)"
+              [title]="'timeline.soloOriginal' | translate"
             >S</button>
           </div>
         }
         @if (dubTrack(); as a2) {
           <div class="flex items-center gap-0.5 bg-white/[0.03] border border-white/[0.07] rounded px-1.5 py-0.5">
-            <span class="text-emerald-400/85 mr-0.5">Dublaj</span>
+            <span class="text-emerald-400/85 mr-0.5">{{ 'timeline.dubbed' | translate }}</span>
             <button
               (click)="store.toggleTrackFlag('dubAudio', 'muted')"
               class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
               [ngClass]="a2.muted ? 'bg-rose-500/30 text-rose-300' : 'text-slate-500 hover:text-slate-200'"
-              title="Dublaj Sesini Sustur (Mute)"
+              [title]="'timeline.muteDub' | translate"
             >M</button>
             <button
               (click)="store.toggleTrackFlag('dubAudio', 'solo')"
               class="w-4 h-4 rounded font-bold flex items-center justify-center transition cursor-pointer"
               [ngClass]="a2.solo ? 'bg-amber-500/30 text-amber-300' : 'text-slate-500 hover:text-slate-200'"
-              title="Sadece Dublaj Sesi (Solo)"
+              [title]="'timeline.soloDub' | translate"
             >S</button>
           </div>
         }
@@ -48,26 +48,26 @@
     </div>
 
     <div class="flex items-center gap-2.5 shrink-0">
-      <span class="text-[11px] text-slate-500 hidden xl:inline max-w-[260px] truncate">{{ store.statusMessage() }}</span>
+      <span class="text-[11px] text-slate-500 hidden xl:inline max-w-[260px] truncate">{{ store.statusMessage() || ('studio.feedback.ready' | translate) }}</span>
       <div class="flex items-center gap-1 bg-white/[0.04] border border-white/[0.08] rounded-md px-1.5 py-0.5">
         <button
           (click)="store.adjustZoom(-1)"
           class="text-slate-400 hover:text-white cursor-pointer"
-          title="Uzaklaştır (Ctrl + Tekerlek)"
+          [title]="'timeline.zoomOut' | translate"
         >
           <ng-icon name="matZoomOut" class="text-sm"></ng-icon>
         </button>
         <button
           (click)="store.setTimelineZoom(1)"
           class="font-mono-code text-[10px] text-slate-300 hover:text-sky-300 min-w-[2.75rem] text-center cursor-pointer"
-          title="12 saniyelik görünüme dön (%100)"
+          [title]="'timeline.resetZoom' | translate"
         >
           {{ zoomPercent() }}%
         </button>
         <button
           (click)="store.adjustZoom(1)"
           class="text-slate-400 hover:text-white cursor-pointer"
-          title="Yakınlaştır (Ctrl + Tekerlek)"
+          [title]="'timeline.zoomIn' | translate"
         >
           <ng-icon name="matZoomIn" class="text-sm"></ng-icon>
         </button>
@@ -75,9 +75,9 @@
         <button
           (click)="store.fitTimelineToDuration()"
           class="text-[10px] text-slate-400 hover:text-sky-300 px-1 cursor-pointer"
-          title="Tüm videoyu ekrana sığdır"
+          [title]="'timeline.fitTimeline' | translate"
         >
-          Tümü
+          {{ 'timeline.all' | translate }}
         </button>
       </div>
     </div>
@@ -130,7 +130,7 @@
           >
             <!-- Top: Subtitle Text -->
             <span class="text-[11px] font-medium text-slate-100/95 line-clamp-3 break-words drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] leading-normal">
-              {{ item.seg.translatedText || item.seg.originalText || 'Boş segment' }}
+              {{ item.seg.translatedText || item.seg.originalText || ('studio.emptySegment' | translate) }}
             </span>
 
             <!-- Bottom: Index & Duration (Subtitle Edit style) -->

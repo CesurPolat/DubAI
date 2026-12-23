@@ -1,3 +1,4 @@
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -21,7 +22,7 @@ import { formatShortTime } from '../../../../core/models/workspace.models';
 @Component({
   selector: 'app-media-bin',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgIcon],
+  imports: [TranslatePipe, CommonModule, FormsModule, NgIcon],
   providers: [
     provideIcons({
       matAdd,

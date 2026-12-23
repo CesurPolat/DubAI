@@ -1,3 +1,5 @@
+import { I18nService } from '../../../../core/services/i18n.service';
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, HostListener, NgZone, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -39,7 +41,7 @@ import type {
 @Component({
   selector: 'app-studio-topbar',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, NgIcon, UsagePillComponent],
+  imports: [TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon, UsagePillComponent],
   providers: [
     provideIcons({
       matAdd,
@@ -66,6 +68,7 @@ import type {
   templateUrl: './studio-topbar.component.html'
 })
 export class StudioTopbarComponent implements OnInit, OnDestroy {
+  private readonly i18n = inject(I18nService);
   readonly store = inject(WorkspaceStoreService);
   readonly seriesBrain = inject(SeriesBrainStoreService);
   private readonly bridge = inject(ElectronBridgeService);
@@ -306,10 +309,47 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
     return `$${val.toFixed(2)}`;
   }
 
+  estimatePriceLabel(estimate: StudioActionCostEstimate): string {
+    const details = estimate.priceDetails;
+    if (estimate.isFree) return this.i18n.instant('topbar.pricingDetails.free');
+    if (estimate.mode === 'dub' && details?.pricePerMillionChars !== undefined) {
+      return this.i18n.instant('topbar.pricingDetails.tts', {
+        price: details.pricePerMillionChars.toFixed(2),
+        source: this.i18n.instant('topbar.pricingDetails.' + estimate.priceSource)
+      });
+    }
+    if (details?.promptPricePerMillionTokens != null && details.completionPricePerMillionTokens != null) {
+      return this.i18n.instant('topbar.pricingDetails.llmLive', {
+        input: details.promptPricePerMillionTokens.toFixed(2),
+        output: details.completionPricePerMillionTokens.toFixed(2)
+      });
+    }
+    if (details?.historicalSampleCount !== undefined) {
+      return this.i18n.instant('topbar.pricingDetails.llmHistorical', { count: details.historicalSampleCount });
+    }
+    const key = estimate.mode === 'dub' ? 'table' :
+      estimate.provider === 'openai' ? 'openAi' : estimate.estimatedCostUsd > 0 ? 'table' : 'llmUnlisted';
+    return this.i18n.instant('topbar.pricingDetails.' + key);
+  }
+
+  estimateWarning(estimate: StudioActionCostEstimate): string {
+    if (estimate.insufficientCredits && estimate.remainingCreditsUsd !== null) {
+      return this.i18n.instant('topbar.pricingDetails.balanceWarning', {
+        balance: estimate.remainingCreditsUsd.toFixed(3)
+      });
+    }
+    if (estimate.episodeContextTokens) {
+      return this.i18n.instant('topbar.pricingDetails.contextWarning', {
+        tokens: Math.round(estimate.episodeContextTokens / 1000)
+      });
+    }
+    return estimate.isReasoningRisk ? this.i18n.instant('topbar.pricingDetails.reasoningWarning') : '';
+  }
+
   actionTitle(mode: 'translate' | 'analyze' | 'dub'): string {
-    if (mode === 'analyze') return '2. Adım · Ses & Karakter Analizi Maliyet Tahmini';
-    if (mode === 'translate') return '3. Adım · Çeviri Maliyet Tahmini';
-    return '4. Adım · Dublaj Maliyet Tahmini';
+    if (mode === 'analyze') return this.i18n.instant('topbar.analyzeEstimate');
+    if (mode === 'translate') return this.i18n.instant('topbar.translateEstimate');
+    return this.i18n.instant('topbar.dubEstimate');
   }
 
   async copyMcpUrl(): Promise<void> {

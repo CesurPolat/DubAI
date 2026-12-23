@@ -10,7 +10,7 @@
         (click)="store.clearError()"
         class="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-100 font-medium cursor-pointer shrink-0"
       >
-        Kapat
+        {{ 'studio.close' | translate }}
       </button>
     </div>
   }
@@ -34,9 +34,9 @@
   @if (isDraggingFile() && !store.importModalOpen()) {
     <div class="fixed inset-0 z-50 bg-[#070b14]/85 backdrop-blur-sm flex items-center justify-center pointer-events-none p-8">
       <div class="w-full max-w-lg rounded-2xl border-2 border-dashed border-sky-400/80 bg-sky-500/10 px-8 py-12 text-center shadow-2xl">
-        <p class="font-display font-bold text-xl text-white">MKV / Video veya SRT Dosyasını Bırakın</p>
+        <p class="font-display font-bold text-xl text-white">{{ 'studio.dropMedia' | translate }}</p>
         <p class="text-sm text-sky-200/80 mt-2">
-          Gömülü altyazılar otomatik çıkarılır ve video önizleme için hazırlanır.
+          {{ 'studio.dropMediaHint' | translate }}
         </p>
       </div>
     </div>

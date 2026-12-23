@@ -1,3 +1,5 @@
+import { I18nService } from '../../../../core/services/i18n.service';
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, HostListener, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -84,7 +86,7 @@ const PAD = 28;
 @Component({
   selector: 'app-voice-vector-map',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgIcon],
+  imports: [TranslatePipe, CommonModule, FormsModule, NgIcon],
   providers: [
     provideIcons({
       matCallMerge,
@@ -102,6 +104,7 @@ const PAD = 28;
   templateUrl: './voice-vector-map.component.html'
 })
 export class VoiceVectorMapComponent {
+  private readonly i18n = inject(I18nService);
   readonly store = inject(WorkspaceStoreService);
   readonly voices = AI_VOICES;
   readonly formatShortTime = formatShortTime;
@@ -600,7 +603,7 @@ export class VoiceVectorMapComponent {
     const target = this.mergeCandidates().find((c) => c.key === targetKey);
     if (!target) return;
 
-    this.store.pushVectorUndoSnapshot(`"${grp.label}" → "${target.label}" birleştirme`);
+    this.store.pushVectorUndoSnapshot(this.i18n.instant('voiceMap.feedback.merged', { source: grp.label, target: target.label }));
     this.store.updateSegmentsBatch(grp.segmentIds, {
       speaker: target.topSpeaker,
       voice: target.topVoice
@@ -619,7 +622,7 @@ export class VoiceVectorMapComponent {
     const info = this.selectedGroupInfo();
     const trimmed = this.editGroupName().trim();
     if (!info || !trimmed) return;
-    this.store.pushVectorUndoSnapshot(`"${info.label}" → "${trimmed}" adlandırma`);
+    this.store.pushVectorUndoSnapshot(this.i18n.instant('voiceMap.feedback.renamed', { source: info.label, target: trimmed }));
     this.store.updateSegmentsBatch(info.segmentIds, {
       speaker: trimmed,
       voice: this.editGroupVoice()
@@ -633,7 +636,7 @@ export class VoiceVectorMapComponent {
     this.editGroupVoice.set(voice);
     const info = this.selectedGroupInfo();
     if (!info) return;
-    this.store.pushVectorUndoSnapshot(`"${info.label}" AI ses değişikliği`);
+    this.store.pushVectorUndoSnapshot(this.i18n.instant('voiceMap.feedback.voiceChanged', { name: info.label }));
     this.store.updateSegmentsBatch(info.segmentIds, { voice });
   }
 
@@ -642,14 +645,14 @@ export class VoiceVectorMapComponent {
     const target = this.reassignTargets().find((t) => t.key === targetKey);
     if (!target) return;
 
-    this.store.pushVectorUndoSnapshot(`#${rp.index} repliği "${target.topSpeaker}" kümesine taşıma`);
+    this.store.pushVectorUndoSnapshot(this.i18n.instant('voiceMap.feedback.moveLine', { index: rp.index, name: target.topSpeaker }));
     this.store.updateSegment(rp.point.segmentId, {
       speaker: target.topSpeaker,
       voice: target.topVoice
     });
     this.store.reassignVoiceVectorPoint(rp.point.segmentId, target.primaryClusterId);
     this.store.statusMessage.set(
-      `#${rp.index} numaralı replik "${target.topSpeaker}" (${target.topVoice}) kümesine taşındı.`
+      this.i18n.instant('voiceMap.feedback.lineMoved', { index: rp.index, name: target.topSpeaker, voice: target.topVoice })
     );
   }
 

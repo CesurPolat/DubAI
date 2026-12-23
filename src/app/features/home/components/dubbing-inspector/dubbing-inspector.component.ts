@@ -1,3 +1,5 @@
+import { I18nService } from '../../../../core/services/i18n.service';
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, ElementRef, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -31,7 +33,7 @@ import { VoiceVectorMapComponent } from '../voice-vector-map/voice-vector-map.co
 @Component({
   selector: 'app-dubbing-inspector',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgIcon, VoiceVectorMapComponent],
+  imports: [TranslatePipe, CommonModule, FormsModule, NgIcon, VoiceVectorMapComponent],
   providers: [
     provideIcons({
       matAdd,
@@ -51,6 +53,7 @@ import { VoiceVectorMapComponent } from '../voice-vector-map/voice-vector-map.co
   templateUrl: './dubbing-inspector.component.html'
 })
 export class DubbingInspectorComponent {
+  private readonly i18n = inject(I18nService);
   readonly store = inject(WorkspaceStoreService);
   private readonly bridge = inject(ElectronBridgeService);
   readonly voices = AI_VOICES;
@@ -468,17 +471,6 @@ export class DubbingInspectorComponent {
     });
   }
 
-  statusLabel(status: SegmentStatus): string {
-    switch (status) {
-      case 'dubbed':
-        return 'Dublaj Hazır';
-      case 'translated':
-        return 'Çevrildi';
-      default:
-        return 'Taslak';
-    }
-  }
-
   isPartialDubbing(segmentId: string): boolean {
     return this.store.partialDubbingSegmentIds().has(segmentId);
   }
@@ -547,38 +539,38 @@ export class DubbingInspectorComponent {
   stageLabel(stage: LlmTraceStage): string {
     switch (stage) {
       case 'translate':
-        return 'Çeviri';
+        return this.i18n.instant('inspector.traceLabels.translate');
       case 'analyze':
-        return 'Karakter';
+        return this.i18n.instant('inspector.traceLabels.analyze');
       case 'shorten':
-        return 'Kısaltma';
+        return this.i18n.instant('inspector.traceLabels.shorten');
       case 'combined':
-        return 'Birleşik';
+        return this.i18n.instant('inspector.traceLabels.combined');
     }
   }
 
   ragModeLabel(mode?: string): string {
     switch (mode) {
       case 'hybrid':
-        return 'Hybrid RAG';
+        return this.i18n.instant('inspector.traceLabels.hybrid');
       case 'bm25':
-        return 'BM25 RAG';
+        return this.i18n.instant('inspector.traceLabels.bm25');
       case 'wiki-chapter':
-        return 'Wiki Chapter';
+        return this.i18n.instant('inspector.traceLabels.wiki');
       case 'episode-span':
-        return 'Episode Span';
+        return this.i18n.instant('inspector.traceLabels.span');
       case 'cache-hit':
-        return 'Cache Hit';
+        return this.i18n.instant('inspector.traceLabels.cache');
       case 'no-hit':
-        return 'RAG Eşleşme Yok';
+        return this.i18n.instant('inspector.traceLabels.noHit');
       default:
-        return 'Seri Bağlı Değil';
+        return this.i18n.instant('inspector.traceLabels.noSeries');
     }
   }
 
   formatTraceTime(ts: number): string {
     try {
-      return new Date(ts).toLocaleTimeString('tr-TR', {
+      return new Date(ts).toLocaleTimeString(this.i18n.lang(), {
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit'

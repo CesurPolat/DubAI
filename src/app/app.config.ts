@@ -4,7 +4,6 @@ import { StaticTranslateLoader } from './core/i18n/static-translate-loader';
 import { provideRouter } from '@angular/router';
 
 import { routes } from './app.routes';
-import { IAPIs } from '../../electron/preload';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -13,9 +12,3 @@ export const appConfig: ApplicationConfig = {
     provideTranslateService({ loader: provideTranslateLoader(StaticTranslateLoader), fallbackLang: 'tr' })
   ]
 };
-
-declare global {
-  interface Window {
-    API: IAPIs;
-  }
-}

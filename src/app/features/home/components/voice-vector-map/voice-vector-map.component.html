@@ -4,13 +4,13 @@
     <div class="flex items-center gap-1 min-w-0">
       @if (store.activeVoiceVectorMap(); as vm) {
         <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 shrink-0">
-          {{ vm.embeddedSegments }} nokta
+          {{ 'voiceMap.pointCount' | translate : { count: vm.embeddedSegments } }}
         </span>
         <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 shrink-0">
-          {{ vm.clusters.length }} küme
+          {{ 'voiceMap.clusterCount' | translate : { count: vm.clusters.length } }}
         </span>
       } @else {
-        <span class="text-[11px] text-slate-400 truncate">2D Ses Vektör Uzayı</span>
+        <span class="text-[11px] text-slate-400 truncate">{{ 'voiceMap.space' | translate }}</span>
       }
     </div>
 
@@ -20,7 +20,7 @@
         (click)="undoLastEdit()"
         [disabled]="!store.canUndoVectorEdit()"
         class="p-1 rounded text-slate-400 hover:text-amber-200 hover:bg-amber-500/15 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-400 transition cursor-pointer"
-        [title]="store.canUndoVectorEdit() ? 'Geri Al (Ctrl+Z): ' + store.lastVectorUndoLabel() : 'Geri alınacak işlem yok (Ctrl+Z)'"
+        [title]="store.canUndoVectorEdit() ? ('voiceMap.undo' | translate : { action: store.lastVectorUndoLabel() }) : ('voiceMap.noUndo' | translate)"
       >
         <ng-icon name="matUndo" class="text-sm"></ng-icon>
       </button>
@@ -32,9 +32,9 @@
         [ngClass]="jumpToSubtitleOnClick()
           ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
           : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
-        title="Noktaya tıklayınca Segmentler sekmesine geç ve o repliğe kaydır"
+        [title]="'voiceMap.goToSegmentHint' | translate"
       >
-        Segmente Git
+        {{ 'voiceMap.goToSegment' | translate }}
       </button>
 
       <!-- Refresh vectors -->
@@ -42,7 +42,7 @@
         (click)="store.loadVoiceVectors(true)"
         [disabled]="store.voiceVectorLoading()"
         class="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.07] disabled:opacity-40 transition cursor-pointer"
-        title="Ses vektörlerini yeniden hesapla"
+        [title]="'voiceMap.recalculate' | translate"
       >
         <ng-icon name="matRefresh" class="text-sm" [class.animate-spin]="store.voiceVectorLoading()"></ng-icon>
       </button>
@@ -60,9 +60,9 @@
             [ngClass]="effectiveColorBy() === 'speaker'
               ? 'bg-sky-500/20 text-sky-300'
               : 'text-slate-400 hover:text-slate-200'"
-            [title]="hasNamedSpeakers() ? 'Karakter adına göre renklendir' : 'Önce Karakter Analizi çalıştırın'"
+            [title]="hasNamedSpeakers() ? ('voiceMap.colorByCharacter' | translate) : ('voiceMap.analyzeFirst' | translate)"
           >
-            Karakter
+            {{ 'voiceMap.character' | translate }}
           </button>
           <button
             (click)="colorBy.set('cluster')"
@@ -70,9 +70,9 @@
             [ngClass]="effectiveColorBy() === 'cluster'
               ? 'bg-sky-500/20 text-sky-300'
               : 'text-slate-400 hover:text-slate-200'"
-            title="CAM++ akustik kümesine göre renklendir"
+            [title]="'voiceMap.colorByCluster' | translate"
           >
-            Küme
+            {{ 'voiceMap.cluster' | translate }}
           </button>
           <button
             (click)="showCentroidVectors.set(!showCentroidVectors())"
@@ -80,9 +80,9 @@
             [ngClass]="showCentroidVectors()
               ? 'bg-violet-500/20 text-violet-300'
               : 'text-slate-500 hover:text-slate-300'"
-            title="Merkez vektör çizgilerini aç/kapat"
+            [title]="'voiceMap.toggleVectors' | translate"
           >
-            Vektörler
+            {{ 'voiceMap.vectors' | translate }}
           </button>
         </div>
 
@@ -90,21 +90,21 @@
           <button
             (click)="zoomBy(1.25)"
             class="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.07] cursor-pointer"
-            title="Yakınlaştır"
+            [title]="'voiceMap.zoomIn' | translate"
           >
             <ng-icon name="matZoomIn" class="text-xs"></ng-icon>
           </button>
           <button
             (click)="zoomBy(0.8)"
             class="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.07] cursor-pointer"
-            title="Uzaklaştır"
+            [title]="'voiceMap.zoomOut' | translate"
           >
             <ng-icon name="matZoomOut" class="text-xs"></ng-icon>
           </button>
           <button
             (click)="resetView()"
             class="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.07] cursor-pointer"
-            title="Görünümü sıfırla"
+            [title]="'voiceMap.resetView' | translate"
           >
             <ng-icon name="matCenterFocusStrong" class="text-xs"></ng-icon>
           </button>
@@ -113,8 +113,8 @@
 
       <!-- Cluster Threshold Slider -->
       <div class="px-2.5 py-1.5 border-b border-white/[0.05] flex items-center gap-2 shrink-0 bg-black/10">
-        <span class="text-[10px] text-slate-400 shrink-0" title="Küme birleştirme uzaklık eşiği (düşük = daha fazla küme, yüksek = daha az küme)">
-          Küme Eşiği
+        <span class="text-[10px] text-slate-400 shrink-0" [title]="'voiceMap.thresholdHint' | translate">
+          {{ 'voiceMap.threshold' | translate }}
         </span>
         <input
           type="range"
@@ -139,9 +139,9 @@
     @if (store.voiceVectorLoading()) {
       <div class="p-6 rounded-xl border border-sky-400/25 bg-sky-500/5 text-center space-y-2.5">
         <div class="w-8 h-8 mx-auto rounded-full border-2 border-sky-400/30 border-t-sky-400 animate-spin"></div>
-        <p class="text-xs font-medium text-sky-200">CAM++ Ses Vektörleri Çıkarılıyor...</p>
+        <p class="text-xs font-medium text-sky-200">{{ 'voiceMap.extracting' | translate }}</p>
         <p class="text-[11px] text-slate-400">
-          Her repliğin 512 boyutlu ses parmak izi çıkarılıp 2D vektör uzayına yansıtılıyor.
+          {{ 'voiceMap.extractingHint' | translate }}
         </p>
       </div>
     } @else if (store.voiceVectorError(); as err) {
@@ -151,23 +151,23 @@
           (click)="store.loadVoiceVectors(true)"
           class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-xs text-rose-100 font-medium cursor-pointer"
         >
-          Tekrar Dene
+          {{ 'voiceMap.retry' | translate }}
         </button>
       </div>
     } @else if (!store.activeVoiceVectorMap() || store.activeVoiceVectorMap()!.points.length === 0) {
       <div class="p-5 rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02] text-center space-y-3">
         <ng-icon name="matHub" class="text-2xl text-sky-400/80 mx-auto"></ng-icon>
         <div class="space-y-1">
-          <p class="text-xs font-medium text-slate-200">2D Ses Vektör Haritası</p>
+          <p class="text-xs font-medium text-slate-200">{{ 'voiceMap.title' | translate }}</p>
           <p class="text-[11px] text-slate-400">
-            Tüm replikleri ses benzerliğine göre 2D uzayda nokta olarak görün, tıklayıp o ana gidin.
+            {{ 'voiceMap.description' | translate }}
           </p>
         </div>
         <button
           (click)="store.loadVoiceVectors(false)"
           class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs text-sky-200 font-medium cursor-pointer transition"
         >
-          Ses Vektörlerini Çıkar (CAM++)
+          {{ 'voiceMap.extract' | translate }}
         </button>
       </div>
     } @else {
@@ -326,7 +326,7 @@
 
         <!-- Corner Axis Hint -->
         <div class="pointer-events-none absolute bottom-1.5 left-2 text-[9px] font-mono-code text-slate-500">
-          PC1 × PC2 • Kosinüs Uzayı
+          {{ 'voiceMap.cosineSpace' | translate }}
         </div>
         <div class="pointer-events-none absolute bottom-1.5 right-2 text-[9px] font-mono-code text-slate-500">
           {{ (zoom() * 100).toFixed(0) }}%
@@ -339,13 +339,13 @@
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" [style.background-color]="grp.color"></span>
-              <span class="text-[11px] font-semibold text-sky-200 truncate">Kümeyi Düzenle</span>
-              <span class="font-mono-code text-[10px] text-slate-400 shrink-0">({{ grp.count }} replik)</span>
+              <span class="text-[11px] font-semibold text-sky-200 truncate">{{ 'voiceMap.editCluster' | translate }}</span>
+              <span class="font-mono-code text-[10px] text-slate-400 shrink-0">{{ 'voiceMap.lineCount' | translate : { count: grp.count } }}</span>
             </div>
             <button
               (click)="isolatedGroup.set(null)"
               class="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/[0.08] cursor-pointer"
-              title="Seçimi kapat"
+              [title]="'voiceMap.closeSelection' | translate"
             >
               <ng-icon name="matClose" class="text-xs"></ng-icon>
             </button>
@@ -358,29 +358,29 @@
                 [ngModel]="editGroupName()"
                 (ngModelChange)="editGroupName.set($event)"
                 (keydown.enter)="applyGroupRename()"
-                placeholder="Karakter adı (ör. Baba, Eren)..."
+                [placeholder]="'voiceMap.characterName' | translate"
                 class="flex-1 min-w-0 bg-black/35 border border-white/[0.1] focus:border-sky-400/60 rounded-md px-2 py-1 text-xs text-slate-100 outline-none"
               />
               <button
                 (click)="applyGroupRename()"
                 class="flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-[11px] text-sky-100 font-medium cursor-pointer shrink-0"
-                title="Bu kümedeki tüm repliklerin adını güncelle"
+                [title]="'voiceMap.renameHint' | translate"
               >
                 <ng-icon name="matCheck" class="text-xs"></ng-icon>
-                <span>Kaydet</span>
+                <span>{{ 'voiceMap.save' | translate }}</span>
               </button>
             </div>
 
             <div class="flex items-center gap-2">
-              <span class="text-[10px] uppercase tracking-wider text-slate-400 shrink-0">AI Ses</span>
+              <span class="text-[10px] uppercase tracking-wider text-slate-400 shrink-0">{{ 'voiceMap.aiVoice' | translate }}</span>
               <select
                 [ngModel]="editGroupVoice()"
                 (ngModelChange)="onGroupVoiceChange($event)"
-                aria-label="Küme AI Sesi"
+                [attr.aria-label]="'voiceMap.clusterVoice' | translate"
                 class="flex-1 bg-black/35 border border-white/[0.1] focus:border-sky-400/60 rounded-md px-2 py-1 text-xs text-slate-100 outline-none cursor-pointer"
               >
                 @for (v of voices; track v.id) {
-                  <option [value]="v.id" class="bg-[#0f1524] text-slate-100">{{ v.label }}</option>
+                  <option [value]="v.id" class="bg-[#0f1524] text-slate-100">{{ ('studio.voices.' + v.id) | translate }}</option>
                 }
               </select>
             </div>
@@ -390,12 +390,12 @@
                 <select
                   [ngModel]="mergeTargetKey()"
                   (ngModelChange)="mergeTargetKey.set($event)"
-                  aria-label="Birleştirilecek Hedef Küme"
+                  [attr.aria-label]="'voiceMap.mergeTarget' | translate"
                   class="flex-1 min-w-0 bg-black/35 border border-white/[0.1] focus:border-violet-400/60 rounded-md px-2 py-1 text-xs text-slate-100 outline-none cursor-pointer"
                 >
                   @for (cand of mergeCandidates(); track cand.key) {
                     <option [value]="cand.key" class="bg-[#0f1524] text-slate-100">
-                      {{ cand.label }} ({{ cand.count }})@if (cand.similarity !== null) { • {{ formatPct(cand.similarity) }} yakın }
+                      {{ cand.label }} ({{ cand.count }})@if (cand.similarity !== null) { {{ 'voiceMap.similarity' | translate : { similarity: formatPct(cand.similarity) } }} }
                     </option>
                   }
                 </select>
@@ -403,10 +403,10 @@
                   (click)="mergeSelectedIntoTarget()"
                   [disabled]="!mergeTargetKey()"
                   class="flex items-center gap-1 px-2 py-1 rounded-md bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 text-[11px] text-violet-100 font-medium cursor-pointer disabled:opacity-40 shrink-0"
-                  title="Bu kümedeki tüm replikleri seçili hedef kümeyle birleştir"
+                  [title]="'voiceMap.mergeHint' | translate"
                 >
                   <ng-icon name="matCallMerge" class="text-xs"></ng-icon>
-                  <span>Birleştir</span>
+                  <span>{{ 'voiceMap.merge' | translate }}</span>
                 </button>
               </div>
             }
@@ -437,7 +437,7 @@
 
           <div class="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-slate-400">
             <div class="flex items-center gap-2 font-mono-code">
-              <span>Merkez: <strong class="text-sky-300">{{ formatPct(fp.point.centroidSim) }}</strong></span>
+              <span>{{ 'voiceMap.centroid' | translate }} <strong class="text-sky-300">{{ formatPct(fp.point.centroidSim) }}</strong></span>
               @if (fp.point.pitchHz) {
                 <span>{{ fp.point.pitchHz }} Hz</span>
               }
@@ -449,18 +449,18 @@
               class="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 font-medium cursor-pointer"
             >
               <ng-icon name="matPlayArrow" class="text-xs"></ng-icon>
-              <span>Git & Oynat</span>
+              <span>{{ 'voiceMap.play' | translate }}</span>
             </button>
           </div>
 
           <!-- Single-point cluster/speaker reassignment -->
           @if (reassignTargets().length > 1) {
             <div class="flex items-center gap-1.5 pt-1.5 border-t border-white/[0.06]">
-              <span class="text-[10px] text-slate-400 shrink-0">Küme/Kişi Taşı:</span>
+              <span class="text-[10px] text-slate-400 shrink-0">{{ 'voiceMap.move' | translate }}</span>
               <select
                 [ngModel]="fp.groupKey"
                 (ngModelChange)="onReassignPoint(fp, $event)"
-                aria-label="Repliği başka kümeye taşı"
+                [attr.aria-label]="'voiceMap.moveHint' | translate"
                 class="flex-1 min-w-0 bg-black/35 border border-white/[0.1] focus:border-sky-400/60 rounded-md px-2 py-0.5 text-[11px] text-slate-100 outline-none cursor-pointer"
               >
                 @for (t of reassignTargets(); track t.key) {
@@ -474,7 +474,7 @@
         </div>
       } @else {
         <div class="rounded-lg border border-white/[0.05] bg-white/[0.02] px-2.5 py-2 text-[11px] text-slate-400 text-center shrink-0">
-          Bir noktanın üzerine gelin veya tıklayın — video o repliğe gidip oynar.
+          {{ 'voiceMap.pointHint' | translate }}
         </div>
       }
 
@@ -482,14 +482,14 @@
       <div class="space-y-1.5">
         <div class="flex items-center justify-between px-0.5">
           <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-            Sınıflandırma ({{ legendItems().length }})
+            {{ 'voiceMap.classification' | translate : { count: legendItems().length } }}
           </span>
           @if (isolatedGroup()) {
             <button
               (click)="isolatedGroup.set(null)"
               class="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
             >
-              Filtreyi Temizle
+              {{ 'voiceMap.clearFilter' | translate }}
             </button>
           }
         </div>

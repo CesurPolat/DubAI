@@ -1,12 +1,11 @@
 <div class="flex flex-col items-center justify-center">
     
-    <h1 class="text-3xl mb-4 font-bold">Transcribe the content</h1>
+    <h1 class="text-3xl mb-4 font-bold">{{ 'studio.contentPicker.title' | translate }}</h1>
 
-    <p class="mb-4 text-center w-sm">Please provide the URL or upload the file containing the content you want to
-        transcribe.</p>
+    <p class="mb-4 text-center w-sm">{{ 'studio.contentPicker.description' | translate }}</p>
 
     <div class="w-xs border border-gray-300 p-2 mb-4 rounded flex items-center justify-around">
-        <input [(ngModel)]="url" type="text" placeholder="Enter url of the content"
+        <input [(ngModel)]="url" type="text" [placeholder]="'studio.contentPicker.url' | translate"
             class="w-5/6 outline-0 pr-1 border-r" />
 
         <ng-icon name="matFolder" class="text-center text-2xl "></ng-icon>
@@ -16,7 +15,7 @@
         class="hover:bg-gray-200  text-blue-400 p-2 rounded w-xs flex justify-center"
         [ngClass]="isContentInfoLoading ? 'bg-gray-200 cursor-not-allowed' : 'bg-white cursor-pointer'">
         @if(!isContentInfoLoading){
-            <p>Transcribe</p>
+            <p>{{ 'studio.contentPicker.transcribe' | translate }}</p>
         }
         @else{
             <app-loading></app-loading>

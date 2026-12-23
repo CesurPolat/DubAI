@@ -1,3 +1,4 @@
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, HostListener, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { WorkspaceStoreService } from '../../../core/services/workspace-store.service';
@@ -11,6 +12,7 @@ import { ImportModalComponent } from '../components/import-modal/import-modal.co
   selector: 'app-home-page',
   standalone: true,
   imports: [
+    TranslatePipe,
     CommonModule,
     StudioTopbarComponent,
     PreviewStageComponent,

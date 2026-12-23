@@ -1,3 +1,4 @@
+import { I18nService } from './i18n.service';
 import { Injectable, NgZone, computed, effect, inject, signal } from '@angular/core';
 import {
   AI_VOICES,
@@ -23,29 +24,28 @@ import type {
   VoiceCatalogStatus
 } from '../../../../electron/services/voice-calibration.service';
 
-const INITIAL_PROJECTS: StudioProject[] = [
-  {
-    id: 'proj-main',
-    name: 'Yeni MKV Dublaj Projesi',
-    sourceLang: 'en',
-    targetLang: 'tr',
-    updatedAt: 'Hazır',
-    activeMediaId: null,
-    mediaAssets: [],
-    segments: []
-  }
-];
+const INITIAL_PROJECT: StudioProject = {
+  id: 'proj-main',
+  name: 'Yeni MKV Dublaj Projesi',
+  sourceLang: 'en',
+  targetLang: 'tr',
+  updatedAt: 'Hazır',
+  activeMediaId: null,
+  mediaAssets: [],
+  segments: []
+};
 
 @Injectable({
   providedIn: 'root'
 })
 export class WorkspaceStoreService {
+  private readonly i18n = inject(I18nService);
   private bridge = inject(ElectronBridgeService);
   private zone = inject(NgZone);
 
   // Projects & Selection
-  readonly projects = signal<StudioProject[]>(INITIAL_PROJECTS);
-  readonly activeProjectId = signal<string>(INITIAL_PROJECTS[0].id);
+  readonly projects = signal<StudioProject[]>([{ ...INITIAL_PROJECT, name: this.i18n.instant('studio.project.defaultProject') }]);
+  readonly activeProjectId = signal<string>(INITIAL_PROJECT.id);
   readonly selectedSegmentId = signal<string | null>(null);
 
   // Layout & Inspector UI State
@@ -78,7 +78,7 @@ export class WorkspaceStoreService {
   });
 
   // Toast / Status & Error message
-  readonly statusMessage = signal<string>('Başlamak için bir MKV dosyasını pencereye sürükleyip bırakın.');
+  readonly statusMessage = signal<string>('');
   readonly errorMessage = signal<string>('');
 
   // 2D Voice Vector Map state (cached per projectId)
@@ -173,7 +173,7 @@ export class WorkspaceStoreService {
       this.zone.run(() => {
         this.jobState.set({
           running: evt.progress < 100 || Boolean(evt.paused),
-          label: evt.label,
+          label: this.pipelineProgressLabel(evt.stage, evt.label, evt.paused),
           progress: evt.progress,
           paused: Boolean(evt.paused)
         });
@@ -232,7 +232,7 @@ export class WorkspaceStoreService {
           this.activeProjectId.set(validActive);
           const activeProj = parsed.projects.find((p) => p.id === validActive);
           this.selectedSegmentId.set(activeProj?.segments?.[0]?.id ?? null);
-          this.statusMessage.set(`Önceki proje yüklendi: ${activeProj?.name ?? ''}`);
+          this.statusMessage.set(this.i18n.instant('studio.feedback.projectRestored', { name: activeProj?.name ?? '' }));
         }
       }
     } catch {
@@ -258,7 +258,7 @@ export class WorkspaceStoreService {
         if (Array.isArray(parsed.projects) && parsed.projects.length > 0) {
           this.projects.set(parsed.projects);
           if (reason) {
-            this.statusMessage.set(`MCP senkronize edildi: ${reason}`);
+            this.statusMessage.set(this.i18n.instant('studio.feedback.mcpSynced', { reason }));
           }
         }
       }
@@ -289,7 +289,15 @@ export class WorkspaceStoreService {
     if (!this.jobState().running) return;
     await this.bridge.cancelPipeline();
     this.jobState.set({ running: false, label: '', progress: 0, paused: false });
-    this.statusMessage.set('İşlem iptal edildi.');
+    this.statusMessage.set(this.i18n.instant('studio.feedback.cancelled'));
+  }
+
+  private pipelineProgressLabel(stage: string, detail: string, paused?: boolean): string {
+    if (this.i18n.lang() === 'tr') return detail;
+    if (paused) return this.i18n.instant('studio.progress.paused');
+    const key = 'studio.progress.' + stage;
+    const label = this.i18n.instant(key);
+    return label === key ? this.i18n.instant('studio.progress.working') : label;
   }
 
   private applyAnalysisBatch(batch: AnalyzedLineResult[]): void {
@@ -338,7 +346,7 @@ export class WorkspaceStoreService {
         };
       })
     );
-    this.statusMessage.set(`"${speaker}" karakterinin tüm satırlarına "${voice}" sesi uygulandı.`);
+    this.statusMessage.set(this.i18n.instant('studio.feedback.voiceApplied', { speaker, voice }));
   }
 
   private applyTranslatedBatch(batch: Array<{ id: string; translatedText: string }>): void {
@@ -372,11 +380,11 @@ export class WorkspaceStoreService {
     const proj = this.projects().find((p) => p.id === projectId);
     this.currentTime.set(0);
     this.selectedSegmentId.set(proj?.segments[0]?.id ?? null);
-    this.statusMessage.set(`Proje açıldı: ${proj?.name ?? ''}`);
+    this.statusMessage.set(this.i18n.instant('studio.feedback.projectOpened', { name: proj?.name ?? '' }));
   }
 
   createProject(name: string): void {
-    const trimmed = name.trim() || `Yeni Proje ${this.projects().length + 1}`;
+    const trimmed = name.trim() || this.i18n.instant('studio.project.numberedProject', { number: this.projects().length + 1 });
     const id = `proj-${Date.now()}`;
     const newProj: StudioProject = {
       id,
@@ -398,7 +406,7 @@ export class WorkspaceStoreService {
     this.projects.update((list) =>
       list.map((p) => (p.id === projectId ? { ...p, name: trimmed, updatedAt: 'Az önce' } : p))
     );
-    this.statusMessage.set(`Proje yeniden adlandırıldı: ${trimmed}`);
+    this.statusMessage.set(this.i18n.instant('studio.feedback.projectRenamed', { name: trimmed }));
   }
 
   async openProjectFolder(projectId?: string): Promise<void> {
@@ -414,7 +422,7 @@ export class WorkspaceStoreService {
     if (remaining.length === 0) {
       const fresh: StudioProject = {
         id: `proj-${Date.now()}`,
-        name: 'Yeni MKV Dublaj Projesi',
+        name: this.i18n.instant('studio.project.defaultProject'),
         sourceLang: 'en',
         targetLang: 'tr',
         updatedAt: 'Hazır',
@@ -440,7 +448,7 @@ export class WorkspaceStoreService {
       this.bridge.deleteProjectFiles(projectId).catch(() => {});
     }, 300);
 
-    this.statusMessage.set(`Proje silindi: ${target.name}`);
+    this.statusMessage.set(this.i18n.instant('studio.feedback.projectDeleted', { name: target.name }));
   }
 
   deleteMediaAsset(mediaId: string): void {
@@ -461,7 +469,7 @@ export class WorkspaceStoreService {
       })
     );
     this.currentTime.set(0);
-    this.statusMessage.set('Medya projeden kaldırıldı.');
+    this.statusMessage.set(this.i18n.instant('studio.feedback.mediaRemoved'));
   }
 
   updateActiveProjectMeta(patch: Partial<Pick<StudioProject, 'name' | 'sourceLang' | 'targetLang'>>): void {
@@ -518,7 +526,7 @@ export class WorkspaceStoreService {
         const text = await file.text();
         const segs = this.parseSrtFallback(text);
         this.replaceActiveSegments(segs);
-        this.statusMessage.set(`${segs.length} altyazı segmenti yüklendi.`);
+        this.statusMessage.set(this.i18n.instant('studio.feedback.subtitlesLoaded', { count: segs.length }));
       }
       return null;
     }
@@ -559,7 +567,7 @@ export class WorkspaceStoreService {
     }
 
     const activeId = this.activeProjectId();
-    this.jobState.set({ running: true, label: 'Medya dosyası analiz ediliyor...', progress: 10 });
+    this.jobState.set({ running: true, label: this.i18n.instant('studio.feedback.inspectMedia'), progress: 10 });
 
     try {
       const probe = await this.bridge.inspectMedia(filePath);
@@ -616,21 +624,21 @@ export class WorkspaceStoreService {
 
       if (firstTextTrack) {
         this.statusMessage.set(
-          `${probe.fileName} yüklendi — ${this.activeProject().segments.length} gömülü altyazı segmenti çıkarıldı.`
+          this.i18n.instant('studio.feedback.embeddedLoaded', { file: probe.fileName, count: this.activeProject().segments.length })
         );
       } else if (probe.subtitleTracks.length > 0) {
         this.statusMessage.set(
-          `${probe.fileName} yüklendi. Gömülü altyazılar görüntü tabanlı (PGS/VobSub) olduğu için harici .srt yükleyebilirsiniz.`
+          this.i18n.instant('studio.feedback.imageSubtitles', { file: probe.fileName })
         );
       } else {
         this.statusMessage.set(
-          `${probe.fileName} yüklendi. Gömülü altyazı bulunamadı — harici .srt sürükleyip bırakabilirsiniz.`
+          this.i18n.instant('studio.feedback.noSubtitles', { file: probe.fileName })
         );
       }
 
       return this.activeMedia();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Medya dosyası işlenemedi.';
+      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.mediaFailed');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
       this.jobState.set({ running: false, label: '', progress: 0 });
@@ -643,14 +651,14 @@ export class WorkspaceStoreService {
     if (!media?.localFilePath) return;
 
     this.errorMessage.set('');
-    this.jobState.set({ running: true, label: 'Altyazı kanalı çıkarılıyor...', progress: 25 });
+    this.jobState.set({ running: true, label: this.i18n.instant('studio.feedback.extractTrack'), progress: 25 });
     try {
       const segments = await this.bridge.extractSubtitleTrack(media.localFilePath, streamIndex);
       this.replaceActiveSegments(segments);
       this.patchMediaAsset(media.id, { activeSubtitleTrackIndex: streamIndex });
-      this.statusMessage.set(`Altyazı kanalı yüklendi (${segments.length} segment).`);
+      this.statusMessage.set(this.i18n.instant('studio.feedback.trackLoaded', { count: segments.length }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Altyazı kanalı çıkarılamadı.';
+      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.trackFailed');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
     } finally {
@@ -670,9 +678,9 @@ export class WorkspaceStoreService {
         status: 'translated'
       }));
       this.replaceActiveSegments(readySegments);
-      this.statusMessage.set(`Harici SRT yüklendi (${readySegments.length} segment — doğrudan dublaj üretebilirsiniz).`);
+      this.statusMessage.set(this.i18n.instant('studio.feedback.srtLoaded', { count: readySegments.length }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'SRT dosyası okunamadı.';
+      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.srtReadFailed');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
     }
@@ -721,7 +729,7 @@ export class WorkspaceStoreService {
       })
     );
     this.currentTime.set(0);
-    this.statusMessage.set(`Medya eklendi: ${asset.title}`);
+    this.statusMessage.set(this.i18n.instant('studio.feedback.mediaAdded', { title: asset.title }));
   }
 
   // --- Playback controls ---
@@ -861,11 +869,11 @@ export class WorkspaceStoreService {
     const project = this.activeProject();
     const media = this.activeMedia();
     if (!media?.localFilePath) {
-      this.voiceVectorError.set('Ses vektör haritası için önce yerel bir video (MKV/MP4) yükleyin.');
+      this.voiceVectorError.set(this.i18n.instant('studio.feedback.vectorNeedsVideo'));
       return;
     }
     if (project.segments.length === 0) {
-      this.voiceVectorError.set('Ses vektörlerini çıkarmak için önce altyazı segmentleri yükleyin.');
+      this.voiceVectorError.set(this.i18n.instant('studio.feedback.vectorNeedsSubtitles'));
       return;
     }
     if (this.voiceVectorLoading()) return;
@@ -891,10 +899,10 @@ export class WorkspaceStoreService {
         [project.id]: res
       }));
       this.statusMessage.set(
-        `Ses vektör haritası hazır: ${res.embeddedSegments}/${res.totalSegments} replik • ${res.clusters.length} küme${res.cached ? ' (önbellek)' : ''}.`
+        this.i18n.instant('studio.feedback.vectorsReady', { processed: res.embeddedSegments, total: res.totalSegments, clusters: res.clusters.length, cache: res.cached ? this.i18n.instant('studio.feedback.cached') : '' })
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Ses vektörleri çıkarılamadı.';
+      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.vectorsFailed');
       this.voiceVectorError.set(msg);
     } finally {
       this.voiceVectorLoading.set(false);
@@ -938,8 +946,8 @@ export class WorkspaceStoreService {
     );
     const parts: string[] = [];
     if (patch.speaker) parts.push(`"${patch.speaker}"`);
-    if (patch.voice) parts.push(`ses: ${patch.voice}`);
-    this.statusMessage.set(`${segmentIds.length} replik güncellendi (${parts.join(' • ')}).`);
+    if (patch.voice) parts.push(this.i18n.instant('studio.feedback.voiceUpdated', { voice: patch.voice }));
+    this.statusMessage.set(this.i18n.instant('studio.feedback.linesUpdated', { count: segmentIds.length, changes: parts.join(' • ') }));
   }
 
   mergeVoiceVectorClusters(sourceClusterIds: string[], targetClusterId: string): void {
@@ -1060,7 +1068,7 @@ export class WorkspaceStoreService {
         [pid]: snap.vectorMap!
       }));
     }
-    this.statusMessage.set(`Geri alındı: ${snap.label}`);
+    this.statusMessage.set(this.i18n.instant('studio.feedback.undone', { action: snap.label }));
     return true;
   }
 
@@ -1077,15 +1085,15 @@ export class WorkspaceStoreService {
   async calibrateVoiceProfiles(force = false): Promise<void> {
     if (!this.bridge.isElectron || this.voiceCalibrationLoading()) return;
     this.voiceCalibrationLoading.set(true);
-    this.statusMessage.set('TTS sesleri 4 duygu (nötr, sinirli, üzgün, heyecanlı) ile kalibre ediliyor...');
+    this.statusMessage.set(this.i18n.instant('studio.feedback.calibrating'));
     try {
       const status = await this.bridge.calibrateVoiceProfiles(force);
       this.voiceCatalogStatus.set(status);
       this.statusMessage.set(
-        `Ses kalibrasyonu hazır: ${status.calibratedCount}/${status.totalVoices} ${status.providerGroup.toUpperCase()} sesi (4 duygu vektörü).`
+        this.i18n.instant('studio.feedback.calibrated', { calibrated: status.calibratedCount, total: status.totalVoices, provider: status.providerGroup.toUpperCase() })
       );
     } catch (err) {
-      this.statusMessage.set(`Ses kalibrasyonu hatası: ${(err as Error).message}`);
+      this.statusMessage.set(this.i18n.instant('studio.feedback.calibrationFailed', { error: (err as Error).message }));
     } finally {
       this.voiceCalibrationLoading.set(false);
     }
@@ -1096,7 +1104,7 @@ export class WorkspaceStoreService {
     const project = this.activeProject();
     let vecMap = this.activeVoiceVectorMap();
     if (!vecMap || vecMap.clusters.length === 0) {
-      this.statusMessage.set('Önce Ses Vektör Haritası çıkarılmalıdır.');
+      this.statusMessage.set(this.i18n.instant('studio.feedback.vectorRequired'));
       return;
     }
 
@@ -1181,13 +1189,13 @@ export class WorkspaceStoreService {
       }
 
       const modeLabel = result.usedCalibration
-        ? `4-duygu CAM++ vektör (${result.calibratedCount}/${result.totalVoices} profil)`
-        : 'pitch tahmini (kalibrasyonsuz)';
+        ? this.i18n.instant('studio.project.calibratedMode', { count: result.calibratedCount, total: result.totalVoices })
+        : this.i18n.instant('studio.feedback.pitchEstimate');
       this.statusMessage.set(
-        `${Object.keys(result.assignments).length} küme en yakın benzersiz ${result.providerGroup.toUpperCase()} seslerine eşleştirildi [${modeLabel}].`
+        this.i18n.instant('studio.feedback.voiceMatchReady', { count: Object.keys(result.assignments).length, provider: result.providerGroup.toUpperCase(), mode: modeLabel })
       );
     } catch (err) {
-      this.statusMessage.set(`Otomatik ses eşleştirme hatası: ${(err as Error).message}`);
+      this.statusMessage.set(this.i18n.instant('studio.feedback.voiceMatchFailed', { error: (err as Error).message }));
     }
   }
 
@@ -1246,7 +1254,7 @@ export class WorkspaceStoreService {
     if (mode === 'uvr') {
       const media = this.activeMedia();
       if (!media?.localFilePath) {
-        const msg = 'UVR arka plan ayrıştırma için önce yerel bir video (MKV/MP4) yükleyin.';
+        const msg = this.i18n.instant('studio.feedback.uvrNeedsVideo');
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
         return;
@@ -1254,7 +1262,7 @@ export class WorkspaceStoreService {
 
       this.jobState.set({
         running: true,
-        label: 'UVR: Arka plan (müzik & efekt) ayrıştırılıyor...',
+        label: this.i18n.instant('studio.feedback.uvrRunning'),
         progress: 5,
         paused: false
       });
@@ -1280,7 +1288,7 @@ export class WorkspaceStoreService {
         }
         const modeNote =
           res.selectiveMode && res.processedPct
-            ? ` (sadece konuşma bölgeleri %${res.processedPct} işlendi — efektler korundu)`
+            ? this.i18n.instant('studio.feedback.uvrSelective', { percent: res.processedPct })
             : '';
         let snapNote = '';
         const studioSettings = await this.bridge.getStudioSettings().catch(() => null);
@@ -1288,20 +1296,20 @@ export class WorkspaceStoreService {
         if (autoVocalSnap && res.vocalPath && project.segments.length > 0) {
           this.jobState.set({
             running: true,
-            label: 'SRT zamanları UVR vokal dalgasına sıkılaştırılıyor...',
+            label: this.i18n.instant('studio.feedback.uvrAligning'),
             progress: 96,
             paused: false
           });
           const snap = await this.snapSegmentsToVocal(res.vocalPath, { silent: true });
           if (snap && snap.snappedCount > 0) {
-            snapNote = ` · ${snap.snappedCount} replik vokal dalgasına hizalandı (${snap.savedSilenceSec} sn boş kuyruk temizlendi)`;
+            snapNote = this.i18n.instant('studio.feedback.uvrAligned', { count: snap.snappedCount, seconds: snap.savedSilenceSec });
           }
         }
         this.statusMessage.set(
-          `UVR tamamlandı: Arka plan müzik/efekt kanalı hazır${modeNote}${snapNote}.`
+          this.i18n.instant('studio.feedback.uvrReady', { mode: modeNote, alignment: snapNote })
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'UVR ayrıştırma başarısız oldu.';
+        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.uvrFailed');
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
       } finally {
@@ -1311,7 +1319,7 @@ export class WorkspaceStoreService {
     }
 
     if (project.segments.length === 0) {
-      const msg = 'Önce altyazı içeren bir MKV dosyası veya harici .srt dosyası ekleyin.';
+      const msg = this.i18n.instant('studio.feedback.subtitlesRequired');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
       return;
@@ -1330,7 +1338,7 @@ export class WorkspaceStoreService {
         .filter((s) => s.text.length > 0);
 
       if (targets.length === 0) {
-        const msg = 'Analiz edilecek dolu altyazı segmenti bulunamadı.';
+        const msg = this.i18n.instant('studio.feedback.noLinesToAnalyze');
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
         return;
@@ -1338,7 +1346,7 @@ export class WorkspaceStoreService {
 
       this.jobState.set({
         running: true,
-        label: 'Karakterler, sesler ve konuşma tonları teşhis ediliyor...',
+        label: this.i18n.instant('studio.feedback.analyzing'),
         progress: 5,
         paused: false
       });
@@ -1354,10 +1362,10 @@ export class WorkspaceStoreService {
         this.applyAnalysisBatch(results);
         const uniqueSpeakers = new Set(results.map((r) => r.speaker)).size;
         this.statusMessage.set(
-          `Karakter analizi tamamlandı: ${uniqueSpeakers} karakter ve ${results.length} satır tonu atandı.`
+          this.i18n.instant('studio.feedback.analyzed', { characters: uniqueSpeakers, lines: results.length })
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Karakter analizi sırasında hata oluştu.';
+        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.analysisFailed');
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
       } finally {
@@ -1374,7 +1382,7 @@ export class WorkspaceStoreService {
 
       this.jobState.set({
         running: true,
-        label: 'Altyazılar çevriliyor...',
+        label: this.i18n.instant('studio.feedback.translating'),
         progress: 5,
         paused: false
       });
@@ -1399,10 +1407,10 @@ export class WorkspaceStoreService {
 
         this.applyTranslatedBatch(results);
         this.statusMessage.set(
-          `${results.length} segment ${project.targetLang.toUpperCase()} diline çevrildi.`
+          this.i18n.instant('studio.feedback.translated', { count: results.length, language: project.targetLang.toUpperCase() })
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Çeviri sırasında hata oluştu.';
+        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.translationFailed');
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
       } finally {
@@ -1427,7 +1435,7 @@ export class WorkspaceStoreService {
         }));
 
       if (!dubTargets.some((s) => s.translatedText.length > 0 && !isKeepOriginalText(s.translatedText))) {
-        const msg = 'Dublaj üretmek için en az bir dolu altyazı segmenti gerekir.';
+        const msg = this.i18n.instant('studio.feedback.noLinesToDub');
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
         return;
@@ -1435,7 +1443,7 @@ export class WorkspaceStoreService {
 
       this.jobState.set({
         running: true,
-        label: 'Dalga formu analiz ediliyor ve dublaj sentezleniyor...',
+        label: this.i18n.instant('studio.feedback.dubbing'),
         progress: 5,
         paused: false
       });
@@ -1480,15 +1488,15 @@ export class WorkspaceStoreService {
         }
         const groupInfo =
           res.groupCount && res.groupCount < res.synthesizedIds.length
-            ? `${res.synthesizedIds.length} satır → ${res.groupCount} akıcı konuşma`
-            : `${res.synthesizedIds.length} segment`;
+            ? this.i18n.instant('studio.feedback.dubGroups', { lines: res.synthesizedIds.length, count: res.groupCount })
+            : this.i18n.instant('studio.feedback.dubSegments', { count: res.synthesizedIds.length });
         const bgInfo =
           res.backgroundDuckCount && res.backgroundDuckCount > 0
-            ? `, ${res.backgroundDuckCount} arka plan sesi kısıldı`
+            ? this.i18n.instant('studio.feedback.dubDucked', { count: res.backgroundDuckCount })
             : '';
-        this.statusMessage.set(`Dublaj kanalı hazır (${groupInfo}${bgInfo}).`);
+        this.statusMessage.set(this.i18n.instant('studio.feedback.dubReady', { groups: groupInfo, background: bgInfo }));
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Dublaj üretimi sırasında hata oluştu.';
+        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.dubFailed');
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
       } finally {
@@ -1510,7 +1518,7 @@ export class WorkspaceStoreService {
     if (!project || targetSegmentIds.length === 0) return;
 
     if (this.jobState().running) {
-      this.statusMessage.set('Devam eden bir işlem var, lütfen bitmesini bekleyin.');
+      this.statusMessage.set(this.i18n.instant('studio.feedback.busy'));
       return;
     }
 
@@ -1522,7 +1530,7 @@ export class WorkspaceStoreService {
         !isKeepOriginalText(s.translatedText)
     );
     if (validTargets.length === 0) {
-      this.errorMessage.set('Bu replik "Orijinal Ses" olarak işaretli veya çeviri metni boş.');
+      this.errorMessage.set(this.i18n.instant('studio.feedback.invalidDubLine'));
       return;
     }
 
@@ -1530,8 +1538,8 @@ export class WorkspaceStoreService {
     this.partialDubbingSegmentIds.set(new Set(validTargets.map((s) => s.id)));
     const label =
       validTargets.length === 1
-        ? `Tek replik dublajlanıyor (${validTargets[0].speaker || 'Konuşmacı'})...`
-        : `${validTargets.length} seçili replik dublajlanıyor...`;
+        ? this.i18n.instant('studio.feedback.dubbingOne', { speaker: validTargets[0].speaker || this.i18n.instant('inspector.speaker') })
+        : this.i18n.instant('studio.feedback.dubbingSelected', { count: validTargets.length });
 
     this.jobState.set({
       running: true,
@@ -1602,11 +1610,11 @@ export class WorkspaceStoreService {
 
       this.statusMessage.set(
         res.patchedExisting
-          ? `${res.synthesizedIds.length} replik yeniden dublajlandı ve mevcut kanala işlendi.`
-          : `${res.synthesizedIds.length} replik için kısmi dublaj kanalı oluşturuldu.`
+          ? this.i18n.instant('studio.feedback.redubPatched', { count: res.synthesizedIds.length })
+          : this.i18n.instant('studio.feedback.partialDubReady', { count: res.synthesizedIds.length })
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Kısmi dublaj sırasında hata oluştu.';
+      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.partialDubFailed');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
     } finally {
@@ -1640,14 +1648,14 @@ export class WorkspaceStoreService {
         !isKeepOriginalText(s.translatedText)
     );
     if (clipped.length === 0) {
-      this.statusMessage.set('Kısaltılacak kesilen replik bulunamadı.');
+      this.statusMessage.set(this.i18n.instant('studio.feedback.noClippedLines'));
       return;
     }
 
     this.errorMessage.set('');
     this.jobState.set({
       running: true,
-      label: `${clipped.length} kesilen replik AI ile kısaltılıyor...`,
+      label: this.i18n.instant('studio.feedback.shortening', { count: clipped.length }),
       progress: 5,
       paused: false
     });
@@ -1689,9 +1697,9 @@ export class WorkspaceStoreService {
           })
         );
       }
-      this.statusMessage.set(`${byId.size} kesilen replik kısaltıldı.`);
+      this.statusMessage.set(this.i18n.instant('studio.feedback.shortened', { count: byId.size }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Replikler kısaltılırken hata oluştu.';
+      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.shorteningFailed');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
     } finally {
@@ -1757,14 +1765,14 @@ export class WorkspaceStoreService {
       if (!options?.silent) {
         this.statusMessage.set(
           res.snappedCount > 0
-            ? `${res.snappedCount} replik ${res.usedVocalTrack ? 'UVR vokal' : 'ses'} dalgasına sıkılaştırıldı (${res.savedSilenceSec} sn boş kuyruk temizlendi).`
-            : 'SRT zamanları zaten vokal dalgasıyla hizalı görünüyor.'
+            ? this.i18n.instant('studio.feedback.aligned', { count: res.snappedCount, track: res.usedVocalTrack ? this.i18n.instant('studio.feedback.uvrVocal') : this.i18n.instant('studio.feedback.audio'), seconds: res.savedSilenceSec })
+            : this.i18n.instant('studio.feedback.alreadyAligned')
         );
       }
       return { snappedCount: res.snappedCount, savedSilenceSec: res.savedSilenceSec };
     } catch (err) {
       if (!options?.silent) {
-        const msg = err instanceof Error ? err.message : 'Vokal SRT sıkılaştırma başarısız oldu.';
+        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.alignFailed');
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
       }
@@ -1791,7 +1799,7 @@ export class WorkspaceStoreService {
       })
     );
     if (restored > 0) {
-      this.statusMessage.set(`${restored} repliğin orijinal SRT zamanları geri yüklendi.`);
+      this.statusMessage.set(this.i18n.instant('studio.feedback.timingsRestored', { count: restored }));
     }
   }
 
@@ -1829,7 +1837,7 @@ export class WorkspaceStoreService {
 
     const media = this.activeMedia();
     if (!media?.localFilePath) {
-      const msg = 'Dışa aktarmak için önce yerel bir video (MKV/MP4) yükleyin.';
+      const msg = this.i18n.instant('studio.feedback.exportNeedsVideo');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
       return;
@@ -1837,27 +1845,27 @@ export class WorkspaceStoreService {
 
     const mode = this.audioMixMode();
     if (mode === 'instrumental' && !media.instrumentalPath) {
-      const msg = 'Arka plan müziği dışa aktarımı için önce "UVR" adımını çalıştırın.';
+      const msg = this.i18n.instant('studio.feedback.exportNeedsInstrumental');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
       return;
     }
 
     if (mode === 'vocal' && !media.vocalPath) {
-      const msg = 'Vokal kanalı dışa aktarımı için önce "UVR" adımını çalıştırın.';
+      const msg = this.i18n.instant('studio.feedback.exportNeedsVocals');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
       return;
     }
 
     if (mode !== 'original' && mode !== 'instrumental' && mode !== 'vocal' && !media.dubTrackPath) {
-      const msg = 'Dublajlı dışa aktarım için önce "Dublaj Üret" adımını çalıştırın.';
+      const msg = this.i18n.instant('studio.feedback.exportNeedsDub');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
       return;
     }
 
-    this.jobState.set({ running: true, label: 'Dublajlı video dışa aktarılıyor...', progress: 5 });
+    this.jobState.set({ running: true, label: this.i18n.instant('studio.feedback.exportingVideo'), progress: 5 });
     try {
       const outPath = await this.bridge.exportDubbedVideo({
         projectId: this.activeProject().id,
@@ -1870,12 +1878,12 @@ export class WorkspaceStoreService {
       });
 
       if (outPath) {
-        this.statusMessage.set(`Video kaydedildi: ${outPath}`);
+        this.statusMessage.set(this.i18n.instant('studio.feedback.videoSaved', { path: outPath }));
       } else {
-        this.statusMessage.set('Video dışa aktarma iptal edildi.');
+        this.statusMessage.set(this.i18n.instant('studio.feedback.videoCancelled'));
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Video dışa aktarılamadı.';
+      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.videoFailed');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
     } finally {
@@ -1886,7 +1894,7 @@ export class WorkspaceStoreService {
   async exportSrt(which: 'translated' | 'original' = 'translated'): Promise<void> {
     const project = this.activeProject();
     if (project.segments.length === 0) {
-      this.statusMessage.set('Dışa aktarılacak altyazı segmenti yok.');
+      this.statusMessage.set(this.i18n.instant('studio.feedback.nothingToExport'));
       return;
     }
 
@@ -1908,12 +1916,12 @@ export class WorkspaceStoreService {
           defaultFileName: baseName
         });
         if (savedPath) {
-          this.statusMessage.set(`SRT kaydedildi: ${savedPath}`);
+          this.statusMessage.set(this.i18n.instant('studio.feedback.srtSaved', { path: savedPath }));
         } else {
-          this.statusMessage.set('SRT dışa aktarma iptal edildi.');
+          this.statusMessage.set(this.i18n.instant('studio.feedback.srtCancelled'));
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'SRT dosyası kaydedilemedi.';
+        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.srtSaveFailed');
         this.errorMessage.set(msg);
         this.statusMessage.set(msg);
       }
@@ -1927,7 +1935,7 @@ export class WorkspaceStoreService {
     a.download = `${baseName}.srt`;
     a.click();
     URL.revokeObjectURL(url);
-    this.statusMessage.set('SRT altyazı dosyası dışa aktarıldı.');
+    this.statusMessage.set(this.i18n.instant('studio.feedback.srtExported'));
   }
 
   private parseSrtFallback(raw: string): SubtitleSegment[] {

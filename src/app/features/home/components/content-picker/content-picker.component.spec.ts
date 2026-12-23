@@ -1,3 +1,4 @@
+import { provideTranslateService } from '@ngx-translate/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { ContentPickerComponent } from './content-picker.component';
@@ -8,7 +9,8 @@ describe('ContentPickerComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [ContentPickerComponent]
+      imports: [ContentPickerComponent],
+      providers: [provideTranslateService()]
     })
     .compileComponents();
 

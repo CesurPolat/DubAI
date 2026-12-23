@@ -1,3 +1,4 @@
+import { TranslatePipe } from '@ngx-translate/core';
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -10,7 +11,7 @@ import { Content } from '../../../../../../electron/DTOs/content';
 
 @Component({
   selector: 'app-content-picker',
-  imports: [CommonModule, FormsModule, NgIcon, LoadingComponent],
+  imports: [TranslatePipe, CommonModule, FormsModule, NgIcon, LoadingComponent],
   providers: [provideIcons({ matFolder })],
   templateUrl: './content-picker.component.html',
   styleUrl: './content-picker.component.css'

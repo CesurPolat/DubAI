@@ -29,7 +29,7 @@
             </div>
             <p class="font-display font-semibold text-base text-white/95 max-w-md truncate">{{ media.title }}</p>
             <p class="text-xs text-slate-400 mt-1">
-              {{ media.resolution || '1920×1080' }} • {{ media.formatLabel || 'MP4' }} • {{ media.uploader || 'Stüdyo' }}
+              {{ media.resolution || '1920×1080' }} • {{ media.formatLabel || 'MP4' }} • {{ media.uploader || ('preview.studio' | translate) }}
             </p>
             <!-- Animated Mini EQ Bars while playing -->
             <div class="mt-4 flex items-end gap-1 h-6">
@@ -81,16 +81,16 @@
         <div class="w-12 h-12 mx-auto rounded-xl bg-sky-500/15 border border-sky-400/25 flex items-center justify-center mb-3">
           <ng-icon name="matMovie" class="text-2xl text-sky-400"></ng-icon>
         </div>
-        <h2 class="font-display font-semibold text-base text-white">MKV Dosyanı Buraya Sürükle</h2>
+        <h2 class="font-display font-semibold text-base text-white">{{ 'preview.dropMkv' | translate }}</h2>
         <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
-          Bir .mkv dosyasını pencereye sürükleyip bırakın — gömülü altyazılar otomatik çıkarılır, ardından çeviri ve dublaj üretebilirsiniz.
+          {{ 'preview.dropMkvHint' | translate }}
         </p>
         <button
           (click)="store.importModalOpen.set(true)"
           class="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold transition cursor-pointer"
         >
           <ng-icon name="matAdd" class="text-base"></ng-icon>
-          <span>Medya İçe Aktar</span>
+          <span>{{ 'preview.importMedia' | translate }}</span>
         </button>
       </div>
     }
@@ -110,7 +110,7 @@
       <button
         (click)="store.skip(-5)"
         class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-        title="5 saniye geri"
+        [title]="'preview.skipBack' | translate"
       >
         <ng-icon name="matReplay5" class="text-lg"></ng-icon>
       </button>
@@ -118,7 +118,7 @@
       <button
         (click)="store.togglePlay()"
         class="w-8 h-8 rounded-full bg-white text-slate-950 hover:bg-sky-300 flex items-center justify-center transition shadow-sm cursor-pointer"
-        title="Oynat / Duraklat (Boşluk)"
+        [title]="'preview.playPause' | translate"
       >
         <ng-icon [name]="store.isPlaying() ? 'matPause' : 'matPlayArrow'" class="text-xl"></ng-icon>
       </button>
@@ -126,7 +126,7 @@
       <button
         (click)="store.skip(5)"
         class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-        title="5 saniye ileri"
+        [title]="'preview.skipForward' | translate"
       >
         <ng-icon name="matForward5" class="text-lg"></ng-icon>
       </button>
@@ -136,15 +136,15 @@
     <div class="flex items-center gap-2">
       <!-- Audio Mix Segmented Control -->
       <div class="hidden sm:flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg p-0.5 text-[11px]">
-        @for (mode of mixModes; track mode.id) {
+        @for (mode of mixModes; track mode) {
           <button
-            (click)="store.audioMixMode.set(mode.id)"
+            (click)="store.audioMixMode.set(mode)"
             class="px-2 py-0.5 rounded-md transition cursor-pointer"
-            [ngClass]="store.audioMixMode() === mode.id
+            [ngClass]="store.audioMixMode() === mode
               ? 'bg-sky-500/20 text-sky-300 font-medium'
               : 'text-slate-400 hover:text-slate-200'"
           >
-            {{ mode.label }}
+            {{ ('preview.mix.' + mode) | translate }}
           </button>
         }
       </div>
@@ -153,17 +153,17 @@
       <button
         (click)="cycleOverlayMode()"
         class="flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11px] text-slate-300 cursor-pointer"
-        title="Altyazı önizleme modunu değiştir"
+        [title]="'preview.changeOverlay' | translate"
       >
         <ng-icon name="matSubtitles" class="text-sm text-sky-400"></ng-icon>
-        <span class="hidden md:inline">{{ overlayModeLabel }}</span>
+        <span class="hidden md:inline">{{ ('preview.overlay.' + store.subtitleOverlayMode()) | translate }}</span>
       </button>
 
       <!-- Speed Selector -->
       <select
         [value]="store.playbackRate()"
         (change)="store.playbackRate.set(+$any($event.target).value)"
-        aria-label="Oynatma Hızı"
+        [attr.aria-label]="'preview.playbackSpeed' | translate"
         class="bg-white/[0.04] border border-white/[0.08] rounded-md px-1.5 py-1 font-mono-code text-[11px] text-slate-300 outline-none cursor-pointer"
       >
         @for (r of rates; track r) {

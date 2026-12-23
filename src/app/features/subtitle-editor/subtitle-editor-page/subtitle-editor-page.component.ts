@@ -1,3 +1,4 @@
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -21,7 +22,7 @@ import {
 @Component({
   selector: 'app-subtitle-editor-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, NgIcon],
+  imports: [TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon],
   providers: [
     provideIcons({
       matAdd,
@@ -41,6 +42,7 @@ export class SubtitleEditorPageComponent {
   readonly formatSrtTimestamp = formatSrtTimestamp;
 
   readonly searchQuery = signal<string>('');
+  readonly statuses = ['all', 'draft', 'translated', 'dubbed'] as const;
   readonly statusFilter = signal<'all' | SegmentStatus>('all');
 
   readonly filteredSegments = computed(() => {

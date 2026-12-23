@@ -8,7 +8,7 @@
       <button
         (click)="store.rightPanelCollapsed.set(false)"
         class="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.07] cursor-pointer"
-        title="Inspector Panelini Aç"
+        [title]="'inspector.open' | translate"
       >
         <ng-icon name="matChevronLeft" class="text-lg"></ng-icon>
       </button>
@@ -25,7 +25,7 @@
             : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
         >
           <ng-icon name="matSubtitles" class="text-sm"></ng-icon>
-          <span>Segmentler</span>
+          <span>{{ 'inspector.segments' | translate }}</span>
           <span class="font-mono-code text-[10px] opacity-75">({{ store.activeProject().segments.length }})</span>
         </button>
 
@@ -35,10 +35,10 @@
           [ngClass]="store.inspectorTab() === 'vectors'
             ? 'bg-sky-500/15 text-sky-300'
             : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-          title="2D Ses Vektör Haritası"
+          [title]="'inspector.voiceMapHint' | translate"
         >
           <ng-icon name="matHub" class="text-sm"></ng-icon>
-          <span>Vektör</span>
+          <span>{{ 'inspector.voiceMap' | translate }}</span>
         </button>
 
         <button
@@ -49,14 +49,14 @@
             : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
         >
           <ng-icon name="matMovie" class="text-sm"></ng-icon>
-          <span>Medya</span>
+          <span>{{ 'inspector.media' | translate }}</span>
         </button>
       </div>
 
       <button
         (click)="store.rightPanelCollapsed.set(true)"
         class="p-1 rounded text-slate-500 hover:text-slate-200 hover:bg-white/[0.06] cursor-pointer"
-        title="Paneli Daralt"
+        [title]="'inspector.collapse' | translate"
       >
         <ng-icon name="matChevronRight" class="text-base"></ng-icon>
       </button>
@@ -70,11 +70,11 @@
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 text-[11px] text-slate-400 min-w-0">
               <span class="truncate">
-                <strong class="text-slate-200 font-mono-code">{{ store.completionStats().translated }}</strong>/{{ store.completionStats().total }} çeviri
+                <strong class="text-slate-200 font-mono-code">{{ store.completionStats().translated }}</strong>{{ 'inspector.translationProgress' | translate : { total: store.completionStats().total } }}
               </span>
               <span class="text-slate-700">·</span>
               <span class="truncate">
-                <strong class="text-emerald-300 font-mono-code">{{ store.completionStats().dubbed }}</strong> dublaj
+                <strong class="text-emerald-300 font-mono-code">{{ store.completionStats().dubbed }}</strong> {{ 'inspector.dubs' | translate }}
               </span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -84,10 +84,10 @@
                 [ngClass]="followPlayhead()
                   ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
                   : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
-                title="Video oynarken aktif altyazıyı otomatik takip et"
+                [title]="'inspector.followHint' | translate"
               >
                 <ng-icon name="matMyLocation" class="text-xs"></ng-icon>
-                <span>{{ followPlayhead() ? 'Takip' : 'Sabit' }}</span>
+                <span>{{ followPlayhead() ? ('inspector.following' | translate) : ('inspector.fixed' | translate) }}</span>
               </button>
 
               @if (store.activeMedia()?.vocalPath && store.activeProject().segments.length > 0) {
@@ -96,18 +96,18 @@
                     (click)="store.restoreRawSubtitleTimings()"
                     [disabled]="store.jobState().running"
                     class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/25 text-[10px] text-amber-200 font-medium transition cursor-pointer disabled:opacity-45"
-                    title="Vokal dalgasına sıkılaştırılan SRT zamanlarını orijinal haline geri döndür"
+                    [title]="'inspector.undoTighteningHint' | translate"
                   >
-                    <span>SRT Geri Al</span>
+                    <span>{{ 'inspector.undoTightening' | translate }}</span>
                   </button>
                 } @else {
                   <button
                     (click)="store.snapSegmentsToVocal()"
                     [disabled]="store.jobState().running"
                     class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/12 hover:bg-cyan-500/22 border border-cyan-400/25 text-[10px] text-cyan-200 font-medium transition cursor-pointer disabled:opacity-45"
-                    title="SRT başlangıç/bitiş zamanlarını UVR vokal dalgasına sıkılaştır (boş kuyrukları ve sahte çakışmaları temizle)"
+                    [title]="'inspector.alignHint' | translate"
                   >
-                    <span>Vokal Hizala</span>
+                    <span>{{ 'inspector.align' | translate }}</span>
                   </button>
                 }
               }
@@ -115,19 +115,19 @@
               <button
                 (click)="openTraceInspector()"
                 class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.03] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] text-slate-300 hover:text-white font-medium transition cursor-pointer"
-                title="Projedeki tüm LLM ve RAG iz kayıtlarını incele"
+                [title]="'inspector.traceHint' | translate"
               >
                 <ng-icon name="matSearch" class="text-xs"></ng-icon>
-                <span>İzler</span>
+                <span>{{ 'inspector.traces' | translate }}</span>
               </button>
 
               <button
                 (click)="store.addSegment()"
                 class="flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-sky-500/12 hover:bg-sky-500/22 border border-sky-400/25 text-[11px] text-sky-300 font-medium cursor-pointer"
-                title="Playhead konumuna yeni replik ekle"
+                [title]="'inspector.addHint' | translate"
               >
                 <ng-icon name="matAdd" class="text-xs"></ng-icon>
-                <span>Replik</span>
+                <span>{{ 'inspector.addLine' | translate }}</span>
               </button>
             </div>
           </div>
@@ -141,7 +141,7 @@
                   type="text"
                   [ngModel]="searchQuery()"
                   (ngModelChange)="searchQuery.set($event)"
-                  placeholder="Replik veya karakter ara..."
+                  [placeholder]="'inspector.search' | translate"
                   class="w-full bg-black/30 border border-white/[0.08] focus:border-sky-400/50 rounded-md pl-7 pr-6 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 outline-none"
                 />
                 @if (searchQuery()) {
@@ -158,10 +158,10 @@
                 <select
                   [ngModel]="speakerFilter()"
                   (ngModelChange)="speakerFilter.set($event)"
-                  aria-label="Konuşmacı Filtresi"
+                  [attr.aria-label]="'inspector.speakerFilter' | translate"
                   class="bg-black/30 border border-white/[0.08] rounded-md px-1.5 py-1 text-[11px] text-slate-300 outline-none cursor-pointer max-w-[115px] truncate"
                 >
-                  <option value="all" class="bg-[#0f1524]">Tüm Sesler</option>
+                  <option value="all" class="bg-[#0f1524]">{{ 'inspector.allSpeakers' | translate }}</option>
                   @for (sp of speakerOptions(); track sp.name) {
                     <option [value]="sp.name" class="bg-[#0f1524]">{{ sp.name }} ({{ sp.count }})</option>
                   }
@@ -171,17 +171,17 @@
               <select
                 [ngModel]="statusFilter()"
                 (ngModelChange)="statusFilter.set($event)"
-                aria-label="Durum Filtresi"
+                [attr.aria-label]="'inspector.statusFilter' | translate"
                 class="bg-black/30 border border-white/[0.08] rounded-md px-1.5 py-1 text-[11px] text-slate-300 outline-none cursor-pointer"
               >
-                <option value="all" class="bg-[#0f1524]">Tümü</option>
-                <option value="draft" class="bg-[#0f1524]">Taslak</option>
-                <option value="translated" class="bg-[#0f1524]">Çevrildi</option>
-                <option value="dubbed" class="bg-[#0f1524]">Dublaj</option>
-                <option value="ducked" class="bg-[#0f1524]">🔉 Kısık / Arka Plan</option>
-                <option value="overlapping" class="bg-[#0f1524]">⇄ Çakışanlar</option>
-                <option value="tight" class="bg-[#0f1524]">⚡ Hızlanan / Sıkışan</option>
-                <option value="clipped" class="bg-[#0f1524]">✂️ Kesilenler</option>
+                <option value="all" class="bg-[#0f1524]">{{ 'inspector.all' | translate }}</option>
+                <option value="draft" class="bg-[#0f1524]">{{ 'inspector.draft' | translate }}</option>
+                <option value="translated" class="bg-[#0f1524]">{{ 'inspector.translated' | translate }}</option>
+                <option value="dubbed" class="bg-[#0f1524]">{{ 'inspector.dubbed' | translate }}</option>
+                <option value="ducked" class="bg-[#0f1524]">{{ 'inspector.quiet' | translate }}</option>
+                <option value="overlapping" class="bg-[#0f1524]">{{ 'inspector.overlap' | translate }}</option>
+                <option value="tight" class="bg-[#0f1524]">{{ 'inspector.spedUp' | translate }}</option>
+                <option value="clipped" class="bg-[#0f1524]">{{ 'inspector.clipped' | translate }}</option>
               </select>
             </div>
           }
@@ -191,26 +191,26 @@
               <button
                 (click)="statusFilter.set('clipped')"
                 class="text-[11px] text-rose-200 hover:text-white font-medium cursor-pointer truncate"
-                title="Kesilen replikleri filtrele"
+                [title]="'inspector.filterClipped' | translate"
               >
-                ✂️ {{ clippedCount() }} replik kesildi
+                {{ 'inspector.clippedCount' | translate : { count: clippedCount() } }}
               </button>
               <div class="flex items-center gap-1 shrink-0">
                 <button
                   (click)="store.shortenClippedSegments(false)"
                   [disabled]="store.jobState().running"
                   class="px-2 py-0.5 rounded bg-white/[0.07] hover:bg-white/[0.14] text-[10px] text-slate-200 font-medium transition cursor-pointer disabled:opacity-45"
-                  title="Sadece kesilen repliklerin Türkçe metnini AI ile kısalt"
+                  [title]="'inspector.shortenHint' | translate"
                 >
-                  AI Kısalt
+                  {{ 'inspector.shorten' | translate }}
                 </button>
                 <button
                   (click)="store.shortenClippedSegments(true)"
                   [disabled]="store.jobState().running"
                   class="px-2 py-0.5 rounded bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/35 text-[10px] text-rose-100 font-semibold transition cursor-pointer disabled:opacity-45"
-                  title="Kesilen replikleri AI ile kısaltıp hemen kısmi dublajla yenile"
+                  [title]="'inspector.shortenAndDubHint' | translate"
                 >
-                  Kısalt + Dublajla
+                  {{ 'inspector.shortenAndDub' | translate }}
                 </button>
               </div>
             </div>
@@ -221,19 +221,19 @@
         <div #segmentsScroll class="flex-1 overflow-y-auto p-2.5 space-y-1.5">
           @if (store.activeProject().segments.length === 0) {
             <div class="p-6 text-center rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02]">
-              <p class="text-xs text-slate-400">Henüz altyazı segmenti yok. Gömülü altyazılı bir MKV sürükleyin veya harici SRT yükleyin.</p>
+              <p class="text-xs text-slate-400">{{ 'inspector.noSubtitles' | translate }}</p>
               <button
                 (click)="store.importExternalSrt()"
                 class="mt-3 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-xs text-sky-300 font-medium cursor-pointer"
-              >Harici .SRT Yükle</button>
+              >{{ 'inspector.uploadSrt' | translate }}</button>
             </div>
           } @else if (filteredSegments().length === 0) {
             <div class="p-6 text-center rounded-xl border border-white/[0.07] bg-white/[0.02]">
-              <p class="text-xs text-slate-400">Filtreye uyan replik bulunamadı.</p>
+              <p class="text-xs text-slate-400">{{ 'inspector.noMatches' | translate }}</p>
               <button
                 (click)="clearFilters()"
                 class="mt-2 px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[11px] text-sky-300 cursor-pointer"
-              >Filtreyi Temizle</button>
+              >{{ 'inspector.clearFilters' | translate }}</button>
             </div>
           } @else {
             @for (row of filteredSegments(); track row.seg.id) {
@@ -265,7 +265,7 @@
                     @if (seg.id === activePlayheadId()) {
                       <span class="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300 shrink-0">
                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                        <span>Şimdi</span>
+                        <span>{{ 'inspector.now' | translate }}</span>
                       </span>
                     }
                   </div>
@@ -274,7 +274,7 @@
                     <button
                       (click)="$event.stopPropagation(); openTraceInspector(seg.id, idx + 1)"
                       class="p-0.5 rounded text-slate-500 hover:text-indigo-300 hover:bg-indigo-500/15 transition cursor-pointer"
-                      title="Bu repliğin LLM & RAG iz kayıtlarını incele"
+                      [title]="'inspector.lineTrace' | translate"
                     >
                       <ng-icon name="matSearch" class="text-sm"></ng-icon>
                     </button>
@@ -284,7 +284,7 @@
                         (click)="$event.stopPropagation(); store.synthesizePartialDub([seg.id])"
                         [disabled]="store.jobState().running"
                         class="p-0.5 rounded text-sky-400 hover:text-sky-200 hover:bg-sky-500/15 disabled:opacity-35 transition cursor-pointer"
-                        title="Sadece bu repliği dublajla ve mevcut dublaj kanalında değiştir"
+                        [title]="'inspector.dubLineHint' | translate"
                       >
                         <ng-icon
                           name="matRecordVoiceOver"
@@ -297,7 +297,7 @@
                     @if (isCustomVolume(seg.volume)) {
                       <span
                         class="font-mono-code text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-400/25 shrink-0"
-                        [title]="'Segment ses seviyesi: ' + formatVolumePct(seg.volume) + ' (' + formatVolumeDb(seg.volume) + ')'"
+                        [title]="'inspector.volumeHint' | translate : { volume: formatVolumePct(seg.volume), decibels: formatVolumeDb(seg.volume) }"
                       >
                         {{ formatVolumePct(seg.volume) }}
                       </span>
@@ -306,9 +306,9 @@
                     @if (seg.forceInstructions) {
                       <span
                         class="font-mono-code text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/35 shrink-0"
-                        title="Ayarlarda Ref-Sesli instructions kapalı olsa bile bu satırda konuşma tonu (instructions) gönderilir"
+                        [title]="'inspector.forceToneHint' | translate"
                       >
-                        Ton Zorla
+                        {{ 'inspector.forceTone' | translate }}
                       </span>
                     }
 
@@ -316,14 +316,14 @@
                       @if (fit.status === 'clipped') {
                         <span
                           class="font-mono-code text-[9px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-400/30 shrink-0"
-                          [title]="'Dublaj süre sınırından kesildi (' + fit.tempo + '×' + (fit.trimmedSec ? ', -' + fit.trimmedSec + 's' : '') + ') — metni kısaltıp yenileyebilirsin'"
+                          [title]="'inspector.clippedHint' | translate : { tempo: fit.tempo, trim: fit.trimmedSec ? (', −' + fit.trimmedSec + ' s') : '' }"
                         >
-                          ✂️ Kesildi
+                          {{ 'inspector.clippedBadge' | translate }}
                         </span>
                       } @else if (fit.status === 'sped') {
                         <span
                           class="font-mono-code text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/25 shrink-0"
-                          [title]="'Dublaj sığması için ' + fit.tempo + '× hızlandırıldı'"
+                          [title]="'inspector.spedUpHint' | translate : { tempo: fit.tempo }"
                         >
                           ⚡ {{ fit.tempo }}×
                         </span>
@@ -333,8 +333,8 @@
                     @if (isKeepOriginalText(seg.translatedText)) {
                       <span
                         class="text-[10px] px-1.5 py-0.5 rounded font-medium bg-amber-500/15 text-amber-300"
-                        title="Bu ifade dublajlanmaz, orijinal oyuncunun doğal sesi duyulur"
-                      >Orijinal Ses</span>
+                        [title]="'inspector.originalAudioHint' | translate"
+                      >{{ 'inspector.originalAudio' | translate }}</span>
                     } @else {
                       <span
                         class="text-[10px] px-1.5 py-0.5 rounded font-medium"
@@ -343,13 +343,13 @@
                           'bg-violet-500/15 text-violet-300': seg.status === 'translated',
                           'bg-slate-500/20 text-slate-400': seg.status === 'draft'
                         }"
-                      >{{ statusLabel(seg.status) }}</span>
+                      >{{ ('studio.segmentStatus.' + seg.status) | translate }}</span>
                     }
 
                     <button
                       (click)="$event.stopPropagation(); store.deleteSegment(seg.id)"
                       class="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
-                      title="Segmenti sil"
+                      [title]="'inspector.deleteSegment' | translate"
                     >
                       <ng-icon name="matDelete" class="text-sm"></ng-icon>
                     </button>
@@ -362,7 +362,7 @@
                     <!-- Speaker & Voice Row -->
                     <div class="grid grid-cols-2 gap-2">
                       <div class="relative">
-                        <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">Konuşmacı</label>
+                        <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">{{ 'inspector.speaker' | translate }}</label>
                         <div class="relative flex items-center">
                           <input
                             #speakerInput
@@ -373,8 +373,8 @@
                             (click)="openSpeakerDropdown(seg.speaker)"
                             (blur)="onSpeakerBlur(seg.id)"
                             (keydown)="onSpeakerKeydown($event, seg.id, seg.speaker)"
-                            placeholder="Konuşmacı seç veya yaz..."
-                            aria-label="Konuşmacı"
+                            [placeholder]="'inspector.speakerInput' | translate"
+                            [attr.aria-label]="'inspector.speaker' | translate"
                             [title]="seg.speakerReason || ''"
                             class="w-full bg-black/30 border border-white/[0.08] focus:border-sky-400/50 rounded-md pl-2 pr-6 py-1 text-xs text-slate-100 placeholder:text-slate-600 outline-none"
                           />
@@ -382,7 +382,7 @@
                             type="button"
                             (mousedown)="$event.preventDefault()"
                             (click)="toggleSpeakerDropdown(seg.speaker, speakerInput)"
-                            aria-label="Konuşmacı listesini aç"
+                            [attr.aria-label]="'inspector.openSpeakers' | translate"
                             [title]="seg.speakerReason || ''"
                             class="absolute right-1 p-0.5 rounded text-slate-400 hover:text-slate-200 transition cursor-pointer flex items-center justify-center"
                           >
@@ -400,7 +400,7 @@
                           >
                             @if (filteredEpisodeSpeakers().length > 0) {
                               <div class="px-2 py-0.5 text-[9px] uppercase tracking-wider text-slate-500">
-                                Bölümdeki Konuşmacılar
+                                {{ 'inspector.episodeSpeakers' | translate }}
                               </div>
                               @for (ep of filteredEpisodeSpeakers(); track ep.name) {
                                 <button
@@ -427,7 +427,7 @@
 
                             @if (filteredSeriesCharacters().length > 0) {
                               <div class="px-2 py-0.5 mt-0.5 text-[9px] uppercase tracking-wider text-indigo-400/80 border-t border-white/[0.06]">
-                                Seri Wiki Karakterleri
+                                {{ 'inspector.wikiCharacters' | translate }}
                               </div>
                               @for (ch of filteredSeriesCharacters(); track ch.title) {
                                 <button
@@ -438,7 +438,7 @@
                                 >
                                   <span class="text-xs text-slate-100 truncate">{{ ch.title }}</span>
                                   <span class="font-mono-code text-[9px] px-1 py-0.5 rounded bg-indigo-500/15 text-indigo-300 shrink-0">
-                                    Wiki
+                                    {{ 'inspector.wiki' | translate }}
                                   </span>
                                 </button>
                               }
@@ -451,7 +451,7 @@
                                 (click)="commitNewSpeaker(seg.id, speakerDraft())"
                                 class="w-full px-2.5 py-1.5 text-left text-xs text-emerald-300 hover:bg-emerald-500/15 border-t border-white/[0.06] flex items-center gap-1.5 transition cursor-pointer"
                               >
-                                <span class="truncate">+ "{{ speakerDraft().trim() }}" yeni karakter ekle</span>
+                                <span class="truncate">{{ 'inspector.addCharacter' | translate : { name: speakerDraft().trim() } }}</span>
                               </button>
                             }
 
@@ -461,7 +461,7 @@
                               !speakerDraft().trim()
                             ) {
                               <div class="px-2.5 py-2 text-[11px] text-slate-500 text-center">
-                                Kayıtlı konuşmacı yok. Yeni ad yazın.
+                                {{ 'inspector.noSpeakers' | translate }}
                               </div>
                             }
                           </div>
@@ -469,23 +469,23 @@
                       </div>
                       <div>
                         <div class="flex items-center justify-between mb-0.5">
-                          <label class="block text-[10px] uppercase tracking-wider text-slate-500">AI Ses</label>
+                          <label class="block text-[10px] uppercase tracking-wider text-slate-500">{{ 'inspector.aiVoice' | translate }}</label>
                           <button
                             (click)="store.applyVoiceToSpeaker(seg.speaker, seg.voice)"
                             class="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
-                            title="Bu sesi aynı konuşmacının tüm satırlarına uygula"
+                            [title]="'inspector.applyVoiceHint' | translate"
                           >
-                            Tümüne uygula
+                            {{ 'inspector.applyToAll' | translate }}
                           </button>
                         </div>
                         <select
                           [ngModel]="seg.voice"
                           (ngModelChange)="store.updateSegment(seg.id, { voice: $event })"
-                          aria-label="AI Ses"
+                          [attr.aria-label]="'inspector.aiVoice' | translate"
                           class="w-full bg-black/30 border border-white/[0.08] focus:border-sky-400/50 rounded-md px-2 py-1 text-xs text-slate-100 outline-none cursor-pointer"
                         >
                           @for (v of voices; track v.id) {
-                            <option [value]="v.id" class="bg-[#0f1524] text-slate-100">{{ v.label }}</option>
+                            <option [value]="v.id" class="bg-[#0f1524] text-slate-100">{{ ('studio.voices.' + v.id) | translate }}</option>
                           }
                         </select>
                       </div>
@@ -495,7 +495,7 @@
                     <div>
                       <div class="flex items-center justify-between gap-2 mb-0.5">
                         <label class="block text-[10px] uppercase tracking-wider text-amber-400/80">
-                          Konuşma Tonu / Duygu (TTS Instructions)
+                          {{ 'inspector.speakingStyle' | translate }}
                         </label>
                         <button
                           type="button"
@@ -504,16 +504,16 @@
                           [ngClass]="seg.forceInstructions
                             ? 'bg-amber-500/25 border-amber-400/50 text-amber-100'
                             : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-amber-200'"
-                          title="Ayarlarda Ref-Sesli instructions kapalı olsa bile bu satırda konuşma tonu (instructions) gönderilir"
+                          [title]="'inspector.forceToneHint' | translate"
                         >
-                          Ref'te Zorla
+                          {{ 'inspector.forceReference' | translate }}
                         </button>
                       </div>
                       <input
                         type="text"
                         [ngModel]="seg.speakingStyle || ''"
                         (ngModelChange)="store.updateSegment(seg.id, { speakingStyle: $event })"
-                        placeholder="ör. Speak urgently and tensely, Whisper nervously..."
+                        [placeholder]="'inspector.speakingStyleExample' | translate"
                         class="w-full bg-amber-950/20 border border-amber-400/25 focus:border-amber-400/60 rounded-md px-2 py-1 text-xs text-amber-100 placeholder:text-slate-500 outline-none"
                       />
                     </div>
@@ -522,7 +522,7 @@
                     <div class="rounded-lg bg-black/25 border border-white/[0.06] px-2 py-1.5 space-y-1">
                       <div class="flex items-center justify-between gap-2">
                         <span class="text-[10px] uppercase tracking-wider text-cyan-300/85">
-                          Ses Seviyesi
+                          {{ 'inspector.volume' | translate }}
                         </span>
                         <div class="flex items-center gap-1.5">
                           <span class="font-mono-code text-[10px] text-cyan-200">
@@ -534,9 +534,9 @@
                             [ngClass]="(seg.volume ?? 1) <= 0.55
                               ? 'bg-cyan-500/25 border-cyan-400/45 text-cyan-100'
                               : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-cyan-200'"
-                            title="Arka plan / üst üste konuşma seviyesi (%45 / -6.9 dB)"
+                            [title]="'inspector.backgroundVolumeHint' | translate"
                           >
-                            Arka Plan %45
+                            {{ 'inspector.backgroundVolume' | translate }}
                           </button>
                           <button
                             (click)="store.updateSegment(seg.id, { volume: 1.0 })"
@@ -544,7 +544,7 @@
                             [ngClass]="!isCustomVolume(seg.volume)
                               ? 'bg-white/[0.12] border-white/25 text-white'
                               : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'"
-                            title="Normal ana konuşma seviyesi (%100 / 0 dB)"
+                            [title]="'inspector.fullVolumeHint' | translate"
                           >
                             %100
                           </button>
@@ -557,7 +557,7 @@
                         step="0.05"
                         [ngModel]="seg.volume ?? 1.0"
                         (ngModelChange)="store.updateSegment(seg.id, { volume: +$event })"
-                        aria-label="Segment Ses Seviyesi"
+                        [attr.aria-label]="'inspector.segmentVolume' | translate"
                         class="w-full h-1 accent-cyan-400 cursor-pointer"
                       />
                     </div>
@@ -565,7 +565,7 @@
                     <!-- Timing Row -->
                     <div class="grid grid-cols-2 gap-2">
                       <div>
-                        <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">Başlangıç (sn)</label>
+                        <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">{{ 'inspector.startTime' | translate }}</label>
                         <input
                           type="number"
                           step="0.1"
@@ -576,7 +576,7 @@
                         />
                       </div>
                       <div>
-                        <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">Bitiş (sn)</label>
+                        <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">{{ 'inspector.endTime' | translate }}</label>
                         <input
                           type="number"
                           step="0.1"
@@ -591,13 +591,13 @@
                     <!-- Original Text -->
                     <div>
                       <label class="block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">
-                        Orijinal ({{ store.activeProject().sourceLang.toUpperCase() }})
+                        {{ 'inspector.sourceText' | translate : { language: store.activeProject().sourceLang.toUpperCase() } }}
                       </label>
                       <textarea
                         rows="2"
                         [ngModel]="seg.originalText"
                         (ngModelChange)="store.updateSegment(seg.id, { originalText: $event })"
-                        placeholder="Orijinal konuşma metni..."
+                        [placeholder]="'inspector.sourcePlaceholder' | translate"
                         class="w-full bg-black/30 border border-white/[0.08] focus:border-sky-400/50 rounded-md px-2 py-1.5 text-xs text-slate-200 outline-none resize-none leading-relaxed"
                       ></textarea>
                     </div>
@@ -606,7 +606,7 @@
                     <div>
                       <div class="flex items-center justify-between mb-0.5">
                         <label class="block text-[10px] uppercase tracking-wider text-sky-400/80">
-                          Çeviri / Dublaj ({{ store.activeProject().targetLang.toUpperCase() }})
+                          {{ 'inspector.dubText' | translate : { language: store.activeProject().targetLang.toUpperCase() } }}
                         </label>
                         <button
                           (click)="store.toggleKeepOriginalAudio(seg.id)"
@@ -614,16 +614,16 @@
                           [ngClass]="isKeepOriginalText(seg.translatedText)
                             ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
                             : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-amber-200 hover:border-amber-400/30'"
-                          title="Bu repliği dublajlama, orijinal ses duyulsun (Huh?, Hmph, gülüş vb.)"
+                          [title]="'inspector.keepOriginalHint' | translate"
                         >
-                          {{ isKeepOriginalText(seg.translatedText) ? 'Orijinal Ses Korunuyor' : 'Orijinal Sesi Koru' }}
+                          {{ isKeepOriginalText(seg.translatedText) ? ('inspector.keepsOriginal' | translate) : ('inspector.keepOriginal' | translate) }}
                         </button>
                       </div>
                       <textarea
                         rows="2"
                         [ngModel]="seg.translatedText"
                         (ngModelChange)="store.updateSegment(seg.id, { translatedText: $event, status: $event ? 'translated' : 'draft' })"
-                        placeholder="Dublaj metnini girin..."
+                        [placeholder]="'inspector.dubPlaceholder' | translate"
                         class="w-full bg-sky-950/25 border border-sky-400/25 focus:border-sky-400/60 rounded-md px-2 py-1.5 text-xs text-white outline-none resize-none leading-relaxed"
                       ></textarea>
                     </div>
@@ -634,7 +634,7 @@
                         (click)="store.synthesizePartialDub([seg.id])"
                         [disabled]="store.jobState().running || !seg.translatedText.trim() || isKeepOriginalText(seg.translatedText)"
                         class="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 text-[11px] font-medium text-sky-200 disabled:opacity-40 transition cursor-pointer"
-                        title="Tüm videoyu baştan dublajlamadan sadece bu repliği yeniden sentezleyip mevcut dublaj kanalında değiştir"
+                        [title]="'inspector.redubLineHint' | translate"
                       >
                         <ng-icon
                           name="matRecordVoiceOver"
@@ -642,7 +642,7 @@
                           [class.animate-pulse]="isPartialDubbing(seg.id)"
                         ></ng-icon>
                         <span>
-                          {{ isPartialDubbing(seg.id) ? 'Dublajlanıyor...' : 'Sadece Bu Repliği Dublajla' }}
+                          {{ isPartialDubbing(seg.id) ? ('inspector.dubbing' | translate) : ('inspector.dubLine' | translate) }}
                         </span>
                       </button>
 
@@ -651,9 +651,9 @@
                           (click)="store.synthesizeSpeakerDub(seg.speaker)"
                           [disabled]="store.jobState().running"
                           class="px-2 py-1.5 rounded-lg border border-violet-400/30 bg-violet-500/15 hover:bg-violet-500/25 text-[11px] font-medium text-violet-200 disabled:opacity-40 transition cursor-pointer shrink-0"
-                          [title]="'Sadece ' + seg.speaker + ' konuşmacısının tüm repliklerini (' + speakerTranslatedCount(seg.speaker) + ') yeniden dublajlayıp değiştir'"
+                          [title]="'inspector.redubSpeakerHint' | translate : { name: seg.speaker, count: speakerTranslatedCount(seg.speaker) }"
                         >
-                          Karakteri Yenile ({{ speakerTranslatedCount(seg.speaker) }})
+                          {{ 'inspector.redubSpeaker' | translate : { count: speakerTranslatedCount(seg.speaker) } }}
                         </button>
                       }
                     </div>
@@ -669,7 +669,7 @@
                     </div>
                   }
                   <p class="text-xs text-slate-100 line-clamp-2 leading-snug">
-                    {{ seg.translatedText || seg.originalText || 'Boş segment' }}
+                    {{ seg.translatedText || seg.originalText || ('studio.emptySegment' | translate) }}
                   </p>
                   @if (seg.translatedText && seg.originalText) {
                     <p class="text-[11px] text-slate-400 line-clamp-1 mt-1">{{ seg.originalText }}</p>
@@ -689,36 +689,36 @@
         @if (store.activeMedia(); as media) {
           <div class="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-3">
             <div>
-              <span class="text-[10px] uppercase tracking-wider text-slate-500">Aktif Medya</span>
+              <span class="text-[10px] uppercase tracking-wider text-slate-500">{{ 'inspector.activeMedia' | translate }}</span>
               <h3 class="text-sm font-semibold text-white mt-0.5 break-words">{{ media.title }}</h3>
             </div>
 
             <div class="grid grid-cols-2 gap-2 text-xs">
               <div class="bg-black/25 rounded-lg p-2 border border-white/[0.05]">
-                <span class="block text-[10px] text-slate-500">Süre</span>
+                <span class="block text-[10px] text-slate-500">{{ 'inspector.duration' | translate }}</span>
                 <span class="font-mono-code text-slate-200">{{ formatShortTime(media.duration) }}</span>
               </div>
               <div class="bg-black/25 rounded-lg p-2 border border-white/[0.05]">
-                <span class="block text-[10px] text-slate-500">Format</span>
+                <span class="block text-[10px] text-slate-500">{{ 'inspector.format' | translate }}</span>
                 <span class="font-mono-code text-slate-200">{{ media.formatLabel || '—' }}</span>
               </div>
               <div class="bg-black/25 rounded-lg p-2 border border-white/[0.05]">
-                <span class="block text-[10px] text-slate-500">Çözünürlük</span>
+                <span class="block text-[10px] text-slate-500">{{ 'inspector.resolution' | translate }}</span>
                 <span class="font-mono-code text-slate-200">{{ media.resolution || '—' }}</span>
               </div>
               <div class="bg-black/25 rounded-lg p-2 border border-white/[0.05]">
-                <span class="block text-[10px] text-slate-500">Boyut</span>
+                <span class="block text-[10px] text-slate-500">{{ 'inspector.size' | translate }}</span>
                 <span class="font-mono-code text-slate-200">{{ formatFileSize(media.fileSizeBytes) }}</span>
               </div>
             </div>
 
             <div>
-              <span class="block text-[10px] uppercase tracking-wider text-slate-500 mb-1">Gömülü Altyazı Kanalları</span>
+              <span class="block text-[10px] uppercase tracking-wider text-slate-500 mb-1">{{ 'inspector.embeddedTracks' | translate }}</span>
               @if (media.subtitleTracks && media.subtitleTracks.length > 0) {
                 <select
                   [ngModel]="media.activeSubtitleTrackIndex"
                   (ngModelChange)="store.selectSubtitleTrack(+$event)"
-                  aria-label="Altyazı Kanalı"
+                  [attr.aria-label]="'inspector.subtitleTrack' | translate"
                   class="w-full bg-black/35 border border-white/[0.1] focus:border-sky-400/50 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 outline-none cursor-pointer"
                 >
                   @for (track of media.subtitleTracks; track track.streamIndex) {
@@ -727,32 +727,32 @@
                       [disabled]="!track.isTextBased"
                       class="bg-[#0f1524] text-slate-100"
                     >
-                      #{{ track.streamIndex }} • {{ track.language.toUpperCase() }} — {{ track.title }} ({{ track.codec }}{{ track.isTextBased ? '' : ' • görüntü' }})
+                      #{{ track.streamIndex }} • {{ track.language.toUpperCase() }} — {{ track.title }} ({{ track.codec }}{{ track.isTextBased ? '' : (' • ' + ('inspector.imageTrack' | translate)) }})
                     </option>
                   }
                 </select>
               } @else {
                 <p class="text-[11px] text-slate-400 bg-black/25 border border-white/[0.06] rounded-lg p-2">
-                  Gömülü metin altyazı kanalı bulunamadı.
+                  {{ 'inspector.noEmbeddedTracks' | translate }}
                 </p>
               }
               <button
                 (click)="store.importExternalSrt()"
                 class="mt-2 w-full px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-xs font-medium text-slate-200 transition cursor-pointer"
               >
-                Harici .SRT Dosyası Yükle
+                {{ 'inspector.uploadSrtFile' | translate }}
               </button>
             </div>
 
             <div>
-              <span class="block text-[10px] uppercase tracking-wider text-slate-500 mb-1">Kaynak Yol / URL</span>
+              <span class="block text-[10px] uppercase tracking-wider text-slate-500 mb-1">{{ 'inspector.sourcePath' | translate }}</span>
               <p class="font-mono-code text-[11px] text-slate-300 bg-black/30 border border-white/[0.06] rounded-lg p-2 break-all">
                 {{ media.sourcePathOrUrl }}
               </p>
             </div>
           </div>
         } @else {
-          <p class="text-xs text-slate-400 p-4 text-center">Seçili medya bulunmuyor.</p>
+          <p class="text-xs text-slate-400 p-4 text-center">{{ 'inspector.noMedia' | translate }}</p>
         }
       </div>
     }
@@ -774,13 +774,13 @@
         <div class="flex items-center gap-2.5 min-w-0">
           <ng-icon name="matSearch" class="text-base text-indigo-300 shrink-0"></ng-icon>
           <h3 class="text-sm font-semibold text-white truncate">
-            LLM &amp; RAG İz İnceleyici
+            {{ 'inspector.traceViewer' | translate }}
             @if (traceSegmentId()) {
               <span class="ml-1.5 font-mono-code text-xs text-indigo-300">
                 #{{ traceSegmentIndex() }} · {{ traceSegmentId() }}
               </span>
             } @else {
-              <span class="ml-1.5 text-xs font-normal text-slate-400">Proje Geneli</span>
+              <span class="ml-1.5 text-xs font-normal text-slate-400">{{ 'inspector.projectWide' | translate }}</span>
             }
           </h3>
         </div>
@@ -794,7 +794,7 @@
                 ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40'
                 : 'bg-white/[0.04] text-slate-400 hover:text-white border border-transparent'"
             >
-              {{ st === 'all' ? 'Tümü' : stageLabel($any(st)) }}
+              {{ st === 'all' ? ('inspector.all' | translate) : stageLabel($any(st)) }}
             </button>
           }
 
@@ -802,16 +802,16 @@
             <button
               (click)="clearProjectTraces()"
               class="ml-2 px-2 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-[11px] text-rose-300 transition cursor-pointer"
-              title="Bu projenin tüm iz kayıtlarını temizle"
+              [title]="'inspector.clearTracesHint' | translate"
             >
-              Temizle
+              {{ 'inspector.clear' | translate }}
             </button>
           }
 
           <button
             (click)="closeTraceInspector()"
             class="ml-1 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.08] cursor-pointer"
-            aria-label="Kapat"
+            [attr.aria-label]="'inspector.close' | translate"
           >
             <ng-icon name="matClose" class="text-base"></ng-icon>
           </button>
@@ -820,7 +820,7 @@
 
       @if (traceSpeakerReason(); as reason) {
         <div class="shrink-0 px-4 py-2 border-b border-white/[0.08] text-xs text-slate-300">
-          <span class="font-semibold text-slate-200 mr-2">Konuşmacı gerekçesi</span>{{ reason }}
+          <span class="font-semibold text-slate-200 mr-2">{{ 'inspector.speakerReason' | translate }}</span>{{ reason }}
         </div>
       }
 
@@ -828,14 +828,13 @@
       <div class="flex-1 min-h-0 flex overflow-hidden">
         @if (traceLoading()) {
           <div class="flex-1 flex items-center justify-center p-10 text-xs text-slate-400">
-            İz kayıtları yükleniyor...
+            {{ 'inspector.loadingTraces' | translate }}
           </div>
         } @else if (traceEntries().length === 0) {
           <div class="flex-1 flex flex-col items-center justify-center p-10 text-center gap-2">
-            <p class="text-sm text-slate-300 font-medium">Henüz kayıtlı LLM / RAG izi bulunamadı.</p>
+            <p class="text-sm text-slate-300 font-medium">{{ 'inspector.noTraces' | translate }}</p>
             <p class="text-xs text-slate-500 max-w-md">
-              Yeni bir çeviri, karakter analizi veya AI kısaltma çalıştırdığınızda RAG sorguları, skorlar,
-              aktif kurallar ve model yanıtları otomatik olarak buraya kaydedilir.
+              {{ 'inspector.noTracesHint' | translate }}
             </p>
           </div>
         } @else {
@@ -859,7 +858,7 @@
                       'bg-emerald-500/20 text-emerald-200': tr.stage === 'combined'
                     }"
                   >
-                    {{ stageLabel(tr.stage) }} · {{ tr.batchSize }} satır
+                    {{ 'inspector.traceBatch' | translate : { stage: stageLabel(tr.stage), count: tr.batchSize } }}
                   </span>
                   <span class="font-mono-code text-[10px] text-slate-500">{{ formatTraceTime(tr.ts) }}</span>
                 </div>
@@ -882,10 +881,10 @@
                     </span>
                   }
                   @if (tr.fallbackUsed) {
-                    <span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">Fallback</span>
+                    <span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">{{ 'inspector.fallback' | translate }}</span>
                   }
                   @if (tr.error) {
-                    <span class="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200">Hata</span>
+                    <span class="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200">{{ 'inspector.error' | translate }}</span>
                   }
                   <span class="text-slate-500 font-mono-code ml-auto">{{ formatCost(tr.costUsd) }}</span>
                 </div>
@@ -899,42 +898,42 @@
               <!-- Summary strip -->
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
-                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Model</div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">{{ 'inspector.model' | translate }}</div>
                   <div class="text-xs font-mono-code text-slate-100 truncate mt-0.5" [title]="tr.model">
                     {{ tr.model }}
                   </div>
                   <div class="text-[10px] text-slate-500">{{ tr.provider }}</div>
                 </div>
                 <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
-                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Token</div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">{{ 'inspector.tokens' | translate }}</div>
                   <div class="text-xs font-mono-code text-slate-100 mt-0.5">
-                    {{ tr.promptTokens ?? 0 }} in / {{ tr.completionTokens ?? 0 }} out
+                    {{ 'inspector.tokenCounts' | translate : { input: tr.promptTokens ?? 0, output: tr.completionTokens ?? 0 } }}
                   </div>
                   @if (tr.reasoningTokens) {
-                    <div class="text-[10px] text-amber-300">reasoning: {{ tr.reasoningTokens }}</div>
+                    <div class="text-[10px] text-amber-300">{{ 'inspector.reasoning' | translate : { count: tr.reasoningTokens } }}</div>
                   }
                 </div>
                 <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
-                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Maliyet</div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">{{ 'inspector.cost' | translate }}</div>
                   <div class="text-xs font-mono-code text-emerald-300 mt-0.5">{{ formatCost(tr.costUsd) }}</div>
                   <div class="text-[10px] text-slate-500">{{ tr.latencyMs ? tr.latencyMs + ' ms' : '—' }}</div>
                 </div>
                 <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
-                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Bağlam</div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">{{ 'inspector.context' | translate }}</div>
                   <div class="text-xs text-slate-200 mt-0.5">
-                    {{ tr.batchSize }} satır
-                    @if (tr.contextCounts?.previous) { · {{ tr.contextCounts?.previous }} önce }
-                    @if (tr.contextCounts?.next) { · {{ tr.contextCounts?.next }} sonra }
+                    {{ 'inspector.lineCount' | translate : { count: tr.batchSize } }}
+                    @if (tr.contextCounts?.previous) { {{ 'inspector.previous' | translate : { count: tr.contextCounts?.previous } }} }
+                    @if (tr.contextCounts?.next) { {{ 'inspector.next' | translate : { count: tr.contextCounts?.next } }} }
                   </div>
                   @if (tr.contextCounts?.seriesCast) {
-                    <div class="text-[10px] text-slate-500">Wiki Cast: {{ tr.contextCounts?.seriesCast }}</div>
+                    <div class="text-[10px] text-slate-500">{{ 'inspector.wikiCast' | translate : { count: tr.contextCounts?.seriesCast } }}</div>
                   }
                 </div>
               </div>
 
               @if (tr.error) {
                 <div class="p-3 rounded-xl bg-rose-500/12 border border-rose-400/30 text-xs text-rose-200">
-                  <strong>Hata / Uyarı:</strong> {{ tr.error }}
+                  <strong>{{ 'inspector.warning' | translate }}</strong> {{ tr.error }}
                 </div>
               }
 
@@ -942,7 +941,7 @@
               @if (formatTraceOutputForSegment(tr); as segOut) {
                 <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-400/25">
                   <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-semibold mb-1">
-                    Kaydedilen Çıktı (Segment #{{ traceSegmentIndex() }})
+                    {{ 'inspector.savedOutput' | translate : { index: traceSegmentIndex() } }}
                   </div>
                   <pre class="text-xs text-emerald-100 whitespace-pre-wrap font-sans">{{ segOut }}</pre>
                 </div>
@@ -951,7 +950,7 @@
               <!-- RAG Block -->
               <div class="p-3 rounded-xl bg-white/[0.025] border border-white/[0.08] space-y-2.5">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-semibold text-slate-200">RAG &amp; Seri Hafızası</span>
+                  <span class="text-xs font-semibold text-slate-200">{{ 'inspector.rag' | translate }}</span>
                   @if (tr.rag) {
                     <span
                       class="text-[10px] px-2 py-0.5 rounded font-medium"
@@ -970,7 +969,7 @@
 
                 @if (tr.rag && tr.rag.mode !== 'disabled') {
                   <div>
-                    <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1">RAG Sorgusu</div>
+                    <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1">{{ 'inspector.query' | translate }}</div>
                     <p class="text-[11px] font-mono-code text-slate-300 bg-black/35 border border-white/[0.06] rounded-lg p-2 max-h-24 overflow-y-auto whitespace-pre-wrap">
                       {{ tr.rag.query || '—' }}
                     </p>
@@ -979,7 +978,7 @@
                   @if (tr.rag.wikiCharacters.length > 0) {
                     <div>
                       <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1">
-                        Enjekte Edilen Wiki Karakterleri ({{ tr.rag.wikiCharacters.length }})
+                        {{ 'inspector.injectedCharacters' | translate : { count: tr.rag.wikiCharacters.length } }}
                       </div>
                       <div class="flex flex-wrap gap-1">
                         @for (wc of tr.rag.wikiCharacters; track wc) {
@@ -994,7 +993,7 @@
                   @if (tr.rag.hits.length > 0) {
                     <div class="space-y-1.5">
                       <div class="text-[10px] uppercase tracking-wider text-slate-500">
-                        Dönen &amp; Modele Gönderilen Pasajlar ({{ tr.rag.hits.length }})
+                        {{ 'inspector.retrievedPassages' | translate : { count: tr.rag.hits.length } }}
                       </div>
                       @for (hit of tr.rag.hits; track hit.chunkId) {
                         <div class="p-2.5 rounded-lg bg-black/35 border border-white/[0.07] space-y-1">
@@ -1004,7 +1003,7 @@
                               @if (hit.volumeTag) { <span class="text-slate-400">({{ hit.volumeTag }})</span> }
                             </span>
                             <span class="font-mono-code text-emerald-300 shrink-0">
-                              skor: {{ hit.score }} · {{ hit.chunkId }}
+                              {{ 'inspector.hitScore' | translate : { score: hit.score, id: hit.chunkId } }}
                             </span>
                           </div>
                           <p class="text-[11px] text-slate-300 whitespace-pre-wrap leading-relaxed">{{ hit.snippet }}</p>
@@ -1013,11 +1012,11 @@
                     </div>
                   } @else {
                     <div class="p-2.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-[11px] text-amber-200">
-                      Bu sorgu için LN RAG eşleşmesi bulunamadı (no-hit).
+                      {{ 'inspector.noHits' | translate }}
                     </div>
                   }
                 } @else {
-                  <p class="text-[11px] text-slate-500">Bu çağrıda Seri Hafızası / RAG bağlı değildi.</p>
+                  <p class="text-[11px] text-slate-500">{{ 'inspector.noRag' | translate }}</p>
                 }
               </div>
 
@@ -1025,7 +1024,7 @@
               @if (tr.activeRules && tr.activeRules.length > 0) {
                 <div class="p-3 rounded-xl bg-white/[0.025] border border-white/[0.08]">
                   <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1.5">
-                    Modele Gönderilen Aktif Kurallar ({{ tr.activeRules.length }})
+                    {{ 'inspector.activeRules' | translate : { count: tr.activeRules.length } }}
                   </div>
                   <div class="flex flex-wrap gap-1.5">
                     @for (r of tr.activeRules; track r.id) {
@@ -1041,7 +1040,7 @@
               @if (tr.rawResponse) {
                 <details class="rounded-xl bg-white/[0.02] border border-white/[0.07] overflow-hidden">
                   <summary class="px-3 py-2 text-xs font-medium text-slate-300 cursor-pointer hover:bg-white/[0.04]">
-                    Ham LLM Yanıtı
+                    {{ 'inspector.rawResponse' | translate }}
                   </summary>
                   <pre class="p-3 text-[11px] font-mono-code text-slate-300 bg-black/40 border-t border-white/[0.06] overflow-x-auto max-h-64 whitespace-pre-wrap">{{ tr.rawResponse }}</pre>
                 </details>
@@ -1050,7 +1049,7 @@
               @if (tr.systemPrompt) {
                 <details class="rounded-xl bg-white/[0.02] border border-white/[0.07] overflow-hidden">
                   <summary class="px-3 py-2 text-xs font-medium text-slate-300 cursor-pointer hover:bg-white/[0.04]">
-                    Sistem Prompt'u
+                    {{ 'inspector.systemPrompt' | translate }}
                   </summary>
                   <pre class="p-3 text-[11px] font-mono-code text-slate-400 bg-black/40 border-t border-white/[0.06] overflow-x-auto max-h-56 whitespace-pre-wrap">{{ tr.systemPrompt }}</pre>
                 </details>
@@ -1059,7 +1058,7 @@
               @if (tr.userPayload) {
                 <details class="rounded-xl bg-white/[0.02] border border-white/[0.07] overflow-hidden">
                   <summary class="px-3 py-2 text-xs font-medium text-slate-300 cursor-pointer hover:bg-white/[0.04]">
-                    Gönderilen User Payload (JSON)
+                    {{ 'inspector.userPayload' | translate }}
                   </summary>
                   <pre class="p-3 text-[11px] font-mono-code text-slate-400 bg-black/40 border-t border-white/[0.06] overflow-x-auto max-h-64 whitespace-pre-wrap">{{ tr.userPayload }}</pre>
                 </details>

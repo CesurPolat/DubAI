@@ -1,3 +1,5 @@
+import { I18nService } from '../../../../core/services/i18n.service';
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -14,7 +16,7 @@ import { LoadingComponent } from '../../../../shared/components/loading/loading.
 @Component({
   selector: 'app-import-modal',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgIcon, LoadingComponent],
+  imports: [TranslatePipe, CommonModule, FormsModule, NgIcon, LoadingComponent],
   providers: [
     provideIcons({
       matClose,
@@ -26,6 +28,7 @@ import { LoadingComponent } from '../../../../shared/components/loading/loading.
   templateUrl: './import-modal.component.html'
 })
 export class ImportModalComponent {
+  private readonly i18n = inject(I18nService);
   readonly store = inject(WorkspaceStoreService);
 
   readonly activeTab = signal<'url' | 'local'>('url');
@@ -44,7 +47,7 @@ export class ImportModalComponent {
   async submitUrl(): Promise<void> {
     const trimmed = this.urlInput.trim();
     if (!trimmed) {
-      this.errorMessage.set('Lütfen geçerli bir video veya ses URL adresi girin.');
+      this.errorMessage.set(this.i18n.instant('importModal.feedback.invalidUrl'));
       return;
     }
 
@@ -56,7 +59,7 @@ export class ImportModalComponent {
       this.store.importModalOpen.set(false);
     } catch (err) {
       this.errorMessage.set(
-        err instanceof Error ? err.message : 'İçerik bilgisi alınamadı. URL veya yt-dlp kurulumunu kontrol edin.'
+        err instanceof Error ? err.message : this.i18n.instant('importModal.feedback.metadataFailed')
       );
     } finally {
       this.isLoading.set(false);
@@ -71,7 +74,7 @@ export class ImportModalComponent {
         this.store.importModalOpen.set(false);
       }
     } catch (err) {
-      this.errorMessage.set(err instanceof Error ? err.message : 'Dosya seçilemedi.');
+      this.errorMessage.set(err instanceof Error ? err.message : this.i18n.instant('importModal.feedback.fileSelectionFailed'));
     }
   }
 

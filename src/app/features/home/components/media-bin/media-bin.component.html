@@ -8,14 +8,14 @@
       <button
         (click)="store.leftPanelCollapsed.set(false)"
         class="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.07] cursor-pointer"
-        title="Medya Havuzunu Aç"
+        [title]="'studio.mediaBin.open' | translate"
       >
         <ng-icon name="matChevronRight" class="text-lg"></ng-icon>
       </button>
       <button
         (click)="store.importModalOpen.set(true)"
         class="p-1.5 rounded-md text-sky-400 hover:bg-sky-500/15 cursor-pointer"
-        title="Medya İçe Aktar"
+        [title]="'studio.mediaBin.importMedia' | translate"
       >
         <ng-icon name="matAdd" class="text-lg"></ng-icon>
       </button>
@@ -23,11 +23,11 @@
   } @else {
     <!-- Header -->
     <div class="h-9 px-3 border-b border-white/[0.06] flex items-center justify-between shrink-0">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Çalışma Alanı</span>
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studio.mediaBin.workspace' | translate }}</span>
       <button
         (click)="store.leftPanelCollapsed.set(true)"
         class="p-1 rounded text-slate-500 hover:text-slate-200 hover:bg-white/[0.06] cursor-pointer"
-        title="Paneli Daralt"
+        [title]="'studio.mediaBin.collapse' | translate"
       >
         <ng-icon name="matChevronLeft" class="text-base"></ng-icon>
       </button>
@@ -38,12 +38,12 @@
       <!-- Projects Section -->
       <section>
         <div class="flex items-center justify-between px-1 mb-2">
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Projeler</span>
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studio.mediaBin.projects' | translate }}</span>
           <div class="flex items-center gap-1.5">
             <button
               (click)="onOpenProjectFolder($event)"
               class="p-0.5 rounded text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] transition cursor-pointer"
-              title="Projeler Klasörünü Explorer'da Aç"
+              [title]="'studio.mediaBin.openProjectsFolder' | translate"
             >
               <ng-icon name="matFolderOpen" class="text-sm"></ng-icon>
             </button>
@@ -52,7 +52,7 @@
               class="flex items-center gap-0.5 text-[11px] text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
             >
               <ng-icon name="matAdd" class="text-sm"></ng-icon>
-              <span>Yeni</span>
+              <span>{{ 'studio.mediaBin.newProject' | translate }}</span>
             </button>
           </div>
         </div>
@@ -64,14 +64,14 @@
               [(ngModel)]="newProjectName"
               (keydown.enter)="confirmNewProject()"
               (keydown.escape)="creatingProject.set(false)"
-              placeholder="Proje adı..."
+              [placeholder]="'studio.mediaBin.projectName' | translate"
               class="w-full bg-white/[0.06] border border-sky-400/50 rounded-md px-2 py-1 text-xs text-white outline-none"
               autofocus
             />
             <button
               (click)="confirmNewProject()"
               class="px-2 py-1 rounded-md bg-sky-500 text-slate-950 text-xs font-semibold cursor-pointer"
-            >OK</button>
+            >{{ 'studio.mediaBin.confirm' | translate }}</button>
           </div>
         }
 
@@ -98,7 +98,7 @@
                     <button
                       (click)="confirmRenameProject(project.id)"
                       class="px-1.5 py-0.5 rounded bg-sky-500 text-slate-950 text-[10px] font-semibold cursor-pointer"
-                    >OK</button>
+                    >{{ 'studio.mediaBin.confirm' | translate }}</button>
                   </div>
                 } @else {
                   <div class="flex items-center gap-2 min-w-0">
@@ -116,21 +116,21 @@
                     <button
                       (click)="onOpenProjectFolder($event, project.id)"
                       class="p-0.5 rounded text-slate-500 hover:text-sky-300 hover:bg-sky-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                      title="Proje Klasörünü Aç"
+                      [title]="'studio.mediaBin.openProjectFolder' | translate"
                     >
                       <ng-icon name="matFolderOpen" class="text-xs"></ng-icon>
                     </button>
                     <button
                       (click)="startRenameProject($event, project.id, project.name)"
                       class="p-0.5 rounded text-slate-500 hover:text-amber-300 hover:bg-amber-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                      title="Yeniden Adlandır"
+                      [title]="'studio.mediaBin.rename' | translate"
                     >
                       <ng-icon name="matEdit" class="text-xs"></ng-icon>
                     </button>
                     <button
                       (click)="onDeleteProject($event, project.id)"
                       class="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                      title="Projeyi ve Klasörünü Sil"
+                      [title]="'studio.mediaBin.delete' | translate"
                     >
                       <ng-icon name="matDelete" class="text-xs"></ng-icon>
                     </button>
@@ -138,8 +138,8 @@
                 }
               </div>
               <div class="mt-1 pl-6 flex items-center justify-between text-[10px] text-slate-500">
-                <span>{{ project.segments.length }} segment</span>
-                <span>{{ project.updatedAt }}</span>
+                <span>{{ 'studio.mediaBin.segmentCount' | translate : { count: project.segments.length } }}</span>
+                <span>{{ project.updatedAt === 'Az önce' ? ('studio.project.justNow' | translate) : project.updatedAt === 'Hazır' ? ('studio.project.ready' | translate) : project.updatedAt }}</span>
               </div>
             </div>
           }
@@ -149,17 +149,17 @@
       <!-- Media Bin Section -->
       <section>
         <div class="flex items-center justify-between px-1 mb-2">
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Medya Havuzu</span>
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studio.mediaBin.heading' | translate }}</span>
           <span class="font-mono-code text-[10px] text-slate-500">{{ store.activeProject().mediaAssets.length }}</span>
         </div>
 
         @if (store.activeProject().mediaAssets.length === 0) {
           <div class="px-3 py-4 rounded-lg bg-white/[0.02] border border-dashed border-white/[0.1] text-center">
-            <p class="text-xs text-slate-400">Bu projede henüz medya yok.</p>
+            <p class="text-xs text-slate-400">{{ 'studio.mediaBin.empty' | translate }}</p>
             <button
               (click)="store.importModalOpen.set(true)"
               class="mt-2 text-xs text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
-            >URL veya dosya ekle →</button>
+            >{{ 'studio.mediaBin.add' | translate }}</button>
           </div>
         } @else {
           <div class="space-y-1.5">
@@ -187,7 +187,7 @@
                     <button
                       (click)="onDeleteMedia($event, media.id)"
                       class="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/15 opacity-0 group-hover:opacity-100 transition cursor-pointer shrink-0"
-                      title="Medyayı Kaldır"
+                      [title]="'studio.mediaBin.remove' | translate"
                     >
                       <ng-icon name="matDelete" class="text-xs"></ng-icon>
                     </button>
@@ -195,7 +195,7 @@
                   <div class="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
                     <span class="font-mono-code">{{ formatShortTime(media.duration) }}</span>
                     <span>•</span>
-                    <span class="truncate">{{ media.formatLabel || 'MEDIA' }}</span>
+                    <span class="truncate">{{ media.formatLabel || ('studio.mediaBin.media' | translate) }}</span>
                   </div>
                 </div>
               </div>
@@ -221,8 +221,8 @@
           <ng-icon name="matUploadFile" class="text-base"></ng-icon>
           <ng-icon name="matLink" class="text-base"></ng-icon>
         </div>
-        <p class="text-[11px] font-medium text-slate-200">Medya Bırak veya İçe Aktar</p>
-        <p class="text-[10px] text-slate-500 mt-0.5">MP4, WAV, MP3 veya Web URL</p>
+        <p class="text-[11px] font-medium text-slate-200">{{ 'studio.mediaBin.dropMedia' | translate }}</p>
+        <p class="text-[10px] text-slate-500 mt-0.5">{{ 'studio.mediaBin.formats' | translate }}</p>
       </div>
     </div>
   }

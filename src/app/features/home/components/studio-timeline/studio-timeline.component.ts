@@ -1,3 +1,5 @@
+import { I18nService } from '../../../../core/services/i18n.service';
+import { TranslatePipe } from '@ngx-translate/core';
 import {
   AfterViewInit,
   Component,
@@ -19,7 +21,6 @@ import {
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
 import { ElectronBridgeService } from '../../../../core/services/electron-bridge.service';
 import {
-  AudioMixMode,
   SubtitleSegment,
   formatShortTime
 } from '../../../../core/models/workspace.models';
@@ -37,7 +38,7 @@ export interface TimelineSegmentLayout {
 @Component({
   selector: 'app-studio-timeline',
   standalone: true,
-  imports: [CommonModule, NgIcon],
+  imports: [TranslatePipe, CommonModule, NgIcon],
   providers: [
     provideIcons({
       matAdd,
@@ -48,18 +49,11 @@ export interface TimelineSegmentLayout {
   templateUrl: './studio-timeline.component.html'
 })
 export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
+  private readonly i18n = inject(I18nService);
   readonly store = inject(WorkspaceStoreService);
   private readonly bridge = inject(ElectronBridgeService);
   readonly formatShortTime = formatShortTime;
   readonly zoomPercent = computed(() => Math.round(this.store.timelineZoom() * 100));
-
-  readonly mixModes: { id: AudioMixMode; label: string }[] = [
-    { id: 'original', label: 'Orijinal' },
-    { id: 'vocal', label: 'Vokal' },
-    { id: 'instrumental', label: 'Arka Plan' },
-    { id: 'mix', label: 'Miks' },
-    { id: 'dubbed', label: 'Dublaj' }
-  ];
 
   // At 100% zoom (timelineZoom === 1), viewport shows ~12 seconds
   private readonly baseVisibleSeconds = 12;
@@ -281,16 +275,16 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
   readonly waveformEmptyHint = computed<string>(() => {
     const media = this.store.activeMedia();
     if (!media) return '';
-    if (this.originalWaveformLoading()) return 'Ses dalgası analiz ediliyor...';
+    if (this.originalWaveformLoading()) return this.i18n.instant('timeline.analyzing');
     const mode = this.store.audioMixMode();
     if (mode === 'vocal' && this.vocalPeaks().length === 0) {
-      return 'UVR vokal kanalı henüz üretilmedi — temiz vokal dalgası UVR sonrası görünür';
+      return this.i18n.instant('timeline.missingVocal');
     }
     if (mode === 'instrumental' && this.instrumentalPeaks().length === 0) {
-      return 'UVR arka plan henüz ayrıştırılmadı — müzik/efekt dalgası UVR sonrası görünür';
+      return this.i18n.instant('timeline.missingInstrumental');
     }
     if (mode === 'dubbed' && this.dubPeaks().length === 0) {
-      return 'Dublaj henüz üretilmedi — Türkçe ses dalgası dublaj sonrası görünür';
+      return this.i18n.instant('timeline.missingDub');
     }
     return '';
   });

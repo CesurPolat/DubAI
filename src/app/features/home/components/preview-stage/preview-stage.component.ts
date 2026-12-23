@@ -1,3 +1,4 @@
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, ElementRef, effect, inject, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
@@ -23,7 +24,7 @@ import {
 @Component({
   selector: 'app-preview-stage',
   standalone: true,
-  imports: [CommonModule, NgIcon],
+  imports: [TranslatePipe, CommonModule, NgIcon],
   providers: [
     provideIcons({
       matAdd,
@@ -44,20 +45,7 @@ export class PreviewStageComponent {
   readonly formatTimecode = formatTimecode;
   readonly isKeepOriginalText = isKeepOriginalText;
 
-  readonly mixModes: { id: AudioMixMode; label: string }[] = [
-    { id: 'original', label: 'Orijinal' },
-    { id: 'vocal', label: 'Vokal' },
-    { id: 'instrumental', label: 'Arka Plan' },
-    { id: 'mix', label: 'Miks' },
-    { id: 'dubbed', label: 'Dublaj' }
-  ];
-
-  readonly overlayModes: { id: SubtitleOverlayMode; label: string }[] = [
-    { id: 'both', label: 'İki Dil' },
-    { id: 'translated', label: 'Çeviri' },
-    { id: 'original', label: 'Orijinal' },
-    { id: 'off', label: 'Kapalı' }
-  ];
+  readonly mixModes: AudioMixMode[] = ['original', 'vocal', 'instrumental', 'mix', 'dubbed'];
 
   readonly rates = [0.75, 1, 1.25, 1.5];
 
@@ -255,7 +243,4 @@ export class PreviewStageComponent {
     this.store.subtitleOverlayMode.set(order[(idx + 1) % order.length]);
   }
 
-  get overlayModeLabel(): string {
-    return this.overlayModes.find((m) => m.id === this.store.subtitleOverlayMode())?.label ?? 'İki Dil';
-  }
 }

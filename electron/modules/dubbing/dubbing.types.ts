@@ -251,6 +251,13 @@ export interface StudioActionCostEstimate {
   costPerUnitUsd: number;
   priceSource: PricingSource;
   priceDetail: string;
+  priceDetails?: {
+    pricePerMillionChars?: number;
+    promptPricePerMillionTokens?: number;
+    completionPricePerMillionTokens?: number;
+    historicalSampleCount?: number;
+  };
+  episodeContextTokens?: number;
   remainingCreditsUsd: number | null;
   insufficientCredits: boolean;
   isReasoningRisk: boolean;

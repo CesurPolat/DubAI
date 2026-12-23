@@ -10,8 +10,8 @@
       <!-- Modal Header -->
       <div class="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
         <div>
-          <h2 class="font-display font-semibold text-base text-white">Projeye Medya İçe Aktar</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Web bağlantısı çekin veya yerel video/ses dosyası ekleyin.</p>
+          <h2 class="font-display font-semibold text-base text-white">{{ 'importModal.title' | translate }}</h2>
+          <p class="text-xs text-slate-400 mt-0.5">{{ 'importModal.description' | translate }}</p>
         </div>
         <button
           (click)="close()"
@@ -31,7 +31,7 @@
             : 'bg-white/[0.02] border-white/[0.08] text-slate-400 hover:text-slate-200'"
         >
           <ng-icon name="matLink" class="text-base"></ng-icon>
-          <span>Web URL (yt-dlp)</span>
+          <span>{{ 'importModal.webUrl' | translate }}</span>
         </button>
 
         <button
@@ -42,7 +42,7 @@
             : 'bg-white/[0.02] border-white/[0.08] text-slate-400 hover:text-slate-200'"
         >
           <ng-icon name="matFolderOpen" class="text-base"></ng-icon>
-          <span>Yerel Dosya</span>
+          <span>{{ 'importModal.localFile' | translate }}</span>
         </button>
       </div>
 
@@ -51,12 +51,12 @@
         @if (activeTab() === 'url') {
           <div class="space-y-3">
             <div>
-              <label class="block text-xs font-medium text-slate-300 mb-1.5">Medya URL</label>
+              <label class="block text-xs font-medium text-slate-300 mb-1.5">{{ 'importModal.mediaUrl' | translate }}</label>
               <input
                 type="url"
                 [(ngModel)]="urlInput"
                 (keydown.enter)="submitUrl()"
-                placeholder="https://www.youtube.com/watch?v=..."
+                [placeholder]="'importModal.urlPlaceholder' | translate"
                 class="w-full bg-black/35 border border-white/[0.12] focus:border-sky-400/60 focus:ring-2 focus:ring-sky-500/20 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none"
               />
             </div>
@@ -71,7 +71,7 @@
               <button
                 (click)="close()"
                 class="px-4 py-2 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/[0.06] cursor-pointer"
-              >İptal</button>
+              >{{ 'importModal.cancel' | translate }}</button>
               <button
                 (click)="submitUrl()"
                 [disabled]="isLoading()"
@@ -79,9 +79,9 @@
               >
                 @if (isLoading()) {
                   <app-loading class="scale-75"></app-loading>
-                  <span>Metadata Alınıyor...</span>
+                  <span>{{ 'importModal.fetchingMetadata' | translate }}</span>
                 } @else {
-                  <span>Projeye Ekle</span>
+                  <span>{{ 'importModal.add' | translate }}</span>
                 }
               </button>
             </div>
@@ -97,19 +97,19 @@
               : 'border-white/[0.14] bg-black/25'"
           >
             <ng-icon name="matUploadFile" class="text-4xl text-sky-400 mb-2"></ng-icon>
-            <p class="text-sm font-medium text-white">Video veya ses dosyasını buraya sürükleyin</p>
-            <p class="text-xs text-slate-400 mt-1">MP4, MKV, MOV, WEBM, MP3, WAV desteklenir</p>
+            <p class="text-sm font-medium text-white">{{ 'importModal.dropFile' | translate }}</p>
+            <p class="text-xs text-slate-400 mt-1">{{ 'importModal.supportedFormats' | translate }}</p>
 
             <div class="mt-5 flex items-center justify-center gap-2">
               <label class="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold cursor-pointer transition">
-                Bilgisayardan Seç
+                {{ 'importModal.browse' | translate }}
                 <input type="file" accept="video/*,audio/*" class="hidden" (change)="onFileInputSelected($event)" />
               </label>
               <button
                 (click)="pickLocalDialog()"
                 class="px-4 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-slate-200 cursor-pointer transition"
               >
-                Electron Diyaloğu
+                {{ 'importModal.electronDialog' | translate }}
               </button>
             </div>
           </div>

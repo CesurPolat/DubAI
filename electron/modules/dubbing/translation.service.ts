@@ -215,6 +215,7 @@ export class TranslationService {
         costPerUnitUsd,
         priceSource: est.source,
         priceDetail,
+        priceDetails: { pricePerMillionChars: est.pricePerM },
         remainingCreditsUsd,
         insufficientCredits,
         isReasoningRisk: false,
@@ -289,6 +290,7 @@ export class TranslationService {
     let estimatedCostUsd = 0;
     let priceSource: PricingSource = 'table';
     let priceDetail = 'Tarife tahmini';
+    let priceDetails: StudioActionCostEstimate['priceDetails'];
     let isFree = lowModel.includes(':free');
 
     if (isFree) {
@@ -319,12 +321,17 @@ export class TranslationService {
             estimatedCompletionTokens * catalogHit.completionPricePerM) /
           1_000_000;
         priceSource = 'catalog';
+        priceDetails = {
+          promptPricePerMillionTokens: catalogHit.promptPricePerM,
+          completionPricePerMillionTokens: catalogHit.completionPricePerM
+        };
         priceDetail = `$${catalogHit.promptPricePerM.toFixed(2)} / $${catalogHit.completionPricePerM.toFixed(2)} / 1M tok (canlı)`;
       } else {
         const observed = usageLedger.getObservedOpCostPerUnit(model, req.mode);
         if (observed) {
           estimatedCostUsd = observed.avgCostPerUnit * billableSegments;
           priceSource = 'ledger';
+          priceDetails = { historicalSampleCount: observed.sampleUnits };
           priceDetail = `Geçmiş ortalama (${observed.sampleUnits} replik)`;
         } else {
           const fallback = estimateLlmCostUsd(model, estimatedPromptTokens, estimatedCompletionTokens);
@@ -370,6 +377,8 @@ export class TranslationService {
       costPerUnitUsd,
       priceSource,
       priceDetail,
+      priceDetails,
+      episodeContextTokens: episodeLnTokens,
       remainingCreditsUsd,
       insufficientCredits,
       isReasoningRisk,

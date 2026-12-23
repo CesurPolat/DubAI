@@ -13,23 +13,23 @@
     <nav class="flex items-center bg-white/[0.04] border border-white/[0.07] rounded-lg p-0.5 text-xs shrink-0">
       <span class="flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-500/20 text-sky-200 font-medium">
         <ng-icon name="matGraphicEq" class="text-sm text-sky-300"></ng-icon>
-        <span class="hidden sm:inline">Dublaj</span>
+        <span class="hidden sm:inline">{{ 'topbar.dubbing' | translate }}</span>
       </span>
       <a
         routerLink="/manga"
         class="flex items-center gap-1 px-2 py-1 rounded-md text-slate-400 hover:text-white transition"
-        title="Manga Renklendirme Stüdyosu"
+        [title]="'topbar.mangaStudio' | translate"
       >
         <ng-icon name="matPalette" class="text-sm text-fuchsia-400"></ng-icon>
-        <span class="hidden md:inline">Manga</span>
+        <span class="hidden md:inline">{{ 'topbar.manga' | translate }}</span>
       </a>
       <a
         routerLink="/series-brain"
         class="flex items-center gap-1 px-2 py-1 rounded-md text-slate-400 hover:text-white transition"
-        title="Ortak Seri Hafızası (Karakterler, Ref Görseller, LN RAG)"
+        [title]="'topbar.seriesMemoryHint' | translate"
       >
         <ng-icon name="matHub" class="text-sm text-violet-400"></ng-icon>
-        <span class="hidden md:inline">Hafıza</span>
+        <span class="hidden md:inline">{{ 'topbar.seriesMemory' | translate }}</span>
       </a>
     </nav>
 
@@ -38,11 +38,11 @@
       <select
         [ngModel]="store.activeProject().seriesId || ''"
         (ngModelChange)="store.setActiveProjectSeries($event || null)"
-        aria-label="Bağlı Seri Hafızası"
-        title="Bu dublaj projesini bir Seri Hafızasına bağla (Wiki karakterleri, LN RAG ve seri ses parmak izleri otomatik kullanılır)"
+        [attr.aria-label]="'topbar.linkedSeries' | translate"
+        [title]="'topbar.linkSeriesHint' | translate"
         class="bg-violet-500/10 border border-violet-400/25 focus:border-violet-400/55 rounded-lg px-2 py-1 text-[11px] text-violet-200 outline-none cursor-pointer max-w-36 truncate shrink-0"
       >
-        <option value="" class="bg-[#0f1524] text-slate-400">Seri: Yok</option>
+        <option value="" class="bg-[#0f1524] text-slate-400">{{ 'topbar.noSeries' | translate }}</option>
         @for (s of seriesBrain.seriesList(); track s.id) {
           <option [value]="s.id" class="bg-[#0f1524] text-slate-100">🧠 {{ s.name }}</option>
         }
@@ -52,14 +52,14 @@
         <select
           [ngModel]="store.activeProject().episodeKey || 'auto'"
           (ngModelChange)="store.setActiveProjectEpisodeKey($event === 'auto' ? null : $event)"
-          aria-label="Bölüm LN Bağlamı"
+          [attr.aria-label]="'topbar.episodeContext' | translate"
           [title]="cachedEpisodeCtx()?.lnContextText
-            ? 'Ortak LN Bağlamı Hazır: ' + (cachedEpisodeCtx()?.episodeKey || 'Oto') + ' · ~' + cachedEpisodeCtx()?.estimatedTokens + ' tok (' + cachedEpisodeCtx()?.mode + ')'
-            : 'Wiki bölüm eşleşmesi ve ortak Light Novel bağlamı (Otomatik / Bölüm Seç / Kapalı)'"
+            ? ('topbar.contextReady' | translate : { episode: cachedEpisodeCtx()?.episodeKey || ('topbar.auto' | translate), tokens: cachedEpisodeCtx()?.estimatedTokens, mode: ('topbar.contextModes.' + cachedEpisodeCtx()?.mode | translate) })
+            : ('topbar.contextHint' | translate)"
           class="bg-indigo-500/10 border border-indigo-400/25 focus:border-indigo-400/55 rounded-lg px-2 py-1 text-[11px] text-indigo-200 outline-none cursor-pointer max-w-44 truncate shrink-0"
         >
-          <option value="auto" class="bg-[#0f1524] text-slate-200">📖 Bölüm: Oto</option>
-          <option value="off" class="bg-[#0f1524] text-slate-400">📖 LN Bağlamı: Kapalı</option>
+          <option value="auto" class="bg-[#0f1524] text-slate-200">{{ 'topbar.autoEpisode' | translate }}</option>
+          <option value="off" class="bg-[#0f1524] text-slate-400">{{ 'topbar.contextOff' | translate }}</option>
           @for (ep of wikiEpisodes(); track ep.key) {
             <option [value]="ep.key" class="bg-[#0f1524] text-slate-100">
               {{ ep.key }} — {{ ep.title }}
@@ -74,14 +74,14 @@
       <button
         (click)="toggleProjectMenu($event)"
         class="flex items-center gap-2 max-w-[240px] lg:max-w-[300px] px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs transition cursor-pointer"
-        title="Proje değiştir, seri bağla, dil ayarla veya medya içe aktar"
+        [title]="'topbar.projectMenu' | translate"
       >
         <span class="font-medium text-slate-100 truncate">{{ store.activeProject().name }}</span>
         <span class="font-mono-code text-[10px] text-sky-300/90 uppercase shrink-0">
           {{ store.activeProject().sourceLang }}→{{ store.activeProject().targetLang }}
         </span>
         @if (linkedSeriesName()) {
-          <span class="w-1.5 h-1.5 rounded-full bg-violet-400 shrink-0" [title]="'Bağlı seri: ' + linkedSeriesName()"></span>
+          <span class="w-1.5 h-1.5 rounded-full bg-violet-400 shrink-0" [title]="'topbar.seriesName' | translate : { name: linkedSeriesName() }"></span>
         }
         <ng-icon name="matExpandMore" class="text-sm text-slate-400 shrink-0"></ng-icon>
       </button>
@@ -95,19 +95,19 @@
           <!-- Active Project Settings (Language + Series) -->
           <div class="space-y-2 pb-2.5 border-b border-white/[0.08]">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Aktif Proje Ayarları</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'topbar.projectSettings' | translate }}</span>
               <div class="flex items-center gap-1">
                 <button
                   (click)="store.importModalOpen.set(true); projectMenuOpen.set(false)"
                   class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-[11px] font-medium text-sky-200 cursor-pointer"
                 >
                   <ng-icon name="matUploadFile" class="text-xs"></ng-icon>
-                  <span>Video Ekle</span>
+                  <span>{{ 'topbar.addVideo' | translate }}</span>
                 </button>
                 <button
                   (click)="store.importExternalSrt(); projectMenuOpen.set(false)"
                   class="px-2 py-0.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] text-slate-200 cursor-pointer"
-                  title="Harici .SRT dosyası yükle"
+                  [title]="'topbar.uploadSrt' | translate"
                 >
                   .SRT
                 </button>
@@ -120,10 +120,10 @@
                 [ngModel]="store.activeProject().sourceLang"
                 (ngModelChange)="onSourceLangChange($event)"
                 class="bg-black/30 border border-white/[0.08] rounded-lg px-2 py-1 text-xs text-slate-200 outline-none cursor-pointer"
-                aria-label="Kaynak Dil"
+                [attr.aria-label]="'topbar.sourceLanguage' | translate"
               >
                 @for (lang of languages; track lang.code) {
-                  <option [value]="lang.code" class="bg-[#0f1524] text-slate-100">{{ lang.label }}</option>
+                  <option [value]="lang.code" class="bg-[#0f1524] text-slate-100">{{ ('topbar.languages.' + lang.code) | translate }}</option>
                 }
               </select>
               <span class="text-slate-500 text-xs">→</span>
@@ -131,10 +131,10 @@
                 [ngModel]="store.activeProject().targetLang"
                 (ngModelChange)="onTargetLangChange($event)"
                 class="bg-black/30 border border-white/[0.08] rounded-lg px-2 py-1 text-xs text-sky-300 font-medium outline-none cursor-pointer"
-                aria-label="Hedef Dil"
+                [attr.aria-label]="'topbar.targetLanguage' | translate"
               >
                 @for (lang of languages; track lang.code) {
-                  <option [value]="lang.code" class="bg-[#0f1524] text-slate-100">{{ lang.label }}</option>
+                  <option [value]="lang.code" class="bg-[#0f1524] text-slate-100">{{ ('topbar.languages.' + lang.code) | translate }}</option>
                 }
               </select>
             </div>
@@ -143,12 +143,12 @@
           <!-- Projects List -->
           <div class="space-y-1.5">
             <div class="flex items-center justify-between">
-              <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Projeler ({{ store.projects().length }})</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'topbar.projects' | translate : { count: store.projects().length } }}</span>
               <div class="flex items-center gap-1.5">
                 <button
                   (click)="onOpenProjectFolder($event)"
                   class="p-1 rounded text-slate-400 hover:text-sky-300 hover:bg-white/[0.06] cursor-pointer"
-                  title="Projeler klasörünü aç"
+                  [title]="'topbar.openFolder' | translate"
                 >
                   <ng-icon name="matFolderOpen" class="text-sm"></ng-icon>
                 </button>
@@ -157,7 +157,7 @@
                   class="flex items-center gap-0.5 text-[11px] text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
                 >
                   <ng-icon name="matAdd" class="text-sm"></ng-icon>
-                  <span>Yeni</span>
+                  <span>{{ 'topbar.newProject' | translate }}</span>
                 </button>
               </div>
             </div>
@@ -169,14 +169,14 @@
                   [(ngModel)]="newProjectName"
                   (keydown.enter)="confirmNewProject()"
                   (keydown.escape)="creatingProject.set(false)"
-                  placeholder="Yeni proje adı..."
+                  [placeholder]="'topbar.projectName' | translate"
                   class="w-full bg-black/40 border border-sky-400/50 rounded-md px-2 py-1 text-xs text-white outline-none"
                   autofocus
                 />
                 <button
                   (click)="confirmNewProject()"
                   class="px-2 py-1 rounded-md bg-sky-500 text-slate-950 text-xs font-semibold cursor-pointer"
-                >OK</button>
+                >{{ 'topbar.confirm' | translate }}</button>
               </div>
             }
 
@@ -202,18 +202,18 @@
                       <button
                         (click)="confirmRenameProject(project.id)"
                         class="px-1.5 py-0.5 rounded bg-sky-500 text-slate-950 text-[10px] font-semibold cursor-pointer"
-                      >OK</button>
+                      >{{ 'topbar.confirm' | translate }}</button>
                     </div>
                   } @else {
                     <div class="min-w-0 flex-1">
                       <p class="text-xs font-medium truncate">{{ project.name }}</p>
-                      <p class="text-[10px] text-slate-400">{{ project.segments.length }} replik · {{ project.updatedAt }}</p>
+                      <p class="text-[10px] text-slate-400">{{ 'topbar.projectSummary' | translate : { count: project.segments.length, date: project.updatedAt === 'Az önce' ? ('studio.project.justNow' | translate) : project.updatedAt === 'Hazır' ? ('studio.project.ready' | translate) : project.updatedAt } }}</p>
                     </div>
                     <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition shrink-0">
                       <button
                         (click)="startRenameProject($event, project.id, project.name)"
                         class="p-1 rounded text-slate-400 hover:text-white hover:bg-white/[0.08] cursor-pointer"
-                        title="Yeniden adlandır"
+                        [title]="'topbar.rename' | translate"
                       >
                         <ng-icon name="matEdit" class="text-xs"></ng-icon>
                       </button>
@@ -221,7 +221,7 @@
                         <button
                           (click)="onDeleteProject($event, project.id)"
                           class="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                          title="Projeyi sil"
+                          [title]="'topbar.delete' | translate"
                         >
                           <ng-icon name="matDelete" class="text-xs"></ng-icon>
                         </button>
@@ -257,12 +257,12 @@
             : 'bg-amber-500/20 hover:bg-amber-500/35 border-amber-400/35 text-amber-200'"
         >
           <ng-icon [name]="store.jobState().paused ? 'matPlayArrow' : 'matPause'" class="text-xs"></ng-icon>
-          <span>{{ store.jobState().paused ? 'Devam' : 'Duraklat' }}</span>
+          <span>{{ store.jobState().paused ? ('topbar.resume' | translate) : ('topbar.pause' | translate) }}</span>
         </button>
         <button
           (click)="store.cancelActiveJob()"
           class="flex items-center px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/35 text-[11px] text-rose-200 transition cursor-pointer shrink-0"
-          title="İptal et"
+          [title]="'topbar.cancelJob' | translate"
         >
           <ng-icon name="matClose" class="text-xs"></ng-icon>
         </button>
@@ -273,7 +273,7 @@
           <button
             (click)="store.runStudioAction('uvr')"
             class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-            title="1. Adım: UVR ile vokal ve arka plan müzik/efekt kanallarını ayır (yerel GPU · ücretsiz; CAM++, süre ölçümü ve ses klonlama bu temiz vokali kullanır)"
+            [title]="'topbar.uvrHint' | translate"
           >
             <span
               class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
@@ -281,7 +281,7 @@
             >
               @if (isUvrReady()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 1 }
             </span>
-            <span class="hidden lg:inline">UVR</span>
+            <span class="hidden lg:inline">{{ 'topbar.uvr' | translate }}</span>
           </button>
 
           <span class="text-slate-700 text-[10px]">›</span>
@@ -290,7 +290,7 @@
             (click)="openCostConfirm('analyze', $event)"
             class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
             [ngClass]="pendingCostAction() === 'analyze' ? 'bg-amber-500/20 text-white' : ''"
-            title="2. Adım: Karakterleri teşhis et, ses ve duygu tonu ata (UVR varsa temiz vokalden çalışır; maliyet tahmini gösterir)"
+            [title]="'topbar.voicesHint' | translate"
           >
             <span
               class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
@@ -298,7 +298,7 @@
             >
               @if (hasSpeakersAnalyzed()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 2 }
             </span>
-            <span class="hidden lg:inline">Sesler</span>
+            <span class="hidden lg:inline">{{ 'topbar.voices' | translate }}</span>
           </button>
 
           <span class="text-slate-700 text-[10px]">›</span>
@@ -307,7 +307,7 @@
             (click)="openCostConfirm('translate', $event)"
             class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
             [ngClass]="pendingCostAction() === 'translate' ? 'bg-violet-500/20 text-white' : ''"
-            title="3. Adım: Kesinleşmiş karakter, tonlama, UVR vokal süresi ve ortak LN bağlamıyla hedef dile çevir (maliyet tahmini gösterir)"
+            [title]="'topbar.translateHint' | translate"
           >
             <span
               class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
@@ -315,7 +315,7 @@
             >
               @if (isTranslatedComplete()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 3 }
             </span>
-            <span class="hidden lg:inline">Çevir</span>
+            <span class="hidden lg:inline">{{ 'topbar.translate' | translate }}</span>
           </button>
 
           <span class="text-slate-700 text-[10px]">›</span>
@@ -324,7 +324,7 @@
             (click)="openCostConfirm('dub', $event)"
             class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-200 hover:text-white hover:bg-emerald-500/15 transition cursor-pointer"
             [ngClass]="pendingCostAction() === 'dub' ? 'bg-emerald-500/25 text-white' : ''"
-            title="4. Adım: Dublaj ses kanalını üret (TTS maliyet tahmini gösterir)"
+            [title]="'topbar.dubHint' | translate"
           >
             <span
               class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
@@ -332,7 +332,7 @@
             >
               @if (isDubReady()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 4 }
             </span>
-            <span class="hidden lg:inline">Dublaj</span>
+            <span class="hidden lg:inline">{{ 'topbar.dubbing' | translate }}</span>
           </button>
         </div>
 
@@ -346,7 +346,7 @@
               <button
                 (click)="closeCostConfirm()"
                 class="text-slate-400 hover:text-white p-0.5 rounded transition cursor-pointer"
-                title="Kapat"
+                [title]="'topbar.close' | translate"
               >
                 <ng-icon name="matClose" class="text-sm"></ng-icon>
               </button>
@@ -354,46 +354,46 @@
 
             @if (costEstimateLoading()) {
               <div class="py-5 text-center text-xs text-slate-400">
-                Maliyet ve önbellek hesaplanıyor...
+                {{ 'topbar.estimating' | translate }}
               </div>
             } @else if (costEstimate(); as est) {
               <div class="mt-2.5 space-y-2 text-xs">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-slate-400">Model</span>
+                  <span class="text-slate-400">{{ 'topbar.model' | translate }}</span>
                   <span class="font-mono text-[11px] text-slate-200 truncate max-w-[215px]" [title]="est.model">
                     {{ est.model }}
                   </span>
                 </div>
 
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-slate-400">Tarife</span>
-                  <span class="text-[11px] text-slate-300">{{ est.priceDetail }}</span>
+                  <span class="text-slate-400">{{ 'topbar.pricing' | translate }}</span>
+                  <span class="text-[11px] text-slate-300">{{ estimatePriceLabel(est) }}</span>
                 </div>
 
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-slate-400">Kapsam</span>
+                  <span class="text-slate-400">{{ 'topbar.scope' | translate }}</span>
                   <span class="text-slate-200 text-right">
-                    <strong>{{ est.billableSegments }}</strong> yeni replik
+                    <strong>{{ est.billableSegments }}</strong> {{ 'topbar.newLines' | translate }}
                     @if (est.mode === 'dub') {
-                      · {{ est.billableChars | number }} krk
+                      {{ 'topbar.characters' | translate : { count: (est.billableChars | number) } }}
                     } @else {
-                      · ~{{ ((est.estimatedPromptTokens + est.estimatedCompletionTokens) / 1000) | number:'1.1-1' }}K tok
+                      {{ 'topbar.tokens' | translate : { count: (((est.estimatedPromptTokens + est.estimatedCompletionTokens) / 1000) | number:'1.1-1') } }}
                     }
                   </span>
                 </div>
 
                 @if (est.cachedSegments > 0) {
                   <div class="flex items-center justify-between gap-2 text-[11px]">
-                    <span class="text-slate-400">Önbellek</span>
-                    <span class="text-emerald-300 font-medium">{{ est.cachedSegments }} replik hazır ($0.00)</span>
+                    <span class="text-slate-400">{{ 'topbar.cache' | translate }}</span>
+                    <span class="text-emerald-300 font-medium">{{ 'topbar.cachedLines' | translate : { count: est.cachedSegments } }}</span>
                   </div>
                 }
 
                 <div class="mt-2 pt-2 border-t border-white/[0.08] flex items-baseline justify-between">
-                  <span class="text-slate-300 font-medium">Tahmini Maliyet</span>
+                  <span class="text-slate-300 font-medium">{{ 'topbar.estimate' | translate }}</span>
                   <div class="text-right">
                     @if (est.isFree || (est.mode === 'dub' && est.billableSegments === 0)) {
-                      <span class="text-sm font-bold text-emerald-300">Ücretsiz ($0.00)</span>
+                      <span class="text-sm font-bold text-emerald-300">{{ 'topbar.free' | translate }}</span>
                     } @else {
                       <span
                         class="text-sm font-bold font-mono"
@@ -403,7 +403,7 @@
                       </span>
                       @if (est.billableSegments > 0) {
                         <span class="block text-[10px] text-slate-400 font-mono">
-                          replik başı ~{{ formatEstimateUsd(est.costPerUnitUsd) }}
+                          {{ 'topbar.costPerLine' | translate : { cost: formatEstimateUsd(est.costPerUnitUsd) } }}
                         </span>
                       }
                     }
@@ -412,7 +412,7 @@
 
                 @if (est.remainingCreditsUsd !== null) {
                   <div class="flex items-center justify-between text-[11px]">
-                    <span class="text-slate-400">OpenRouter Bakiye</span>
+                    <span class="text-slate-400">{{ 'topbar.balance' | translate }}</span>
                     <span
                       class="font-mono font-medium"
                       [ngClass]="est.insufficientCredits ? 'text-rose-300' : 'text-emerald-300'"
@@ -422,15 +422,15 @@
                   </div>
                 }
 
-                @if (est.warning) {
+                @if (estimateWarning(est); as warning) {
                   <div class="rounded-lg bg-amber-500/12 border border-amber-400/25 px-2.5 py-1.5 text-[11px] text-amber-200 leading-snug">
-                    {{ est.warning }}
+                    {{ warning }}
                   </div>
                 }
               </div>
             } @else {
               <div class="py-3 text-xs text-slate-400">
-                Tahmin alınamadı, yine de işlemi başlatabilirsiniz.
+                {{ 'topbar.estimateUnavailable' | translate }}
               </div>
             }
 
@@ -439,14 +439,14 @@
                 (click)="closeCostConfirm()"
                 class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
               >
-                Vazgeç
+                {{ 'topbar.cancel' | translate }}
               </button>
               <button
                 (click)="confirmCostAction($event)"
                 [disabled]="costEstimateLoading()"
                 class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/35 transition cursor-pointer disabled:opacity-50"
               >
-                Başlat
+                {{ 'topbar.start' | translate }}
               </button>
             </div>
           </div>
@@ -469,11 +469,11 @@
         [ngClass]="mcp.running
           ? 'bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-200 border-emerald-400/25'
           : 'bg-rose-500/15 text-rose-200 border-rose-400/30'"
-        [title]="mcp.running ? ('MCP Server aktif (' + mcp.toolCount + ' tool) — URL kopyalamak için tıkla: ' + mcp.url) : 'MCP Server kapalı'"
+        [title]="mcp.running ? ('topbar.mcpRunning' | translate : { count: mcp.toolCount, url: mcp.url }) : ('topbar.mcpOff' | translate)"
       >
         <span class="w-1.5 h-1.5 rounded-full" [ngClass]="mcp.running ? 'bg-emerald-400' : 'bg-rose-400'"></span>
         <span class="hidden xl:inline font-mono text-[11px]">
-          {{ mcpCopied() ? 'Kopyalandı' : ('MCP :' + mcp.port) }}
+          {{ mcpCopied() ? ('topbar.copied' | translate) : ('MCP :' + mcp.port) }}
         </span>
       </button>
     }
@@ -485,7 +485,7 @@
         class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition shadow-sm shadow-sky-500/20 cursor-pointer"
       >
         <ng-icon name="matDownload" class="text-sm"></ng-icon>
-        <span>Dışa Aktar</span>
+        <span>{{ 'topbar.export' | translate }}</span>
         <ng-icon name="matExpandMore" class="text-sm -mr-1"></ng-icon>
       </button>
 
@@ -500,8 +500,8 @@
           >
             <ng-icon name="matDownload" class="text-sm text-sky-400"></ng-icon>
             <div>
-              <span class="block font-medium">Dublajlı MP4 Video</span>
-              <span class="block text-[10px] text-slate-400">Aktif ses miksi ile render</span>
+              <span class="block font-medium">{{ 'topbar.exportVideo' | translate }}</span>
+              <span class="block text-[10px] text-slate-400">{{ 'topbar.exportVideoHint' | translate }}</span>
             </div>
           </button>
           <button
@@ -509,14 +509,14 @@
             class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-200 hover:bg-white/[0.06] transition cursor-pointer text-left"
           >
             <ng-icon name="matSubtitles" class="text-sm text-violet-400"></ng-icon>
-            <span>Çevrilmiş SRT İndir</span>
+            <span>{{ 'topbar.exportTranslated' | translate }}</span>
           </button>
           <button
             (click)="store.exportSrt('original'); exportMenuOpen.set(false)"
             class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-300 hover:bg-white/[0.06] transition cursor-pointer text-left"
           >
             <ng-icon name="matSubtitles" class="text-sm text-slate-400"></ng-icon>
-            <span>Orijinal SRT İndir</span>
+            <span>{{ 'topbar.exportOriginal' | translate }}</span>
           </button>
           <div class="h-px bg-white/[0.07] my-1"></div>
           <a
@@ -525,7 +525,7 @@
             class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-300 hover:bg-white/[0.06] transition"
           >
             <ng-icon name="matSubtitles" class="text-sm text-emerald-400"></ng-icon>
-            <span>Tam Ekran Altyazı Tablosu</span>
+            <span>{{ 'topbar.subtitleEditor' | translate }}</span>
           </a>
         </div>
       }
@@ -534,7 +534,7 @@
     <a
       routerLink="/settings"
       class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-      title="Stüdyo Ayarları"
+      [title]="'topbar.settings' | translate"
     >
       <ng-icon name="matSettings" class="text-lg"></ng-icon>
     </a>
