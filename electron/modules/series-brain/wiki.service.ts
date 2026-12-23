@@ -12,6 +12,19 @@ import type {
   SeriesVisualCatalogHit
 } from './series-brain.types';
 
+export function parseWikiGenderFromWikitext(wt: string): 'female' | 'male' | 'unknown' {
+  const m = wt.match(/\|\s*(?:gender|sex)\s*=\s*([^\n|}\]]+)/i);
+  if (!m) return 'unknown';
+  const val = m[1]
+    .replace(/\{\{[^}]*\}\}/g, ' ')
+    .replace(/\[\[(?:[^|\]]+\|)?([^\]]+)\]\]/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .toLowerCase();
+  if (/\bfemale\b/.test(val)) return 'female';
+  if (/\bmale\b/.test(val)) return 'male';
+  return 'unknown';
+}
+
 export class SeriesWikiService {
   private readonly visualCatalogCache = new Map<
     string,
@@ -441,12 +454,7 @@ export class SeriesWikiService {
   }
 
   private parseWikiGender(wt: string): 'female' | 'male' | 'unknown' {
-    const m = wt.match(/^\|\s*gender\s*=\s*([^\n|]+)/im);
-    if (!m) return 'unknown';
-    const val = this.cleanWikiText(m[1]).toLowerCase();
-    if (/\bfemale\b/.test(val)) return 'female';
-    if (/\bmale\b/.test(val)) return 'male';
-    return 'unknown';
+    return parseWikiGenderFromWikitext(wt);
   }
 
   loadWikiGraph(series: SeriesProfile): Map<string, WikiNodeSummary> {

@@ -372,7 +372,7 @@ export class LlmClientService {
     const systemPrompt =
       `You are a senior audiovisual dubbing dialogue director and script adapter adapting from ${srcName} into genuinely natural, idiomatic spoken ${dstName} for professional voice acting. ` +
       `Rules: ` +
-      `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, emotional subtext, sarcasm/irony, recurring names/terms, tone, and register before adapting. Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. ` +
+      `1) Read the whole scene (including optional previousContext and nextContext) for full narrative coherence, emotional subtext, sarcasm/irony, recurring names/terms, tone, and register before adapting. Translate ONLY the "items" array (never include previousContext or nextContext in your output). Escape double quotes cleanly. Never append parenthetical grammar notes or suffix hints like "(-sin)" to translations. ` +
       (customRulesBlock ? `${customRulesBlock} ` : '') +
       characterDeliveryRule +
       seriesBrainRule +
@@ -869,7 +869,7 @@ export class LlmClientService {
         : '';
     const nonDialogueRule =
       `- SONGS & META LINES RULE: Label opening/ending song lyrics and episode title cards as "OP" or "ED", and next-episode preview / omniscient narration lines as "Anlatıcı" (spell it accurately, never "Anatıcı") — never misattribute songs or title cards to a story character. ` +
-      `- DUAL-VOICE PROTAGONIST RULE: If a protagonist has a distinct adult inner monologue voice vs child spoken voice (different voiceCluster/pitchHz and reflective narration vs direct dialogue), distinguish them cleanly (e.g. "Adult Rudeus" vs "Child Rudeus"). ` +
+      `- DUAL-VOICE PROTAGONIST RULE: Even when "seriesCast" lists only a single canonical name (e.g. "Rudeus Greyrat"), if that character speaks in TWO distinct vocal registers — a high-pitched child spoken voice (>=180Hz) vs a deep adult inner-monologue/narration voice (<150Hz on a different voiceCluster) — ALWAYS split them cleanly as "Child <FirstName>" vs "Adult <FirstName>" (e.g. "Child Rudeus" vs "Adult Rudeus") instead of merging both under one name. ` +
       `- ADDRESSING & MONOLOGUE CONTINUITY RULE: Characters do NOT address themselves by their own name or title (e.g., "Ruijerd! ..." is NOT spoken by Ruijerd; "Chief, please." is NOT spoken by the Chief). Keep split sentences and uninterrupted emotional monologues on the same speaker unless a clear turn-change occurs. `;
 
     const userAnalysisPayload: Record<string, unknown> = {

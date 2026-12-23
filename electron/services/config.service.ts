@@ -114,7 +114,9 @@ export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
         enabled: false,
         builtIn: true,
         promptText:
-            `INLINE PERFORMANCE TAGS: When strong vocal acting is warranted, optionally place one concise English square-bracket tag directly before the phrase it affects, e.g. [angry], [sighs], [whispering], [softly], or [laughs]. ` +
+            `INLINE PERFORMANCE TAGS: When strong vocal acting is warranted, optionally place one concise English square-bracket tag directly before the phrase it affects. ` +
+            `ONLY use tags from this exact supported set: [angry], [sad], [excited], [whispering], [softly], [shouting], [laughs], [sighs], [gasps], [nervous], [crying]. ` +
+            `NEVER invent other tags (such as [thought], [firm], [mockingly], [proudly], or [somberly]). ` +
             `Use tags sparingly and do not stack them. Count only spoken text toward "maxChars". Leave standalone "[ORİJİNAL]" markers unchanged.`
     }
 ];
@@ -210,7 +212,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     diarization: { includeSpeakerReason: true },
     translation: {
         charsPerSecTarget: 13.5,
-        translateBatchSize: 80,
+        translateBatchSize: 40,
         analyzeBatchSize: 30,
         translateTemperature: 0.35,
         analyzeTemperature: 0.2,
