@@ -25,7 +25,7 @@ interface SegmentReferenceRequest {
   previousDub?: CleanDubReference;
   maxRefs: number;
   settings: StudioSettings['dubbing'];
-  forceInstructions: boolean;
+  forceInstructions?: boolean;
 }
 
 export function passesContinuityDriftGuard(
@@ -81,16 +81,22 @@ export class TtsReferenceService {
     const shortestRefSec = knownDurations.length ? Math.min(...knownDurations) : null;
     const fellBackFromPerLine = (settings.ttsRefMode === 'per-line' || maxRefs === 1) &&
       !usedOwnLineRef && selected.length > 0;
-    const autoForceInstructions = Boolean(settings.autoForceInstructionsShortRef) &&
+    const autoForceInstructions =
+      request.forceInstructions !== false &&
+      Boolean(settings.autoForceInstructionsShortRef) &&
       ((shortestRefSec !== null && shortestRefSec < 2) || fellBackFromPerLine);
     const signatures = selected.map((ref) => typeof ref === 'string'
       ? [path.basename(ref)]
       : [ref.hash, settings.sendRefTranscriptText ? ref.text : '']);
+    const effectiveSendInstructions =
+      request.forceInstructions === false
+        ? Boolean(settings.sendInstructionsWithRef)
+        : Boolean(settings.sendInstructionsWithRef || request.forceInstructions || autoForceInstructions);
     const refHash = crypto.createHash('sha256')
       .update(JSON.stringify([
         request.speakerKey, signatures, settings.ttsRefSource, settings.ttsRefClipCount,
         settings.normalizeRefLufs, settings.sendRefTranscriptText,
-        settings.sendInstructionsWithRef || request.forceInstructions || autoForceInstructions
+        effectiveSendInstructions
       ]))
       .digest('hex');
     return { refs, refHash, shortestRefSec, fellBackFromPerLine, autoForceInstructions };

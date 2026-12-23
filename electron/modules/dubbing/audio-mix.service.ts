@@ -571,7 +571,7 @@ export class AudioMixService {
           if (!grp) break;
           const text = grp.text;
           const style = grp.speakingStyle;
-          const forceInst = Boolean(grp.forceInstructions);
+          const forceInst = grp.forceInstructions;
           const speakerKey = (grp.speaker || 'konuşmacı 1').trim().toLowerCase();
           const refResult = await this.deps.resolveSegmentReferences({
             projectId: req.projectId, sourceFilePath: refSourcePath, timeline: req.segments,
@@ -580,7 +580,8 @@ export class AudioMixService {
             settings: studio.dubbing, forceInstructions: forceInst
           });
           const { refs, refHash } = refResult;
-          const effectiveForceInst = Boolean(forceInst) || Boolean(refResult.autoForceInstructions);
+          const effectiveForceInst =
+            forceInst === true || (forceInst !== false && Boolean(refResult.autoForceInstructions));
 
           const cleanText = stripInlineAudioTags(text).trim();
           const ttsSpeed = estimateTtsSpeed(
@@ -965,7 +966,7 @@ export class AudioMixService {
         const seg = targets[i];
         const text = seg.translatedText.trim();
         const style = (seg.speakingStyle || '').trim();
-        const forceInst = Boolean(seg.forceInstructions);
+        const forceInst = seg.forceInstructions;
         const voice = (seg.voice || 'nova').trim();
         const speakerKey = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
         const refResult = await this.deps.resolveSegmentReferences({
@@ -976,7 +977,8 @@ export class AudioMixService {
           settings: studio.dubbing, forceInstructions: forceInst
         });
         const { refs, refHash } = refResult;
-        const effectiveForceInst = Boolean(forceInst) || Boolean(refResult.autoForceInstructions);
+        const effectiveForceInst =
+          forceInst === true || (forceInst !== false && Boolean(refResult.autoForceInstructions));
 
         const pct = Math.round(10 + (i / targets.length) * 65);
         this.ctx.emitProgress(
@@ -1831,8 +1833,10 @@ export class AudioMixService {
         if (!prev.speakingStyle && style) {
           prev.speakingStyle = style;
         }
-        if (seg.forceInstructions) {
+        if (seg.forceInstructions === true) {
           prev.forceInstructions = true;
+        } else if (prev.forceInstructions === false && seg.forceInstructions !== false) {
+          prev.forceInstructions = undefined;
         }
       } else {
         const segEnd = Math.max(seg.start + 0.25, seg.end);
@@ -1845,7 +1849,7 @@ export class AudioMixService {
           speakerKey,
           voice: seg.voice,
           speakingStyle: style,
-          forceInstructions: Boolean(seg.forceInstructions),
+          forceInstructions: seg.forceInstructions,
           explicitVolume:
             typeof seg.volume === 'number' && Number.isFinite(seg.volume)
               ? Math.min(1.5, Math.max(0.15, seg.volume))

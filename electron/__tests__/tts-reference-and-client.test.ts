@@ -45,12 +45,16 @@ test('resolves reference modes against local fixtures', async (t) => {
     getProjectSubDir: () => dir,
     probeAudioDuration: async (file) => Number(readFileSync(file, 'utf8'))
   });
-  function referenceRequest(end: number, mode: 'fixed' | 'per-line' | 'continuity-3ref') {
+  function referenceRequest(
+    end: number,
+    mode: 'fixed' | 'per-line' | 'continuity-3ref',
+    forceInstructions?: boolean
+  ) {
     return {
       projectId: 'fixture', sourceFilePath: source,
       timeline: [{ id: 'line', start: 0, end, originalText: 'Really?', translatedText: 'Öyle mi?', voice: 'echo' }],
       group: { segmentIds: ['line'], start: 0, end },
-      speakerKey: 'eris', fixedRefs: [identity], maxRefs: 3, forceInstructions: false,
+      speakerKey: 'eris', fixedRefs: [identity], maxRefs: 3, forceInstructions,
       settings: {
         ...DEFAULT_STUDIO_SETTINGS.dubbing, ttsRefMode: mode,
         sendInstructionsWithRef: false, normalizeRefLufs: false
@@ -105,6 +109,14 @@ test('resolves reference modes against local fixtures', async (t) => {
     assert.equal(own.text, 'Really?');
     assert.equal(result.shortestRefSec, 1.2);
     assert.equal(result.autoForceInstructions, true);
+  });
+
+  await t.test('DUB-37 explicit manual opt-out (forceInstructions: false) prevents backend auto-forcing on short refs', async () => {
+    const autoForced = await service.resolveSegmentReferences(referenceRequest(1.2, 'continuity-3ref', undefined));
+    const optedOut = await service.resolveSegmentReferences(referenceRequest(1.2, 'continuity-3ref', false));
+    assert.equal(autoForced.autoForceInstructions, true);
+    assert.equal(optedOut.autoForceInstructions, false);
+    assert.notEqual(autoForced.refHash, optedOut.refHash);
   });
 });
 

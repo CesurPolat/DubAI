@@ -1305,7 +1305,14 @@ export class DiarizationService {
             if (isVoiceprintName(prof.name)) knownCharacters.push(prof);
           }
 
-          return { ...line, voice };
+          const autoShortForce =
+            Boolean(studio.dubbing.autoForceInstructionsShortRef) &&
+            Boolean(segMeta && segMeta.end < segMeta.start + 2);
+          return {
+            ...line,
+            voice,
+            ...(autoShortForce ? { forceInstructions: true } : {})
+          };
         });
 
         allResults.push(...normalizedLines);

@@ -311,7 +311,10 @@ export class WorkspaceStoreService {
               voice: info.voice,
               speakingStyle: info.speakingStyle,
               speakerReason: info.speakerReason,
-              ...(typeof info.volume === 'number' ? { volume: info.volume } : {})
+              ...(typeof info.volume === 'number' ? { volume: info.volume } : {}),
+              ...(info.forceInstructions === true && s.forceInstructions !== false
+                ? { forceInstructions: true }
+                : {})
             };
           })
         };

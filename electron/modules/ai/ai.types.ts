@@ -84,6 +84,7 @@ export interface AnalyzedLineResult {
   speakingStyle: string;
   speakerReason?: string;
   volume?: number;
+  forceInstructions?: boolean;
 }
 
 export const KEEP_ORIGINAL_MARKER = '[ORİJİNAL]';
