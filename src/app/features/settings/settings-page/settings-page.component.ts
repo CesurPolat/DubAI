@@ -13,6 +13,13 @@ import {
   matVisibilityOff
 } from '@ng-icons/material-icons/baseline';
 import { ElectronBridgeService } from '../../../core/services/electron-bridge.service';
+import {
+  STUDIO_PRESETS,
+  STUDIO_PRESET_IDS,
+  STUDIO_PRESET_META,
+  detectStudioPreset,
+  type StudioPresetId
+} from '../../../../../shared/studio-presets';
 import type { TranslationRule } from '../../../../../electron/services/config.service';
 import {
   AiProvider,
@@ -22,6 +29,7 @@ import {
   OPENROUTER_TTS_MODELS,
   OpenRouterLlmModelInfo,
   OpenRouterTtsModelInfo,
+  StudioSettings,
   UVR_MODELS
 } from '../../../core/models/workspace.models';
 import { StudioSettingsPanelComponent } from '../studio-settings-panel/studio-settings-panel.component';
@@ -75,7 +83,15 @@ export class SettingsPageComponent implements OnInit {
 
   readonly config = signal<AppConfigSummary | null>(null);
   readonly isLoading = signal<boolean>(true);
-  readonly activeSection = signal<'ai' | 'studio' | 'rules' | 'system'>('ai');
+  readonly activeSection = signal<'general' | 'ai' | 'studio' | 'rules' | 'system'>('general');
+  readonly studioSettings = signal<StudioSettings | null>(null);
+  readonly isApplyingPreset = signal(false);
+  readonly presetIds = STUDIO_PRESET_IDS;
+  readonly presets = STUDIO_PRESET_META;
+  readonly activePreset = computed(() => {
+    const settings = this.studioSettings();
+    return settings ? detectStudioPreset(settings) : null;
+  });
   readonly isCheckingSystem = signal<boolean>(false);
   readonly showTokenInput = signal<boolean>(false);
   readonly showOpenRouterTokenInput = signal<boolean>(false);
@@ -258,11 +274,34 @@ export class SettingsPageComponent implements OnInit {
   openRouterTtsInstructionsInput = '';
 
   async ngOnInit(): Promise<void> {
+    void this.loadStudioSettings();
     await this.loadConfig();
     void this.loadTranslationRules();
     void this.refreshSystemStatus(false);
     void this.loadLiveLlmModels(false);
     void this.loadLiveTtsModels(false);
+  }
+
+  private async loadStudioSettings(): Promise<void> {
+    try {
+      this.studioSettings.set(await this.bridge.getStudioSettings());
+    } catch (err) {
+      this.showError(err instanceof Error ? err.message : 'Stüdyo ayarları yüklenemedi.');
+    }
+  }
+
+  async applyPreset(id: StudioPresetId, panelSaving: boolean): Promise<void> {
+    if (!this.studioSettings() || this.isApplyingPreset() || panelSaving) return;
+
+    this.isApplyingPreset.set(true);
+    try {
+      this.studioSettings.set(await this.bridge.setStudioSettings(STUDIO_PRESETS[id]));
+      this.showFeedback(`${this.presets[id].label} profili uygulandı (modelleriniz korundu).`);
+    } catch (err) {
+      this.showError(err instanceof Error ? err.message : 'Stüdyo profili uygulanamadı.');
+    } finally {
+      this.isApplyingPreset.set(false);
+    }
   }
 
   async refreshSystemStatus(forceRefresh = false): Promise<void> {

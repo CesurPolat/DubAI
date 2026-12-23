@@ -32,6 +32,16 @@
         class="w-full md:w-56 shrink-0 md:sticky md:top-6 flex md:flex-col gap-1.5 overflow-x-auto md:overflow-visible pb-1 md:pb-0"
       >
         <button
+          (click)="activeSection.set('general')"
+          class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left text-xs font-medium transition cursor-pointer shrink-0"
+          [ngClass]="activeSection() === 'general'
+            ? 'bg-sky-500/15 border-sky-400/45 text-white shadow-sm'
+            : 'bg-[#0f1524]/70 border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+        >
+          <span>Genel</span>
+        </button>
+
+        <button
           (click)="activeSection.set('ai')"
           class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left text-xs font-medium transition cursor-pointer shrink-0"
           [ngClass]="activeSection() === 'ai'
@@ -73,7 +83,7 @@
             ? 'bg-emerald-500/15 border-emerald-400/45 text-white shadow-sm'
             : 'bg-[#0f1524]/70 border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
         >
-          <span>Genel &amp; Sistem</span>
+          <span>Sistem &amp; Kurulum</span>
         </button>
       </nav>
 
@@ -91,6 +101,97 @@
           <ng-icon name="matError" class="text-base"></ng-icon>
           <span>{{ errorFeedback() }}</span>
         </div>
+      }
+
+      @if (activeSection() === 'general') {
+      <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3" aria-labelledby="studio-presets-heading">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2">
+            <h2 id="studio-presets-heading" class="font-display font-semibold text-sm text-white">Hazır Stüdyo Profilleri</h2>
+            @if (activePreset() === 'custom') {
+              <span class="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300">Özel</span>
+            }
+          </div>
+          <button
+            type="button"
+            (click)="activeSection.set('studio')"
+            class="cursor-pointer text-xs text-violet-300 hover:text-violet-200"
+          >
+            İnce Ayarları Özelleştir →
+          </button>
+        </div>
+        <div class="grid gap-2 sm:grid-cols-3">
+          @for (id of presetIds; track id) {
+            <button
+              type="button"
+              (click)="applyPreset(id, studioPanel.isSaving())"
+              [attr.aria-pressed]="activePreset() === id"
+              [disabled]="!studioSettings() || isApplyingPreset() || studioPanel.isSaving()"
+              class="cursor-pointer rounded-lg border px-3 py-2 text-left transition disabled:cursor-default"
+              [ngClass]="activePreset() === id
+                ? 'border-violet-400/50 bg-violet-500/15 text-white'
+                : 'border-white/10 bg-black/25 text-slate-200 hover:border-white/25'"
+            >
+              <span class="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                <span aria-hidden="true">{{ presets[id].icon }}</span>
+                {{ presets[id].label }}
+                @if (id === 'balanced') {
+                  <span class="rounded bg-violet-500/15 px-1.5 py-0.5 text-[9px] text-violet-300">Önerilen</span>
+                }
+              </span>
+              <span class="mt-1 block text-[11px] leading-snug text-slate-400">{{ presets[id].subtitle }}</span>
+            </button>
+          }
+        </div>
+      </section>
+
+      <!-- Workspace Directory Card -->
+      <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="font-display font-semibold text-sm text-white">Medya &amp; Proje Klasörü</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Önizleme dosyaları, üretilen dublaj kanalları ve dışa aktarımlar buraya kaydedilir.</p>
+          </div>
+          <button
+            (click)="changeDirectory()"
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-white transition cursor-pointer"
+          >
+            <ng-icon name="matFolderOpen" class="text-base text-sky-400"></ng-icon>
+            <span>Klasör Seç</span>
+          </button>
+        </div>
+
+        <div class="font-mono-code text-xs text-slate-300 bg-black/35 border border-white/[0.08] rounded-xl px-3.5 py-2.5 break-all">
+          {{ config()?.videosDirectory || 'Henüz klasör seçilmedi' }}
+        </div>
+      </section>
+
+      <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="font-display font-semibold text-sm text-white">GPU Hızlandırma (CUDA &amp; NVENC)</h2>
+            <p class="mt-0.5 text-xs text-slate-400">
+              @if ((isLoading() || isCheckingSystem()) && !config()?.systemStatusChecked) {
+                Kontrol ediliyor...
+              } @else {
+                {{ config()?.gpuName ? ('Algılanan GPU: ' + config()?.gpuName) : 'NVIDIA GPU algılanmadı (CPU modu önerilir)' }}
+              }
+            </p>
+          </div>
+          <button
+            type="button"
+            (click)="toggleGpu()"
+            [disabled]="isLoading()"
+            [attr.aria-pressed]="config()?.useGpu ?? false"
+            class="px-3 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
+            [ngClass]="config()?.useGpu
+              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+              : 'bg-white/[0.05] border-white/[0.1] text-slate-400 hover:text-slate-200'"
+          >
+            {{ config()?.useGpu ? 'GPU Aktif' : 'Kapalı (CPU)' }}
+          </button>
+        </div>
+      </section>
       }
 
       @if (activeSection() === 'ai') {
@@ -743,7 +844,10 @@
       <!-- Studio Flow & Fine-Tuning Settings (kept mounted for instant tab switching) -->
       <div [hidden]="activeSection() !== 'studio'">
         <app-studio-settings-panel
-          #studioSettings
+          #studioPanel
+          [(savedSettings)]="studioSettings"
+          [isApplyingPreset]="isApplyingPreset()"
+          (openGeneral)="activeSection.set('general')"
           [uvrModel]="config()?.uvrModel"
           [uvrModels]="uvrModels"
           (uvrModelChange)="saveUvrModel($event)"
@@ -891,27 +995,6 @@
       }
 
       @if (activeSection() === 'system') {
-      <!-- Workspace Directory Card -->
-      <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
-        <div class="flex items-center justify-between">
-          <div>
-            <h2 class="font-display font-semibold text-sm text-white">Medya & Proje Klasörü</h2>
-            <p class="text-xs text-slate-400 mt-0.5">Önizleme dosyaları, üretilen dublaj kanalları ve dışa aktarımlar buraya kaydedilir.</p>
-          </div>
-          <button
-            (click)="changeDirectory()"
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-white transition cursor-pointer"
-          >
-            <ng-icon name="matFolderOpen" class="text-base text-sky-400"></ng-icon>
-            <span>Klasör Seç</span>
-          </button>
-        </div>
-
-        <div class="font-mono-code text-xs text-slate-300 bg-black/35 border border-white/[0.08] rounded-xl px-3.5 py-2.5 break-all">
-          {{ config()?.videosDirectory || 'Henüz klasör seçilmedi' }}
-        </div>
-      </section>
-
       <!-- System Health Card -->
       <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
         <div class="flex items-center justify-between">
@@ -961,32 +1044,8 @@
           </div>
 
           <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 sm:col-span-2 space-y-3">
-            <div class="flex items-center justify-between gap-2">
-              <div>
-                <p class="text-xs font-medium text-white">GPU Hızlandırma (CUDA & NVENC)</p>
-                <p class="text-[11px] text-slate-400">
-                  @if (isCheckingSystem() && !config()?.systemStatusChecked) {
-                    Kontrol ediliyor...
-                  } @else {
-                    {{ config()?.gpuName ? ('Algılanan GPU: ' + config()?.gpuName) : 'NVIDIA GPU algılanmadı (CPU modu önerilir)' }}
-                  }
-                </p>
-              </div>
-              <button
-                (click)="toggleGpu()"
-                class="px-3 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0"
-                [ngClass]="config()?.useGpu
-                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                  : 'bg-white/[0.05] border-white/[0.1] text-slate-400 hover:text-slate-200'"
-              >
-                {{ config()?.useGpu ? 'GPU Aktif' : 'Kapalı (CPU)' }}
-              </button>
-            </div>
-          </div>
-
-          <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 sm:col-span-2 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <p class="text-xs font-medium text-white">UVR Ses Ayrıştırıcı</p>
+              <p class="text-xs font-medium text-white">UVR Ses Ayrıştırıcı <span class="text-slate-400">(audio-separator)</span></p>
               <div class="flex flex-wrap items-center gap-2">
                 @if (isCheckingSystem() && !config()?.systemStatusChecked) {
                   <span class="text-xs text-slate-400 font-medium">Kontrol ediliyor...</span>
@@ -1038,7 +1097,7 @@
               <p class="min-w-0 break-words text-slate-400">Aktif model <span class="text-slate-200">{{ activeUvrModelLabel() }}</span></p>
               <button
                 type="button"
-                (click)="studioSettings.selectTab('uvr'); activeSection.set('studio')"
+                (click)="studioPanel.selectTab('uvr'); activeSection.set('studio')"
                 class="shrink-0 cursor-pointer text-violet-300 hover:text-violet-200"
               >
                 UVR Ayarlarına Git

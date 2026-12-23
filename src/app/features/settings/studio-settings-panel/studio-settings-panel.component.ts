@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { Component, computed, inject, input, model, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { STUDIO_PRESETS, detectStudioPreset, type StudioPresetId } from '../../../../../shared/studio-presets';
+import { STUDIO_PRESET_META, detectStudioPreset } from '../../../../../shared/studio-presets';
 import {
   PartialStudioSettings,
   StudioSettings,
@@ -75,12 +75,6 @@ const STUDIO_TABS: readonly StudioTabItem[] = [
   { id: 'dubbing', label: 'Dublaj & İz' }
 ];
 
-const STUDIO_PRESET_OPTIONS: Record<StudioPresetId, { label: string; subtitle: string }> = {
-  fast: { label: '⚡ Hızlı / Taslak', subtitle: '10K RAG · CAM++ İpucu · 2 Ref' },
-  balanced: { label: '🎬 Dengeli', subtitle: '19K RAG · Tam CAM++ · 3 Ref' },
-  studio: { label: '💎 Stüdyo Maksimum', subtitle: '30K RAG · 2. Pas Karaoke · MossFormer2 · Seri Voiceprint' }
-};
-
 const ADVANCED_KEYS: Record<StudioSettingsSection, readonly string[]> = {
   uvr: ['snapLeadPaddingMs', 'snapTailPaddingMs', 'snapMinSafeDurationSec', 'snapMinCharsPerSec'],
   rag: ['clusterMaxGapChunks', 'clusterMinProbeVotes'],
@@ -97,26 +91,16 @@ function valuesDiffer(a: unknown, b: unknown): boolean {
   return a !== b;
 }
 
-function cloneDefaultSettings(): StudioSettings {
-  return {
-    uvr: { ...DEFAULT_STUDIO_SETTINGS.uvr },
-    rag: { ...DEFAULT_STUDIO_SETTINGS.rag },
-    speaker: { ...DEFAULT_STUDIO_SETTINGS.speaker },
-    diarization: { ...DEFAULT_STUDIO_SETTINGS.diarization },
-    translation: { ...DEFAULT_STUDIO_SETTINGS.translation },
-    dubbing: { ...DEFAULT_STUDIO_SETTINGS.dubbing }
-  };
-}
-
 @Component({
   selector: 'app-studio-settings-panel',
   standalone: true,
   imports: [CommonModule, FormsModule],
   templateUrl: './studio-settings-panel.component.html'
 })
-export class StudioSettingsPanelComponent implements OnInit {
+export class StudioSettingsPanelComponent {
   private bridge = inject(ElectronBridgeService);
 
+  readonly openGeneral = output<void>();
   readonly feedback = output<string>();
   readonly errorFeedback = output<string>();
 
@@ -131,12 +115,16 @@ export class StudioSettingsPanelComponent implements OnInit {
 
   readonly activeTab = signal<StudioSettingsSection>('uvr');
   readonly advancedOpen = signal<boolean>(false);
-  readonly isLoading = signal<boolean>(true);
-  readonly isSaving = signal<boolean>(false);
-  readonly settings = signal<StudioSettings>(cloneDefaultSettings());
-  readonly presets = STUDIO_PRESET_OPTIONS;
-  readonly presetIds: readonly StudioPresetId[] = ['fast', 'balanced', 'studio'];
-  readonly activePreset = computed(() => detectStudioPreset(this.settings()));
+  readonly isApplyingPreset = input(false);
+  readonly isSaving = signal(false);
+  readonly savedSettings = model<StudioSettings | null>(null);
+  readonly settings = computed(() => this.savedSettings() ?? DEFAULT_STUDIO_SETTINGS);
+  readonly activePresetLabel = computed(() => {
+    const settings = this.savedSettings();
+    if (!settings) return null;
+    const preset = detectStudioPreset(settings);
+    return preset === 'custom' ? 'Özel' : STUDIO_PRESET_META[preset].label;
+  });
 
   readonly sectionModifiedCounts = computed<Record<StudioSettingsSection, number>>(() => {
     const current = this.settings();
@@ -170,39 +158,6 @@ export class StudioSettingsPanelComponent implements OnInit {
     return ADVANCED_KEYS[sec].filter((k) => valuesDiffer(curSec[k], defSec[k])).length;
   });
 
-  async ngOnInit(): Promise<void> {
-    await this.loadSettings();
-  }
-
-  async loadSettings(): Promise<void> {
-    this.isLoading.set(true);
-    try {
-      const loaded = await this.bridge.getStudioSettings();
-      this.settings.set(loaded);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Stüdyo ayarları yüklenemedi.';
-      this.errorFeedback.emit(msg);
-    } finally {
-      this.isLoading.set(false);
-    }
-  }
-
-  async applyPreset(presetId: StudioPresetId): Promise<void> {
-    if (this.isLoading() || this.isSaving()) return;
-
-    this.isSaving.set(true);
-    try {
-      const updated = await this.bridge.setStudioSettings(STUDIO_PRESETS[presetId]);
-      this.settings.set(updated);
-      this.feedback.emit(`${this.presets[presetId].label} profili uygulandı (modelleriniz korundu).`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Stüdyo profili uygulanamadı.';
-      this.errorFeedback.emit(msg);
-    } finally {
-      this.isSaving.set(false);
-    }
-  }
-
   selectTab(tabId: StudioSettingsSection): void {
     this.activeTab.set(tabId);
     this.advancedOpen.set(false);
@@ -222,6 +177,7 @@ export class StudioSettingsPanelComponent implements OnInit {
     value: StudioSettings[S][K],
     label?: string
   ): Promise<void> {
+    if (!this.savedSettings() || this.isApplyingPreset() || this.isSaving()) return;
     const currentVal = this.settings()[section][key];
     if (!valuesDiffer(currentVal, value)) return;
 
@@ -231,7 +187,7 @@ export class StudioSettingsPanelComponent implements OnInit {
         [section]: { [key]: value }
       };
       const updated = await this.bridge.setStudioSettings(partial);
-      this.settings.set(updated);
+      this.savedSettings.set(updated);
       this.feedback.emit(label ? `${label} güncellendi.` : 'Stüdyo ayarı kaydedildi.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Stüdyo ayarı kaydedilemedi.';
@@ -272,11 +228,12 @@ export class StudioSettingsPanelComponent implements OnInit {
   }
 
   async resetSection(section: StudioSettingsSection): Promise<void> {
+    if (this.isApplyingPreset() || this.isSaving()) return;
     if (this.sectionModifiedCounts()[section] === 0) return;
     this.isSaving.set(true);
     try {
       const updated = await this.bridge.resetStudioSettings(section);
-      this.settings.set(updated);
+      this.savedSettings.set(updated);
       const tabLabel = this.tabs.find((t) => t.id === section)?.label ?? section;
       this.feedback.emit(`${tabLabel} ayarları varsayılana sıfırlandı.`);
     } catch (err) {
@@ -288,11 +245,12 @@ export class StudioSettingsPanelComponent implements OnInit {
   }
 
   async resetAll(): Promise<void> {
+    if (this.isApplyingPreset() || this.isSaving()) return;
     if (this.totalModifiedCount() === 0) return;
     this.isSaving.set(true);
     try {
       const updated = await this.bridge.resetStudioSettings();
-      this.settings.set(updated);
+      this.savedSettings.set(updated);
       this.feedback.emit('Tüm stüdyo ince ayarları varsayılana sıfırlandı.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Stüdyo ayarları sıfırlanamadı.';

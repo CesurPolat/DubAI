@@ -2,6 +2,14 @@ import type { PartialStudioSettings, StudioSettings, StudioSettingsSection } fro
 
 export type StudioPresetId = 'fast' | 'balanced' | 'studio';
 
+export const STUDIO_PRESET_IDS = ['fast', 'balanced', 'studio'] as const;
+
+export const STUDIO_PRESET_META: Record<StudioPresetId, { icon: string; label: string; subtitle: string }> = {
+  fast: { icon: '⚡', label: 'Hızlı / Taslak', subtitle: '10K RAG · CAM++ İpucu · 2 Ref' },
+  balanced: { icon: '🎬', label: 'Dengeli', subtitle: '19K RAG · Tam CAM++ · 3 Ref' },
+  studio: { icon: '💎', label: 'Stüdyo Maksimum', subtitle: '30K RAG · 2. Pas Karaoke · MossFormer2 · Seri Voiceprint' }
+};
+
 export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
   fast: {
     uvr: { autoVocalSnap: true, mode: 'selective', karaokePass: 'off' },
