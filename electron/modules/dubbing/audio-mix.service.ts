@@ -177,6 +177,32 @@ export function computePcmRmsDb(pcm16le: Buffer): number {
   return rms > 1e-6 ? 20 * Math.log10(rms) : -100;
 }
 
+export function collectOverlappingPartialDubIds(
+  allSegments: ReadonlyArray<{ id: string; start: number; end: number }>,
+  initialTargetIds: ReadonlySet<string>,
+  padBeforeSec = 0.05,
+  padAfterSec = 0.08
+): Set<string> {
+  const expanded = new Set(initialTargetIds);
+  const overlapOnly = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const windows = allSegments
+      .filter((s) => expanded.has(s.id))
+      .map((s) => ({ start: s.start - padBeforeSec, end: s.end + padAfterSec }));
+    for (const seg of allSegments) {
+      if (expanded.has(seg.id)) continue;
+      if (windows.some((w) => seg.start < w.end && seg.end > w.start)) {
+        expanded.add(seg.id);
+        overlapOnly.add(seg.id);
+        changed = true;
+      }
+    }
+  }
+  return overlapOnly;
+}
+
 export function isAbruptTailRmsDb(tailRmsDb: number): boolean {
   return Number.isFinite(tailRmsDb) && tailRmsDb > -25;
 }
@@ -912,6 +938,23 @@ export class AudioMixService {
       .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
       .sort((a, b) => a.start - b.start || a.end - b.end);
 
+    // Pull in any simultaneously overlapping neighbors (e.g. #239 overlapping #240) so patchDubTrackWithClips
+    // re-mixes them from cache instead of muting them out when patching the target's time window.
+    const overlapOnlyIds = baseTrack
+      ? collectOverlappingPartialDubIds(allSorted, targetIdSet)
+      : new Set<string>();
+    for (const id of overlapOnlyIds) targetIdSet.add(id);
+    const expandedReplacedGroups = previousGroups.filter((group) =>
+      group.segmentIds.some((id) => targetIdSet.has(id))
+    );
+    const expandedRecordedIds = new Set(expandedReplacedGroups.flatMap((group) => group.segmentIds));
+    for (const id of expandedRecordedIds) {
+      if (!targetIdSet.has(id)) {
+        targetIdSet.add(id);
+        overlapOnlyIds.add(id);
+      }
+    }
+
     const targets = allSorted.filter((s) => targetIdSet.has(s.id));
     const keepOrigTargets = req.segments.filter(
       (s) => targetIdSet.has(s.id) && isKeepOriginalText(s.translatedText) && s.end - s.start >= 0.08
@@ -1040,7 +1083,8 @@ export class AudioMixService {
         const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
         let outFile = exactFile;
         let clipResult: TtsClip | undefined;
-        const hasCached = !forceRegenerate && fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0;
+        const shouldForceRegen = forceRegenerate && !overlapOnlyIds.has(seg.id);
+        const hasCached = !shouldForceRegen && fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0;
 
         if (!hasCached) {
           const synthesize = (instructions: string, cacheResult: boolean) => this.synthesizeTtsClip(
@@ -1236,15 +1280,15 @@ export class AudioMixService {
       const preparedClips = await this.prepareMixClips(scheduledClips, workDir, temporaryClips, signal);
       if (baseTrack) {
         const muteWindows: PlaybackWindow[] = [
-          ...replacedGroups.map(({ playStart, playEnd }) => ({
+          ...expandedReplacedGroups.map(({ playStart, playEnd }) => ({
             playStart: Math.max(0, playStart - 0.003),
             playEnd: playEnd + 0.003
           })),
-          ...req.segments.filter((seg) => recordedIds.has(seg.id)).map((seg) => ({
+          ...req.segments.filter((seg) => expandedRecordedIds.has(seg.id)).map((seg) => ({
             playStart: Math.max(0, seg.start),
             playEnd: seg.end
           })),
-          ...scheduledClips.filter((clip) => !recordedIds.has(clip.segmentId)).map((clip) => ({
+          ...scheduledClips.filter((clip) => !expandedRecordedIds.has(clip.segmentId)).map((clip) => ({
             playStart: clip.muteStartSec,
             playEnd: clip.muteEndSec
           }))
@@ -1265,7 +1309,7 @@ export class AudioMixService {
       this.writeMixManifest(
         dubTrackPath,
         preparedClips.map((clip) => ({ ...clip, segmentIds: [clip.segmentId] })),
-        previousGroups.filter((group) => !replacedGroups.includes(group))
+        previousGroups.filter((group) => !expandedReplacedGroups.includes(group))
       );
 
       this.ctx.emitProgress('dub', 'Kısmi dublaj tamamlandı.', 100);

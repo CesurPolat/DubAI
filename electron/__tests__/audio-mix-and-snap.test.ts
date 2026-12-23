@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   AudioMixService,
+  collectOverlappingPartialDubIds,
   computePcmRmsDb,
   computeRemainingTempoBudget,
   detectShortWordTtsAnomaly,
@@ -416,4 +417,19 @@ test('DUB-45 computePcmRmsDb and isAbruptTailRmsDb catch Early-EOS abrupt cuts w
   assert.equal(isAbruptTailRmsDb(cutTailDb), true);
   assert.equal(isAbruptTailRmsDb(cleanTailDb), false);
   assert.equal(isAbruptTailRmsDb(silentTailDb), false);
+});
+
+test('DUB-46B collectOverlappingPartialDubIds pulls overlapping neighbors so partial dub never mutes concurrent dialogue', () => {
+  const segs = [
+    { id: '238', start: 961.3, end: 963.0 },
+    { id: '239', start: 968.3, end: 970.2 },
+    { id: '240', start: 968.6, end: 970.9 },
+    { id: '241', start: 970.6, end: 972.0 },
+    { id: '245', start: 977.4, end: 979.0 }
+  ];
+  const extra = collectOverlappingPartialDubIds(segs, new Set(['240']));
+  assert.deepEqual([...extra].sort(), ['239', '241']);
+  assert.equal(extra.has('240'), false);
+  assert.equal(extra.has('238'), false);
+  assert.equal(extra.has('245'), false);
 });
