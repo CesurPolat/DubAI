@@ -160,6 +160,22 @@ export function detectTtsWordCoverageAnomaly({ cleanText, wordTimings }: {
   return matched / expected.length < 0.6 ? 'low-word-coverage' : undefined;
 }
 
+export function computePcmRmsDb(pcm16le: Buffer): number {
+  const sampleCount = Math.floor(pcm16le.length / 2);
+  if (sampleCount <= 0) return -100;
+  let sumSq = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const s = pcm16le.readInt16LE(i * 2) / 32768;
+    sumSq += s * s;
+  }
+  const rms = Math.sqrt(sumSq / sampleCount);
+  return rms > 1e-6 ? 20 * Math.log10(rms) : -100;
+}
+
+export function isAbruptTailRmsDb(tailRmsDb: number): boolean {
+  return Number.isFinite(tailRmsDb) && tailRmsDb > -25;
+}
+
 export function getTtsTrimWindow(
   rawDurationSec: number,
   words?: TtsWordTiming[],
@@ -1323,15 +1339,29 @@ export class AudioMixService {
     const switchRef = Boolean(fixedRef && (refs.length > 1 || refs.some((ref) =>
       (typeof ref === 'string' ? ref : ref.path) !== fixedRef
     )));
-    const anomaly = (clip: TtsClip) =>
+    const measureTailRmsDb = async (filePath: string): Promise<number> => {
+      try {
+        const { stdout } = await execFilePromise(
+          'ffmpeg',
+          ['-v', 'error', '-sseof', '-0.04', '-i', filePath, '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1'],
+          { signal, windowsHide: true, encoding: 'buffer', maxBuffer: 256 * 1024 } as unknown as Parameters<typeof execFilePromise>[2]
+        );
+        return computePcmRmsDb(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout));
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return -100;
+      }
+    };
+    const anomaly = (clip: TtsClip, abruptTail = false) =>
+      (abruptTail ? 'abrupt_tail' : undefined) ??
       detectShortWordTtsAnomaly({ cleanText, ...clip }) ??
       detectTtsWordCoverageAnomaly({ cleanText, wordTimings: clip.wordTimings });
     const isShort = cleanText.length > 0 && cleanText.length <= 12;
     let bestValid: { clip: TtsClip; speed?: number } | undefined;
     let shortestAnomalous: TtsClip | undefined;
-    // Allow 1 fallback retry (switching away from per-line source audio to fixedRef) when a normal line
-    // exhibits severe word-coverage drop (e.g. zero-shot language echo like ep9 #274).
-    const maxAttempts = isShort ? 3 : switchRef ? 2 : 1;
+    // Allow 1 fallback retry when a clip exhibits abrupt Early-EOS truncation (e.g. ep10 #1)
+    // or severe word-coverage drop (e.g. zero-shot language echo like ep9 #274).
+    const maxAttempts = isShort ? 3 : 2;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       signal.throwIfAborted();
       const filePath = stage();
@@ -1353,11 +1383,13 @@ export class AudioMixService {
         fallbackUsed: result.fallbackUsed || useFixed,
         appliedTtsSpeed: supportsSpeed ? speed : undefined
       };
+      const tailDb = clip.rawDurationSec >= 0.4 ? await measureTailRmsDb(clip.filePath) : -100;
+      const abruptTail = isAbruptTailRmsDb(tailDb);
       const trim = getTtsTrimWindow(clip.rawDurationSec, clip.wordTimings, cleanText);
       if (trim) {
         const trimmed = await trimClip(clip, 'atrim=start=' + trim.trimStart + ':end=' + trim.trimEnd + ',asetpts=PTS-STARTPTS');
         if (trimmed !== clip) clip = { ...trimmed, wordTimings: trim.wordTimings };
-      } else if (!clip.wordTimings?.length && anomaly(clip)) {
+      } else if (!clip.wordTimings?.length && anomaly(clip, abruptTail)) {
         try {
           const { stderr } = await execFilePromise('ffmpeg', [
             '-hide_banner', '-i', clip.filePath,
@@ -1373,7 +1405,7 @@ export class AudioMixService {
         }
       }
       if (!Number.isFinite(clip.rawDurationSec) || clip.rawDurationSec < 0.15) continue;
-      if (!anomaly(clip)) {
+      if (!anomaly(clip, abruptTail)) {
         if (!bestValid || clip.rawDurationSec < bestValid.clip.rawDurationSec) bestValid = { clip, speed };
         if (attempt === 0) break;
         continue;

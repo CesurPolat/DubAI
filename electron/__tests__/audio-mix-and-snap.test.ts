@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   AudioMixService,
+  computePcmRmsDb,
   computeRemainingTempoBudget,
   detectShortWordTtsAnomaly,
   detectTtsWordCoverageAnomaly,
   estimateTtsSpeed,
   getTtsTrimWindow,
+  isAbruptTailRmsDb,
   planGroupedClipSplits
 } from '../modules/dubbing/audio-mix.service';
 import type { SynthesizeDubRequest } from '../modules/dubbing/dubbing.types';
@@ -397,4 +399,21 @@ test('vocal snap keeps a text-length floor when detection misses quiet or deep s
   assert.equal(getMinSafeSnapDuration({ originalText, translatedText: 'Gel.' }, 3, settings), 2);
   assert.equal(getMinSafeSnapDuration({ originalText }, 1.25, settings), 1.25);
   assert.equal(getMinSafeSnapDuration({ translatedText: '[whispering softly] İyi.' }, 3, settings), 0.5);
+});
+
+test('DUB-45 computePcmRmsDb and isAbruptTailRmsDb catch Early-EOS abrupt cuts without flagging natural decay', () => {
+  const makeTone = (amp: number, samples = 320) => {
+    const buf = Buffer.alloc(samples * 2);
+    for (let i = 0; i < samples; i++) {
+      buf.writeInt16LE(Math.round(amp * 32767), i * 2);
+    }
+    return buf;
+  };
+  const cutTailDb = computePcmRmsDb(makeTone(0.11)); // ~-19.2 dB like ep10 #1 "Bu kılıç ha..."
+  const cleanTailDb = computePcmRmsDb(makeTone(0.005)); // ~-46 dB like natural speech decay
+  const silentTailDb = computePcmRmsDb(makeTone(0));
+
+  assert.equal(isAbruptTailRmsDb(cutTailDb), true);
+  assert.equal(isAbruptTailRmsDb(cleanTailDb), false);
+  assert.equal(isAbruptTailRmsDb(silentTailDb), false);
 });

@@ -118,6 +118,23 @@ test('resolves reference modes against local fixtures', async (t) => {
     assert.equal(optedOut.autoForceInstructions, false);
     assert.notEqual(autoForced.refHash, optedOut.refHash);
   });
+
+  await t.test('DUB-45 skips per-line own-segment reference when original and translation share the opening proper noun (Lohman/Ruijerd echo guard)', async () => {
+    const { hasSharedOpeningToken } = await import('../modules/dubbing/tts-reference.service');
+    assert.equal(hasSharedOpeningToken('Lohman is... dead.', 'Lohman... öldü.'), true);
+    assert.equal(hasSharedOpeningToken('Ruijerd began to tell me...', 'Ruijerd bana anlatmaya başladı...'), true);
+    assert.equal(hasSharedOpeningToken('This sword is amazing!', 'Bu kılıç harika!'), false);
+
+    const callsBefore = runFfmpeg.mock.callCount();
+    const echoReq = {
+      ...referenceRequest(2.4, 'per-line'),
+      timeline: [{ id: 'line', start: 0, end: 2.4, originalText: 'Lohman is... dead.', translatedText: 'Lohman... öldü.', voice: 'verse' }]
+    };
+    const res = await service.resolveSegmentReferences(echoReq);
+    assert.deepEqual(res.refs, [identity]);
+    assert.equal(res.fellBackFromPerLine, true);
+    assert.equal(runFfmpeg.mock.callCount(), callsBefore);
+  });
 });
 
 test('continuity guard rejects fallback, clipping, excess tempo and undersized clips', async () => {

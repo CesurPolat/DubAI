@@ -28,6 +28,39 @@ interface SegmentReferenceRequest {
   forceInstructions?: boolean;
 }
 
+function extractOpeningToken(text?: string): string {
+  if (!text) return '';
+  const cleaned = text
+    .replace(/\[[^\]]+\]/g, ' ')
+    .replace(/^[\s"'“”‘’«»(\[—–\-.,!?…:;]+/, '')
+    .trim();
+  const first = cleaned.split(/[\s.,!?…:;—–\-"'“”‘’()\[\]]+/)[0] || '';
+  return first
+    .toLowerCase()
+    .replace(/ı/g, 'i')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Returns true when the translated line opens with the same word/proper noun as the original line
+ * (e.g. "Lohman is... dead." -> "Lohman... öldü." or "Ruijerd began..." -> "Ruijerd bana...").
+ * Feeding the segment's own original Japanese clip as a per-line reference in this case frequently
+ * causes autoregressive voice-cloning models to echo the original Japanese continuation instead of Turkish.
+ */
+export function hasSharedOpeningToken(originalText?: string, translatedText?: string): boolean {
+  const orig = extractOpeningToken(originalText);
+  const tr = extractOpeningToken(translatedText);
+  if (orig.length < 3 || tr.length < 3) return false;
+  if (orig === tr) return true;
+  const minPrefix = Math.min(orig.length, tr.length);
+  return minPrefix >= 4 && (orig.startsWith(tr) || tr.startsWith(orig));
+}
+
 export function passesContinuityDriftGuard(
   fallbackUsed: boolean,
   clipped: boolean,
@@ -54,18 +87,23 @@ export class TtsReferenceService {
     const identity = fixedRefs.slice(0, maxRefs);
     const selected: Array<string | CleanDubReference> = [];
     let usedOwnLineRef = false;
+    const firstSegId = request.group.segmentIds[0];
+    const firstSeg = firstSegId ? request.timeline.find((s) => s.id === firstSegId) : undefined;
+    const skipOwnLineForEcho = Boolean(
+      firstSeg && hasSharedOpeningToken(firstSeg.originalText, firstSeg.translatedText)
+    );
     if (maxRefs > 0) {
       if (settings.ttsRefMode === 'fixed') {
         selected.push(...identity);
       } else if (settings.ttsRefMode === 'per-line' || maxRefs === 1) {
-        const own = await this.prepareSegmentReference(request, 2_000_000);
+        const own = skipOwnLineForEcho ? null : await this.prepareSegmentReference(request, 2_000_000);
         usedOwnLineRef = Boolean(own);
         if (own) selected.push(own);
         else selected.push(...identity.slice(0, 1));
       } else {
         selected.push(...identity.slice(0, 1));
         if (previousDub && fs.existsSync(previousDub.path)) selected.push(previousDub);
-        if (selected.length < maxRefs) {
+        if (selected.length < maxRefs && !skipOwnLineForEcho) {
           const own = await this.prepareSegmentReference(request, 1_200_000);
           if (own) selected.push(own);
         }
