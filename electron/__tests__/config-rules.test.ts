@@ -55,6 +55,18 @@ test('fills missing settings and preserves valid booleans and reference modes', 
   });
 });
 
+test('normalizes allowed, missing, and invalid overlap separation settings', (t) => {
+  let mode: unknown;
+  t.mock.method(ConfigService, 'get', () => ({ speaker: { overlapSeparation: mode } }));
+  assert.equal(ConfigService.getStudioSettings().speaker.overlapSeparation, 'off');
+  mode = 'mossformer2';
+  assert.equal(ConfigService.getStudioSettings().speaker.overlapSeparation, 'mossformer2');
+  mode = 'off';
+  assert.equal(ConfigService.getStudioSettings().speaker.overlapSeparation, 'off');
+  mode = 'unknown';
+  assert.equal(ConfigService.getStudioSettings().speaker.overlapSeparation, 'off');
+});
+
 test('defaults invalid booleans and modes and clamps legacy numeric settings', (t) => {
   t.mock.method(ConfigService, 'get', () => ({
     diarization: { includeSpeakerReason: 'false' },

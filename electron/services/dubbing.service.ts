@@ -2,6 +2,7 @@ import { ipcMain, type WebContents } from 'electron';
 import { AudioMixService } from '../modules/dubbing/audio-mix.service';
 import { DiarizationService } from '../modules/dubbing/diarization.service';
 import { DubbingContext } from '../modules/dubbing/dubbing-context';
+import { OverlapSeparationService } from '../modules/dubbing/overlap-separation.service';
 import type {
   AnalyzeCharactersRequest,
   EstimateStudioActionRequest,
@@ -48,13 +49,16 @@ export class DubbingService {
     this.ctx = new DubbingContext(webContents, seriesBrainService);
     const uvr = new UvrVocalService(this.ctx);
     const ttsReference = new TtsReferenceService(this.ctx);
+    const overlapSeparation = new OverlapSeparationService(this.ctx);
 
     this.uvr = uvr;
     this.diarization = new DiarizationService(this.ctx, {
+      overlapSeparation,
       findCachedUvrVocalPath: uvr.findCachedUvrVocalPath.bind(uvr)
     });
     this.translation = new TranslationService(this.ctx, uvr);
     this.audioMix = new AudioMixService(this.ctx, {
+      overlapSeparation,
       findCachedUvrVocalPath: uvr.findCachedUvrVocalPath.bind(uvr),
       extractWaveform: uvr.extractWaveform.bind(uvr),
       computeSpeechThreshold: uvr.computeSpeechThreshold.bind(uvr),

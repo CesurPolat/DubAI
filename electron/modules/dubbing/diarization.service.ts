@@ -3,7 +3,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { EnergyHint, SeriesCastHint } from '../ai/ai.types';
-import { ConfigService, type VoiceprintScope } from '../../services/config.service';
+import { ConfigService, type StudioSettings, type VoiceprintScope } from '../../services/config.service';
 import type { AnalyzedLineResult, CharacterProfile } from '../../services/gpt.service';
 import type { LlmTraceRagInfo } from '../../services/llm-trace.service';
 import type { EpisodeSharedContext } from '../../services/series-brain.service';
@@ -16,6 +16,11 @@ import type {
 import { FEMALE_VOICE_SET, MALE_VOICE_SET } from '../../services/voice-catalog';
 import { FULL_WIKI_CHAPTER_CONFIDENCE } from '../series-brain/episode-context.service';
 import type { DubbingContext } from './dubbing-context';
+import {
+  findOverlappingSegmentGroups,
+  type OverlapSeparationService,
+  type SeparatedSegmentClip
+} from './overlap-separation.service';
 import type {
   AnalyzeCharactersRequest,
   VoiceVectorCluster,
@@ -25,7 +30,16 @@ import type {
 } from './dubbing.types';
 
 export interface DiarizationDeps {
+  overlapSeparation: OverlapSeparationService;
   findCachedUvrVocalPath: (projectId: string) => string | null;
+}
+
+function canCacheVoiceVectors(
+  segments: VoiceVectorRequest['segments'],
+  clips?: ReadonlyMap<string, SeparatedSegmentClip>
+): boolean {
+  return !clips || findOverlappingSegmentGroups(segments).every((group) =>
+    group.segmentIds.every((id) => clips.has(id)));
 }
 
 interface Voiceprint {
@@ -564,12 +578,14 @@ export class DiarizationService {
   }
 
   private voiceVectorVoiceprintKey(
-    req: { projectId?: string; seriesId?: string },
-    options: EpisodeVoiceprintOptions
+    req: { projectId?: string; seriesId?: string; segments: VoiceVectorRequest['segments'] },
+    options: EpisodeVoiceprintOptions,
+    mode: StudioSettings['speaker']['overlapSeparation']
   ): string {
     const { scope, episodeCharacters, seriesCast } = options;
     return JSON.stringify([
-      scope, req.seriesId, req.projectId,
+      scope, req.seriesId, req.projectId, mode,
+      mode === 'mossformer2' ? req.segments.map((s) => [s.id, s.start, s.end, s.speaker]) : null,
       episodeCharacters?.map((c) => c.name),
       seriesCast?.map((c) => [c.name, c.aliases])
     ]);
@@ -734,7 +750,7 @@ export class DiarizationService {
       valid,
       distanceThreshold,
       audioSource,
-      this.voiceVectorVoiceprintKey(req, voiceprintOptions)
+      this.voiceVectorVoiceprintKey(req, voiceprintOptions, studio.speaker.overlapSeparation)
     );
     if (!req.forceRefresh && cachePath && fs.existsSync(cachePath)) {
       try {
@@ -756,6 +772,12 @@ export class DiarizationService {
           : null;
       const diarizationAudioPath =
         uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
+      const separatedClips = studio.speaker.overlapSeparation === 'mossformer2' && req.projectId
+        ? await this.deps.overlapSeparation.separateOverlappingSegments({
+            projectId: req.projectId, audioPath: diarizationAudioPath, segments: valid, signal,
+            onProgress: (label) => this.ctx.emitProgress('vectors', label, 15)
+          })
+        : undefined;
       this.ctx.emitProgress(
         'vectors',
         uvrVocalPath
@@ -770,7 +792,8 @@ export class DiarizationService {
         distanceThreshold,
         req.seriesId,
         req.projectId,
-        voiceprintOptions
+        voiceprintOptions,
+        separatedClips
       );
       if (signal.aborted) {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
@@ -781,7 +804,7 @@ export class DiarizationService {
         );
       }
       const result = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
-      if (cachePath) {
+      if (cachePath && canCacheVoiceVectors(valid, separatedClips)) {
         try {
           fs.writeFileSync(cachePath, JSON.stringify(result), 'utf-8');
         } catch {
@@ -802,7 +825,8 @@ export class DiarizationService {
     distanceThreshold = 0.5,
     seriesId?: string,
     projectId?: string,
-    voiceprintOptions: EpisodeVoiceprintOptions = { scope: 'project' }
+    voiceprintOptions: EpisodeVoiceprintOptions = { scope: 'project' },
+    separatedClips?: ReadonlyMap<string, SeparatedSegmentClip>
   ): Promise<{
     segments: Record<
       string,
@@ -836,6 +860,7 @@ export class DiarizationService {
       matchScore: number | null;
     }>;
   } | null> {
+    if (signal?.aborted) return null;
     const modelsDir = this.ctx.getSpeakerModelsDir();
     const scriptPath = path.join(modelsDir, 'speaker_embed.py');
     const modelPath = path.join(modelsDir, 'voxceleb_CAM++.onnx');
@@ -851,7 +876,8 @@ export class DiarizationService {
       new Promise<string | null>((resolve) => {
         const child = spawn(pyCmd, [scriptPath], {
           stdio: ['pipe', 'pipe', 'pipe'],
-          windowsHide: true
+          windowsHide: true,
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
         });
         this.ctx.activeChildProcess = child;
 
@@ -883,7 +909,13 @@ export class DiarizationService {
               modelPath,
               voiceprints,
               distanceThreshold,
-              segments: segments.map((s) => ({ id: s.id, start: s.start, end: s.end }))
+              segments: segments.map(({ id, start, end }) => {
+                const clip = separatedClips?.get(id);
+                return {
+                  id, start, end,
+                  ...(clip && { audioPath: clip.clipPath, audioStart: clip.start, audioEnd: clip.end })
+                };
+              })
             })
           );
           child.stdin.end();
@@ -892,7 +924,7 @@ export class DiarizationService {
         }
       });
 
-    const raw = (await runWithPython('py')) || (await runWithPython('python'));
+    const raw = (await runWithPython('py')) || (!signal?.aborted && await runWithPython('python'));
     if (!raw) return null;
 
     try {
@@ -1117,6 +1149,12 @@ export class DiarizationService {
         const diarizationAudioPath =
           uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
         if (camMode !== 'off') {
+          const separatedClips = studio.speaker.overlapSeparation === 'mossformer2' && req.projectId
+            ? await this.deps.overlapSeparation.separateOverlappingSegments({
+                projectId: req.projectId, audioPath: diarizationAudioPath, segments: valid, signal,
+                onProgress: (label) => this.ctx.emitProgress('analyze', label, 4)
+              })
+            : undefined;
           this.ctx.emitProgress(
             'analyze',
             uvrVocalPath
@@ -1131,7 +1169,8 @@ export class DiarizationService {
             studio.speaker.distanceThreshold,
             req.seriesId,
             req.projectId,
-            voiceprintOptions
+            voiceprintOptions,
+            separatedClips
           );
           if (diarization) {
             const vecCachePath = this.getVoiceVectorCachePath(
@@ -1139,9 +1178,9 @@ export class DiarizationService {
               valid,
               studio.speaker.distanceThreshold,
               audioSource,
-              this.voiceVectorVoiceprintKey(req, voiceprintOptions)
+              this.voiceVectorVoiceprintKey(req, voiceprintOptions, studio.speaker.overlapSeparation)
             );
-            if (vecCachePath) {
+            if (vecCachePath && canCacheVoiceVectors(valid, separatedClips)) {
               try {
                 const vecMap = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
                 fs.writeFileSync(vecCachePath, JSON.stringify(vecMap), 'utf-8');

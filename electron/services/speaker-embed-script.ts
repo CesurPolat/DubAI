@@ -195,7 +195,7 @@ def main() -> None:
 
     wav = decode_audio_16k(audio_path)
     sr = 16000
-    total_samples = len(wav)
+    decoded_clips = {audio_path: wav}
 
     seg_embs = []
     seg_valid_ids = []
@@ -204,9 +204,22 @@ def main() -> None:
 
     for seg in segments:
         sid = seg["id"]
-        s_idx = max(0, int(float(seg["start"]) * sr))
-        e_idx = min(total_samples, int(float(seg["end"]) * sr))
-        chunk = wav[s_idx:e_idx]
+        source, start, end = wav, seg["start"], seg["end"]
+        clip_path = seg.get("audioPath")
+        if clip_path and os.path.exists(clip_path):
+            if clip_path not in decoded_clips:
+                try:
+                    decoded_clips[clip_path] = decode_audio_16k(clip_path)
+                except (OSError, RuntimeError):
+                    decoded_clips[clip_path] = None
+            clip = decoded_clips[clip_path]
+            if clip is not None and clip.size:
+                source = clip
+                start = seg.get("audioStart", start)
+                end = seg.get("audioEnd", end)
+        s_idx = max(0, int(float(start) * sr))
+        e_idx = min(len(source), int(float(end) * sr))
+        chunk = source[s_idx:e_idx]
         if len(chunk) < int(0.25 * sr):
             seg_pitches[sid] = 0.0
             continue

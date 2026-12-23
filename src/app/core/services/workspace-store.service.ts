@@ -879,7 +879,10 @@ export class WorkspaceStoreService {
         seriesId: project.seriesId || undefined,
         episodeKey: project.episodeKey,
         sourceFilePath: media.localFilePath,
-        segments: project.segments.map((s) => ({ id: s.id, start: s.start, end: s.end })),
+        segments: project.segments.map((s) => ({
+          id: s.id, start: s.start, end: s.end,
+          speaker: s.status === 'draft' && s.speaker === 'Konuşmacı 1' ? undefined : s.speaker
+        })),
         distanceThreshold: this.voiceVectorThreshold(),
         forceRefresh
       });
@@ -1320,6 +1323,7 @@ export class WorkspaceStoreService {
           id: s.id,
           start: s.start,
           end: s.end,
+          speaker: s.status === 'draft' && s.speaker === 'Konuşmacı 1' ? undefined : s.speaker,
           text: s.originalText.trim() || s.translatedText.trim(),
           originalText: s.originalText.trim()
         }))

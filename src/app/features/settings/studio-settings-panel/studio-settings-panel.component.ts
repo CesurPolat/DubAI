@@ -29,6 +29,7 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   speaker: {
     camMode: 'full',
     voiceprintScope: 'project',
+    overlapSeparation: 'off',
     audioSource: 'uvr-vocal',
     distanceThreshold: 0.5,
     autoDuckOverlap: true,
@@ -113,6 +114,10 @@ export class StudioSettingsPanelComponent implements OnInit {
   readonly errorFeedback = output<string>();
 
   readonly tabs = STUDIO_TABS;
+  readonly overlapSeparationOptions = [
+    { id: 'off', label: 'Kapalı' },
+    { id: 'mossformer2', label: 'MossFormer2 (16kHz)' }
+  ] as const;
   readonly activeTab = signal<StudioSettingsSection>('uvr');
   readonly advancedOpen = signal<boolean>(false);
   readonly isLoading = signal<boolean>(true);

@@ -261,6 +261,29 @@
             </div>
           </div>
 
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-medium text-slate-100">Çakışan Konuşmacı Ayrıştırma</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">SRT'de ≥0.25 sn üst üste konuşan 2 kişili satırlarda ClearerVoice-Studio (MossFormer2_SS_16K) ile sesleri ayırarak CAM++ ve TTS klonlama referansını temizler. Paket kurulu değilse sessizce atlanır.</div>
+            </div>
+            <div role="group" aria-label="Çakışan Konuşmacı Ayrıştırma" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              @for (mode of overlapSeparationOptions; track mode.id) {
+                <button
+                  type="button"
+                  [disabled]="isSaving()"
+                  [attr.aria-pressed]="settings().speaker.overlapSeparation === mode.id"
+                  (click)="updateField('speaker', 'overlapSeparation', mode.id, 'Çakışan konuşmacı ayrıştırma')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                  [ngClass]="settings().speaker.overlapSeparation === mode.id
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                >
+                  {{ mode.label }}
+                </button>
+              }
+            </div>
+          </div>
+
           <!-- voiceprintScope -->
           <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
             <div>

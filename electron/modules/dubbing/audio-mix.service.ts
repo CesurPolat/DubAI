@@ -7,6 +7,7 @@ import { ConfigService, type StudioSettings } from '../../services/config.servic
 import type { TtsOptions, TtsReferenceEntry, TtsSynthesisResult, TtsWordTiming } from '../ai/ai.types';
 import { readTtsWordTimings, writeTtsWordTimings } from '../ai/tts-client.service';
 import type { DubbingContext } from './dubbing-context';
+import type { OverlapSeparationService } from './overlap-separation.service';
 import { passesContinuityDriftGuard, type CleanDubReference, type TtsReferenceService } from './tts-reference.service';
 import {
   PersistentCamVoiceWorker,
@@ -27,6 +28,7 @@ import {
 } from './dubbing.types';
 
 export interface AudioMixDeps {
+  overlapSeparation: OverlapSeparationService;
   findCachedUvrVocalPath: (projectId: string) => string | null;
   extractWaveform: (filePath: string, maxSamples?: number, timelineSec?: number) => Promise<number[]>;
   computeSpeechThreshold: (peaks: number[]) => number;
@@ -40,18 +42,7 @@ export interface AudioMixDeps {
     snappedCount: number;
     deltasById: Map<string, { snappedStartDelta?: number; snappedEndDelta?: number }>;
   };
-  prepareSpeakerReferenceClips: (
-    projectId: string,
-    sourceFilePath: string | undefined,
-    segments: Array<{
-      start: number;
-      end: number;
-      speaker?: string;
-      originalText?: string;
-      translatedText: string;
-    }>,
-    maxRefsPerSpeaker: number
-  ) => Promise<Map<string, string[]>>;
+  prepareSpeakerReferenceClips: TtsReferenceService['prepareSpeakerReferenceClips'];
   resolveSegmentReferences: TtsReferenceService['resolveSegmentReferences'];
   inspectMedia: (filePath: string) => Promise<MediaProbeResult>;
 }
@@ -519,13 +510,20 @@ export class AudioMixService {
     const effectiveMaxRefs = refCap.supportsAudioReference
       ? Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount)
       : 0;
+    const separatedSegmentClips = effectiveMaxRefs > 0 && refSourcePath && studio.speaker.overlapSeparation === 'mossformer2'
+      ? await this.deps.overlapSeparation.separateOverlappingSegments({
+          projectId: req.projectId, audioPath: refSourcePath, segments: req.segments, signal,
+          onProgress: (label) => this.ctx.emitProgress('dub', label, 2)
+        })
+      : undefined;
     const speakerRefMap =
-      effectiveMaxRefs > 0
+      effectiveMaxRefs > 0 && !signal.aborted
         ? await this.deps.prepareSpeakerReferenceClips(
             req.projectId,
             refSourcePath,
             req.segments,
-            effectiveMaxRefs
+            effectiveMaxRefs,
+            separatedSegmentClips
           )
         : new Map<string, string[]>();
     const continuityMode = studio.dubbing.ttsRefMode === 'continuity-3ref';
@@ -626,7 +624,7 @@ export class AudioMixService {
           const speakerKey = (grp.speaker || 'konuşmacı 1').trim().toLowerCase();
           const refResult = await this.deps.resolveSegmentReferences({
             projectId: req.projectId, sourceFilePath: refSourcePath, timeline: req.segments,
-            group: grp, speakerKey, fixedRefs: speakerRefMap.get(speakerKey) || [],
+            group: grp, speakerKey, fixedRefs: speakerRefMap.get(speakerKey) || [], separatedSegmentClips,
             previousDub: lastCleanTrDubRef.get(speakerKey), maxRefs: effectiveMaxRefs,
             settings: studio.dubbing, forceInstructions: forceInst
           });
@@ -984,13 +982,20 @@ export class AudioMixService {
     const effectiveMaxRefs = refCap.supportsAudioReference
       ? Math.min(refCap.maxAudioReferences, studio.dubbing.ttsRefClipCount)
       : 0;
+    const separatedSegmentClips = effectiveMaxRefs > 0 && refSourcePath && studio.speaker.overlapSeparation === 'mossformer2'
+      ? await this.deps.overlapSeparation.separateOverlappingSegments({
+          projectId: req.projectId, audioPath: refSourcePath, segments: req.segments, signal,
+          onProgress: (label) => this.ctx.emitProgress('dub', label, 2)
+        })
+      : undefined;
     const speakerRefMap =
-      effectiveMaxRefs > 0
+      effectiveMaxRefs > 0 && !signal.aborted
         ? await this.deps.prepareSpeakerReferenceClips(
             req.projectId,
             refSourcePath,
             req.segments,
-            effectiveMaxRefs
+            effectiveMaxRefs,
+            separatedSegmentClips
           )
         : new Map<string, string[]>();
     const forceRegenerate = req.forceRegenerate !== false;
@@ -1047,7 +1052,7 @@ export class AudioMixService {
         const refResult = await this.deps.resolveSegmentReferences({
           projectId: req.projectId, sourceFilePath: refSourcePath, timeline: req.segments,
           group: { segmentIds: [seg.id], start: seg.start, end: seg.end },
-          speakerKey, fixedRefs: speakerRefMap.get(speakerKey) || [],
+          speakerKey, fixedRefs: speakerRefMap.get(speakerKey) || [], separatedSegmentClips,
           previousDub: lastCleanTrDubRef.get(speakerKey), maxRefs: effectiveMaxRefs,
           settings: studio.dubbing, forceInstructions: forceInst
         });

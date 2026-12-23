@@ -4,6 +4,7 @@ import * as path from 'path';
 import type { TtsReferenceEntry } from '../ai/ai.types';
 import { ConfigService, type StudioSettings } from '../../services/config.service';
 import type { DubbingContext } from './dubbing-context';
+import type { SeparatedSegmentClip } from './overlap-separation.service';
 import { execFilePromise, isKeepOriginalText, type SynthesizeDubRequest } from './dubbing.types';
 
 const REF_LOUDNESS_FILTER = 'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11';
@@ -18,6 +19,7 @@ export interface CleanDubReference {
 interface SegmentReferenceRequest {
   projectId: string;
   sourceFilePath?: string;
+  separatedSegmentClips?: ReadonlyMap<string, SeparatedSegmentClip>;
   timeline: SynthesizeDubRequest['segments'];
   group: { segmentIds: string[]; start: number; end: number };
   speakerKey: string;
@@ -190,10 +192,13 @@ export class TtsReferenceService {
   }
 
   private async prepareSegmentReference(
-    { projectId, sourceFilePath, timeline, group, settings }: SegmentReferenceRequest,
+    { projectId, sourceFilePath, timeline, group, settings, separatedSegmentClips }: SegmentReferenceRequest,
     minDurationUs: number
   ): Promise<CleanDubReference | undefined> {
-    if (!sourceFilePath || !fs.existsSync(sourceFilePath)) return undefined;
+    const separated = group.segmentIds.length === 1 ? separatedSegmentClips?.get(group.segmentIds[0]) : undefined;
+    const clip = separated && fs.existsSync(separated.clipPath) ? separated : undefined;
+    const inputPath = clip?.clipPath ?? sourceFilePath;
+    if (!inputPath || !fs.existsSync(inputPath)) return undefined;
 
     const memberIds = new Set(group.segmentIds);
     const members = timeline.filter((seg) => memberIds.has(seg.id)).sort((a, b) => a.start - b.start);
@@ -204,18 +209,21 @@ export class TtsReferenceService {
     const lastEnd = Math.max(...members.map((seg) => seg.end));
     let start = Math.max(0, group.start, firstStart);
     let end = Math.min(group.end, lastEnd);
-    for (const seg of timeline) {
-      if (memberIds.has(seg.id) || !Number.isFinite(seg.start) ||
-          !Number.isFinite(seg.end) || seg.end <= seg.start) continue;
-      if (seg.start <= firstStart) start = Math.max(start, seg.end);
-      else end = Math.min(end, seg.start);
+    if (!clip) {
+      for (const seg of timeline) {
+        if (memberIds.has(seg.id) || !Number.isFinite(seg.start) ||
+            !Number.isFinite(seg.end) || seg.end <= seg.start) continue;
+        if (seg.start <= firstStart) start = Math.max(start, seg.end);
+        else end = Math.min(end, seg.start);
+      }
     }
-    const startUs = Math.ceil(start * 1_000_000);
-    const durationUs = Math.floor(end * 1_000_000) - startUs;
+    const startUs = clip ? Math.round(Math.max(0, clip.start) * 1_000_000) : Math.ceil(start * 1_000_000);
+    const endUs = clip ? Math.round(clip.end * 1_000_000) : Math.floor(end * 1_000_000);
+    const durationUs = endUs - startUs;
     if (!Number.isFinite(durationUs) || durationUs < minDurationUs) return undefined;
 
     const originalTexts = members.map((seg) => seg.originalText?.trim());
-    const text = settings.sendRefTranscriptText && start === firstStart && end === lastEnd &&
+    const text = settings.sendRefTranscriptText && (clip || (start === firstStart && end === lastEnd)) &&
       originalTexts.every(Boolean) ? originalTexts.join(' ').replace(/\s+/g, ' ') : '';
     const minMeanDb = Math.max(-31, settings.refMinVolumeDb);
     const refsDir = this.ctx.getProjectSubDir(projectId, 'refs');
@@ -223,9 +231,9 @@ export class TtsReferenceService {
     const raw = path.join(refsDir, `tmp_seg_raw_${tempId}.wav`);
     const normalized = path.join(refsDir, `tmp_seg_norm_${tempId}.wav`);
     try {
-      const sourceStat = fs.statSync(sourceFilePath);
+      const sourceStat = fs.statSync(inputPath);
       const hash = crypto.createHash('sha256').update(JSON.stringify([
-        'segment-v1', sourceFilePath, sourceStat.size, sourceStat.mtimeMs, startUs, durationUs,
+        'segment-v1', inputPath, sourceStat.size, sourceStat.mtimeMs, startUs, durationUs,
         minDurationUs, minMeanDb, settings.normalizeRefLufs
       ])).digest('hex').slice(0, 24);
       const clipPath = path.join(refsDir, `seg_${hash}.wav`);
@@ -233,7 +241,7 @@ export class TtsReferenceService {
 
       const pcmArgs = ['-ar', '24000', '-ac', '1', '-c:a', 'pcm_s16le'];
       await execFilePromise('ffmpeg', [
-        '-y', '-ss', (startUs / 1_000_000).toFixed(6), '-i', sourceFilePath,
+        '-y', '-ss', (startUs / 1_000_000).toFixed(6), '-i', inputPath,
         '-t', (durationUs / 1_000_000).toFixed(6), '-map', '0:a:0', '-vn', ...pcmArgs, raw
       ]);
       const actualDuration = await this.ctx.probeAudioDuration(raw);
@@ -258,44 +266,60 @@ export class TtsReferenceService {
   public async prepareSpeakerReferenceClips(
     projectId: string,
     sourceFilePath: string | undefined,
-    segments: Array<{ start: number; end: number; speaker?: string; originalText?: string; translatedText: string }>,
-    maxRefsPerSpeaker: number
+    segments: Array<{ id?: string; start: number; end: number; speaker?: string; originalText?: string; translatedText: string }>,
+    maxRefsPerSpeaker: number,
+    separatedSegmentClips?: ReadonlyMap<string, SeparatedSegmentClip>
   ): Promise<Map<string, string[]>> {
     const result = new Map<string, string[]>();
-    if (!sourceFilePath || !fs.existsSync(sourceFilePath) || maxRefsPerSpeaker <= 0) {
+    const originalPath = sourceFilePath && fs.existsSync(sourceFilePath) ? sourceFilePath : undefined;
+    if (maxRefsPerSpeaker <= 0 || (!originalPath && !separatedSegmentClips?.size)) {
       return result;
     }
 
     const MIN_REF_US = 1_200_000;
     const MIN_SHORT_REF_US = 800_000;
     const refsDir = this.ctx.getProjectSubDir(projectId, 'refs');
-    const bySpeaker = new Map<string, Array<{ startUs: number; durationUs: number; score: number }>>();
+    const bySpeaker = new Map<string, Array<{
+      inputPath: string; startUs: number; durationUs: number; timelineStartUs: number; score: number;
+    }>>();
     const timeline = segments
       .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start)
       .sort((a, b) => a.start - b.start || a.end - b.end);
     let previousEnd = 0;
     for (const [index, seg] of timeline.entries()) {
-      const startUs = Math.ceil(Math.max(0, seg.start, previousEnd) * 1_000_000);
+      let startUs = Math.ceil(Math.max(0, seg.start, previousEnd) * 1_000_000);
       const endUs = Math.floor(Math.min(seg.end, timeline[index + 1]?.start ?? seg.end) * 1_000_000);
       previousEnd = Math.max(previousEnd, seg.end);
-      const durationUs = Math.min(9_000_000, endUs - startUs);
-      if (durationUs < MIN_SHORT_REF_US || isKeepOriginalText(seg.translatedText)) continue;
+      let durationUs = Math.min(9_000_000, endUs - startUs);
+      let inputPath = originalPath;
+      let timelineStartUs = startUs;
+      if (durationUs < MIN_REF_US || !inputPath) {
+        const clip = seg.id ? separatedSegmentClips?.get(seg.id) : undefined;
+        if (clip && fs.existsSync(clip.clipPath)) {
+          const separatedStartUs = Math.round(Math.max(0, clip.start) * 1_000_000);
+          const separatedDurationUs = Math.min(9_000_000, Math.round(clip.end * 1_000_000) - separatedStartUs);
+          if (separatedDurationUs >= MIN_SHORT_REF_US) {
+            inputPath = clip.clipPath;
+            startUs = separatedStartUs;
+            durationUs = separatedDurationUs;
+            timelineStartUs = Math.round(seg.start * 1_000_000);
+          }
+        }
+      }
+      if (!inputPath || durationUs < MIN_SHORT_REF_US || isKeepOriginalText(seg.translatedText)) continue;
 
       const key = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
       const arr = bySpeaker.get(key) || [];
       const idealDist = Math.abs(durationUs / 1_000_000 - 5.5);
       const textLen = (seg.originalText || seg.translatedText || '').trim().length;
-      arr.push({ startUs, durationUs, score: 10 - idealDist + Math.min(textLen / 40, 2) });
+      arr.push({ inputPath, startUs, durationUs, timelineStartUs, score: 10 - idealDist + Math.min(textLen / 40, 2) });
       bySpeaker.set(key, arr);
     }
 
     const dubSettings = ConfigService.getStudioSettings().dubbing;
     const MIN_CLEAN_MEAN_DB = dubSettings.refMinVolumeDb;
     const normalizeRefLufs = dubSettings.normalizeRefLufs;
-    const sourceStat = fs.statSync(sourceFilePath);
-    const sourceSignature = JSON.stringify([
-      'v3', sourceFilePath, sourceStat.size, sourceStat.mtimeMs, normalizeRefLufs, MIN_CLEAN_MEAN_DB
-    ]);
+    const sourceSignatures = new Map<string, string>();
 
     for (const [speakerKey, segs] of bySpeaker.entries()) {
       const preferred = segs.filter((s) => s.durationUs >= MIN_REF_US).sort((a, b) => b.score - a.score);
@@ -306,10 +330,21 @@ export class TtsReferenceService {
       const chosenStarts: number[] = [];
 
       const preferredAttempts = Math.max(maxRefsPerSpeaker * 4, 8);
-      for (const [attempt, { startUs, durationUs }] of [...preferred, ...shorter].entries()) {
+      for (const [attempt, { inputPath, startUs, durationUs, timelineStartUs }] of [...preferred, ...shorter].entries()) {
         if (clipPaths.length >= maxRefsPerSpeaker) break;
         if (clipPaths.length > 0 && (attempt >= preferredAttempts || durationUs < MIN_REF_US)) break;
-        if (chosenStarts.some((start) => Math.abs(start - startUs) < 5_000_000)) continue;
+        if (chosenStarts.some((start) => Math.abs(start - timelineStartUs) < 5_000_000)) continue;
+
+        let sourceSignature = sourceSignatures.get(inputPath);
+        if (!sourceSignature) {
+          try {
+            const stat = fs.statSync(inputPath);
+            sourceSignature = JSON.stringify(['v3', inputPath, stat.size, stat.mtimeMs, normalizeRefLufs, MIN_CLEAN_MEAN_DB]);
+            sourceSignatures.set(inputPath, sourceSignature);
+          } catch {
+            continue;
+          }
+        }
 
         // 24 kHz, 16-bit mono PCM, plus the minimum WAV header.
         const minWavBytes = (durationUs >= MIN_REF_US ? MIN_REF_US : MIN_SHORT_REF_US) * 48_000 / 1_000_000 + 44;
@@ -322,7 +357,7 @@ export class TtsReferenceService {
 
         if (fs.existsSync(outWav) && fs.statSync(outWav).size >= minWavBytes) {
           clipPaths.push(outWav);
-          chosenStarts.push(startUs);
+          chosenStarts.push(timelineStartUs);
           continue;
         }
 
@@ -336,7 +371,7 @@ export class TtsReferenceService {
               '-ss',
               (startUs / 1_000_000).toFixed(6),
               '-i',
-              sourceFilePath,
+              inputPath,
               '-t',
               (durationUs / 1_000_000).toFixed(6),
               '-map',
@@ -405,7 +440,7 @@ export class TtsReferenceService {
         }
 
         clipPaths.push(outWav);
-        chosenStarts.push(startUs);
+        chosenStarts.push(timelineStartUs);
       }
 
       if (clipPaths.length > 0) {

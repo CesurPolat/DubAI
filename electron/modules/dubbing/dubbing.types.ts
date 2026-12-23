@@ -63,7 +63,7 @@ export interface AnalyzeCharactersRequest {
   seriesId?: string;
   episodeKey?: string;
   volumeTag?: string;
-  segments: Array<{ id: string; text: string; originalText?: string; start: number; end: number }>;
+  segments: Array<{ id: string; text: string; originalText?: string; start: number; end: number; speaker?: string }>;
 }
 
 export interface TranslateRequest {
@@ -270,7 +270,7 @@ export interface VoiceVectorRequest {
   seriesId?: string;
   episodeKey?: string;
   sourceFilePath: string;
-  segments: Array<{ id: string; start: number; end: number }>;
+  segments: Array<{ id: string; start: number; end: number; speaker?: string }>;
   distanceThreshold?: number;
   forceRefresh?: boolean;
 }

@@ -373,6 +373,7 @@ export class ElectronBridgeService {
       speaker: {
         camMode: 'full',
         voiceprintScope: 'project',
+        overlapSeparation: 'off',
         audioSource: 'uvr-vocal',
         distanceThreshold: 0.5,
         autoDuckOverlap: true,
