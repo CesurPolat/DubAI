@@ -87,6 +87,10 @@ export class SettingsPageComponent implements OnInit {
     ...model,
     badge: UVR_RECOMMENDATION_BADGES[model.id]
   }));
+  readonly activeUvrModelLabel = computed(() => {
+    const model = this.config()?.uvrModel;
+    return this.uvrModels.find((option) => option.id === model)?.label || model || '—';
+  });
   readonly liveLlmModels = signal<OpenRouterLlmModelInfo[]>([]);
   readonly isLoadingLlms = signal<boolean>(false);
   readonly activeLlmPickerTarget = signal<'default' | LlmTaskKey | null>(null);

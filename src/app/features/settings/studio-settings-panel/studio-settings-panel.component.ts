@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, output, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { STUDIO_PRESETS, detectStudioPreset, type StudioPresetId } from '../../../../../shared/studio-presets';
 import {
@@ -125,6 +125,10 @@ export class StudioSettingsPanelComponent implements OnInit {
     { id: 'off', label: 'Kapalı' },
     { id: 'mossformer2', label: 'MossFormer2 (16kHz)' }
   ] as const;
+  readonly uvrModel = input<string>();
+  readonly uvrModels = input<readonly { id: string; label: string; badge?: string }[]>([]);
+  readonly uvrModelChange = output<string>();
+
   readonly activeTab = signal<StudioSettingsSection>('uvr');
   readonly advancedOpen = signal<boolean>(false);
   readonly isLoading = signal<boolean>(true);

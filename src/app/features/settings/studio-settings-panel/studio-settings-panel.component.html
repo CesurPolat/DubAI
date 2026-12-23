@@ -10,9 +10,6 @@
           </span>
         }
       </div>
-      <p class="text-xs text-slate-400 mt-0.5">
-        UVR/SRT hizalama, LN/RAG bağlam bütçesi, CAM++ konuşmacı ayırma, çeviri hızı ve TTS miks ayarları.
-      </p>
     </div>
 
     <button
@@ -77,97 +74,53 @@
 
   <!-- Active Tab Content -->
   <div class="rounded-xl bg-black/30 border border-white/[0.06] p-4 space-y-4">
-    <!-- Temel Ayarlar -->
-    <div class="space-y-3">
-      <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-        Temel Ayarlar
-      </div>
-
-      <!-- TAB 1: UVR & SRT -->
-      @if (activeTab() === 'uvr') {
-        <div class="space-y-3">
-          <!-- autoVocalSnap -->
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">1 UVR sonrası otomatik vokal SRT hizalama</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Vokal kanalı ayrıştırıldığında altyazı sınırlarını ses enerjisine göre otomatik sıkılaştırır.</div>
-            </div>
-            <button
-              (click)="updateField('uvr', 'autoVocalSnap', !settings().uvr.autoVocalSnap, 'Otomatik vokal SRT hizalama')"
-              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-              [ngClass]="settings().uvr.autoVocalSnap
-                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-            >
-              {{ settings().uvr.autoVocalSnap ? 'Açık' : 'Kapalı' }}
-            </button>
-          </div>
-
-          <!-- mode -->
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Hizalama Modu</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Seçici yalnızca taşan/uzun segmentleri düzeltir; Tam tüm segmentleri yeniden hizalar.</div>
-            </div>
-            <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
-              @for (opt of [
-                { id: 'selective', label: 'Seçici' },
-                { id: 'full', label: 'Tam' }
-              ]; track opt.id) {
-                <button
-                  (click)="updateField('uvr', 'mode', $any(opt.id), 'UVR hizalama modu')"
-                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
-                  [ngClass]="settings().uvr.mode === opt.id
-                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
-                >
-                  {{ opt.label }}
-                </button>
-              }
-            </div>
-          </div>
-
-          <!-- karaokePass + karaokeModel -->
-          <div class="rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5 space-y-2.5">
-            <div class="flex items-center justify-between gap-3">
-              <div>
-                <div class="text-xs font-medium text-slate-100">2. Pas Arka Vokal Kurtarma (Karaoke)</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Vokal kanalına kaçan kalabalık kahkahası, arka uğultu ve şarkı armonilerini ayırıp arka plana geri ekler; ön diyaloğu temizler.</div>
+    @if (activeTab() === 'uvr') {
+      <div class="space-y-4">
+        <section class="space-y-1.5">
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Vokal Ayırma</h3>
+          <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+            @if (uvrModels().length) {
+              <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">Ana UVR Modeli</div>
+                  <div class="mt-0.5 text-[11px] text-slate-400">İlk ayırma geçişinde kullanılan modeli seçin.</div>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  @for (m of uvrModels(); track m.id) {
+                    <button
+                      type="button"
+                      (click)="uvrModelChange.emit(m.id)"
+                      [attr.aria-pressed]="uvrModel() === m.id"
+                      class="px-2.5 py-1 rounded-lg text-[11px] border transition cursor-pointer"
+                      [ngClass]="uvrModel() === m.id
+                        ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 font-medium'
+                        : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                    >
+                      {{ m.label }}
+                      @if (m.badge) {
+                        <span class="ml-1 whitespace-nowrap rounded bg-white/[0.06] px-1 text-[10px] text-slate-300">{{ m.badge }}</span>
+                      }
+                    </button>
+                  }
+                </div>
               </div>
-              <button
-                type="button"
-                aria-label="2. Pas Arka Vokal Kurtarma"
-                [attr.aria-pressed]="settings().uvr.karaokePass === 'on'"
-                [disabled]="isSaving()"
-                (click)="updateField('uvr', 'karaokePass', settings().uvr.karaokePass === 'on' ? 'off' : 'on', '2. pas arka vokal kurtarma')"
-                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-                [ngClass]="settings().uvr.karaokePass === 'on'
-                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-              >
-                {{ settings().uvr.karaokePass === 'on' ? 'Açık' : 'Kapalı' }}
-              </button>
-            </div>
+            }
 
-            <div
-              class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.06] transition"
-              [ngClass]="settings().uvr.karaokePass === 'on' ? '' : 'opacity-45 pointer-events-none'"
-            >
+            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-[11px] font-medium text-slate-200">Karaoke Modeli</div>
-                <div class="text-[11px] text-slate-400">Mel-Band RoFormer (GPU · yüksek kalite) veya UVR MDX-Net Karaoke 2 (hızlı · hafif).</div>
+                <div class="text-xs font-medium text-slate-100">UVR Ayırma Kapsamı</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Seçici mod yalnızca konuşma aralıklarını ayırarak OP/ED şarkılarını ve efektleri korur; Tam mod tüm videoyu işler.</div>
               </div>
-              <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (opt of [
-                  { id: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt', label: 'Mel-Band RoFormer (GPU)' },
-                  { id: 'UVR_MDXNET_KARA_2.onnx', label: 'UVR MDX-Net Karaoke 2' }
+                  { id: 'selective', label: 'Seçici (OP/ED Korur)' },
+                  { id: 'full', label: 'Tam Video' }
                 ]; track opt.id) {
                   <button
-                    type="button"
-                    [disabled]="settings().uvr.karaokePass !== 'on' || isSaving()"
-                    (click)="updateField('uvr', 'karaokeModel', $any(opt.id), 'Karaoke modeli')"
+                    [attr.aria-pressed]="settings().uvr.mode === opt.id"
+                    (click)="updateField('uvr', 'mode', $any(opt.id), 'UVR ayırma kapsamı')"
                     class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
-                    [ngClass]="settings().uvr.karaokeModel === opt.id
+                    [ngClass]="settings().uvr.mode === opt.id
                       ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
@@ -176,243 +129,308 @@
                 }
               </div>
             </div>
-          </div>
-        </div>
-      }
 
-      <!-- TAB 2: LN & RAG -->
-      @if (activeTab() === 'rag') {
-        <div class="space-y-3">
-          <!-- contextMode -->
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
             <div>
-              <div class="text-xs font-medium text-slate-100">Bağlam Modu</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Çeviri ve analizde seri hafızası (Wiki + Light Novel RAG) kullanım stratejisi.</div>
-            </div>
-            <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
-              @for (opt of [
-                { id: 'auto', label: 'Otomatik (Wiki+RAG)' },
-                { id: 'classic', label: 'Klasik Pencere' },
-                { id: 'off', label: 'Kapalı' }
-              ]; track opt.id) {
+              <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                <div>
+                  <div class="text-xs font-medium text-slate-100">2. Pas Karaoke</div>
+                  <div class="text-[11px] text-slate-400 mt-0.5">Vokal kanalında kalan arka sesleri yeniden arka plana taşır.</div>
+                </div>
                 <button
-                  (click)="updateField('rag', 'contextMode', $any(opt.id), 'Bağlam modu')"
-                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
-                  [ngClass]="settings().rag.contextMode === opt.id
-                    ? 'bg-violet-500/20 text-violet-200 border border-violet-400/40'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                  type="button"
+                  aria-label="2. Pas Arka Vokal Kurtarma"
+                  [attr.aria-pressed]="settings().uvr.karaokePass === 'on'"
+                  [disabled]="isSaving()"
+                  (click)="updateField('uvr', 'karaokePass', settings().uvr.karaokePass === 'on' ? 'off' : 'on', '2. pas arka vokal kurtarma')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                  [ngClass]="settings().uvr.karaokePass === 'on'
+                    ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
                 >
-                  {{ opt.label }}
+                  {{ settings().uvr.karaokePass === 'on' ? 'Açık' : 'Kapalı' }}
                 </button>
-              }
+              </div>
+
+              <div
+                class="grid motion-safe:transition-[grid-template-rows] motion-safe:duration-200"
+                [class.grid-rows-[0fr]]="settings().uvr.karaokePass === 'off'"
+                [class.grid-rows-[1fr]]="settings().uvr.karaokePass === 'on'"
+                [attr.inert]="settings().uvr.karaokePass === 'off' ? '' : null"
+              >
+                <div class="min-h-0 overflow-hidden">
+                  <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-3.5 py-2.5">
+                    <div>
+                      <div class="text-[11px] font-medium text-slate-200">Karaoke Modeli</div>
+                      <div class="text-[11px] text-slate-400">Kalite için Mel-Band RoFormer, hız için MDX-Net seçin.</div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                      @for (opt of [
+                        { id: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt', label: 'Mel-Band RoFormer (GPU)' },
+                        { id: 'UVR_MDXNET_KARA_2.onnx', label: 'UVR MDX-Net Karaoke 2' }
+                      ]; track opt.id) {
+                        <button
+                          type="button"
+                          [disabled]="settings().uvr.karaokePass !== 'on' || isSaving()"
+                          (click)="updateField('uvr', 'karaokeModel', $any(opt.id), 'Karaoke modeli')"
+                          class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                          [ngClass]="settings().uvr.karaokeModel === opt.id
+                            ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                            : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                        >
+                          {{ opt.label }}
+                        </button>
+                      }
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-
-          <!-- episodeTokenBudget -->
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Bölüm Bağlam Bütçesi (Token)</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Bölüm başına eklenecek maksimum LN/Wiki bağlam token sınırı (4.000–40.000).</div>
+        </section>
+        <section class="space-y-1.5">
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">SRT Hizalama</h3>
+          <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Otomatik Vokal SRT Hizalama</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Altyazı zamanlarını ayrılmış vokale göre düzeltir.</div>
+              </div>
+              <button
+                (click)="updateField('uvr', 'autoVocalSnap', !settings().uvr.autoVocalSnap, 'Otomatik vokal SRT hizalama')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().uvr.autoVocalSnap
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().uvr.autoVocalSnap ? 'Açık' : 'Kapalı' }}
+              </button>
             </div>
-            <div class="flex items-center gap-2">
-              <div class="flex items-center gap-1">
-                @for (preset of [
-                  { val: 10000, label: '10K' },
-                  { val: 19000, label: '19K' },
-                  { val: 30000, label: '30K' }
-                ]; track preset.val) {
+          </div>
+        </section>
+      </div>
+    }
+
+    @if (activeTab() === 'rag') {
+      <div class="space-y-4">
+        <section class="space-y-1.5">
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Çeviri Bağlamı</h3>
+          <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+            <!-- contextMode -->
+            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Bağlam Modu</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Çeviri ve analizde seri hafızası (Wiki + Light Novel RAG) kullanım stratejisi.</div>
+              </div>
+              <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                @for (opt of [
+                  { id: 'auto', label: 'Otomatik (Wiki+RAG)' },
+                  { id: 'classic', label: 'Klasik Pencere' },
+                  { id: 'off', label: 'Kapalı' }
+                ]; track opt.id) {
                   <button
-                    (click)="updateField('rag', 'episodeTokenBudget', preset.val, 'Bölüm bağlam bütçesi')"
-                    class="px-2 py-1 rounded-md font-mono-code text-[11px] border transition cursor-pointer"
-                    [ngClass]="settings().rag.episodeTokenBudget === preset.val
-                      ? 'bg-violet-500/20 border-violet-400/40 text-violet-200 font-medium'
-                      : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                    (click)="updateField('rag', 'contextMode', $any(opt.id), 'Bağlam modu')"
+                    class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                    [ngClass]="settings().rag.contextMode === opt.id
+                      ? 'bg-violet-500/20 text-violet-200 border border-violet-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
-                    {{ preset.label }}
+                    {{ opt.label }}
                   </button>
                 }
               </div>
-              <input
-                type="number"
-                min="4000"
-                max="40000"
-                step="1000"
-                [value]="settings().rag.episodeTokenBudget"
-                (change)="onNumericChange('rag', 'episodeTokenBudget', $event, 4000, 40000, true, 1, 'Bölüm bağlam bütçesi')"
-                (keydown.enter)="onEnterBlur($event)"
-                class="w-24 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1 text-xs text-white text-right outline-none"
-              />
             </div>
-          </div>
 
-          <!-- enablePromptCache -->
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Prompt Cache (cache_control)</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Destekleyen modellerde sistem/bağlam önbellekleme ile girdi maliyetini düşürür.</div>
-            </div>
-            <button
-              (click)="updateField('rag', 'enablePromptCache', !settings().rag.enablePromptCache, 'Prompt Cache')"
-              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-              [ngClass]="settings().rag.enablePromptCache
-                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-            >
-              {{ settings().rag.enablePromptCache ? 'Açık' : 'Kapalı' }}
-            </button>
-          </div>
-        </div>
-      }
-
-      <!-- TAB 3: Ses & CAM++ -->
-      @if (activeTab() === 'speaker') {
-        <div class="space-y-3">
-          <!-- camMode -->
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">CAM++ Konuşmacı Ayırma</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Ses gömme vektörleriyle konuşmacı kümeleme ve eşleştirme düzeyi.</div>
-            </div>
-            <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
-              @for (opt of [
-                { id: 'full', label: 'Tam Aktif' },
-                { id: 'hint-only', label: 'Sadece İpucu' },
-                { id: 'off', label: 'Kapalı' }
-              ]; track opt.id) {
-                <button
-                  (click)="updateField('speaker', 'camMode', $any(opt.id), 'CAM++ modu')"
-                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
-                  [ngClass]="settings().speaker.camMode === opt.id
-                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
-                >
-                  {{ opt.label }}
-                </button>
-              }
-            </div>
-          </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div class="min-w-0 flex-1">
-              <div class="text-xs font-medium text-slate-100">Çakışan Konuşmacı Ayrıştırma</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">SRT'de ≥0.25 sn üst üste konuşan 2 kişili satırlarda ClearerVoice-Studio (MossFormer2_SS_16K) ile sesleri ayırarak CAM++ ve TTS klonlama referansını temizler. Paket kurulu değilse sessizce atlanır.</div>
-            </div>
-            <div role="group" aria-label="Çakışan Konuşmacı Ayrıştırma" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
-              @for (mode of overlapSeparationOptions; track mode.id) {
-                <button
-                  type="button"
-                  [disabled]="isSaving()"
-                  [attr.aria-pressed]="settings().speaker.overlapSeparation === mode.id"
-                  (click)="updateField('speaker', 'overlapSeparation', mode.id, 'Çakışan konuşmacı ayrıştırma')"
-                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
-                  [ngClass]="settings().speaker.overlapSeparation === mode.id
-                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
-                >
-                  {{ mode.label }}
-                </button>
-              }
-            </div>
-          </div>
-
-          <!-- voiceprintScope -->
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Voiceprint Kapsamı</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Kaydedilen ses parmak izlerinin hangi kapsamda eşleştirileceğini belirler. Seri modunda yalnızca o bölümün Wiki kadrosundaki karakterler eşleştirilir.</div>
-            </div>
-            <div role="group" aria-label="Voiceprint Kapsamı" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
-              @for (opt of [
-                { id: 'project', label: 'Proje İçi' },
-                { id: 'series', label: 'Seri (Kadro Filtreli)' },
-                { id: 'off', label: 'Kapalı' }
-              ]; track opt.id) {
-                <button
-                  type="button"
-                  [disabled]="isSaving()"
-                  [attr.aria-pressed]="settings().speaker.voiceprintScope === opt.id"
-                  (click)="updateField('speaker', 'voiceprintScope', $any(opt.id), 'Voiceprint kapsamı')"
-                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
-                  [ngClass]="settings().speaker.voiceprintScope === opt.id
-                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
-                >
-                  {{ opt.label }}
-                </button>
-              }
-            </div>
-          </div>
-
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Konuşmacı gerekçesi</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Ses analizinde, konuşmacının hangi ipuçlarıyla seçildiğini kaydeder.</div>
-            </div>
-            <button
-              type="button"
-              aria-label="Konuşmacı gerekçesi"
-              [attr.aria-pressed]="settings().diarization.includeSpeakerReason"
-              [disabled]="isSaving()"
-              (click)="updateField('diarization', 'includeSpeakerReason', !settings().diarization.includeSpeakerReason, 'Konuşmacı gerekçesi')"
-              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-              [ngClass]="settings().diarization.includeSpeakerReason
-                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-            >
-              {{ settings().diarization.includeSpeakerReason ? 'Açık' : 'Kapalı' }}
-            </button>
-          </div>
-
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Çift Sesli Karakter Bölme (Child/Adult)</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Aynı karakterde derin iç ses (&lt;145 Hz) ve yüksek çocuk sesi (&ge;190 Hz) varsa otomatik Child/Adult ayırır. Güçlü modellerde kapalı kalması önerilir.</div>
-            </div>
-            <button
-              type="button"
-              aria-label="Çift Sesli Karakter Bölme"
-              [attr.aria-pressed]="settings().diarization.autoSplitDualVoice"
-              [disabled]="isSaving()"
-              (click)="updateField('diarization', 'autoSplitDualVoice', !settings().diarization.autoSplitDualVoice, 'Çift sesli karakter bölme')"
-              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-              [ngClass]="settings().diarization.autoSplitDualVoice
-                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-            >
-              {{ settings().diarization.autoSplitDualVoice ? 'Açık' : 'Kapalı' }}
-            </button>
-          </div>
-
-          <!-- audioSource -->
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Analiz Ses Kaynağı</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Konuşmacı vektör çıkarımı için kullanılacak ses kanalı.</div>
-            </div>
-            <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
-              @for (opt of [
-                { id: 'uvr-vocal', label: 'UVR Vokal' },
-                { id: 'original', label: 'Orijinal Ses' }
-              ]; track opt.id) {
-                <button
-                  (click)="updateField('speaker', 'audioSource', $any(opt.id), 'CAM++ ses kaynağı')"
-                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
-                  [ngClass]="settings().speaker.audioSource === opt.id
-                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
-                >
-                  {{ opt.label }}
-                </button>
-              }
-            </div>
-          </div>
-
-          <!-- autoDuckOverlap + overlapDuckLevel -->
-          <div class="rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5 space-y-2.5">
-            <div class="flex items-center justify-between gap-3">
+            <!-- episodeTokenBudget -->
+            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Çakışan Repliklerde Otomatik Kısma (Auto-Duck)</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Aynı anda konuşulan kısa/arka plan repliklerinin ses seviyesini otomatik düşürür.</div>
+                <div class="text-xs font-medium text-slate-100">Bölüm Bağlam Bütçesi (Token)</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Bölüm başına eklenecek maksimum LN/Wiki bağlam token sınırı (4.000–40.000).</div>
+              </div>
+              <div class="flex items-center gap-2">
+                <div class="flex items-center gap-1">
+                  @for (preset of [
+                    { val: 10000, label: '10K' },
+                    { val: 19000, label: '19K' },
+                    { val: 30000, label: '30K' }
+                  ]; track preset.val) {
+                    <button
+                      (click)="updateField('rag', 'episodeTokenBudget', preset.val, 'Bölüm bağlam bütçesi')"
+                      class="px-2 py-1 rounded-md font-mono-code text-[11px] border transition cursor-pointer"
+                      [ngClass]="settings().rag.episodeTokenBudget === preset.val
+                        ? 'bg-violet-500/20 border-violet-400/40 text-violet-200 font-medium'
+                        : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                    >
+                      {{ preset.label }}
+                    </button>
+                  }
+                </div>
+                <input
+                  type="number"
+                  min="4000"
+                  max="40000"
+                  step="1000"
+                  [value]="settings().rag.episodeTokenBudget"
+                  (change)="onNumericChange('rag', 'episodeTokenBudget', $event, 4000, 40000, true, 1, 'Bölüm bağlam bütçesi')"
+                  (keydown.enter)="onEnterBlur($event)"
+                  class="w-24 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1 text-xs text-white text-right outline-none"
+                />
+              </div>
+            </div>
+
+            <!-- enablePromptCache -->
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Prompt Cache (cache_control)</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Destekleyen modellerde sistem/bağlam önbellekleme ile girdi maliyetini düşürür.</div>
+              </div>
+              <button
+                (click)="updateField('rag', 'enablePromptCache', !settings().rag.enablePromptCache, 'Prompt Cache')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().rag.enablePromptCache
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().rag.enablePromptCache ? 'Açık' : 'Kapalı' }}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    }
+
+    @if (activeTab() === 'speaker') {
+      <div class="space-y-4">
+        <section class="space-y-1.5">
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Konuşmacı Ayırma</h3>
+          <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">CAM++ Modu</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Ses benzerliğinin konuşmacı eşleştirmesinde nasıl kullanılacağını belirler.</div>
+              </div>
+              <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                @for (opt of [
+                  { id: 'full', label: 'Tam Aktif' },
+                  { id: 'hint-only', label: 'Sadece İpucu' },
+                  { id: 'off', label: 'Kapalı' }
+                ]; track opt.id) {
+                  <button
+                    (click)="updateField('speaker', 'camMode', $any(opt.id), 'CAM++ modu')"
+                    class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                    [ngClass]="settings().speaker.camMode === opt.id
+                      ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                  >
+                    {{ opt.label }}
+                  </button>
+                }
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Analiz Ses Kaynağı</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Konuşmacı analizinde kullanılacak ses kanalını seçin.</div>
+              </div>
+              <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                @for (opt of [
+                  { id: 'uvr-vocal', label: 'UVR Vokal' },
+                  { id: 'original', label: 'Orijinal Ses' }
+                ]; track opt.id) {
+                  <button
+                    (click)="updateField('speaker', 'audioSource', $any(opt.id), 'CAM++ ses kaynağı')"
+                    class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                    [ngClass]="settings().speaker.audioSource === opt.id
+                      ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                  >
+                    {{ opt.label }}
+                  </button>
+                }
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Konuşmacı gerekçesi</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Konuşmacıyı belirleyen ipuçlarını kaydeder.</div>
+              </div>
+              <button
+                type="button"
+                aria-label="Konuşmacı gerekçesi"
+                [attr.aria-pressed]="settings().diarization.includeSpeakerReason"
+                [disabled]="isSaving()"
+                (click)="updateField('diarization', 'includeSpeakerReason', !settings().diarization.includeSpeakerReason, 'Konuşmacı gerekçesi')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().diarization.includeSpeakerReason
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().diarization.includeSpeakerReason ? 'Açık' : 'Kapalı' }}
+              </button>
+            </div>
+          </div>
+        </section>
+        <section class="space-y-1.5">
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Hafıza &amp; Çakışma</h3>
+          <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Voiceprint Kapsamı</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Ses izlerini proje içinde veya bölümün Wiki kadrosu genelinde eşleştirir.</div>
+              </div>
+              <div role="group" aria-label="Voiceprint Kapsamı" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                @for (opt of [
+                  { id: 'project', label: 'Proje İçi' },
+                  { id: 'series', label: 'Seri (Kadro Filtreli)' },
+                  { id: 'off', label: 'Kapalı' }
+                ]; track opt.id) {
+                  <button
+                    type="button"
+                    [disabled]="isSaving()"
+                    [attr.aria-pressed]="settings().speaker.voiceprintScope === opt.id"
+                    (click)="updateField('speaker', 'voiceprintScope', $any(opt.id), 'Voiceprint kapsamı')"
+                    class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                    [ngClass]="settings().speaker.voiceprintScope === opt.id
+                      ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                  >
+                    {{ opt.label }}
+                  </button>
+                }
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-100">
+                  Çakışan Konuşmacı Ayrıştırma
+                  <span class="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-400">Deneysel</span>
+                </div>
+                <div class="text-[11px] text-slate-400 mt-0.5">ClearerVoice-Studio kuruluysa üst üste konuşan iki kişinin sesini ayırır.</div>
+              </div>
+              <div role="group" aria-label="Çakışan Konuşmacı Ayrıştırma" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                @for (mode of overlapSeparationOptions; track mode.id) {
+                  <button
+                    type="button"
+                    [disabled]="isSaving()"
+                    [attr.aria-pressed]="settings().speaker.overlapSeparation === mode.id"
+                    (click)="updateField('speaker', 'overlapSeparation', mode.id, 'Çakışan konuşmacı ayrıştırma')"
+                    class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                    [ngClass]="settings().speaker.overlapSeparation === mode.id
+                      ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                  >
+                    {{ mode.label }}
+                  </button>
+                }
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Çakışma Kısma</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Üst üste konuşmalarda kısa veya arka plandaki replikleri kısar.</div>
               </div>
               <button
                 (click)="updateField('speaker', 'autoDuckOverlap', !settings().speaker.autoDuckOverlap, 'Çakışma kısma')"
@@ -425,119 +443,175 @@
               </button>
             </div>
 
-            <div
-              class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.06] transition"
-              [ngClass]="settings().speaker.autoDuckOverlap ? '' : 'opacity-45 pointer-events-none'"
-            >
-              <span class="text-[11px] text-slate-300">Kısma Seviyesi (%15–%90)</span>
-              <div class="flex items-center gap-2.5">
-                <input
-                  type="range"
-                  min="15"
-                  max="90"
-                  step="5"
-                  [disabled]="!settings().speaker.autoDuckOverlap"
-                  [value]="formatPercent(settings().speaker.overlapDuckLevel)"
-                  (change)="onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'Çakışma kısma seviyesi')"
-                  class="w-28 accent-emerald-400 cursor-pointer"
-                />
-                <div class="flex items-center gap-1">
+            @if (settings().speaker.autoDuckOverlap) {
+              <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                <span class="text-[11px] text-slate-300">Kısma Seviyesi (%15–%90)</span>
+                <div class="flex items-center gap-2.5">
                   <input
-                    type="number"
+                    type="range"
                     min="15"
                     max="90"
                     step="5"
-                    [disabled]="!settings().speaker.autoDuckOverlap"
                     [value]="formatPercent(settings().speaker.overlapDuckLevel)"
                     (change)="onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'Çakışma kısma seviyesi')"
-                    (keydown.enter)="onEnterBlur($event)"
-                    class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                    class="w-28 accent-emerald-400 cursor-pointer"
                   />
-                  <span class="text-[11px] font-mono-code text-slate-400">%</span>
+                  <div class="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min="15"
+                      max="90"
+                      step="5"
+                      [value]="formatPercent(settings().speaker.overlapDuckLevel)"
+                      (change)="onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'Çakışma kısma seviyesi')"
+                      (keydown.enter)="onEnterBlur($event)"
+                      class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                    />
+                    <span class="text-[11px] font-mono-code text-slate-400">%</span>
+                  </div>
                 </div>
+              </div>
+            }
+
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-100">
+                  Çift Sesli Karakter Bölme (Child/Adult)
+                  <span class="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-400">Deneysel</span>
+                </div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Aynı karakterin derin iç sesini ve tiz çocuk sesini ayrı değerlendirir.</div>
+              </div>
+              <button
+                type="button"
+                aria-label="Çift Sesli Karakter Bölme"
+                [attr.aria-pressed]="settings().diarization.autoSplitDualVoice"
+                [disabled]="isSaving()"
+                (click)="updateField('diarization', 'autoSplitDualVoice', !settings().diarization.autoSplitDualVoice, 'Çift sesli karakter bölme')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().diarization.autoSplitDualVoice
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().diarization.autoSplitDualVoice ? 'Açık' : 'Kapalı' }}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    }
+
+    @if (activeTab() === 'translation') {
+      <div class="space-y-4">
+        <section class="space-y-1.5">
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Süre &amp; Toplu İşleme</h3>
+          <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+            <!-- charsPerSecTarget -->
+            <div class="p-3 space-y-2">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Hedef Konuşma Hızı</div>
+                <div class="text-[11px] text-slate-400">Karakter / saniye (8–22)</div>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <input
+                  type="number"
+                  min="8"
+                  max="22"
+                  step="0.5"
+                  [value]="settings().translation.charsPerSecTarget"
+                  (change)="onNumericChange('translation', 'charsPerSecTarget', $event, 8, 22, false, 1, 'Hedef konuşma hızı')"
+                  (keydown.enter)="onEnterBlur($event)"
+                  class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+                <span class="text-[11px] font-mono-code text-slate-400 shrink-0">krk/sn</span>
+              </div>
+            </div>
+
+            <!-- translateBatchSize -->
+            <div class="p-3 space-y-2">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Çeviri Paket Boyutu</div>
+                <div class="text-[11px] text-slate-400">İstek başına satır (15–120)</div>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <input
+                  type="number"
+                  min="15"
+                  max="120"
+                  step="5"
+                  [value]="settings().translation.translateBatchSize"
+                  (change)="onNumericChange('translation', 'translateBatchSize', $event, 15, 120, true, 1, 'Çeviri paket boyutu')"
+                  (keydown.enter)="onEnterBlur($event)"
+                  class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+                <span class="text-[11px] font-mono-code text-slate-400 shrink-0">satır</span>
+              </div>
+            </div>
+
+            <!-- analyzeBatchSize -->
+            <div class="p-3 space-y-2">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Analiz Paket Boyutu</div>
+                <div class="text-[11px] text-slate-400">İstek başına satır (10–60)</div>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <input
+                  type="number"
+                  min="10"
+                  max="60"
+                  step="5"
+                  [value]="settings().translation.analyzeBatchSize"
+                  (change)="onNumericChange('translation', 'analyzeBatchSize', $event, 10, 60, true, 1, 'Analiz paket boyutu')"
+                  (keydown.enter)="onEnterBlur($event)"
+                  class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                />
+                <span class="text-[11px] font-mono-code text-slate-400 shrink-0">satır</span>
               </div>
             </div>
           </div>
-        </div>
-      }
+        </section>
+      </div>
+    }
 
-      <!-- TAB 4: Çeviri & Süre -->
-      @if (activeTab() === 'translation') {
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <!-- charsPerSecTarget -->
-          <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Hedef Konuşma Hızı</div>
-              <div class="text-[11px] text-slate-400">Karakter / saniye (8–22)</div>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <input
-                type="number"
-                min="8"
-                max="22"
-                step="0.5"
-                [value]="settings().translation.charsPerSecTarget"
-                (change)="onNumericChange('translation', 'charsPerSecTarget', $event, 8, 22, false, 1, 'Hedef konuşma hızı')"
-                (keydown.enter)="onEnterBlur($event)"
-                class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
-              />
-              <span class="text-[11px] font-mono-code text-slate-400 shrink-0">krk/sn</span>
-            </div>
-          </div>
-
-          <!-- translateBatchSize -->
-          <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Çeviri Paket Boyutu</div>
-              <div class="text-[11px] text-slate-400">İstek başına satır (15–120)</div>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <input
-                type="number"
-                min="15"
-                max="120"
-                step="5"
-                [value]="settings().translation.translateBatchSize"
-                (change)="onNumericChange('translation', 'translateBatchSize', $event, 15, 120, true, 1, 'Çeviri paket boyutu')"
-                (keydown.enter)="onEnterBlur($event)"
-                class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
-              />
-              <span class="text-[11px] font-mono-code text-slate-400 shrink-0">satır</span>
-            </div>
-          </div>
-
-          <!-- analyzeBatchSize -->
-          <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Analiz Paket Boyutu</div>
-              <div class="text-[11px] text-slate-400">İstek başına satır (10–60)</div>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <input
-                type="number"
-                min="10"
-                max="60"
-                step="5"
-                [value]="settings().translation.analyzeBatchSize"
-                (change)="onNumericChange('translation', 'analyzeBatchSize', $event, 10, 60, true, 1, 'Analiz paket boyutu')"
-                (keydown.enter)="onEnterBlur($event)"
-                class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
-              />
-              <span class="text-[11px] font-mono-code text-slate-400 shrink-0">satır</span>
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- TAB 5: Dublaj & İz -->
-      @if (activeTab() === 'dubbing') {
-        <div class="space-y-3">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <!-- ttsRefSource -->
-            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+    @if (activeTab() === 'dubbing') {
+      <div class="space-y-4">
+        <section class="space-y-1.5">
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Ses Klonlama (Ref)</h3>
+          <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+            <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">TTS Referans Ses Kaynağı</div>
-                <div class="text-[11px] text-slate-400">Klonlama kliplerinin kaynağı</div>
+                <div class="text-xs font-medium text-slate-100">TTS Referans Modu</div>
+                <div class="text-[11px] text-slate-400">
+                  @switch (settings().dubbing.ttsRefMode) {
+                    @case ('per-line') { En az 2 sn temiz satırda kendi sesi, kısa satırda sabit kimlik. }
+                    @case ('continuity-3ref') { Orijinal kimlik · Önceki temiz TR dublaj (drift korumalı) · Satırın kendi sesi. }
+                    @default { Konuşmacının en temiz 1–3 orijinal klibi (varsayılan). }
+                  }
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                @for (opt of [
+                  { id: 'fixed', label: 'Sabit (Konuşmacı)' },
+                  { id: 'per-line', label: 'Satır Bazlı (≥2sn + Fallback)' },
+                  { id: 'continuity-3ref', label: '×3 Süreklilik (Kimlik + Önceki TR + Satır)' }
+                ]; track opt.id) {
+                  <button
+                    (click)="updateField('dubbing', 'ttsRefMode', $any(opt.id), 'TTS referans modu')"
+                    [attr.aria-pressed]="settings().dubbing.ttsRefMode === opt.id"
+                    class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                    [ngClass]="settings().dubbing.ttsRefMode === opt.id
+                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                  >
+                    {{ opt.label }}
+                  </button>
+                }
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Referans Ses Kaynağı</div>
+                <div class="text-[11px] text-slate-400">Klonlama kliplerinin alınacağı ses kanalını seçin.</div>
               </div>
               <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (opt of [
@@ -557,11 +631,10 @@
               </div>
             </div>
 
-            <!-- ttsRefClipCount -->
-            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">Referans Klip Sayısı</div>
-                <div class="text-[11px] text-slate-400">Konuşmacı başına gönderilecek örnek</div>
+                <div class="text-[11px] text-slate-400">Konuşmacı başına gönderilecek klip sayısını belirler.</div>
               </div>
               <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (cnt of [1, 2, 3]; track cnt) {
@@ -577,148 +650,117 @@
                 }
               </div>
             </div>
-          </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">TTS Referans Modu</div>
-              <div class="text-[11px] text-slate-400">
-                @switch (settings().dubbing.ttsRefMode) {
-                  @case ('per-line') { En az 2 sn temiz satırda kendi sesi, kısa satırda sabit kimlik. }
-                  @case ('continuity-3ref') { Orijinal kimlik · Önceki temiz TR dublaj (drift korumalı) · Satırın kendi sesi. }
-                  @default { Konuşmacının en temiz 1–3 orijinal klibi (varsayılan). }
-                }
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Kısa referansta tonlama talimatı</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Kısa veya yedek referanslarda tonlama talimatını otomatik gönderir.</div>
               </div>
-            </div>
-            <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
-              @for (opt of [
-                { id: 'fixed', label: 'Sabit (Konuşmacı)' },
-                { id: 'per-line', label: 'Satır Bazlı (≥2sn + Fallback)' },
-                { id: 'continuity-3ref', label: '×3 Süreklilik (Kimlik + Önceki TR + Satır)' }
-              ]; track opt.id) {
-                <button
-                  (click)="updateField('dubbing', 'ttsRefMode', $any(opt.id), 'TTS referans modu')"
-                  [attr.aria-pressed]="settings().dubbing.ttsRefMode === opt.id"
-                  class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
-                  [ngClass]="settings().dubbing.ttsRefMode === opt.id
-                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
-                >
-                  {{ opt.label }}
-                </button>
-              }
+              <button
+                type="button"
+                aria-label="Kısa referansta tonlama talimatı"
+                [attr.aria-pressed]="settings().dubbing.autoForceInstructionsShortRef"
+                [disabled]="isSaving()"
+                (click)="updateField('dubbing', 'autoForceInstructionsShortRef', !settings().dubbing.autoForceInstructionsShortRef, 'Kısa referansta tonlama talimatı')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().dubbing.autoForceInstructionsShortRef
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().dubbing.autoForceInstructionsShortRef ? 'Açık' : 'Kapalı' }}
+              </button>
             </div>
           </div>
-
-          <!-- sendInstructionsWithRef -->
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Ref-Sesli modellerde speakingStyle gönder</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Ses klonlama destekli TTS modellerine ton/duygu talimatlarını da iletir.</div>
+        </section>
+        <section class="space-y-1.5">
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Kalite &amp; Hız</h3>
+          <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Ses Tutarlılığı Kontrolü (CAM++)</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Karakterin sesi değişirse klibi sabit referansla bir kez yeniden üretir.</div>
+              </div>
+              <button
+                type="button"
+                aria-label="Ses Tutarlılığı Kontrolü"
+                [attr.aria-pressed]="settings().dubbing.voiceConsistencyCheck"
+                [disabled]="isSaving()"
+                (click)="updateField('dubbing', 'voiceConsistencyCheck', !settings().dubbing.voiceConsistencyCheck, 'Ses tutarlılığı kontrolü')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().dubbing.voiceConsistencyCheck
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().dubbing.voiceConsistencyCheck ? 'Açık' : 'Kapalı' }}
+              </button>
             </div>
-            <button
-              (click)="updateField('dubbing', 'sendInstructionsWithRef', !settings().dubbing.sendInstructionsWithRef, 'speakingStyle gönderimi')"
-              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-              [ngClass]="settings().dubbing.sendInstructionsWithRef
-                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-            >
-              {{ settings().dubbing.sendInstructionsWithRef ? 'Açık' : 'Kapalı' }}
-            </button>
-          </div>
 
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Kısa referansta tonlama talimatı</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">2 saniyeden kısa kliplerde veya satır referansı yerine yedek klip kullanıldığında tonlama talimatını otomatik gönderir.</div>
-            </div>
-            <button
-              type="button"
-              aria-label="Kısa referansta tonlama talimatı"
-              [attr.aria-pressed]="settings().dubbing.autoForceInstructionsShortRef"
-              [disabled]="isSaving()"
-              (click)="updateField('dubbing', 'autoForceInstructionsShortRef', !settings().dubbing.autoForceInstructionsShortRef, 'Kısa referansta tonlama talimatı')"
-              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-              [ngClass]="settings().dubbing.autoForceInstructionsShortRef
-                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-            >
-              {{ settings().dubbing.autoForceInstructionsShortRef ? 'Açık' : 'Kapalı' }}
-            </button>
-          </div>
-
-          <!-- voiceConsistencyCheck -->
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Ses Tutarlılığı Kontrolü (CAM++)</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Üretilen her klibin ses vektörünü karakterin önceki temiz dublajıyla kıyaslar; cinsiyet/tını kayması algılarsa sabit referansla 1 kez yeniden üretir (0$ yerel).</div>
-            </div>
-            <button
-              type="button"
-              aria-label="Ses Tutarlılığı Kontrolü"
-              [attr.aria-pressed]="settings().dubbing.voiceConsistencyCheck"
-              [disabled]="isSaving()"
-              (click)="updateField('dubbing', 'voiceConsistencyCheck', !settings().dubbing.voiceConsistencyCheck, 'Ses tutarlılığı kontrolü')"
-              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-              [ngClass]="settings().dubbing.voiceConsistencyCheck
-                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-            >
-              {{ settings().dubbing.voiceConsistencyCheck ? 'Açık' : 'Kapalı' }}
-            </button>
-          </div>
-
-          <!-- sendRefTranscriptText -->
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Ref klip transkripti (text) gönder</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Referans ses klibinin orijinal metnini telaffuz ipucu olarak TTS isteğine ekler.</div>
-            </div>
-            <button
-              (click)="updateField('dubbing', 'sendRefTranscriptText', !settings().dubbing.sendRefTranscriptText, 'Ref klip transkripti')"
-              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-              [ngClass]="settings().dubbing.sendRefTranscriptText
-                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-            >
-              {{ settings().dubbing.sendRefTranscriptText ? 'Açık' : 'Kapalı' }}
-            </button>
-          </div>
-
-          <!-- maxTtsSpeed -->
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
-            <div>
-              <div class="text-xs font-medium text-slate-100">Maksimum TTS Hızlandırma Sınırı</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Süreye sığmayan seslerin hızlandırılacağı üst sınır (1.00x–1.80x).</div>
-            </div>
-            <div class="flex items-center gap-2.5">
-              <input
-                type="range"
-                min="1"
-                max="1.8"
-                step="0.02"
-                [value]="settings().dubbing.maxTtsSpeed"
-                (change)="onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'Maksimum TTS hızı')"
-                class="w-28 accent-emerald-400 cursor-pointer"
-              />
-              <div class="flex items-center gap-1">
+            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Maksimum TTS Hızı</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Süreye sığmayan seslerin hızlandırılacağı üst sınır (1.00x–1.80x).</div>
+              </div>
+              <div class="flex items-center gap-2.5">
                 <input
-                  type="number"
-                  min="1.00"
-                  max="1.80"
+                  type="range"
+                  min="1"
+                  max="1.8"
                   step="0.02"
                   [value]="settings().dubbing.maxTtsSpeed"
                   (change)="onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'Maksimum TTS hızı')"
-                  (keydown.enter)="onEnterBlur($event)"
-                  class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                  class="w-28 accent-emerald-400 cursor-pointer"
                 />
-                <span class="text-[11px] font-mono-code text-slate-400">x</span>
+                <div class="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="1.00"
+                    max="1.80"
+                    step="0.02"
+                    [value]="settings().dubbing.maxTtsSpeed"
+                    (change)="onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'Maksimum TTS hızı')"
+                    (keydown.enter)="onEnterBlur($event)"
+                    class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                  />
+                  <span class="text-[11px] font-mono-code text-slate-400">x</span>
+                </div>
               </div>
             </div>
+
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">Referans Transkripti</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Telaffuz için referans klibin metnini TTS modeline gönderir.</div>
+              </div>
+              <button
+                (click)="updateField('dubbing', 'sendRefTranscriptText', !settings().dubbing.sendRefTranscriptText, 'Ref klip transkripti')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().dubbing.sendRefTranscriptText
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().dubbing.sendRefTranscriptText ? 'Açık' : 'Kapalı' }}
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">speakingStyle Gönderimi</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Klonlama modeline ton ve duygu talimatlarını iletir.</div>
+              </div>
+              <button
+                (click)="updateField('dubbing', 'sendInstructionsWithRef', !settings().dubbing.sendInstructionsWithRef, 'speakingStyle gönderimi')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().dubbing.sendInstructionsWithRef
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().dubbing.sendInstructionsWithRef ? 'Açık' : 'Kapalı' }}
+              </button>
+            </div>
           </div>
-        </div>
-      }
-    </div>
+        </section>
+      </div>
+    }
 
     <!-- Gelişmiş Ayarlar Accordion -->
     <div class="border-t border-white/[0.06] pt-3">

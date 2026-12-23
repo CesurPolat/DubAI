@@ -209,41 +209,39 @@
 
         <!-- LLM Model Selection (Compact Searchable Picker) -->
         <div class="space-y-2 pt-2 border-t border-white/[0.06]">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <label class="block text-[11px] text-slate-400">
               OpenRouter Çeviri (LLM) Modeli
               @if (liveLlmModels().length > 0) {
                 <span class="text-slate-500">({{ liveLlmModels().length }} canlı model)</span>
               }
             </label>
+            @if (config()?.aiProvider === 'openrouter' && recommendedLlmModels().length) {
+              <div role="group" aria-label="Önerilen modeller" class="order-last flex min-w-0 basis-full items-center gap-1.5 overflow-x-auto whitespace-nowrap sm:order-none sm:basis-auto">
+                @for (model of recommendedLlmModels(); track model.id) {
+                  <button
+                    type="button"
+                    (click)="saveOpenRouterModel(model.id, 'default')"
+                    [attr.aria-pressed]="config()?.openRouterModel === model.id"
+                    [attr.aria-label]="model.label + ' · ' + model.id"
+                    [title]="model.id"
+                    class="shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-[11px] transition"
+                    [ngClass]="config()?.openRouterModel === model.id
+                      ? 'border-violet-400/50 bg-violet-500/20 text-violet-200'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'"
+                  >
+                    {{ model.label }}
+                  </button>
+                }
+              </div>
+            }
             <button
               (click)="loadLiveLlmModels(true)"
-              class="text-[11px] text-violet-400 hover:text-violet-300 cursor-pointer"
+              class="ml-auto shrink-0 text-[11px] text-violet-400 hover:text-violet-300 cursor-pointer"
             >
               {{ isLoadingLlms() ? 'Yükleniyor...' : 'Yenile' }}
             </button>
           </div>
-
-          @if (config()?.aiProvider === 'openrouter' && recommendedLlmModels().length) {
-            <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap py-0.5">
-              <span class="text-[11px] text-slate-400">Önerilen:</span>
-              @for (model of recommendedLlmModels(); track model.id) {
-                <button
-                  type="button"
-                  (click)="saveOpenRouterModel(model.id, 'default')"
-                  [attr.aria-pressed]="config()?.openRouterModel === model.id"
-                  [attr.aria-label]="model.label + ' · ' + model.id"
-                  [title]="model.id"
-                  class="shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-[11px] transition"
-                  [ngClass]="config()?.openRouterModel === model.id
-                    ? 'border-violet-400/50 bg-violet-500/20 text-violet-200'
-                    : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'"
-                >
-                  {{ model.label }}
-                </button>
-              }
-            </div>
-          }
 
           <!-- Compact Active Model Trigger Bar -->
           <div
@@ -450,41 +448,39 @@
 
         <!-- TTS Model Selection (Compact Searchable Picker) -->
         <div class="space-y-2 pt-2 border-t border-white/[0.06]">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <label class="block text-[11px] text-slate-400">
               OpenRouter Dublaj (TTS) Modeli
               @if (liveTtsModels().length > 0) {
                 <span class="text-slate-500">({{ liveTtsModels().length }} canlı model · {{ cloneModelCount() }} Ref Ses)</span>
               }
             </label>
+            @if (recommendedTtsModels().length) {
+              <div role="group" aria-label="Önerilen modeller" class="order-last flex min-w-0 basis-full items-center gap-1.5 overflow-x-auto whitespace-nowrap sm:order-none sm:basis-auto">
+                @for (model of recommendedTtsModels(); track model.id) {
+                  <button
+                    type="button"
+                    (click)="saveOpenRouterTtsModel(model.id)"
+                    [attr.aria-pressed]="config()?.openRouterTtsModel === model.id"
+                    [attr.aria-label]="model.label + ' · ' + model.id"
+                    [title]="model.id"
+                    class="shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-[11px] transition"
+                    [ngClass]="config()?.openRouterTtsModel === model.id
+                      ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'"
+                  >
+                    {{ model.label }}
+                  </button>
+                }
+              </div>
+            }
             <button
               (click)="loadLiveTtsModels(true)"
-              class="text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
+              class="ml-auto shrink-0 text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
             >
               {{ isLoadingVoices() ? 'Yükleniyor...' : 'Yenile' }}
             </button>
           </div>
-
-          @if (recommendedTtsModels().length) {
-            <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap py-0.5">
-              <span class="text-[11px] text-slate-400">Önerilen:</span>
-              @for (model of recommendedTtsModels(); track model.id) {
-                <button
-                  type="button"
-                  (click)="saveOpenRouterTtsModel(model.id)"
-                  [attr.aria-pressed]="config()?.openRouterTtsModel === model.id"
-                  [attr.aria-label]="model.label + ' · ' + model.id"
-                  [title]="model.id"
-                  class="shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-[11px] transition"
-                  [ngClass]="config()?.openRouterTtsModel === model.id
-                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                    : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'"
-                >
-                  {{ model.label }}
-                </button>
-              }
-            </div>
-          }
 
           <!-- Compact Active TTS Model Trigger Bar -->
           <div
@@ -747,6 +743,10 @@
       <!-- Studio Flow & Fine-Tuning Settings (kept mounted for instant tab switching) -->
       <div [hidden]="activeSection() !== 'studio'">
         <app-studio-settings-panel
+          #studioSettings
+          [uvrModel]="config()?.uvrModel"
+          [uvrModels]="uvrModels"
+          (uvrModelChange)="saveUvrModel($event)"
           (feedback)="onStudioSettingsFeedback($event)"
           (errorFeedback)="onStudioSettingsError($event)"
         ></app-studio-settings-panel>
@@ -985,12 +985,9 @@
           </div>
 
           <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 sm:col-span-2 space-y-3">
-            <div class="flex items-center justify-between gap-2">
-              <div>
-                <p class="text-xs font-medium text-white">UVR Ses Ayrıştırıcı (`audio-separator`)</p>
-                <p class="text-[11px] text-slate-400">Orijinal konuşmayı kaldırıp arka plan müzik ve efekt kanalını korur</p>
-              </div>
-              <div class="flex items-center gap-2 shrink-0">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="text-xs font-medium text-white">UVR Ses Ayrıştırıcı</p>
+              <div class="flex flex-wrap items-center gap-2">
                 @if (isCheckingSystem() && !config()?.systemStatusChecked) {
                   <span class="text-xs text-slate-400 font-medium">Kontrol ediliyor...</span>
                 } @else if (config()?.uvrInstalled && config()?.uvrCudaReady) {
@@ -1003,6 +1000,8 @@
                     <ng-icon name="matError" class="text-base"></ng-icon>
                     Sadece CPU (CUDA eksik)
                   </span>
+                } @else {
+                  <span class="text-xs font-medium text-slate-400">Kurulu değil</span>
                 }
                 <button
                   (click)="installUvr(true)"
@@ -1035,21 +1034,15 @@
               </div>
             }
 
-            <div class="flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.06]">
-              @for (m of uvrModels; track m.id) {
-                <button
-                  (click)="saveUvrModel(m.id)"
-                  class="px-2.5 py-1 rounded-lg text-[11px] border transition cursor-pointer"
-                  [ngClass]="config()?.uvrModel === m.id
-                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 font-medium'
-                    : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
-                >
-                  {{ m.label }}
-                  @if (m.badge) {
-                    <span class="ml-1 whitespace-nowrap rounded bg-white/[0.06] px-1 text-[10px] text-slate-300">{{ m.badge }}</span>
-                  }
-                </button>
-              }
+            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[11px]">
+              <p class="min-w-0 break-words text-slate-400">Aktif model <span class="text-slate-200">{{ activeUvrModelLabel() }}</span></p>
+              <button
+                type="button"
+                (click)="studioSettings.selectTab('uvr'); activeSection.set('studio')"
+                class="shrink-0 cursor-pointer text-violet-300 hover:text-violet-200"
+              >
+                UVR Ayarlarına Git
+              </button>
             </div>
           </div>
         </div>
