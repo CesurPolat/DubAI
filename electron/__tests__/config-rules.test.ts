@@ -1,6 +1,56 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ConfigService, DEFAULT_STUDIO_SETTINGS, type TranslationRule } from '../services/config.service';
+import {
+  ConfigService,
+  DEFAULT_STUDIO_SETTINGS,
+  STUDIO_PRESETS,
+  detectStudioPreset,
+  type StudioSettings,
+  type TranslationRule
+} from '../services/config.service';
+
+test('detects the balanced studio preset from the default settings', () => {
+  assert.equal(detectStudioPreset(DEFAULT_STUDIO_SETTINGS), 'balanced');
+});
+
+test('applies each studio preset without writing model selections or replacing unrelated settings', (t) => {
+  let saved: StudioSettings = {
+    ...DEFAULT_STUDIO_SETTINGS,
+    translation: { ...DEFAULT_STUDIO_SETTINGS.translation, translateBatchSize: 25 },
+    uvr: { ...DEFAULT_STUDIO_SETTINGS.uvr, karaokeModel: 'UVR_MDXNET_KARA_2.onnx' }
+  };
+  t.mock.method(ConfigService, 'get', (key: string) => {
+    assert.equal(key, 'studioSettings');
+    return saved;
+  });
+  const save = t.mock.method(ConfigService, 'set', (key: string, value: StudioSettings) => {
+    assert.equal(key, 'studioSettings');
+    saved = value;
+  });
+
+  for (const id of ['fast', 'studio', 'balanced'] as const) {
+    const applied = ConfigService.setStudioSettings(STUDIO_PRESETS[id]);
+    assert.equal(detectStudioPreset(applied), id);
+    assert.equal(applied.translation.translateBatchSize, 25);
+    assert.equal(applied.uvr.karaokeModel, id === 'fast'
+      ? 'UVR_MDXNET_KARA_2.onnx'
+      : 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt');
+  }
+  assert.equal(save.mock.callCount(), 3);
+});
+
+test('detects custom settings when a field of any studio preset changes', (t) => {
+  t.mock.method(ConfigService, 'set', () => {});
+  t.mock.method(ConfigService, 'get', () => DEFAULT_STUDIO_SETTINGS);
+
+  for (const id of ['fast', 'balanced', 'studio'] as const) {
+    const settings = ConfigService.setStudioSettings(STUDIO_PRESETS[id]);
+    assert.equal(detectStudioPreset({
+      ...settings,
+      rag: { ...settings.rag, episodeTokenBudget: settings.rag.episodeTokenBudget + 1 }
+    }), 'custom');
+  }
+});
 
 test('migrates saved defaults and preserves edited and custom rules', (t) => {
   const saved: TranslationRule[] = [

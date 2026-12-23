@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { STUDIO_PRESETS, detectStudioPreset, type StudioPresetId } from '../../../../../shared/studio-presets';
 import {
   PartialStudioSettings,
   StudioSettings,
@@ -74,6 +75,12 @@ const STUDIO_TABS: readonly StudioTabItem[] = [
   { id: 'dubbing', label: 'Dublaj & İz' }
 ];
 
+const STUDIO_PRESET_OPTIONS: Record<StudioPresetId, { label: string; subtitle: string }> = {
+  fast: { label: '⚡ Hızlı / Taslak', subtitle: '10K RAG · CAM++ İpucu · 2 Ref' },
+  balanced: { label: '🎬 Dengeli', subtitle: '19K RAG · Tam CAM++ · 3 Ref' },
+  studio: { label: '💎 Stüdyo Maksimum', subtitle: '30K RAG · 2. Pas Karaoke · MossFormer2 · Seri Voiceprint' }
+};
+
 const ADVANCED_KEYS: Record<StudioSettingsSection, readonly string[]> = {
   uvr: ['snapLeadPaddingMs', 'snapTailPaddingMs', 'snapMinSafeDurationSec', 'snapMinCharsPerSec'],
   rag: ['clusterMaxGapChunks', 'clusterMinProbeVotes'],
@@ -123,6 +130,9 @@ export class StudioSettingsPanelComponent implements OnInit {
   readonly isLoading = signal<boolean>(true);
   readonly isSaving = signal<boolean>(false);
   readonly settings = signal<StudioSettings>(cloneDefaultSettings());
+  readonly presets = STUDIO_PRESET_OPTIONS;
+  readonly presetIds: readonly StudioPresetId[] = ['fast', 'balanced', 'studio'];
+  readonly activePreset = computed(() => detectStudioPreset(this.settings()));
 
   readonly sectionModifiedCounts = computed<Record<StudioSettingsSection, number>>(() => {
     const current = this.settings();
@@ -173,6 +183,22 @@ export class StudioSettingsPanelComponent implements OnInit {
     }
   }
 
+  async applyPreset(presetId: StudioPresetId): Promise<void> {
+    if (this.isLoading() || this.isSaving()) return;
+
+    this.isSaving.set(true);
+    try {
+      const updated = await this.bridge.setStudioSettings(STUDIO_PRESETS[presetId]);
+      this.settings.set(updated);
+      this.feedback.emit(`${this.presets[presetId].label} profili uygulandı (modelleriniz korundu).`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Stüdyo profili uygulanamadı.';
+      this.errorFeedback.emit(msg);
+    } finally {
+      this.isSaving.set(false);
+    }
+  }
+
   selectTab(tabId: StudioSettingsSection): void {
     this.activeTab.set(tabId);
     this.advancedOpen.set(false);
@@ -200,7 +226,7 @@ export class StudioSettingsPanelComponent implements OnInit {
       const partial: PartialStudioSettings = {
         [section]: { [key]: value }
       };
-      const updated = await this.bridge.saveStudioSettings(partial);
+      const updated = await this.bridge.setStudioSettings(partial);
       this.settings.set(updated);
       this.feedback.emit(label ? `${label} güncellendi.` : 'Stüdyo ayarı kaydedildi.');
     } catch (err) {

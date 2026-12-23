@@ -26,6 +26,32 @@ import {
 } from '../../../core/models/workspace.models';
 import { StudioSettingsPanelComponent } from '../studio-settings-panel/studio-settings-panel.component';
 
+const LLM_RECOMMENDATIONS = [
+  { id: 'google/gemini-2.5-flash', label: 'Dengeli' },
+  { id: 'google/gemini-2.5-flash-lite', label: 'Ekonomik' },
+  { id: 'openai/gpt-4o-mini', label: 'Stabil' }
+];
+
+const TTS_RECOMMENDATIONS = [
+  { id: 'fish-audio/s3-pro:free', label: 'Ücretsiz · Ref' },
+  { id: 'fish-audio/drama-3', label: 'Doğal · Ref' },
+  { id: 'qwen/qwen-audio-3.1-tts-next', label: 'Stabil · Ref' }
+];
+
+const UVR_RECOMMENDATION_BADGES: Partial<Record<string, string>> = {
+  'model_bs_roformer_ep_317_sdr_12.9755.ckpt': '⭐ En Temiz',
+  'UVR-MDX-NET-Inst_HQ_3.onnx': '⚡ Hızlı'
+};
+
+function availableRecommendations(
+  candidates: readonly { id: string; label: string }[],
+  liveModels: readonly { id: string }[]
+) {
+  return liveModels.length
+    ? candidates.filter((candidate) => liveModels.some((model) => model.id === candidate.id))
+    : candidates;
+}
+
 @Component({
   selector: 'app-settings-page',
   standalone: true,
@@ -57,7 +83,10 @@ export class SettingsPageComponent implements OnInit {
   readonly errorFeedback = signal<string>('');
   readonly openRouterModels = OPENROUTER_MODELS;
   readonly openRouterTtsModels = OPENROUTER_TTS_MODELS;
-  readonly uvrModels = UVR_MODELS;
+  readonly uvrModels = UVR_MODELS.map((model) => ({
+    ...model,
+    badge: UVR_RECOMMENDATION_BADGES[model.id]
+  }));
   readonly liveLlmModels = signal<OpenRouterLlmModelInfo[]>([]);
   readonly isLoadingLlms = signal<boolean>(false);
   readonly activeLlmPickerTarget = signal<'default' | LlmTaskKey | null>(null);
@@ -79,6 +108,8 @@ export class SettingsPageComponent implements OnInit {
   ];
 
   readonly liveTtsModels = signal<OpenRouterTtsModelInfo[]>([]);
+  readonly recommendedLlmModels = computed(() => availableRecommendations(LLM_RECOMMENDATIONS, this.liveLlmModels()));
+  readonly recommendedTtsModels = computed(() => availableRecommendations(TTS_RECOMMENDATIONS, this.liveTtsModels()));
   readonly isLoadingVoices = signal<boolean>(false);
   readonly ttsPickerOpen = signal<boolean>(false);
   readonly ttsModelFilter = signal<'all' | 'clone' | 'free'>('all');
@@ -449,10 +480,12 @@ export class SettingsPageComponent implements OnInit {
     this.showFeedback('OpenRouter API anahtarı kaydedildi.');
   }
 
-  async saveOpenRouterModel(model?: string): Promise<void> {
+  async saveOpenRouterModel(
+    model?: string,
+    pickerTarget = this.activeLlmPickerTarget() ?? 'default'
+  ): Promise<void> {
     const targetModel = (model ?? this.openRouterModelInput).trim();
     if (!targetModel) return;
-    const pickerTarget = this.activeLlmPickerTarget() ?? 'default';
 
     if (pickerTarget === 'default') {
       this.openRouterModelInput = targetModel;

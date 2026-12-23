@@ -413,7 +413,7 @@ export class ElectronBridgeService {
     return this.getFallbackStudioSettings();
   }
 
-  async saveStudioSettings(partial: PartialStudioSettings): Promise<StudioSettings> {
+  async setStudioSettings(partial: PartialStudioSettings): Promise<StudioSettings> {
     if (this.isElectron && typeof window.API.SetStudioSettings === 'function') {
       return window.API.SetStudioSettings(partial);
     }

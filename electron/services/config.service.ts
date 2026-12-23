@@ -1,5 +1,7 @@
 import Store from 'electron-store';
 
+export { STUDIO_PRESETS, detectStudioPreset, type StudioPresetId } from '../../shared/studio-presets';
+
 // Configuration keys interface for type safety
 export type AiProvider = 'openai' | 'openrouter';
 export type MangaProvider = 'openrouter' | 'openai' | 'local';
