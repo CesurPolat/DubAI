@@ -11,7 +11,7 @@
             ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
             : 'text-slate-400 hover:text-slate-200'"
         >
-          Karşılaştır
+          {{ 'manga.stage.viewSplit' | translate }}
         </button>
         <button
           (click)="setViewMode('colorized')"
@@ -20,7 +20,7 @@
             ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
             : 'text-slate-400 hover:text-slate-200'"
         >
-          Renkli
+          {{ 'manga.stage.viewColorized' | translate }}
         </button>
         <button
           (click)="setViewMode('original')"
@@ -29,7 +29,7 @@
             ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
             : 'text-slate-400 hover:text-slate-200'"
         >
-          Orijinal
+          {{ 'manga.stage.viewOriginal' | translate }}
         </button>
         <button
           (click)="setViewMode('side-by-side')"
@@ -38,7 +38,7 @@
             ? 'bg-fuchsia-500/25 text-fuchsia-200 font-medium'
             : 'text-slate-400 hover:text-slate-200'"
         >
-          Yan Yana
+          {{ 'manga.stage.viewSideBySide' | translate }}
         </button>
       </div>
 
@@ -47,12 +47,12 @@
           [ngModel]="store.compareLeftSource()"
           (ngModelChange)="store.compareLeftSource.set($event)"
           class="bg-[#0b0f19] border border-white/[0.1] hover:border-fuchsia-400/50 rounded-lg px-2 py-1 text-[11px] font-mono-code text-slate-200 outline-none cursor-pointer"
-          title="Sol tarafta kıyaslanacak kaynağı seç (Orijinal veya eski sürümler)"
+          [title]="'manga.stage.compareSourceTooltip' | translate"
         >
-          <option value="original" class="bg-[#0b0f19] text-slate-100">Sol: Orijinal</option>
+          <option value="original" class="bg-[#0b0f19] text-slate-100">{{ 'manga.stage.compareSourceOriginal' | translate }}</option>
           @for (ver of comparableVersions(); track ver.id) {
             <option [value]="ver.id" class="bg-[#0b0f19] text-slate-100">
-              Sol: v{{ ver.versionNumber }}
+              {{ 'manga.stage.compareSourceVersion' | translate: { version: ver.versionNumber } }}
             </option>
           }
         </select>
@@ -66,7 +66,7 @@
           (click)="store.stepPage(-1)"
           [disabled]="store.activePageIndex() <= 0"
           class="p-1 rounded-md bg-white/[0.04] hover:bg-white/[0.09] disabled:opacity-30 text-slate-200 transition cursor-pointer"
-          title="Önceki Sayfa (←)"
+          [title]="'manga.stage.prevPageTooltip' | translate"
         >
           <ng-icon name="matChevronLeft" class="text-base"></ng-icon>
         </button>
@@ -77,7 +77,7 @@
           (click)="store.stepPage(1)"
           [disabled]="store.activePageIndex() >= store.pages().length - 1"
           class="p-1 rounded-md bg-white/[0.04] hover:bg-white/[0.09] disabled:opacity-30 text-slate-200 transition cursor-pointer"
-          title="Sonraki Sayfa (→)"
+          [title]="'manga.stage.nextPageTooltip' | translate"
         >
           <ng-icon name="matChevronRight" class="text-base"></ng-icon>
         </button>
@@ -93,10 +93,10 @@
           [ngClass]="store.pinMode()
             ? 'bg-rose-500/25 border-rose-400/60 text-rose-100 shadow-sm shadow-rose-500/20'
             : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-slate-300'"
-          title="Hata Pinle Modu (P) · Mod kapalıyken Alt+Tık ile anında pin bırak, pin üstünde Sağ Tık ile sil"
+          [title]="'manga.stage.pinModeTooltip' | translate"
         >
           <ng-icon name="matPushPin" class="text-xs"></ng-icon>
-          <span class="hidden xl:inline">{{ store.pinMode() ? 'Pin Modu Açık' : 'Hata Pinle' }}</span>
+          <span class="hidden xl:inline">{{ (store.pinMode() ? 'manga.stage.pinModeActive' : 'manga.stage.pinModeInactive') | translate }}</span>
           <kbd class="hidden xl:inline px-1 py-0 rounded bg-black/30 border border-white/10 font-mono-code text-[9px] text-slate-300">P</kbd>
           @if ((activePg.revisionPins?.length || 0) > 0) {
             <span class="px-1 rounded-full bg-rose-500/40 font-mono-code text-[10px]">
@@ -112,19 +112,19 @@
           [ngClass]="activePg.status === 'already-colored'
             ? 'bg-sky-500/20 border-sky-400/45 text-sky-200'
             : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-slate-300'"
-          [title]="activePg.status === 'already-colored'
-            ? 'Bu sayfa Zaten Renkli işaretli (toplu işlemde atlanır ve sonraki sayfalara renk referansı olur). Kaldırmak için tıklayın.'
-            : 'Bu sayfayı Zaten Renkli olarak işaretle (toplu renklendirmede atlanır)'"
+          [title]="(activePg.status === 'already-colored'
+            ? 'manga.stage.alreadyColoredActiveTooltip'
+            : 'manga.stage.alreadyColoredInactiveTooltip') | translate"
         >
           <ng-icon name="matColorLens" class="text-xs"></ng-icon>
-          <span class="hidden xl:inline">{{ activePg.status === 'already-colored' ? 'Zaten Renkli ✓' : 'Zaten Renkli' }}</span>
+          <span class="hidden xl:inline">{{ (activePg.status === 'already-colored' ? 'manga.stage.alreadyColoredDone' : 'manga.stage.alreadyColored') | translate }}</span>
         </button>
       }
 
       <button
         (click)="zoomOut()"
         class="p-1 rounded-md hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-        title="Uzaklaştır"
+        [title]="'manga.stage.zoomOutTooltip' | translate"
       >
         <ng-icon name="matZoomOut" class="text-base"></ng-icon>
       </button>
@@ -132,14 +132,14 @@
       <button
         (click)="zoomIn()"
         class="p-1 rounded-md hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-        title="Yakınlaştır"
+        [title]="'manga.stage.zoomInTooltip' | translate"
       >
         <ng-icon name="matZoomIn" class="text-base"></ng-icon>
       </button>
       <button
         (click)="resetZoom()"
         class="p-1 rounded-md hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-        title="Ekrana Sığdır"
+        [title]="'manga.stage.fitScreenTooltip' | translate"
       >
         <ng-icon name="matFitScreen" class="text-base"></ng-icon>
       </button>
@@ -149,10 +149,10 @@
         <button
           (click)="store.exportActivePage()"
           class="flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-[11px] font-medium text-emerald-200 transition cursor-pointer"
-          title="Yalnızca bu renklendirilmiş sayfayı kaydet"
+          [title]="'manga.stage.savePageTooltip' | translate"
         >
           <ng-icon name="matDownload" class="text-xs"></ng-icon>
-          <span class="hidden lg:inline">Sayfayı Kaydet</span>
+          <span class="hidden lg:inline">{{ 'manga.stage.savePage' | translate }}</span>
         </button>
       }
     </div>
@@ -170,12 +170,12 @@
     @if (store.pinMode() && store.activePage()) {
       <div class="absolute top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/20 backdrop-blur-md border border-rose-400/45 text-[11px] text-rose-100 shadow-lg pointer-events-auto">
         <span class="w-2 h-2 rounded-full bg-rose-400 animate-pulse"></span>
-        <span><strong>Pin Modu:</strong> Tıkla pin bırak · Pin üstünde <strong>Sağ Tık</strong> sil · <kbd class="px-1 rounded bg-black/40 font-mono-code text-[10px]">Esc</kbd> çık</span>
+        <span><strong>{{ 'manga.stage.pinBannerTitle' | translate }}</strong> {{ 'manga.stage.pinBannerDrop' | translate }} · <strong>{{ 'manga.stage.pinBannerRightClick' | translate }}</strong> {{ 'manga.stage.pinBannerDelete' | translate }} · <kbd class="px-1 rounded bg-black/40 font-mono-code text-[10px]">Esc</kbd> {{ 'manga.stage.pinBannerExit' | translate }}</span>
         <button
           (click)="store.pinMode.set(false)"
           class="ml-1 px-1.5 py-0.5 rounded bg-rose-500/30 hover:bg-rose-500/50 text-[10px] font-medium transition cursor-pointer"
         >
-          Bitir
+          {{ 'manga.stage.pinBannerFinish' | translate }}
         </button>
       </div>
     }
@@ -195,7 +195,7 @@
             <!-- Base Layer: Colorized -->
             <img
               [src]="page.colorizedUrl"
-              [alt]="page.fileName + ' (Renkli)'"
+              [alt]="page.fileName + ' (' + ('manga.common.colorized' | translate) + ')'"
               (load)="onColorizedImageLoad($event)"
               class="block max-h-[calc(100vh-11rem)] max-w-[60vw] object-contain pointer-events-none select-none"
               draggable="false"
@@ -278,7 +278,7 @@
           >
             <img
               [src]="page.colorizedUrl"
-              [alt]="page.fileName + ' (Renkli)'"
+              [alt]="page.fileName + ' (' + ('manga.common.colorized' | translate) + ')'"
               (load)="onColorizedImageLoad($event)"
               class="block max-h-[calc(100vh-11rem)] max-w-[60vw] object-contain pointer-events-none"
               draggable="false"
@@ -308,7 +308,7 @@
                   class="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-fuchsia-500 to-violet-600 hover:from-fuchsia-400 hover:to-violet-500 text-xs font-semibold text-white shadow-lg shadow-fuchsia-500/30 transition cursor-pointer"
                 >
                   <ng-icon name="matAutoFixHigh" class="text-sm"></ng-icon>
-                  <span>Bu Sayfayı Renklendir</span>
+                  <span>{{ 'manga.stage.colorizeThisPage' | translate }}</span>
                 </button>
               </div>
             }
@@ -320,7 +320,7 @@
           <div class="absolute inset-0 rounded-xl bg-[#070a12]/75 backdrop-blur-xs flex flex-col items-center justify-center gap-3 z-30">
             <div class="w-10 h-10 rounded-full border-2 border-fuchsia-400/30 border-t-fuchsia-400 animate-spin"></div>
             <p class="text-xs font-medium text-fuchsia-200 px-4 text-center">
-              {{ store.batchState().label || 'Yapay zekâ sayfayı renklendiriyor...' }}
+              {{ store.batchState().label || ('manga.stage.processingDefault' | translate) }}
             </p>
           </div>
         }
@@ -331,9 +331,9 @@
         <div class="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-fuchsia-500/20 to-violet-500/20 border border-fuchsia-400/30 flex items-center justify-center text-fuchsia-300 mb-4">
           <ng-icon name="matAutoFixHigh" class="text-2xl"></ng-icon>
         </div>
-        <h2 class="font-display font-bold text-lg text-white">Manga Renklendirme Stüdyosu</h2>
+        <h2 class="font-display font-bold text-lg text-white">{{ 'manga.stage.emptyTitle' | translate }}</h2>
         <p class="text-xs text-slate-400 mt-2 leading-relaxed">
-          Manga <strong class="text-slate-200">PDF</strong> dosyanızı veya siyah-beyaz sayfalarınızı sürükleyip bırakın. Stil, karakter renk paleti ve referans görsellerle tam renkli sayfalar ve renkli PDF üretin.
+          {{ 'manga.stage.emptyBodyPrefix' | translate }} <strong class="text-slate-200">PDF</strong> {{ 'manga.stage.emptyBodySuffix' | translate }}
         </p>
         <div class="mt-5 flex flex-wrap items-center justify-center gap-2">
           <button
@@ -341,21 +341,21 @@
             class="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-fuchsia-500 to-violet-600 hover:from-fuchsia-400 hover:to-violet-500 text-white shadow-md shadow-fuchsia-500/20 transition cursor-pointer"
           >
             <ng-icon name="matPictureAsPdf" class="text-sm"></ng-icon>
-            <span>PDF Aç</span>
+            <span>{{ 'manga.stage.openPdf' | translate }}</span>
           </button>
           <button
             (click)="store.importImagesDialog()"
             class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-slate-100 transition cursor-pointer"
           >
             <ng-icon name="matAddPhotoAlternate" class="text-sm text-fuchsia-400"></ng-icon>
-            <span>Sayfa Seç</span>
+            <span>{{ 'manga.stage.selectPages' | translate }}</span>
           </button>
           <button
             (click)="store.importFolderDialog()"
             class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-slate-100 transition cursor-pointer"
           >
             <ng-icon name="matFolderOpen" class="text-sm text-sky-400"></ng-icon>
-            <span>Klasör</span>
+            <span>{{ 'manga.stage.selectFolder' | translate }}</span>
           </button>
         </div>
       </div>
@@ -372,10 +372,10 @@
             (click)="store.inspectorTab.set('engine')"
             class="font-mono-code text-[10px] text-slate-300 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-1.5 py-0.5 rounded shrink-0 transition cursor-pointer"
             [title]="sentInputDims()
-              ? 'Modele ' + sentInputDims() + ' px olarak küçültülüp gönderilecek (değiştirmek için tıklayın)'
-              : 'Modele gönderilecek girdi çözünürlüğünü ayarlamak için tıklayın'"
+              ? ('manga.stage.inputDimsTooltip' | translate: { dims: sentInputDims() })
+              : ('manga.stage.inputNoLimitTooltip' | translate)"
           >
-            Girdi: {{ originalDims() }}@if (sentInputDims()) { <span class="text-sky-300">→ {{ sentInputDims() }}</span> } px
+            {{ 'manga.stage.inputLabel' | translate: { dims: originalDims() } }}@if (sentInputDims()) { <span class="text-sky-300">→ {{ sentInputDims() }}</span> } px
           </button>
         }
         @if ((page.versions?.length || 0) > 1) {
@@ -384,7 +384,7 @@
               (click)="store.stepPageVersion(page.id, -1)"
               [disabled]="activeVersionIndex() <= 0"
               class="px-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
-              title="Önceki sürüm"
+              [title]="'manga.stage.prevVersionTooltip' | translate"
             >
               ‹
             </button>
@@ -393,7 +393,7 @@
               (click)="store.stepPageVersion(page.id, 1)"
               [disabled]="activeVersionIndex() >= page.versions!.length - 1"
               class="px-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
-              title="Sonraki sürüm"
+              [title]="'manga.stage.nextVersionTooltip' | translate"
             >
               ›
             </button>
@@ -401,13 +401,13 @@
         }
         @if (page.colorizedUrl && colorizedDims()) {
           <span class="font-mono-code text-[10px] text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 px-1.5 py-0.5 rounded shrink-0">
-            Çıktı: {{ colorizedDims() }} px
+            {{ 'manga.stage.outputLabel' | translate: { dims: colorizedDims() } }}
           </span>
         }
         @if (page.lastUsage; as u) {
           <span
             class="font-mono-code text-[10px] text-amber-200 bg-amber-500/10 border border-amber-400/25 px-1.5 py-0.5 rounded shrink-0"
-            [title]="'Girdi: ' + u.promptTokens + ' tok · Çıktı: ' + u.completionTokens + ' tok'"
+            [title]="'manga.stage.tokensTooltip' | translate: { prompt: u.promptTokens, completion: u.completionTokens }"
           >
             {{ u.totalTokens | number }} tok · {{ u.isEstimated ? '~' : '' }}${{ u.costUsd | number: '1.4-4' }}
           </span>
@@ -415,7 +415,7 @@
       </div>
       <div class="flex items-center gap-3 shrink-0">
         @if (page.lastStyleName) {
-          <span>Stil: <strong class="text-slate-200 font-medium">{{ page.lastStyleName }}</strong></span>
+          <span>{{ 'manga.stage.styleLabel' | translate }} <strong class="text-slate-200 font-medium">{{ page.lastStyleName }}</strong></span>
         }
         @if (page.lastModelUsed) {
           <span class="font-mono-code text-[10px] text-fuchsia-300/90">{{ page.lastModelUsed }}</span>
@@ -432,7 +432,7 @@
         [style.top.%]="pin.yPct"
         (click)="onPinClick($event, pin.id)"
         (contextmenu)="onPinRightClick($event, page.id, pin.id)"
-        [title]="'#' + (pi + 1) + ' (' + store.describePinRegionTr(pin.xPct, pin.yPct) + '): ' + (pin.note || 'Not girilmedi') + ' · Tıkla: Düzenle · Sağ Tık: Sil'"
+        [title]="pinTooltip(pin, pi)"
       >
         <div
           class="w-6 h-6 rounded-full border-2 shadow-lg flex items-center justify-center font-mono-code text-[11px] font-bold text-white transition-transform group-hover:scale-110"
@@ -447,7 +447,7 @@
           type="button"
           (click)="onPinRemoveClick($event, page.id, pin.id)"
           class="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-[#0b0f19] hover:bg-rose-600 border border-white/60 text-white text-[10px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition shadow cursor-pointer"
-          title="Pini kaldır (veya Sağ Tık)"
+          [title]="'manga.stage.pinRemoveTooltip' | translate"
         >
           ×
         </button>

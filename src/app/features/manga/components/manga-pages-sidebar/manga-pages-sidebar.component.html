@@ -2,22 +2,22 @@
   <!-- Chapter Switcher Header -->
   <div class="p-3 border-b border-white/[0.08] space-y-2">
     <div class="flex items-center justify-between">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Bölümler</span>
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'manga.sidebar.chapters' | translate }}</span>
       <div class="flex items-center gap-1">
         <button
           (click)="store.openOutputFolder()"
           class="p-1 rounded hover:bg-white/[0.07] text-slate-400 hover:text-slate-200 transition cursor-pointer"
-          title="Renklendirme çıktı klasörünü aç"
+          [title]="'manga.sidebar.openOutputFolderTooltip' | translate"
         >
           <ng-icon name="matFolderOpen" class="text-sm"></ng-icon>
         </button>
         <button
           (click)="store.createChapter()"
           class="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-slate-200 transition cursor-pointer"
-          title="Yeni bölüm oluştur"
+          [title]="'manga.sidebar.newChapterTooltip' | translate"
         >
           <ng-icon name="matAdd" class="text-xs"></ng-icon>
-          <span>Yeni</span>
+          <span>{{ 'manga.sidebar.newChapter' | translate }}</span>
         </button>
       </div>
     </div>
@@ -27,7 +27,7 @@
         [ngModel]="store.activeChapterId()"
         (ngModelChange)="store.selectChapter($event)"
         class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-fuchsia-400/50 cursor-pointer"
-        aria-label="Aktif Bölüm"
+        [attr.aria-label]="'manga.sidebar.activeChapterAria' | translate"
       >
         @for (ch of store.chapters(); track ch.id) {
           <option [value]="ch.id" class="bg-[#0f1524] text-slate-100">
@@ -38,7 +38,7 @@
       <button
         (click)="store.deleteChapter(store.activeChapterId())"
         class="p-1.5 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/[0.08] transition cursor-pointer"
-        title="Aktif bölümü sil / sıfırla"
+        [title]="'manga.sidebar.deleteChapterTooltip' | translate"
       >
         <ng-icon name="matDeleteOutline" class="text-sm"></ng-icon>
       </button>
@@ -49,7 +49,7 @@
   <div class="px-3 py-2 flex items-center justify-between gap-2 border-b border-white/[0.06]">
     <div class="flex items-center gap-1.5 min-w-0">
       <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-        Sayfalar ({{ store.pages().length }})
+        {{ 'manga.sidebar.pagesHeader' | translate: { count: store.pages().length } }}
       </span>
       <span class="font-mono-code text-[10px] text-emerald-400">
         {{ store.colorizedCount() }}/{{ store.pages().length }}
@@ -60,10 +60,10 @@
         (click)="store.detectColoredPages()"
         [disabled]="store.isDetectingColors()"
         class="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-[10px] font-medium text-sky-200 transition cursor-pointer shrink-0"
-        title="Halihazırda renkli olan kapak/bölüm sayfalarını otomatik bul ve işaretle"
+        [title]="'manga.sidebar.detectColorsTooltip' | translate"
       >
         <ng-icon name="matAutoAwesome" class="text-[11px]" [class.animate-spin]="store.isDetectingColors()"></ng-icon>
-        <span>Renk Tara</span>
+        <span>{{ 'manga.sidebar.detectColors' | translate }}</span>
       </button>
     }
   </div>
@@ -72,9 +72,9 @@
   <div class="flex-1 overflow-y-auto p-2 space-y-1.5">
     @if (store.pages().length === 0) {
       <div class="h-full flex flex-col items-center justify-center text-center px-4 py-8 text-slate-500">
-        <p class="text-xs font-medium text-slate-400">Henüz sayfa yok</p>
+        <p class="text-xs font-medium text-slate-400">{{ 'manga.sidebar.emptyTitle' | translate }}</p>
         <p class="text-[11px] mt-1 leading-relaxed">
-          Manga sayfalarını buraya sürükleyip bırakın veya üstten ekleyin.
+          {{ 'manga.sidebar.emptyHint' | translate }}
         </p>
       </div>
     } @else {
@@ -109,41 +109,41 @@
                 <button
                   (click)="store.togglePageAlreadyColored(page.id)"
                   class="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 px-1.5 py-0.5 rounded-md transition cursor-pointer"
-                  title="Tıklayarak 'Zaten Renkli' durumuna geçir"
+                  [title]="'manga.sidebar.statusDoneTooltip' | translate"
                 >
                   <ng-icon name="matCheckCircle" class="text-[11px]"></ng-icon>
-                  Hazır
+                  {{ 'manga.sidebar.statusDone' | translate }}
                 </button>
               } @else if (page.status === 'already-colored') {
                 <button
                   (click)="store.togglePageAlreadyColored(page.id)"
                   class="inline-flex items-center gap-1 text-[10px] font-medium text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 px-1.5 py-0.5 rounded-md transition cursor-pointer"
-                  title="Zaten Renkli (toplu işlemde atlanır). Tekrar 'Bekliyor' yapmak için tıklayın"
+                  [title]="'manga.sidebar.statusAlreadyColoredTooltip' | translate"
                 >
                   <ng-icon name="matColorLens" class="text-[11px]"></ng-icon>
-                  Zaten Renkli
+                  {{ 'manga.sidebar.statusAlreadyColored' | translate }}
                 </button>
               } @else if (page.status === 'processing') {
                 <span class="inline-flex items-center gap-1 text-[10px] font-medium text-fuchsia-300 bg-fuchsia-500/15 border border-fuchsia-400/25 px-1.5 py-0.5 rounded-md animate-pulse">
                   <ng-icon name="matHourglassTop" class="text-[11px]"></ng-icon>
-                  İşleniyor
+                  {{ 'manga.sidebar.statusProcessing' | translate }}
                 </span>
               } @else if (page.status === 'error') {
                 <button
                   (click)="store.togglePageAlreadyColored(page.id)"
                   class="inline-flex items-center gap-1 text-[10px] font-medium text-rose-300 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 px-1.5 py-0.5 rounded-md transition cursor-pointer"
-                  [title]="(page.errorMessage || 'Hata') + ' — Zaten Renkli işaretlemek için tıklayın'"
+                  [title]="'manga.sidebar.statusErrorTooltip' | translate: { message: page.errorMessage || ('manga.sidebar.statusErrorDefault' | translate) }"
                 >
                   <ng-icon name="matErrorOutline" class="text-[11px]"></ng-icon>
-                  Hata
+                  {{ 'manga.sidebar.statusError' | translate }}
                 </button>
               } @else {
                 <button
                   (click)="store.togglePageAlreadyColored(page.id)"
                   class="inline-flex items-center text-[10px] text-slate-400 hover:text-sky-200 bg-white/[0.04] hover:bg-sky-500/15 border border-white/[0.08] hover:border-sky-400/30 px-1.5 py-0.5 rounded-md transition cursor-pointer"
-                  title="'Zaten Renkli' olarak işaretlemek için tıklayın (toplu renklendirmede atlanır)"
+                  [title]="'manga.sidebar.statusPendingTooltip' | translate"
                 >
-                  Bekliyor
+                  {{ 'manga.sidebar.statusPending' | translate }}
                 </button>
               }
             </div>
@@ -158,7 +158,7 @@
               (click)="store.movePage(page.id, -1)"
               [disabled]="i === 0"
               class="p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white disabled:opacity-25 cursor-pointer"
-              title="Yukarı taşı"
+              [title]="'manga.sidebar.moveUpTooltip' | translate"
             >
               <ng-icon name="matArrowUpward" class="text-xs"></ng-icon>
             </button>
@@ -166,14 +166,14 @@
               (click)="store.movePage(page.id, 1)"
               [disabled]="i === store.pages().length - 1"
               class="p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white disabled:opacity-25 cursor-pointer"
-              title="Aşağı taşı"
+              [title]="'manga.sidebar.moveDownTooltip' | translate"
             >
               <ng-icon name="matArrowDownward" class="text-xs"></ng-icon>
             </button>
             <button
               (click)="store.removePage(page.id)"
               class="p-0.5 rounded hover:bg-rose-500/25 text-slate-400 hover:text-rose-300 cursor-pointer"
-              title="Sayfayı kaldır"
+              [title]="'manga.sidebar.removePageTooltip' | translate"
             >
               <ng-icon name="matDeleteOutline" class="text-xs"></ng-icon>
             </button>

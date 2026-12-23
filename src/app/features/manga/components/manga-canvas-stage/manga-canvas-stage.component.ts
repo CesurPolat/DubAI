@@ -1,6 +1,7 @@
 import { Component, ElementRef, HostListener, ViewChild, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { TranslatePipe } from '@ngx-translate/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAddPhotoAlternate,
@@ -18,12 +19,13 @@ import {
   matZoomOut
 } from '@ng-icons/material-icons/baseline';
 import { MangaStoreService } from '../../../../core/services/manga-store.service';
+import { I18nService } from '../../../../core/services/i18n.service';
 import { MangaViewMode } from '../../../../core/models/manga.models';
 
 @Component({
   selector: 'app-manga-canvas-stage',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgIcon],
+  imports: [CommonModule, FormsModule, TranslatePipe, NgIcon],
   providers: [
     provideIcons({
       matAddPhotoAlternate,
@@ -45,6 +47,7 @@ import { MangaViewMode } from '../../../../core/models/manga.models';
 })
 export class MangaCanvasStageComponent {
   readonly store = inject(MangaStoreService);
+  private readonly i18n = inject(I18nService);
 
   @ViewChild('splitContainer') splitContainer?: ElementRef<HTMLDivElement>;
 
@@ -87,19 +90,48 @@ export class MangaCanvasStageComponent {
   });
 
   readonly compareLeftLabel = computed<string>(() => {
+    this.i18n.lang();
     const page = this.store.activePage();
     const leftId = this.store.compareLeftSource();
     if (leftId !== 'original') {
       const ver = page?.versions?.find((v) => v.id === leftId);
       if (ver) return `v${ver.versionNumber}`;
     }
-    return 'Orijinal';
+    return this.i18n.instant('manga.common.original');
   });
 
   readonly activeVersionLabel = computed<string>(() => {
+    this.i18n.lang();
     const ver = this.store.activePageVersion();
-    return ver ? `v${ver.versionNumber}` : 'Renkli';
+    return ver ? `v${ver.versionNumber}` : this.i18n.instant('manga.common.colorized');
   });
+
+  describePinRegion(xPct: number, yPct: number): string {
+    const v =
+      yPct < 33
+        ? this.i18n.instant('manga.inspector.pins.regionTop')
+        : yPct > 66
+          ? this.i18n.instant('manga.inspector.pins.regionBottom')
+          : this.i18n.instant('manga.inspector.pins.regionMiddle');
+    const h =
+      xPct < 33
+        ? this.i18n.instant('manga.inspector.pins.regionLeft')
+        : xPct > 66
+          ? this.i18n.instant('manga.inspector.pins.regionRight')
+          : this.i18n.instant('manga.inspector.pins.regionCenter');
+    if (xPct >= 33 && xPct <= 66 && yPct >= 33 && yPct <= 66) {
+      return this.i18n.instant('manga.inspector.pins.regionExactCenter');
+    }
+    return this.i18n.instant('manga.inspector.pins.regionFormat', { h, v });
+  }
+
+  pinTooltip(pin: { xPct: number; yPct: number; note?: string }, index: number): string {
+    return this.i18n.instant('manga.stage.pinTooltip', {
+      index: index + 1,
+      region: this.describePinRegion(pin.xPct, pin.yPct),
+      note: pin.note || this.i18n.instant('manga.inspector.pins.noNote')
+    });
+  }
 
   readonly activeVersionIndex = computed<number>(() => {
     const page = this.store.activePage();

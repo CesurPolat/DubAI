@@ -1,5 +1,6 @@
 import { Component, HostListener, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { TranslatePipe } from '@ngx-translate/core';
 import { MangaStoreService } from '../../../core/services/manga-store.service';
 import { MangaTopbarComponent } from '../components/manga-topbar/manga-topbar.component';
 import { MangaPagesSidebarComponent } from '../components/manga-pages-sidebar/manga-pages-sidebar.component';
@@ -11,6 +12,7 @@ import { MangaInspectorComponent } from '../components/manga-inspector/manga-ins
   standalone: true,
   imports: [
     CommonModule,
+    TranslatePipe,
     MangaTopbarComponent,
     MangaPagesSidebarComponent,
     MangaCanvasStageComponent,

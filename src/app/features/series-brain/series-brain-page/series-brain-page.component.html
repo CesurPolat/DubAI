@@ -16,20 +16,20 @@
           class="px-2.5 py-1 rounded-md text-xs text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] transition flex items-center gap-1.5"
         >
           <ng-icon name="matMovie" class="text-sm"></ng-icon>
-          <span>Anime Dublaj</span>
+          <span>{{ 'seriesBrain.topbar.animeDubbing' | translate }}</span>
         </a>
         <a
           routerLink="/manga"
           class="px-2.5 py-1 rounded-md text-xs text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] transition flex items-center gap-1.5"
         >
           <ng-icon name="matPalette" class="text-sm"></ng-icon>
-          <span>Manga Renklendirme</span>
+          <span>{{ 'seriesBrain.topbar.mangaColoring' | translate }}</span>
         </a>
         <span
           class="px-2.5 py-1 rounded-md text-xs font-medium bg-violet-500/25 text-violet-200 border border-violet-400/35 flex items-center gap-1.5"
         >
           <ng-icon name="matHub" class="text-sm"></ng-icon>
-          <span>Seri Hafızası (Wiki + RAG)</span>
+          <span>{{ 'seriesBrain.topbar.seriesBrain' | translate }}</span>
         </span>
       </nav>
     </div>
@@ -45,7 +45,7 @@
       <a
         routerLink="/settings"
         class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition"
-        title="Ayarlar"
+        [title]="'seriesBrain.topbar.settingsTooltip' | translate"
       >
         <ng-icon name="matSettings" class="text-base"></ng-icon>
       </a>
@@ -55,7 +55,7 @@
   @if (store.errorMessage()) {
     <div class="px-4 py-2 bg-rose-500/15 border-b border-rose-400/30 text-xs text-rose-200 flex items-center justify-between">
       <span>{{ store.errorMessage() }}</span>
-      <button (click)="store.errorMessage.set('')" class="text-rose-300 hover:text-white cursor-pointer text-[11px]">Kapat</button>
+      <button (click)="store.errorMessage.set('')" class="text-rose-300 hover:text-white cursor-pointer text-[11px]">{{ 'seriesBrain.topbar.close' | translate }}</button>
     </div>
   }
 
@@ -64,21 +64,21 @@
     <!-- Left Sidebar: Series List -->
     <aside class="w-64 border-r border-white/[0.08] bg-[#0d1220] flex flex-col shrink-0">
       <div class="p-3 border-b border-white/[0.06] space-y-2">
-        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Seriler (Wiki-First)</div>
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'seriesBrain.sidebar.title' | translate }}</div>
         <div class="flex gap-1.5">
           <input
             type="text"
             [ngModel]="newSeriesName()"
             (ngModelChange)="newSeriesName.set($event)"
             (keydown.enter)="onCreateSeries()"
-            placeholder="Yeni seri adı (ör. Re:Zero)"
+            [placeholder]="'seriesBrain.sidebar.newSeriesPlaceholder' | translate"
             class="flex-1 min-w-0 bg-black/35 border border-white/[0.09] focus:border-violet-400/50 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none"
           />
           <button
             (click)="onCreateSeries()"
             [disabled]="!newSeriesName().trim()"
             class="px-2.5 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/35 text-violet-200 disabled:opacity-35 transition cursor-pointer"
-            title="Yeni Seri Oluştur"
+            [title]="'seriesBrain.sidebar.createTooltip' | translate"
           >
             <ng-icon name="matAdd" class="text-sm"></ng-icon>
           </button>
@@ -88,7 +88,7 @@
       <div class="flex-1 overflow-y-auto p-2 space-y-1.5">
         @if (store.seriesList().length === 0) {
           <div class="p-4 text-center text-xs text-slate-500">
-            Henüz seri yok. Yukarıdan bir seri oluşturup Wiki JSONL, görsel katalog ve Light Novel ekleyebilirsin.
+            {{ 'seriesBrain.sidebar.empty' | translate }}
           </div>
         } @else {
           @for (item of store.seriesList(); track item.id) {
@@ -104,17 +104,17 @@
                 <button
                   (click)="$event.stopPropagation(); store.deleteSeries(item.id)"
                   class="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-500 hover:text-rose-400 transition cursor-pointer"
-                  title="Seriyi sil"
+                  [title]="'seriesBrain.sidebar.deleteTooltip' | translate"
                 >
                   <ng-icon name="matDelete" class="text-xs"></ng-icon>
                 </button>
               </div>
               <div class="mt-1.5 flex flex-wrap gap-1 text-[10px] font-mono-code">
-                <span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">{{ item.wikiCharacterCount }} krk</span>
-                <span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">{{ item.wikiLocationCount }} mkn</span>
-                <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">{{ item.documentCount }} LN</span>
+                <span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">{{ 'seriesBrain.sidebar.charBadge' | translate: { count: item.wikiCharacterCount } }}</span>
+                <span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">{{ 'seriesBrain.sidebar.locBadge' | translate: { count: item.wikiLocationCount } }}</span>
+                <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">{{ 'seriesBrain.sidebar.docBadge' | translate: { count: item.documentCount } }}</span>
                 @if (item.hasNotes) {
-                  <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200">not</span>
+                  <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200">{{ 'seriesBrain.sidebar.noteBadge' | translate }}</span>
                 }
               </div>
             </div>
@@ -131,7 +131,7 @@
           <div class="min-w-0">
             <h1 class="text-sm font-semibold text-white truncate">{{ series.name }}</h1>
             <p class="text-[11px] text-slate-400">
-              Wiki-First mimari: Karakter, mekan, ilişki ve görsel referanslar doğrudan Wiki + Görsel Katalog ve LN RAG üzerinden okunur.
+              {{ 'seriesBrain.workspace.subtitle' | translate }}
             </p>
           </div>
 
@@ -144,7 +144,7 @@
                 : 'text-slate-400 hover:text-slate-200'"
             >
               <ng-icon name="matPublic" class="text-sm"></ng-icon>
-              <span>Wiki & Görsel Katalog</span>
+              <span>{{ 'seriesBrain.workspace.tabWiki' | translate }}</span>
             </button>
             <button
               (click)="store.activeTab.set('documents')"
@@ -154,7 +154,7 @@
                 : 'text-slate-400 hover:text-slate-200'"
             >
               <ng-icon name="matMenuBook" class="text-sm"></ng-icon>
-              <span>Light Novel & RAG ({{ series.documents.length }})</span>
+              <span>{{ 'seriesBrain.workspace.tabDocuments' | translate: { count: series.documents.length } }}</span>
             </button>
           </div>
         </div>
@@ -172,8 +172,8 @@
                       <ng-icon name="matPublic" class="text-base"></ng-icon>
                     </span>
                     <div>
-                      <div class="text-xs font-semibold text-white">Wiki JSONL Bilgi Grafiği</div>
-                      <div class="text-[10px] text-slate-400">Karakter, cinsiyet, görünüş, kişilik, ilişkiler ve mekanlar</div>
+                      <div class="text-xs font-semibold text-white">{{ 'seriesBrain.wiki.jsonlTitle' | translate }}</div>
+                      <div class="text-[10px] text-slate-400">{{ 'seriesBrain.wiki.jsonlDesc' | translate }}</div>
                     </div>
                   </div>
                   <button
@@ -181,17 +181,17 @@
                     class="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-[11px] font-medium text-sky-200 flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <ng-icon name="matFolderOpen" class="text-xs"></ng-icon>
-                    <span>{{ series.visualCatalog?.wikiJsonlPath ? 'Değiştir' : 'Seç (.jsonl)' }}</span>
+                    <span>{{ (series.visualCatalog?.wikiJsonlPath ? 'seriesBrain.wiki.changeBtn' : 'seriesBrain.wiki.selectJsonlBtn') | translate }}</span>
                   </button>
                 </div>
                 <div class="text-[11px] font-mono-code px-2.5 py-1.5 rounded-lg bg-black/35 border border-white/[0.06] truncate"
                   [ngClass]="series.visualCatalog?.wikiJsonlPath ? 'text-sky-200' : 'text-slate-500'">
-                  {{ series.visualCatalog?.wikiJsonlPath || 'Bağlı Wiki JSONL dosyası yok' }}
+                  {{ series.visualCatalog?.wikiJsonlPath || ('seriesBrain.wiki.noJsonl' | translate) }}
                 </div>
                 @if (store.getActiveSummary(); as sum) {
                   <div class="flex items-center gap-2 text-[10px] font-mono-code">
-                    <span class="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300">{{ sum.wikiCharacterCount }} karakter</span>
-                    <span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300">{{ sum.wikiLocationCount }} mekan</span>
+                    <span class="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300">{{ 'seriesBrain.wiki.charCount' | translate: { count: sum.wikiCharacterCount } }}</span>
+                    <span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300">{{ 'seriesBrain.wiki.locCount' | translate: { count: sum.wikiLocationCount } }}</span>
                   </div>
                 }
               </div>
@@ -204,8 +204,8 @@
                       <ng-icon name="matImage" class="text-base"></ng-icon>
                     </span>
                     <div>
-                      <div class="text-xs font-semibold text-white">Görsel Referans Kataloğu</div>
-                      <div class="text-[10px] text-slate-400">Anime portreleri, mekan kareleri ve renk referansları</div>
+                      <div class="text-xs font-semibold text-white">{{ 'seriesBrain.wiki.catalogTitle' | translate }}</div>
+                      <div class="text-[10px] text-slate-400">{{ 'seriesBrain.wiki.catalogDesc' | translate }}</div>
                     </div>
                   </div>
                   <button
@@ -213,15 +213,15 @@
                     class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-[11px] font-medium text-emerald-200 flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <ng-icon name="matFolderOpen" class="text-xs"></ng-icon>
-                    <span>{{ series.visualCatalog?.rootDir ? 'Değiştir' : 'Klasör Seç' }}</span>
+                    <span>{{ (series.visualCatalog?.rootDir ? 'seriesBrain.wiki.changeBtn' : 'seriesBrain.wiki.selectDirBtn') | translate }}</span>
                   </button>
                 </div>
                 <div class="text-[11px] font-mono-code px-2.5 py-1.5 rounded-lg bg-black/35 border border-white/[0.06] truncate"
                   [ngClass]="series.visualCatalog?.rootDir ? 'text-emerald-200' : 'text-slate-500'">
-                  {{ series.visualCatalog?.rootDir || 'Bağlı görsel katalog klasörü yok' }}
+                  {{ series.visualCatalog?.rootDir || ('seriesBrain.wiki.noCatalog' | translate) }}
                 </div>
                 <div class="text-[10px] font-mono-code text-slate-400 truncate">
-                  Manifest: {{ series.visualCatalog?.manifestPath || 'Bulunamadı (indirme-kaydi.json / manifest.json)' }}
+                  {{ 'seriesBrain.wiki.manifestLabel' | translate }} {{ series.visualCatalog?.manifestPath || ('seriesBrain.wiki.manifestMissing' | translate) }}
                 </div>
               </div>
             </div>
@@ -234,9 +234,9 @@
                     <ng-icon name="matDescription" class="text-base"></ng-icon>
                   </span>
                   <div>
-                    <div class="text-xs font-semibold text-white">Seri Notları (Çeviri, Hitap & Ses Kuralları)</div>
+                    <div class="text-xs font-semibold text-white">{{ 'seriesBrain.notes.title' | translate }}</div>
                     <div class="text-[10px] text-slate-400">
-                      2 Sesler, 3 Çevir ve Manga prompt'larına en yüksek öncelikle otomatik eklenir (RAG kapalı olsa bile).
+                      {{ 'seriesBrain.notes.desc' | translate }}
                     </div>
                   </div>
                 </div>
@@ -246,17 +246,17 @@
                   </span>
                   @if (notesDirty()) {
                     <span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-200 border border-amber-400/25">
-                      Kaydedilmedi
+                      {{ 'seriesBrain.notes.unsaved' | translate }}
                     </span>
                   }
                   <button
                     (click)="onSaveNotes()"
                     [disabled]="store.savingNotes() || !notesDirty()"
                     class="px-3 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 text-xs font-medium text-violet-100 flex items-center gap-1.5 disabled:opacity-35 transition cursor-pointer"
-                    title="Seri notlarını kaydet (Ctrl+S)"
+                    [title]="'seriesBrain.notes.saveTooltip' | translate"
                   >
                     <ng-icon name="matSave" class="text-sm"></ng-icon>
-                    <span>{{ store.savingNotes() ? 'Kaydediliyor...' : 'Kaydet' }}</span>
+                    <span>{{ (store.savingNotes() ? 'seriesBrain.notes.saving' : 'seriesBrain.notes.save') | translate }}</span>
                   </button>
                 </div>
               </div>
@@ -267,7 +267,7 @@
                 (keydown.control.s)="$event.preventDefault(); onSaveNotes()"
                 [attr.maxlength]="notesMaxChars"
                 rows="4"
-                placeholder="Terimler: Man-God = Hitogami · Demon Continent = Şeytan Kıtası · Dead End = çevirme&#10;Hitap: Rudeus -> Roxy &quot;Ustam&quot; (asla &quot;Üstam&quot;) · Eris -> Rudeus senli benli&#10;Ses: Adult Rudeus sadece iç ses/anlatıcı · Hitogami alaycı ve fısıltılı"
+                [placeholder]="'seriesBrain.notes.placeholder' | translate"
                 class="w-full bg-black/40 border border-white/[0.1] focus:border-violet-400/50 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none resize-y leading-relaxed select-text"
               ></textarea>
             </div>
@@ -276,21 +276,21 @@
             <div class="rounded-2xl border border-white/[0.08] bg-black/25 p-4 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
-                  Wiki Karakter & Mekan Gezgini
+                  {{ 'seriesBrain.explorer.title' | translate }}
                 </div>
                 <div class="flex items-center gap-1 bg-black/40 p-0.5 rounded-lg border border-white/[0.07]">
                   <button
                     (click)="setWikiFilter('all')"
                     class="px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition"
                     [ngClass]="wikiFilter() === 'all' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-slate-200'"
-                  >Tümü</button>
+                  >{{ 'seriesBrain.explorer.filterAll' | translate }}</button>
                   <button
                     (click)="setWikiFilter('character')"
                     class="px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition flex items-center gap-1"
                     [ngClass]="wikiFilter() === 'character' ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-slate-200'"
                   >
                     <ng-icon name="matPerson" class="text-xs"></ng-icon>
-                    <span>Karakter</span>
+                    <span>{{ 'seriesBrain.explorer.filterCharacter' | translate }}</span>
                   </button>
                   <button
                     (click)="setWikiFilter('location')"
@@ -298,7 +298,7 @@
                     [ngClass]="wikiFilter() === 'location' ? 'bg-amber-500/25 text-amber-200' : 'text-slate-400 hover:text-slate-200'"
                   >
                     <ng-icon name="matPlace" class="text-xs"></ng-icon>
-                    <span>Mekan</span>
+                    <span>{{ 'seriesBrain.explorer.filterLocation' | translate }}</span>
                   </button>
                 </div>
               </div>
@@ -309,7 +309,7 @@
                   [ngModel]="wikiQuery()"
                   (ngModelChange)="wikiQuery.set($event)"
                   (keydown.enter)="onWikiSearch()"
-                  placeholder="Wiki'de karakter, lakap veya mekan ara (ör. Rudeus, Roxy, Buena)..."
+                  [placeholder]="'seriesBrain.explorer.searchPlaceholder' | translate"
                   class="flex-1 bg-black/40 border border-white/[0.1] focus:border-sky-400/50 rounded-lg px-3 py-1.5 text-xs text-white outline-none"
                 />
                 <button
@@ -318,16 +318,16 @@
                   class="px-3.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs font-medium text-sky-200 flex items-center gap-1.5 cursor-pointer"
                 >
                   <ng-icon name="matSearch" class="text-sm"></ng-icon>
-                  <span>{{ store.wikiSearching() ? 'Aranıyor...' : 'Ara' }}</span>
+                  <span>{{ (store.wikiSearching() ? 'seriesBrain.explorer.searching' : 'seriesBrain.explorer.search') | translate }}</span>
                 </button>
               </div>
 
               @if (store.wikiHits().length === 0) {
                 <div class="p-8 text-center rounded-xl border border-dashed border-white/[0.08] text-xs text-slate-500">
                   @if (!series.visualCatalog?.wikiJsonlPath) {
-                    Yukarıdan bir <strong>Wiki JSONL</strong> dosyası seçtiğinde karakterler ve mekanlar otomatik indekslenir.
+                    {{ 'seriesBrain.explorer.emptyNoWikiPrefix' | translate }} <strong>Wiki JSONL</strong> {{ 'seriesBrain.explorer.emptyNoWikiSuffix' | translate }}
                   } @else {
-                    Aramana uygun Wiki kaydı bulunamadı.
+                    {{ 'seriesBrain.explorer.emptyNoHits' | translate }}
                   }
                 </div>
               } @else {
@@ -354,7 +354,7 @@
                           <span
                             class="text-[9px] px-1.5 py-0.5 rounded font-mono-code"
                             [ngClass]="hit.type === 'location' ? 'bg-amber-500/15 text-amber-300' : 'bg-sky-500/15 text-sky-300'"
-                          >{{ hit.type === 'location' ? 'Mekan' : 'Karakter' }}</span>
+                          >{{ (hit.type === 'location' ? 'seriesBrain.explorer.typeLocation' : 'seriesBrain.explorer.typeCharacter') | translate }}</span>
                         </div>
                         @if (hit.aliases.length > 0) {
                           <div class="text-[10px] text-slate-400 truncate">
@@ -362,7 +362,7 @@
                           </div>
                         }
                         <p class="text-[11px] text-slate-300/90 line-clamp-3 leading-relaxed">
-                          {{ hit.appearance || hit.personality || hit.summary || 'Açıklama yok.' }}
+                          {{ hit.appearance || hit.personality || hit.summary || ('seriesBrain.explorer.noDescription' | translate) }}
                         </p>
                         @if (hit.relations.length > 0) {
                           <div class="flex flex-wrap gap-1 pt-0.5">
@@ -410,13 +410,13 @@
                   </div>
                   <div class="text-xs font-medium text-slate-100">
                     @if (isLnDragOver()) {
-                      <span class="text-violet-200">Bırakarak Light Novel dosyalarını hemen ekle</span>
+                      <span class="text-violet-200">{{ 'seriesBrain.documents.dropActive' | translate }}</span>
                     } @else {
-                      <span>Light Novel dosyalarını buraya sürükleyip bırak veya <span class="text-violet-300 underline underline-offset-2">dosya seç</span></span>
+                      <span>{{ 'seriesBrain.documents.dropPrompt' | translate }} <span class="text-violet-300 underline underline-offset-2">{{ 'seriesBrain.documents.dropPromptLink' | translate }}</span></span>
                     }
                   </div>
                   <div class="text-[11px] text-slate-400">
-                    Desteklenen formatlar: <span class="font-mono-code text-violet-200/90">.epub</span>, <span class="font-mono-code text-violet-200/90">.txt</span>, <span class="font-mono-code text-violet-200/90">.pdf</span>, <span class="font-mono-code text-violet-200/90">.md</span> • Birden fazla dosya bırakabilirsin
+                    {{ 'seriesBrain.documents.supportedFormats' | translate }} <span class="font-mono-code text-violet-200/90">.epub</span>, <span class="font-mono-code text-violet-200/90">.txt</span>, <span class="font-mono-code text-violet-200/90">.pdf</span>, <span class="font-mono-code text-violet-200/90">.md</span> • {{ 'seriesBrain.documents.multiFileHint' | translate }}
                   </div>
                 </div>
               </div>
@@ -428,7 +428,7 @@
                     type="text"
                     [ngModel]="importVolumeTag()"
                     (ngModelChange)="importVolumeTag.set($event)"
-                    placeholder="Cilt / Arc etiketi (ör. Vol 1)"
+                    [placeholder]="'seriesBrain.documents.volumePlaceholder' | translate"
                     class="w-48 bg-black/40 border border-white/[0.1] focus:border-violet-400/50 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none"
                   />
                   <button
@@ -437,7 +437,7 @@
                     class="px-3.5 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 text-xs font-medium text-violet-100 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
                   >
                     <ng-icon name="matUploadFile" class="text-sm"></ng-icon>
-                    <span>Dosya Seç</span>
+                    <span>{{ 'seriesBrain.documents.selectFile' | translate }}</span>
                   </button>
                 </div>
 
@@ -445,10 +445,10 @@
                   (click)="store.embedIndex()"
                   [disabled]="!!store.busyAction() || series.documents.length === 0"
                   class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs font-medium text-emerald-200 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
-                  title="BM25 aramasına ek olarak semantik vektör embedding indeksi oluştur (Hibrit RAG)"
+                  [title]="'seriesBrain.documents.embedIndexTooltip' | translate"
                 >
                   <ng-icon name="matHub" class="text-sm"></ng-icon>
-                  <span>Vektör İndeksle (Hibrit RAG)</span>
+                  <span>{{ 'seriesBrain.documents.embedIndex' | translate }}</span>
                 </button>
               </div>
             </div>
@@ -456,11 +456,11 @@
             <!-- Uploaded LN List -->
             <div class="space-y-2">
               <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Yüklü Belgeler ({{ series.documents.length }})
+                {{ 'seriesBrain.documents.uploadedListTitle' | translate: { count: series.documents.length } }}
               </div>
               @if (series.documents.length === 0) {
                 <div class="p-8 text-center rounded-xl border border-dashed border-white/[0.1] text-xs text-slate-500">
-                  Henüz Light Novel yüklenmedi. Bir <strong>.epub</strong>, <strong>.txt</strong> veya <strong>.pdf</strong> yüklediğinde BM25 RAG anında aktif olur.
+                  {{ 'seriesBrain.documents.emptyPrefix' | translate }} <strong>.epub</strong>, <strong>.txt</strong> {{ 'seriesBrain.documents.emptyOr' | translate }} <strong>.pdf</strong> {{ 'seriesBrain.documents.emptySuffix' | translate }}
                 </div>
               } @else {
                 @for (doc of series.documents; track doc.id) {
@@ -473,19 +473,19 @@
                         }
                       </div>
                       <div class="mt-1 flex items-center gap-2 text-[10px] font-mono-code text-slate-400">
-                        <span>{{ (doc.charCount / 1000).toFixed(1) }}k karakter</span>
+                        <span>{{ 'seriesBrain.documents.charCountK' | translate: { count: (doc.charCount / 1000).toFixed(1) } }}</span>
                         <span>•</span>
-                        <span class="text-sky-300">{{ doc.chunkCount }} parça (BM25 hazır)</span>
+                        <span class="text-sky-300">{{ 'seriesBrain.documents.chunkCount' | translate: { count: doc.chunkCount } }}</span>
                         <span>•</span>
                         <span [class]="doc.embeddedCount === doc.chunkCount && doc.chunkCount > 0 ? 'text-emerald-300' : 'text-slate-400'">
-                          {{ doc.embeddedCount }}/{{ doc.chunkCount }} vektör
+                          {{ 'seriesBrain.documents.vectorCount' | translate: { embedded: doc.embeddedCount, total: doc.chunkCount } }}
                         </span>
                       </div>
                     </div>
                     <button
                       (click)="store.deleteDocument(doc.id)"
                       class="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
-                      title="Belgeyi sil"
+                      [title]="'seriesBrain.documents.deleteTooltip' | translate"
                     >
                       <ng-icon name="matDelete" class="text-sm"></ng-icon>
                     </button>
@@ -497,7 +497,7 @@
             <!-- Live RAG Test Query Box -->
             <div class="rounded-2xl border border-white/[0.08] bg-black/25 p-4 space-y-3">
               <div class="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
-                Canlı RAG Test Sorgusu
+                {{ 'seriesBrain.documents.ragTestTitle' | translate }}
               </div>
               <div class="flex gap-2">
                 <input
@@ -505,14 +505,14 @@
                   [ngModel]="ragTestQuery()"
                   (ngModelChange)="ragTestQuery.set($event)"
                   (keydown.enter)="store.queryRag(ragTestQuery(), ragTestVolume())"
-                  placeholder="ör. göz rengi, kılıç tekniği, veya bir sahne repliği yaz..."
+                  [placeholder]="'seriesBrain.documents.ragTestPlaceholder' | translate"
                   class="flex-1 bg-black/40 border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs text-white outline-none"
                 />
                 <input
                   type="text"
                   [ngModel]="ragTestVolume()"
                   (ngModelChange)="ragTestVolume.set($event)"
-                  placeholder="Cilt filtresi (ops.)"
+                  [placeholder]="'seriesBrain.documents.ragVolumePlaceholder' | translate"
                   class="w-36 bg-black/40 border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
                 />
                 <button
@@ -521,7 +521,7 @@
                   class="px-3.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs font-medium text-sky-200 flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
                 >
                   <ng-icon name="matSearch" class="text-sm"></ng-icon>
-                  <span>{{ store.ragSearching() ? 'Aranıyor...' : 'Ara' }}</span>
+                  <span>{{ (store.ragSearching() ? 'seriesBrain.explorer.searching' : 'seriesBrain.explorer.search') | translate }}</span>
                 </button>
               </div>
 
@@ -531,7 +531,7 @@
                     <div class="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 space-y-1">
                       <div class="flex items-center justify-between text-[10px] font-mono-code">
                         <span class="text-violet-300">{{ hit.docTitle }} {{ hit.volumeTag ? '(' + hit.volumeTag + ')' : '' }}</span>
-                        <span class="text-emerald-300">{{ hit.mode.toUpperCase() }} • skor {{ hit.score }}</span>
+                        <span class="text-emerald-300">{{ 'seriesBrain.documents.ragModeScore' | translate: { mode: hit.mode.toUpperCase(), score: hit.score } }}</span>
                       </div>
                       <p class="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">{{ hit.text }}</p>
                     </div>
@@ -546,10 +546,10 @@
           <div class="w-14 h-14 rounded-2xl bg-violet-500/15 border border-violet-400/30 flex items-center justify-center">
             <ng-icon name="matHub" class="text-2xl text-violet-300"></ng-icon>
           </div>
-          <h2 class="text-sm font-semibold text-white">Ortak Seri Hafızası (Wiki-First)</h2>
+          <h2 class="text-sm font-semibold text-white">{{ 'seriesBrain.emptyState.title' | translate }}</h2>
           <p class="text-xs text-slate-400 max-w-md leading-relaxed">
-            Sol taraftan yeni bir seri oluştur; <strong>Wiki JSONL</strong>, <strong>Görsel Katalog</strong> ve <strong>Light Novel (.epub, .txt, .pdf)</strong> dosyalarını bağla.
-            Hem <strong>Anime Dublaj</strong> hem <strong>Manga Renklendirme</strong> doğrudan Wiki + RAG üzerinden beslensin.
+            {{ 'seriesBrain.emptyState.descPart1' | translate }} <strong>{{ 'seriesBrain.emptyState.wikiJsonl' | translate }}</strong>, <strong>{{ 'seriesBrain.emptyState.visualCatalog' | translate }}</strong> {{ 'seriesBrain.emptyState.descPart2' | translate }} <strong>{{ 'seriesBrain.emptyState.lightNovel' | translate }}</strong> {{ 'seriesBrain.emptyState.descPart3' | translate }}
+            <strong>{{ 'seriesBrain.emptyState.animeDubbing' | translate }}</strong> {{ 'seriesBrain.emptyState.descPart4' | translate }} <strong>{{ 'seriesBrain.emptyState.mangaColoring' | translate }}</strong> {{ 'seriesBrain.emptyState.descPart5' | translate }}
           </p>
         </div>
       }

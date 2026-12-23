@@ -2,6 +2,7 @@ import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { TranslatePipe } from '@ngx-translate/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAddPhotoAlternate,
@@ -25,7 +26,7 @@ import { UsagePillComponent } from '../../../../shared/components/usage-pill/usa
 @Component({
   selector: 'app-manga-topbar',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, NgIcon, UsagePillComponent],
+  imports: [CommonModule, FormsModule, RouterLink, TranslatePipe, NgIcon, UsagePillComponent],
   providers: [
     provideIcons({
       matAddPhotoAlternate,

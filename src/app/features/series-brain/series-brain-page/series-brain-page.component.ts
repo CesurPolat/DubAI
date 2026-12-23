@@ -2,6 +2,7 @@ import { Component, OnInit, computed, effect, inject, signal } from '@angular/co
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { TranslatePipe } from '@ngx-translate/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAdd,
@@ -26,7 +27,7 @@ import { SeriesBrainStoreService } from '../../../core/services/series-brain-sto
 @Component({
   selector: 'app-series-brain-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, NgIcon],
+  imports: [CommonModule, FormsModule, RouterLink, TranslatePipe, NgIcon],
   providers: [
     provideIcons({
       matAdd,

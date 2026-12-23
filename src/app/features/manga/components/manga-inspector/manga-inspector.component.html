@@ -9,7 +9,7 @@
         : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
     >
       <ng-icon name="matAutoFixHigh" class="text-sm"></ng-icon>
-      <span>Düzenle</span>
+      <span>{{ 'manga.inspector.tabs.adjust' | translate }}</span>
       @if ((store.activePage()?.revisionPins?.length || 0) > 0) {
         <span class="px-1.5 rounded-full bg-rose-500/35 text-rose-100 text-[10px] font-mono-code">
           {{ store.activePage()!.revisionPins!.length }}
@@ -24,7 +24,7 @@
         : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
     >
       <ng-icon name="matPalette" class="text-sm"></ng-icon>
-      <span class="truncate">Stil & Karakter</span>
+      <span class="truncate">{{ 'manga.inspector.tabs.style' | translate }}</span>
       @if (store.activeChapter().characters.length > 0) {
         <span class="px-1.5 rounded-full bg-white/10 text-[10px] font-mono-code">
           {{ store.activeChapter().characters.length }}
@@ -37,10 +37,10 @@
       [ngClass]="store.inspectorTab() === 'rag'
         ? 'bg-violet-500/25 text-violet-200 border border-violet-400/35'
         : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-      title="Modele gönderilen RAG pasajları, tespit edilen sahne ve ref görseller"
+      [title]="'manga.inspector.rag.tabTooltip' | translate"
     >
       <ng-icon name="matHub" class="text-sm"></ng-icon>
-      <span>RAG</span>
+      <span>{{ 'manga.inspector.tabs.rag' | translate }}</span>
       @if (store.activePageRagTrace(); as tr) {
         <span class="px-1 rounded-full bg-violet-500/35 text-violet-100 text-[9px] font-mono-code">
           {{ tr.ragPassages.length }}
@@ -55,7 +55,7 @@
         : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
     >
       <ng-icon name="matTune" class="text-sm"></ng-icon>
-      <span>Motor</span>
+      <span>{{ 'manga.inspector.tabs.engine' | translate }}</span>
     </button>
   </div>
 
@@ -69,12 +69,12 @@
           <section class="space-y-2.5 pb-3 border-b border-white/[0.08]">
             <div class="flex items-center justify-between gap-2">
               <h3 class="text-[11px] font-semibold uppercase tracking-wider text-fuchsia-300">
-                Sürüm Geçmişi
+                {{ 'manga.inspector.versions.title' | translate }}
               </h3>
               <span class="font-mono-code text-[10px] text-slate-400">
-                {{ activePg.versions!.length }} sürüm
+                {{ 'manga.inspector.versions.count' | translate: { count: activePg.versions!.length } }}
                 @if ((activePg.extraRefVersionIds?.length || 0) > 0) {
-                  · <span class="text-sky-300">+{{ activePg.extraRefVersionIds!.length }} ek ref</span>
+                  · <span class="text-sky-300">{{ 'manga.inspector.versions.extraRefCount' | translate: { count: activePg.extraRefVersionIds!.length } }}</span>
                 }
               </span>
             </div>
@@ -88,7 +88,7 @@
                   [ngClass]="activePg.activeVersionId === ver.id
                     ? 'bg-fuchsia-500/18 border-fuchsia-400/65 shadow-sm shadow-fuchsia-500/15'
                     : 'bg-white/[0.03] border-white/[0.08] hover:border-white/[0.2]'"
-                  [title]="'v' + ver.versionNumber + ' · ' + ver.styleName + (ver.baseMode === 'hybrid' ? ' (Hibrit)' : ver.baseMode === 'active-version' ? ' (Revizyon)' : ' (Orijinalden)')"
+                  [title]="versionTooltip(ver)"
                 >
                   <div class="relative h-20 w-full rounded overflow-hidden bg-slate-900">
                     <img
@@ -108,7 +108,7 @@
                       type="button"
                       (click)="$event.stopPropagation(); store.deletePageVersion(activePg.id, ver.id)"
                       class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 hover:bg-rose-600 text-slate-200 hover:text-white text-[10px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                      title="Bu sürümü sil"
+                      [title]="'manga.inspector.versions.deleteTooltip' | translate"
                     >
                       ×
                     </button>
@@ -117,7 +117,7 @@
                   <!-- Version Quick Controls -->
                   <div class="flex items-center justify-between gap-0.5">
                     @if (activePg.activeVersionId === ver.id) {
-                      <span class="text-[9px] font-medium text-fuchsia-200 truncate">Aktif Baz</span>
+                      <span class="text-[9px] font-medium text-fuchsia-200 truncate">{{ 'manga.inspector.versions.activeBase' | translate }}</span>
                     } @else {
                       <button
                         type="button"
@@ -126,9 +126,9 @@
                         [ngClass]="isExtraVersionRef(ver.id)
                           ? 'bg-sky-500/25 border-sky-400/60 text-sky-100'
                           : 'bg-white/[0.04] hover:bg-white/[0.1] border-white/[0.08] text-slate-400 hover:text-slate-200'"
-                        [title]="isExtraVersionRef(ver.id) ? 'Ek referanstan çıkar' : 'Bu eski sürümü ek renk/alan referansı olarak bağla'"
+                        [title]="(isExtraVersionRef(ver.id) ? 'manga.inspector.versions.refRemoveTooltip' : 'manga.inspector.versions.refAddTooltip') | translate"
                       >
-                        {{ isExtraVersionRef(ver.id) ? 'Ref ✓' : '+Ref' }}
+                        {{ (isExtraVersionRef(ver.id) ? 'manga.inspector.versions.refActive' : 'manga.inspector.versions.refAdd') | translate }}
                       </button>
                     }
 
@@ -137,7 +137,7 @@
                         type="button"
                         (click)="$event.stopPropagation(); store.restoreVersionPins(activePg.id, ver.id)"
                         class="px-1 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-200 text-[9px] font-mono-code transition cursor-pointer"
-                        [title]="'v' + ver.versionNumber + ' üretiminde kullanılan ' + ver.pinsSnapshot!.length + ' pini geri yükle'"
+                        [title]="'manga.inspector.versions.restorePinsTooltip' | translate: { version: ver.versionNumber, count: ver.pinsSnapshot!.length }"
                       >
                         📌{{ ver.pinsSnapshot!.length }}
                       </button>
@@ -150,7 +150,7 @@
             <!-- 3-Way Revision Base Mode Selector -->
             <div class="space-y-1.5">
               <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Düzeltme Kaynağı (Baz)
+                {{ 'manga.inspector.baseMode.title' | translate }}
               </span>
               <div class="grid grid-cols-3 gap-1">
                 <button
@@ -161,8 +161,8 @@
                     ? 'bg-fuchsia-500/20 border-fuchsia-400/55 text-fuchsia-100'
                     : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
                 >
-                  <span class="block text-[10px] font-semibold">Hibrit</span>
-                  <span class="block text-[9px] opacity-75">v{{ store.activePageVersion()?.versionNumber }} + Orijinal</span>
+                  <span class="block text-[10px] font-semibold">{{ 'manga.inspector.baseMode.hybridTitle' | translate }}</span>
+                  <span class="block text-[9px] opacity-75">{{ 'manga.inspector.baseMode.hybridSub' | translate: { version: store.activePageVersion()?.versionNumber } }}</span>
                 </button>
                 <button
                   type="button"
@@ -172,8 +172,8 @@
                     ? 'bg-fuchsia-500/20 border-fuchsia-400/55 text-fuchsia-100'
                     : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
                 >
-                  <span class="block text-[10px] font-semibold">Sadece v{{ store.activePageVersion()?.versionNumber }}</span>
-                  <span class="block text-[9px] opacity-75">Direkt düzenle</span>
+                  <span class="block text-[10px] font-semibold">{{ 'manga.inspector.baseMode.activeVersionTitle' | translate: { version: store.activePageVersion()?.versionNumber } }}</span>
+                  <span class="block text-[9px] opacity-75">{{ 'manga.inspector.baseMode.activeVersionSub' | translate }}</span>
                 </button>
                 <button
                   type="button"
@@ -183,8 +183,8 @@
                     ? 'bg-fuchsia-500/20 border-fuchsia-400/55 text-fuchsia-100'
                     : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
                 >
-                  <span class="block text-[10px] font-semibold">Orijinalden</span>
-                  <span class="block text-[9px] opacity-75">Sıfırdan üret</span>
+                  <span class="block text-[10px] font-semibold">{{ 'manga.inspector.baseMode.originalTitle' | translate }}</span>
+                  <span class="block text-[9px] opacity-75">{{ 'manga.inspector.baseMode.originalSub' | translate }}</span>
                 </button>
               </div>
               <p class="text-[10px] text-slate-400 leading-snug">
@@ -200,9 +200,9 @@
             <div>
               <h3 class="text-[11px] font-semibold uppercase tracking-wider text-rose-300 flex items-center gap-1">
                 <ng-icon name="matPushPin" class="text-xs"></ng-icon>
-                <span>Konumlu Düzeltme Pinleri</span>
+                <span>{{ 'manga.inspector.pins.title' | translate }}</span>
               </h3>
-              <p class="text-[10px] text-slate-500">Hatalı bölgeye pin bırakıp not yaz</p>
+              <p class="text-[10px] text-slate-500">{{ 'manga.inspector.pins.subtitle' | translate }}</p>
             </div>
             <button
               (click)="store.pinMode.set(!store.pinMode())"
@@ -211,17 +211,17 @@
                 ? 'bg-rose-500/25 border-rose-400/60 text-rose-100'
                 : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-slate-200'"
             >
-              <span>{{ store.pinMode() ? 'Pinlemeyi Bitir' : '+ Pin Bırak' }}</span>
+              <span>{{ (store.pinMode() ? 'manga.inspector.pins.finishPinning' : 'manga.inspector.pins.dropPin') | translate }}</span>
               <kbd class="px-1 rounded bg-black/35 border border-white/10 font-mono-code text-[9px] text-slate-300">P</kbd>
             </button>
           </div>
 
           <!-- Quick Pin Shortcuts Strip -->
           <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2.5 py-1.5 rounded-lg bg-white/[0.025] border border-white/[0.06] text-[10px] text-slate-400">
-            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Alt+Tık</kbd> Hızlı pin</span>
-            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Sağ Tık</kbd> Sil</span>
-            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Ctrl+Z</kbd> Geri al</span>
-            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Del</kbd> Seçiliyi sil</span>
+            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">{{ 'manga.inspector.pins.shortcutAltClick' | translate }}</kbd> {{ 'manga.inspector.pins.shortcutAltClickLabel' | translate }}</span>
+            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">{{ 'manga.inspector.pins.shortcutRightClick' | translate }}</kbd> {{ 'manga.inspector.pins.shortcutRightClickLabel' | translate }}</span>
+            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Ctrl+Z</kbd> {{ 'manga.inspector.pins.shortcutUndoLabel' | translate }}</span>
+            <span><kbd class="px-1 rounded bg-white/[0.08] text-slate-200 font-mono-code">Del</kbd> {{ 'manga.inspector.pins.shortcutDeleteLabel' | translate }}</span>
           </div>
 
           @if ((activePg.revisionPins?.length || 0) > 0) {
@@ -239,7 +239,7 @@
                       <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-mono-code text-[10px] font-bold inline-flex items-center justify-center">
                         {{ pi + 1 }}
                       </span>
-                      <span>{{ store.describePinRegionTr(pin.xPct, pin.yPct) }}</span>
+                      <span>{{ describePinRegion(pin.xPct, pin.yPct) }}</span>
                       <span class="font-mono-code text-[10px] text-slate-500">
                         ({{ pin.xPct | number: '1.0-0' }}%, {{ pin.yPct | number: '1.0-0' }}%)
                       </span>
@@ -247,7 +247,7 @@
                     <button
                       (click)="$event.stopPropagation(); store.removeRevisionPin(activePg.id, pin.id)"
                       class="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
-                      title="Pini kaldır"
+                      [title]="'manga.inspector.pins.removeTooltip' | translate"
                     >
                       <ng-icon name="matClose" class="text-xs"></ng-icon>
                     </button>
@@ -259,25 +259,25 @@
                     (ngModelChange)="store.updateRevisionPin(activePg.id, pin.id, $event)"
                     (focus)="store.selectedPinId.set(pin.id)"
                     (keydown.enter)="$any($event.target).blur()"
-                    placeholder="Örn: Saçı kırmızı değil siyah yap, balonu beyaz bırak..."
+                    [placeholder]="'manga.inspector.pins.notePlaceholder' | translate"
                     class="w-full bg-[#0b0f19] border border-white/[0.1] focus:border-rose-400/60 rounded-md px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 outline-none"
                   />
                 </div>
               }
               <div class="flex items-center justify-between">
-                <span class="text-[10px] text-slate-500">{{ activePg.revisionPins!.length }} aktif pin</span>
+                <span class="text-[10px] text-slate-500">{{ 'manga.inspector.pins.activeCount' | translate: { count: activePg.revisionPins!.length } }}</span>
                 <button
                   (click)="store.clearRevisionPins(activePg.id)"
                   class="text-[10px] text-slate-400 hover:text-rose-300 transition cursor-pointer"
                 >
-                  Tüm pinleri temizle
+                  {{ 'manga.inspector.pins.clearAll' | translate }}
                 </button>
               </div>
             </div>
           } @else {
             <div class="rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02] px-3 py-3 text-center">
               <p class="text-[11px] text-slate-400 leading-relaxed">
-                Görselde <strong class="text-slate-200">Alt + Tık</strong> ile doğrudan pin bırakabilir veya <strong class="text-slate-200">P</strong> tuşuyla pin modunu açabilirsin.
+                {{ 'manga.inspector.pins.emptyHintPrefix' | translate }} <strong class="text-slate-200">{{ 'manga.inspector.pins.emptyHintAltClick' | translate }}</strong> {{ 'manga.inspector.pins.emptyHintMid' | translate }} <strong class="text-slate-200">P</strong> {{ 'manga.inspector.pins.emptyHintSuffix' | translate }}
               </p>
             </div>
           }
@@ -287,13 +287,13 @@
       <!-- Custom Prompt & Reference Image -->
       <section class="space-y-2 pt-2 border-t border-white/[0.06]">
         <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          Özel Sanatçı Yönergesi (Prompt)
+          {{ 'manga.inspector.prompt.label' | translate }}
         </label>
         <textarea
           rows="3"
           [ngModel]="store.activeChapter().settings.customPrompt"
           (ngModelChange)="store.updateSettings({ customPrompt: $event })"
-          placeholder="Örn: Gün batımı turuncu ışıklandırması kullan, gökyüzü mor-turuncu geçişli olsun..."
+          [placeholder]="'manga.inspector.prompt.placeholder' | translate"
           class="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-fuchsia-400/60 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none resize-y leading-relaxed"
         ></textarea>
 
@@ -310,22 +310,22 @@
               <div class="flex items-center gap-2 min-w-0">
                 <img
                   [src]="refUrl"
-                  alt="Sanatçı referans görseli"
+                  [alt]="'manga.inspector.prompt.refAlt' | translate"
                   (click)="store.pickCustomPromptReference()"
-                  title="Değiştirmek için tıklayın veya yeni görsel sürükleyin"
+                  [title]="'manga.inspector.prompt.refChangeTooltip' | translate"
                   class="w-10 h-10 rounded-lg object-cover border border-fuchsia-400/40 shrink-0 cursor-pointer hover:opacity-85 transition"
                 />
                 <div class="min-w-0">
                   <span class="block text-[11px] font-medium text-emerald-300 truncate">
-                    {{ isDragOverPromptRef() ? 'Değiştirmek için bırakın' : 'Prompt referans görseli aktif' }}
+                    {{ (isDragOverPromptRef() ? 'manga.inspector.prompt.refDropReplace' : 'manga.inspector.prompt.refActive') | translate }}
                   </span>
-                  <span class="block text-[10px] text-slate-400 truncate">Işık, palet ve atmosfer referansı</span>
+                  <span class="block text-[10px] text-slate-400 truncate">{{ 'manga.inspector.prompt.refSubtitle' | translate }}</span>
                 </div>
               </div>
               <button
                 (click)="store.clearCustomPromptReference()"
                 class="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer shrink-0"
-                title="Referans görseli kaldır"
+                [title]="'manga.inspector.prompt.refRemoveTooltip' | translate"
               >
                 <ng-icon name="matClose" class="text-xs"></ng-icon>
               </button>
@@ -339,7 +339,7 @@
                 : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.14] text-slate-300'"
             >
               <ng-icon name="matImage" class="text-sm text-fuchsia-400"></ng-icon>
-              <span>{{ isDragOverPromptRef() ? 'Referans görseli buraya bırakın' : 'Referans Görsel Seç veya Sürükle' }}</span>
+              <span>{{ (isDragOverPromptRef() ? 'manga.inspector.prompt.refDropHere' : 'manga.inspector.prompt.refPickOrDrop') | translate }}</span>
             </button>
           }
         </div>
@@ -347,7 +347,7 @@
 
       <!-- Preservation & Consistency Toggles -->
       <section class="space-y-2 pt-2 border-t border-white/[0.06]">
-        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Koruma & Tutarlılık</h3>
+        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'manga.inspector.preservation.title' | translate }}</h3>
 
         <label class="flex items-start gap-2.5 p-2 rounded-lg bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.06] cursor-pointer">
           <input
@@ -357,8 +357,8 @@
             class="mt-0.5 accent-fuchsia-500 cursor-pointer"
           />
           <div class="leading-snug">
-            <span class="block text-xs font-medium text-slate-200">Konuşma balonlarını & metni koru</span>
-            <span class="block text-[10px] text-slate-400">Balonlar temiz beyaz, yazılar net kalır.</span>
+            <span class="block text-xs font-medium text-slate-200">{{ 'manga.inspector.preservation.speechBubblesTitle' | translate }}</span>
+            <span class="block text-[10px] text-slate-400">{{ 'manga.inspector.preservation.speechBubblesDesc' | translate }}</span>
           </div>
         </label>
 
@@ -370,8 +370,8 @@
             class="mt-0.5 accent-fuchsia-500 cursor-pointer"
           />
           <div class="leading-snug">
-            <span class="block text-xs font-medium text-slate-200">Orijinal çini / çizgileri koru</span>
-            <span class="block text-[10px] text-slate-400">Yüz ifadeleri ve panel sınırları bozulmaz.</span>
+            <span class="block text-xs font-medium text-slate-200">{{ 'manga.inspector.preservation.lineArtTitle' | translate }}</span>
+            <span class="block text-[10px] text-slate-400">{{ 'manga.inspector.preservation.lineArtDesc' | translate }}</span>
           </div>
         </label>
 
@@ -383,8 +383,8 @@
             class="mt-0.5 accent-fuchsia-500 cursor-pointer"
           />
           <div class="leading-snug">
-            <span class="block text-xs font-medium text-slate-200">Önceki sayfayı referans al</span>
-            <span class="block text-[10px] text-slate-400">Yalnızca orijinalden ilk üretimde kullanılır; sürüm revizyonlarında gönderilmez.</span>
+            <span class="block text-xs font-medium text-slate-200">{{ 'manga.inspector.preservation.prevPageRefTitle' | translate }}</span>
+            <span class="block text-[10px] text-slate-400">{{ 'manga.inspector.preservation.prevPageRefDesc' | translate }}</span>
           </div>
         </label>
       </section>
@@ -394,8 +394,8 @@
     @if (store.inspectorTab() === 'style') {
       <section class="space-y-2">
         <div class="flex items-center justify-between">
-          <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Renklendirme Stili</h3>
-          <span class="text-[11px] text-fuchsia-300 font-medium">{{ store.activeStylePreset().name }}</span>
+          <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'manga.inspector.style.title' | translate }}</h3>
+          <span class="text-[11px] text-fuchsia-300 font-medium">{{ stylePresetName(store.activeStylePreset().id, store.activeStylePreset().name) }}</span>
         </div>
 
         <div class="grid grid-cols-2 gap-2">
@@ -412,8 +412,8 @@
                   <span class="w-3.5 h-3.5 rounded-full border border-white/20" [style.background]="hex"></span>
                 }
               </div>
-              <p class="text-xs font-semibold text-slate-100 leading-tight">{{ preset.name }}</p>
-              <p class="text-[10px] text-slate-400 mt-0.5 line-clamp-2 leading-snug">{{ preset.subtitle }}</p>
+              <p class="text-xs font-semibold text-slate-100 leading-tight">{{ stylePresetName(preset.id, preset.name) }}</p>
+              <p class="text-[10px] text-slate-400 mt-0.5 line-clamp-2 leading-snug">{{ stylePresetSubtitle(preset.id, preset.subtitle) }}</p>
             </button>
           }
         </div>
@@ -423,23 +423,23 @@
       <section class="space-y-3 pt-3 border-t border-white/[0.08]">
         <div class="flex items-center justify-between">
           <div>
-            <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Karakter Renk Paleti</h3>
-            <p class="text-[10px] text-slate-500 mt-0.5">Sayfalar arası karakter renk tutarlılığı</p>
+            <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'manga.inspector.style.characterPaletteTitle' | translate }}</h3>
+            <p class="text-[10px] text-slate-500 mt-0.5">{{ 'manga.inspector.style.characterPaletteDesc' | translate }}</p>
           </div>
           <button
             (click)="store.addCharacter()"
             class="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/35 text-xs font-medium text-fuchsia-200 transition cursor-pointer"
           >
             <ng-icon name="matAdd" class="text-sm"></ng-icon>
-            <span>Karakter Ekle</span>
+            <span>{{ 'manga.inspector.style.addCharacter' | translate }}</span>
           </button>
         </div>
 
         @if (store.activeChapter().characters.length === 0) {
           <div class="rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02] p-4 text-center">
-            <p class="text-xs font-medium text-slate-300">Henüz karakter paleti eklenmedi</p>
+            <p class="text-xs font-medium text-slate-300">{{ 'manga.inspector.style.emptyTitle' | translate }}</p>
             <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">
-              Ana karakterlerin saç, göz, kıyafet renklerini ve varsa referans görsellerini ekleyerek tüm bölümde tutarlı sonuçlar alın.
+              {{ 'manga.inspector.style.emptyDesc' | translate }}
             </p>
           </div>
         } @else {
@@ -452,19 +452,19 @@
                     [ngModel]="char.enabled"
                     (ngModelChange)="store.updateCharacter(char.id, { enabled: $event })"
                     class="accent-fuchsia-500 cursor-pointer"
-                    title="Bu karakteri prompt'a dahil et"
+                    [title]="'manga.inspector.style.includeTooltip' | translate"
                   />
                   <input
                     type="text"
                     [ngModel]="char.name"
                     (ngModelChange)="store.updateCharacter(char.id, { name: $event })"
-                    placeholder="Karakter Adı"
+                    [placeholder]="'manga.inspector.style.namePlaceholder' | translate"
                     class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] focus:border-fuchsia-400/50 rounded-md px-2 py-1 text-xs font-semibold text-slate-100 outline-none"
                   />
                   <button
                     (click)="store.removeCharacter(char.id)"
                     class="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
-                    title="Karakteri sil"
+                    [title]="'manga.inspector.style.deleteCharacterTooltip' | translate"
                   >
                     <ng-icon name="matDeleteOutline" class="text-sm"></ng-icon>
                   </button>
@@ -479,12 +479,12 @@
                       (ngModelChange)="store.updateCharacter(char.id, { hairHex: $event })"
                       class="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer shrink-0"
                     />
-                    <span class="w-11 text-slate-400 shrink-0">Saç</span>
+                    <span class="w-11 text-slate-400 shrink-0">{{ 'manga.inspector.style.hair' | translate }}</span>
                     <input
                       type="text"
                       [ngModel]="char.hairColor"
                       (ngModelChange)="store.updateCharacter(char.id, { hairColor: $event })"
-                      placeholder="Örn: Gümüş beyaz"
+                      [placeholder]="'manga.inspector.style.hairPlaceholder' | translate"
                       class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-slate-200 outline-none"
                     />
                   </div>
@@ -496,12 +496,12 @@
                       (ngModelChange)="store.updateCharacter(char.id, { eyeHex: $event })"
                       class="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer shrink-0"
                     />
-                    <span class="w-11 text-slate-400 shrink-0">Göz</span>
+                    <span class="w-11 text-slate-400 shrink-0">{{ 'manga.inspector.style.eye' | translate }}</span>
                     <input
                       type="text"
                       [ngModel]="char.eyeColor"
                       (ngModelChange)="store.updateCharacter(char.id, { eyeColor: $event })"
-                      placeholder="Örn: Parlak zümrüt"
+                      [placeholder]="'manga.inspector.style.eyePlaceholder' | translate"
                       class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-slate-200 outline-none"
                     />
                   </div>
@@ -513,12 +513,12 @@
                       (ngModelChange)="store.updateCharacter(char.id, { outfitHex: $event })"
                       class="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer shrink-0"
                     />
-                    <span class="w-11 text-slate-400 shrink-0">Kıyafet</span>
+                    <span class="w-11 text-slate-400 shrink-0">{{ 'manga.inspector.style.outfit' | translate }}</span>
                     <input
                       type="text"
                       [ngModel]="char.outfitColor"
                       (ngModelChange)="store.updateCharacter(char.id, { outfitColor: $event })"
-                      placeholder="Örn: Lacivert okul üniforması"
+                      [placeholder]="'manga.inspector.style.outfitPlaceholder' | translate"
                       class="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-slate-200 outline-none"
                     />
                   </div>
@@ -529,7 +529,7 @@
                   type="text"
                   [ngModel]="char.notes"
                   (ngModelChange)="store.updateCharacter(char.id, { notes: $event })"
-                  placeholder="Ek not (yara izi, kolye, aura rengi...)"
+                  [placeholder]="'manga.inspector.style.notesPlaceholder' | translate"
                   class="w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-500 outline-none"
                 />
 
@@ -547,17 +547,17 @@
                         [src]="char.referenceImageUrl"
                         [alt]="char.name"
                         (click)="store.pickCharacterReference(char.id)"
-                        title="Değiştirmek için tıklayın veya görsel sürükleyin"
+                        [title]="'manga.inspector.style.charRefChangeTooltip' | translate"
                         class="w-9 h-9 rounded-lg object-cover border border-fuchsia-400/35 shrink-0 cursor-pointer hover:opacity-85 transition"
                       />
                       <span class="text-[10px] text-emerald-300 truncate">
-                        {{ dragOverCharId() === char.id ? 'Değiştirmek için bırakın' : 'Referans görsel bağlı' }}
+                        {{ (dragOverCharId() === char.id ? 'manga.inspector.style.charRefDropReplace' : 'manga.inspector.style.charRefLinked') | translate }}
                       </span>
                     </div>
                     <button
                       (click)="store.clearCharacterReference(char.id)"
                       class="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition cursor-pointer"
-                      title="Referans görseli kaldır"
+                      [title]="'manga.inspector.style.charRefRemoveTooltip' | translate"
                     >
                       <ng-icon name="matClose" class="text-xs"></ng-icon>
                     </button>
@@ -570,7 +570,7 @@
                         : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.15] text-slate-300'"
                     >
                       <ng-icon name="matImage" class="text-sm text-fuchsia-400"></ng-icon>
-                      <span>{{ dragOverCharId() === char.id ? 'Buraya bırakın' : 'Referans Görsel Seç / Sürükle' }}</span>
+                      <span>{{ (dragOverCharId() === char.id ? 'manga.inspector.style.charRefDropHere' : 'manga.inspector.style.charRefPickOrDrop') | translate }}</span>
                     </button>
                   }
                 </div>
@@ -590,21 +590,21 @@
             <div class="flex items-center justify-between gap-2">
               <span class="text-[11px] font-semibold text-violet-200 flex items-center gap-1.5">
                 <ng-icon name="matHub" class="text-sm"></ng-icon>
-                <span>{{ trace.seriesName || 'Seri Hafızası Bağlı Değil' }}</span>
+                <span>{{ trace.seriesName || ('manga.inspector.rag.noSeries' | translate) }}</span>
               </span>
               <span class="text-[10px] font-mono-code text-slate-400">
                 {{ trace.timestamp | date: 'HH:mm:ss' }}
               </span>
             </div>
             <p class="text-[10px] text-slate-400">
-              Bu sayfanın son renklendirmesinde modele gönderilen sahne analizi, görsel referanslar ve RAG metinleri.
+              {{ 'manga.inspector.rag.summaryDesc' | translate }}
             </p>
           </div>
 
           <!-- 1. VLM Detected Scene -->
           @if (trace.vlmError) {
             <div class="rounded-xl border border-amber-400/30 bg-amber-500/10 p-2.5 text-[10px] text-amber-200 space-y-0.5">
-              <div class="font-semibold">Sahne Analizi (VLM) Uyarısı{{ trace.vlmModel ? ' (' + trace.vlmModel + ')' : '' }}</div>
+              <div class="font-semibold">{{ 'manga.inspector.rag.vlmWarning' | translate }}{{ trace.vlmModel ? ' (' + trace.vlmModel + ')' : '' }}</div>
               <div class="text-amber-200/80 break-words">{{ trace.vlmError }}</div>
             </div>
           }
@@ -612,7 +612,7 @@
             <section class="rounded-xl border border-sky-400/25 bg-sky-500/[0.06] p-3 space-y-2">
               <div class="flex items-center justify-between gap-2">
                 <div class="text-[10px] font-semibold uppercase tracking-wider text-sky-300">
-                  Otomatik Sahne Analizi (VLM)
+                  {{ 'manga.inspector.rag.vlmTitle' | translate }}
                 </div>
                 @if (trace.vlmModel) {
                   <span class="text-[9px] font-mono-code text-slate-400">{{ trace.vlmModel }}</span>
@@ -632,7 +632,7 @@
               }
               @if (scene.location) {
                 <div class="text-[11px] text-emerald-200">
-                  📍 Mekan: <strong>{{ scene.location }}</strong>
+                  📍 {{ 'manga.inspector.rag.locationPrefix' | translate }} <strong>{{ scene.location }}</strong>
                 </div>
               }
               @if (scene.visualKeywords.length > 0) {
@@ -651,7 +651,7 @@
           @if (trace.wikiGraphHops && trace.wikiGraphHops.length > 0) {
             <section class="rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3 space-y-2">
               <div class="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                Wiki Bilgi Grafiği Çözümlemeleri ({{ trace.wikiGraphHops.length }})
+                {{ 'manga.inspector.rag.wikiGraphTitle' | translate: { count: trace.wikiGraphHops.length } }}
               </div>
               <div class="space-y-1.5">
                 @for (hop of trace.wikiGraphHops; track $index) {
@@ -661,7 +661,7 @@
                         {{ hop.source }} <span class="text-amber-300">─({{ hop.relation }})→</span> {{ hop.target }}
                       </span>
                       @if (hop.hasImage) {
-                        <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 text-[9px] shrink-0">Ref ✓</span>
+                        <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 text-[9px] shrink-0">{{ 'manga.inspector.rag.refBadge' | translate }}</span>
                       }
                     </div>
                     @if (hop.excerpt) {
@@ -676,7 +676,7 @@
           <!-- 2. Sent Reference Images (Character + Scene/Location) -->
           <section class="space-y-2">
             <div class="text-[10px] font-semibold uppercase tracking-wider text-fuchsia-300">
-              Modele Giden Ref Görseller
+              {{ 'manga.inspector.rag.sentRefsTitle' | translate }}
             </div>
 
             <div class="grid grid-cols-2 gap-2">
@@ -695,7 +695,7 @@
                         {{ chRef.name }}
                       </div>
                       <div class="text-[9px] text-slate-400 truncate">
-                        {{ chRef.hairColor || 'Karakter Ref' }}
+                        {{ chRef.hairColor || ('manga.inspector.rag.charRefFallback' | translate) }}
                       </div>
                     </div>
                   </div>
@@ -715,7 +715,7 @@
                     <div class="text-[10px] font-semibold text-emerald-200 truncate" [title]="scRef.label">
                       {{ scRef.label }}
                     </div>
-                    <div class="text-[9px] text-emerald-300/75">Sahne / Katalog Ref</div>
+                    <div class="text-[9px] text-emerald-300/75">{{ 'manga.inspector.rag.sceneRefLabel' | translate }}</div>
                   </div>
                 </div>
               }
@@ -723,7 +723,7 @@
 
             @if (!hasAnySentRefImage()) {
               <div class="rounded-lg border border-dashed border-white/[0.1] p-3 text-[11px] text-slate-500 text-center">
-                Bu istekte ekstra karakter veya katalog ref görseli gönderilmedi.
+                {{ 'manga.inspector.rag.noSentRefs' | translate }}
               </div>
             }
           </section>
@@ -732,16 +732,16 @@
           @if (trace.sentCharacterRefs.length > 0) {
             <section class="space-y-1.5">
               <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Prompt'a Giren Karakter Profilleri ({{ trace.sentCharacterRefs.length }})
+                {{ 'manga.inspector.rag.charSpecsTitle' | translate: { count: trace.sentCharacterRefs.length } }}
               </div>
               <div class="space-y-1">
                 @for (ch of trace.sentCharacterRefs; track ch.name) {
                   <div class="rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 py-1.5 text-[10px] space-y-0.5">
                     <div class="font-semibold text-slate-100">{{ ch.name }}</div>
                     <div class="text-slate-400">
-                      @if (ch.hairColor) { <span>Saç: {{ ch.hairColor }}</span> }
-                      @if (ch.eyeColor) { <span> • Göz: {{ ch.eyeColor }}</span> }
-                      @if (ch.outfitColor) { <span> • Kıyafet: {{ ch.outfitColor }}</span> }
+                      @if (ch.hairColor) { <span>{{ 'manga.inspector.rag.hairSpec' | translate: { value: ch.hairColor } }}</span> }
+                      @if (ch.eyeColor) { <span> • {{ 'manga.inspector.rag.eyeSpec' | translate: { value: ch.eyeColor } }}</span> }
+                      @if (ch.outfitColor) { <span> • {{ 'manga.inspector.rag.outfitSpec' | translate: { value: ch.outfitColor } }}</span> }
                     </div>
                   </div>
                 }
@@ -753,14 +753,14 @@
           @if (trace.matchedLocations.length > 0) {
             <section class="space-y-1.5">
               <div class="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-                Eşleşen Mekan Atmosferi ({{ trace.matchedLocations.length }})
+                {{ 'manga.inspector.rag.matchedLocationsTitle' | translate: { count: trace.matchedLocations.length } }}
               </div>
               @for (loc of trace.matchedLocations; track loc.name) {
                 <div class="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.05] px-2.5 py-2 text-[10px] space-y-0.5">
                   <div class="font-semibold text-emerald-200">{{ loc.name }}</div>
                   <div class="text-slate-300">{{ loc.visualAtmosphere }}</div>
                   @if (loc.paletteNotes) {
-                    <div class="text-slate-400">Palet: {{ loc.paletteNotes }}</div>
+                    <div class="text-slate-400">{{ 'manga.inspector.rag.palettePrefix' | translate }} {{ loc.paletteNotes }}</div>
                   }
                 </div>
               }
@@ -770,11 +770,11 @@
           <!-- 5. RAG Passages -->
           <section class="space-y-1.5">
             <div class="text-[10px] font-semibold uppercase tracking-wider text-violet-300">
-              RAG'dan Çekilen LN / Wiki Pasajları ({{ trace.ragPassages.length }})
+              {{ 'manga.inspector.rag.passagesTitle' | translate: { count: trace.ragPassages.length } }}
             </div>
             @if (trace.ragPassages.length === 0) {
               <div class="rounded-lg border border-dashed border-white/[0.1] p-3 text-[11px] text-slate-500 text-center">
-                Eşleşen RAG pasajı yok.
+                {{ 'manga.inspector.rag.noPassages' | translate }}
               </div>
             } @else {
               <div class="space-y-2">
@@ -800,8 +800,8 @@
               (click)="showFullRagPrompt.set(!showFullRagPrompt())"
               class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.06] text-[11px] font-medium text-slate-300 transition cursor-pointer"
             >
-              <span>Modele Giden Tam Prompt ({{ trace.finalPrompt.length }} krk)</span>
-              <span class="text-slate-500">{{ showFullRagPrompt() ? '▲ Gizle' : '▼ Göster' }}</span>
+              <span>{{ 'manga.inspector.rag.fullPromptBtn' | translate: { count: trace.finalPrompt.length } }}</span>
+              <span class="text-slate-500">{{ (showFullRagPrompt() ? 'manga.inspector.rag.hidePrompt' : 'manga.inspector.rag.showPrompt') | translate }}</span>
             </button>
             @if (showFullRagPrompt()) {
               <pre class="rounded-lg border border-white/[0.08] bg-black/50 p-2.5 text-[10px] font-mono-code text-slate-300 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">{{ trace.finalPrompt }}</pre>
@@ -813,9 +813,9 @@
           <div class="w-10 h-10 mx-auto rounded-xl bg-violet-500/15 border border-violet-400/30 flex items-center justify-center text-violet-300">
             <ng-icon name="matHub" class="text-xl"></ng-icon>
           </div>
-          <div class="text-xs font-semibold text-slate-200">Henüz RAG İz Kaydı Yok</div>
+          <div class="text-xs font-semibold text-slate-200">{{ 'manga.inspector.rag.emptyTitle' | translate }}</div>
           <p class="text-[11px] text-slate-400 leading-relaxed">
-            Üst bardan bir <strong>Seri Hafızası</strong> seçip bu sayfayı renklendirdiğinde, VLM sahne analizi, seçilen karakter/mekan ref görselleri, LN/Wiki RAG pasajları ve modele giden tam prompt burada canlı olarak görünür.
+            {{ 'manga.inspector.rag.emptyDescPrefix' | translate }} <strong>{{ 'manga.inspector.rag.emptyDescSeries' | translate }}</strong> {{ 'manga.inspector.rag.emptyDescSuffix' | translate }}
           </p>
         </div>
       }
@@ -824,7 +824,7 @@
     <!-- TAB 3: AI ENGINE & LOCAL PYTHON -->
     @if (store.inspectorTab() === 'engine') {
       <section class="space-y-2">
-        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Renklendirme Motoru</h3>
+        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ 'manga.inspector.engine.title' | translate }}</h3>
 
         <div class="grid grid-cols-3 gap-1.5">
           <button
@@ -835,7 +835,7 @@
               : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
           >
             <span class="block text-xs font-semibold">OpenRouter</span>
-            <span class="block text-[9px] opacity-75 mt-0.5">Gemini / GPT</span>
+            <span class="block text-[9px] opacity-75 mt-0.5">{{ 'manga.inspector.engine.openrouterSub' | translate }}</span>
           </button>
 
           <button
@@ -846,7 +846,7 @@
               : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
           >
             <span class="block text-xs font-semibold">OpenAI</span>
-            <span class="block text-[9px] opacity-75 mt-0.5">gpt-image-1</span>
+            <span class="block text-[9px] opacity-75 mt-0.5">{{ 'manga.inspector.engine.openaiSub' | translate }}</span>
           </button>
 
           <button
@@ -856,8 +856,8 @@
               ? 'bg-fuchsia-500/20 border-fuchsia-400/50 text-fuchsia-100'
               : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'"
           >
-            <span class="block text-xs font-semibold">Lokal GPU</span>
-            <span class="block text-[9px] opacity-75 mt-0.5">Python / API</span>
+            <span class="block text-xs font-semibold">{{ 'manga.inspector.engine.localTitle' | translate }}</span>
+            <span class="block text-[9px] opacity-75 mt-0.5">{{ 'manga.inspector.engine.localSub' | translate }}</span>
           </button>
         </div>
       </section>
@@ -865,19 +865,19 @@
       <!-- OpenRouter Config -->
       @if (store.activeChapter().settings.provider === 'openrouter') {
         <section class="space-y-2.5 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
-          <label class="block text-[11px] font-medium text-slate-300">OpenRouter Görüntü Modeli</label>
+          <label class="block text-[11px] font-medium text-slate-300">{{ 'manga.inspector.engine.openrouterModelLabel' | translate }}</label>
           <select
             [ngModel]="store.activeChapter().settings.openRouterModel"
             (ngModelChange)="store.updateSettings({ openRouterModel: $event })"
             class="w-full bg-[#0b0f19] border border-white/[0.1] rounded-lg px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-fuchsia-400/60 cursor-pointer"
           >
             @for (m of openRouterModels; track m.id) {
-              <option [value]="m.id" class="bg-[#0b0f19] text-slate-100">{{ m.label }}</option>
+              <option [value]="m.id" class="bg-[#0b0f19] text-slate-100">{{ openRouterModelLabel(m) }}</option>
             }
           </select>
 
           <div class="space-y-1">
-            <label class="block text-[10px] text-slate-400">veya özel OpenRouter Model ID</label>
+            <label class="block text-[10px] text-slate-400">{{ 'manga.inspector.engine.openrouterCustomLabel' | translate }}</label>
             <input
               type="text"
               [ngModel]="store.activeChapter().settings.openRouterModel"
@@ -887,7 +887,7 @@
           </div>
 
           <p class="text-[11px] text-slate-400 leading-relaxed">
-            Ayarlar sayfasındaki mevcut <strong class="text-slate-200">OpenRouter API</strong> anahtarınızı kullanır. Karakter referans görsellerini doğrudan modele iletir.
+            {{ 'manga.inspector.engine.openrouterDescPrefix' | translate }} <strong class="text-slate-200">{{ 'manga.inspector.engine.openrouterDescKey' | translate }}</strong> {{ 'manga.inspector.engine.openrouterDescSuffix' | translate }}
           </p>
         </section>
       }
@@ -895,9 +895,9 @@
       <!-- OpenAI Config -->
       @if (store.activeChapter().settings.provider === 'openai') {
         <section class="space-y-2 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
-          <p class="text-xs font-medium text-slate-200">OpenAI Image Edit (gpt-image-1)</p>
+          <p class="text-xs font-medium text-slate-200">{{ 'manga.inspector.engine.openaiTitle' | translate }}</p>
           <p class="text-[11px] text-slate-400 leading-relaxed">
-            Ayarlar sayfasındaki mevcut <strong class="text-slate-200">OpenAI API</strong> anahtarınızla <code class="font-mono-code text-fuchsia-300">/v1/images/edits</code> uç noktasını kullanarak doğrudan çizgi koruyucu renklendirme yapar.
+            {{ 'manga.inspector.engine.openaiDescPrefix' | translate }} <strong class="text-slate-200">{{ 'manga.inspector.engine.openaiDescKey' | translate }}</strong> {{ 'manga.inspector.engine.openaiDescMid' | translate }} <code class="font-mono-code text-fuchsia-300">/v1/images/edits</code> {{ 'manga.inspector.engine.openaiDescSuffix' | translate }}
           </p>
         </section>
       }
@@ -906,7 +906,7 @@
       @if (store.activeChapter().settings.provider === 'local') {
         <section class="space-y-3 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
           <div class="space-y-1">
-            <label class="block text-[11px] font-medium text-slate-300">Lokal HTTP Sunucu URL</label>
+            <label class="block text-[11px] font-medium text-slate-300">{{ 'manga.inspector.engine.localUrlLabel' | translate }}</label>
             <input
               type="text"
               [ngModel]="store.activeChapter().settings.localEndpoint"
@@ -915,30 +915,30 @@
               class="w-full font-mono-code bg-white/[0.04] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-fuchsia-400/60"
             />
             <p class="text-[10px] text-slate-500">
-              FastAPI (<code class="font-mono-code">/colorize</code>) veya Automatic1111 (<code class="font-mono-code">/sdapi/v1/img2img</code>) desteklenir.
+              {{ 'manga.inspector.engine.localUrlHint' | translate }}
             </p>
           </div>
 
           <div class="space-y-1 pt-2 border-t border-white/[0.06]">
-            <label class="block text-[11px] font-medium text-slate-300">veya Lokal Python Script (.py)</label>
+            <label class="block text-[11px] font-medium text-slate-300">{{ 'manga.inspector.engine.localScriptLabel' | translate }}</label>
             <div class="flex items-center gap-1.5">
               <input
                 type="text"
                 [ngModel]="store.activeChapter().settings.localScriptPath"
                 (ngModelChange)="store.updateSettings({ localScriptPath: $event })"
-                placeholder="İsteğe bağlı: colorize.py yolu"
+                [placeholder]="'manga.inspector.engine.localScriptPlaceholder' | translate"
                 class="flex-1 min-w-0 font-mono-code bg-white/[0.04] border border-white/[0.1] rounded-lg px-2 py-1.5 text-[11px] text-slate-200 outline-none"
               />
               <button
                 (click)="store.pickLocalScript()"
                 class="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-slate-200 transition cursor-pointer"
-                title="Python script seç"
+                [title]="'manga.inspector.engine.localScriptPickTooltip' | translate"
               >
                 <ng-icon name="matFolderOpen" class="text-sm"></ng-icon>
               </button>
             </div>
             <p class="text-[10px] text-slate-500">
-              Script seçiliyse HTTP yerine <code class="font-mono-code">python script.py --input ... --output ...</code> çalıştırılır.
+              {{ 'manga.inspector.engine.localScriptHint' | translate }}
             </p>
           </div>
 
@@ -948,7 +948,7 @@
             class="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-slate-100 transition cursor-pointer"
           >
             <ng-icon name="matRefresh" class="text-sm" [class.animate-spin]="store.isCheckingLocal()"></ng-icon>
-            <span>Lokal Motoru Test Et</span>
+            <span>{{ 'manga.inspector.engine.testLocalBtn' | translate }}</span>
           </button>
 
           @if (store.localCheckResult(); as check) {
@@ -968,9 +968,11 @@
       <!-- Input Resolution Cap (Token Saver) -->
       <section class="space-y-2 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
         <div class="flex items-center justify-between gap-2">
-          <h4 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Girdi Çözünürlüğü</h4>
+          <h4 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">{{ 'manga.inspector.engine.inputResTitle' | translate }}</h4>
           <span class="text-[10px] font-mono-code text-sky-300">
-            {{ (store.activeChapter().settings.inputMaxEdge || 0) > 0 ? 'Maks ' + store.activeChapter().settings.inputMaxEdge + ' px' : 'Orijinal' }}
+            {{ (store.activeChapter().settings.inputMaxEdge || 0) > 0
+              ? ('manga.inspector.engine.inputResMax' | translate: { px: store.activeChapter().settings.inputMaxEdge })
+              : ('manga.inspector.engine.inputResOriginal' | translate) }}
           </span>
         </div>
 
@@ -978,41 +980,41 @@
           @for (opt of inputMaxEdgeOptions; track opt.value) {
             <button
               (click)="store.updateSettings({ inputMaxEdge: opt.value })"
-              [title]="opt.desc"
+              [title]="inputEdgeDesc(opt)"
               class="py-1.5 px-1 rounded-lg border text-[10px] font-mono-code font-medium transition cursor-pointer text-center"
               [ngClass]="(store.activeChapter().settings.inputMaxEdge ?? 1280) === opt.value
                 ? 'bg-sky-500/20 border-sky-400/50 text-sky-100'
                 : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.06]'"
             >
-              {{ opt.label }}
+              {{ inputEdgeLabel(opt) }}
             </button>
           }
         </div>
 
         <p class="text-[10px] text-slate-400 leading-relaxed">
-          <strong class="text-slate-300">{{ activeInputResDesc() }}</strong> · Orijinal dosya değişmez; yalnızca modele gönderilen görseller uzun kenara göre küçültülerek input token harcaması düşürülür.
+          <strong class="text-slate-300">{{ activeInputResDesc() }}</strong> · {{ 'manga.inspector.engine.inputResDescSuffix' | translate }}
         </p>
       </section>
 
       <!-- Token Usage & Credits / Limit Tracker -->
       <section class="space-y-2.5 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]">
         <div class="flex items-center justify-between">
-          <h4 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Token & Limit Takibi</h4>
+          <h4 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">{{ 'manga.inspector.engine.usageTitle' | translate }}</h4>
           <div class="flex items-center gap-1">
             @if (store.chapterUsage().requestCount > 0) {
               <button
                 (click)="store.resetChapterUsage()"
                 class="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[10px] text-slate-400 hover:text-slate-200 transition cursor-pointer"
-                title="Bu bölümün tüketim sayacını sıfırla"
+                [title]="'manga.inspector.engine.resetUsageTooltip' | translate"
               >
-                Sıfırla
+                {{ 'manga.inspector.engine.resetUsage' | translate }}
               </button>
             }
             <button
               (click)="store.refreshCredits()"
               [disabled]="store.isLoadingCredits()"
               class="p-1 rounded hover:bg-white/[0.08] text-slate-400 hover:text-white transition cursor-pointer"
-              title="OpenRouter bakiyesini yenile"
+              [title]="'manga.inspector.engine.refreshCreditsTooltip' | translate"
             >
               <ng-icon name="matRefresh" class="text-xs" [class.animate-spin]="store.isLoadingCredits()"></ng-icon>
             </button>
@@ -1022,31 +1024,31 @@
         <!-- Chapter Spend Grid -->
         <div class="grid grid-cols-2 gap-2">
           <div class="rounded-lg bg-[#0b0f19] border border-white/[0.07] p-2">
-            <span class="block text-[10px] text-slate-400">Bölüm Harcaması</span>
+            <span class="block text-[10px] text-slate-400">{{ 'manga.inspector.engine.chapterSpend' | translate }}</span>
             <span class="block font-mono-code text-sm font-semibold text-amber-300 mt-0.5">
               ${{ store.chapterUsage().costUsd | number: '1.4-4' }}
             </span>
             <span class="block text-[10px] text-slate-500 mt-0.5">
-              {{ store.chapterUsage().requestCount }} işlem
+              {{ 'manga.inspector.engine.requestsCount' | translate: { count: store.chapterUsage().requestCount } }}
             </span>
           </div>
 
           <div class="rounded-lg bg-[#0b0f19] border border-white/[0.07] p-2">
-            <span class="block text-[10px] text-slate-400">Toplam Token</span>
+            <span class="block text-[10px] text-slate-400">{{ 'manga.inspector.engine.totalTokens' | translate }}</span>
             <span class="block font-mono-code text-sm font-semibold text-sky-300 mt-0.5">
               {{ store.chapterUsage().totalTokens | number }}
             </span>
             <span class="block font-mono-code text-[9px] text-slate-500 mt-0.5">
-              {{ store.chapterUsage().promptTokens | number }} in · {{ store.chapterUsage().completionTokens | number }} out
+              {{ 'manga.inspector.engine.tokensInOut' | translate: { in: (store.chapterUsage().promptTokens | number), out: (store.chapterUsage().completionTokens | number) } }}
             </span>
           </div>
         </div>
 
         @if (store.chapterUsage().requestCount > 0) {
           <div class="flex items-center justify-between text-[11px] text-slate-400 px-1">
-            <span>Sayfa başı ort.: <strong class="font-mono-code text-slate-200">${{ store.avgCostPerPage() | number: '1.4-4' }}</strong></span>
+            <span>{{ 'manga.inspector.engine.avgPerPage' | translate }} <strong class="font-mono-code text-slate-200">${{ store.avgCostPerPage() | number: '1.4-4' }}</strong></span>
             @if (store.pendingCount() > 0) {
-              <span>Kalan {{ store.pendingCount() }} sayfa: <strong class="font-mono-code text-amber-300">~${{ store.estimatedRemainingCost() | number: '1.3-3' }}</strong></span>
+              <span>{{ 'manga.inspector.engine.remainingPagesCost' | translate: { count: store.pendingCount() } }} <strong class="font-mono-code text-amber-300">~${{ store.estimatedRemainingCost() | number: '1.3-3' }}</strong></span>
             }
           </div>
         }
@@ -1056,22 +1058,22 @@
           <div class="pt-2 border-t border-white/[0.06] space-y-1.5 text-[11px]">
             @if (cr.ok) {
               <div class="flex items-center justify-between">
-                <span class="text-slate-400">OpenRouter Kalan Bakiye</span>
+                <span class="text-slate-400">{{ 'manga.inspector.engine.openrouterRemaining' | translate }}</span>
                 <span class="font-mono-code font-semibold text-emerald-300">
                   ${{ cr.remainingCredits | number: '1.4-4' }}
                 </span>
               </div>
               @if (cr.keyLimit !== null && cr.keyLimitRemaining !== null) {
                 <div class="flex items-center justify-between">
-                  <span class="text-slate-400">API Key Limiti</span>
+                  <span class="text-slate-400">{{ 'manga.inspector.engine.apiKeyLimit' | translate }}</span>
                   <span class="font-mono-code text-slate-200">
                     ${{ cr.keyLimitRemaining | number: '1.4-4' }} / ${{ cr.keyLimit | number: '1.2-2' }}
                   </span>
                 </div>
               }
               <div class="flex items-center justify-between text-[10px] text-slate-500">
-                <span>Bugün harcanan: <span class="font-mono-code text-slate-300">${{ cr.keyUsageDaily | number: '1.4-4' }}</span></span>
-                <span>Aylık: <span class="font-mono-code text-slate-300">${{ cr.keyUsageMonthly | number: '1.4-4' }}</span></span>
+                <span>{{ 'manga.inspector.engine.spentToday' | translate }} <span class="font-mono-code text-slate-300">${{ cr.keyUsageDaily | number: '1.4-4' }}</span></span>
+                <span>{{ 'manga.inspector.engine.spentMonthly' | translate }} <span class="font-mono-code text-slate-300">${{ cr.keyUsageMonthly | number: '1.4-4' }}</span></span>
               </div>
             } @else {
               <p class="text-[10px] text-slate-500">{{ cr.error }}</p>
@@ -1087,7 +1089,7 @@
       >
         <span class="flex items-center gap-2">
           <ng-icon name="matSettings" class="text-sm text-sky-400"></ng-icon>
-          <span>API Anahtarlarını Yönet</span>
+          <span>{{ 'manga.inspector.engine.manageApiKeys' | translate }}</span>
         </span>
         <span class="text-slate-500">→</span>
       </a>
@@ -1110,7 +1112,7 @@
         [disabled]="store.batchState().running"
         class="w-full py-1.5 rounded-lg text-[11px] font-medium bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-40 disabled:pointer-events-none text-slate-300 border border-white/[0.08] transition cursor-pointer"
       >
-        Tüm Bölümü Yeniden Renklendir ({{ store.pages().length }} sayfa)
+        {{ 'manga.inspector.footer.recolorizeChapter' | translate: { count: store.pages().length } }}
       </button>
     }
   </div>

@@ -1,6 +1,7 @@
 import { Component, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { TranslatePipe } from '@ngx-translate/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAdd,
@@ -19,7 +20,7 @@ import { MangaStoreService } from '../../../../core/services/manga-store.service
 @Component({
   selector: 'app-manga-pages-sidebar',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgIcon],
+  imports: [CommonModule, FormsModule, TranslatePipe, NgIcon],
   providers: [
     provideIcons({
       matAdd,
