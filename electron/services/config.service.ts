@@ -150,7 +150,10 @@ export interface StudioRagSettings {
     clusterMinProbeVotes: number;
 }
 
+export type VoiceprintScope = 'project' | 'series' | 'off';
+
 export interface StudioSpeakerSettings {
+    voiceprintScope: VoiceprintScope;
     camMode: 'full' | 'hint-only' | 'off';
     audioSource: 'uvr-vocal' | 'original';
     distanceThreshold: number;
@@ -221,6 +224,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     },
     speaker: {
         camMode: 'full',
+        voiceprintScope: 'project',
         audioSource: 'uvr-vocal',
         distanceThreshold: 0.5,
         autoDuckOverlap: true,
@@ -295,6 +299,7 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             clusterMinProbeVotes: clampNumber(rag.clusterMinProbeVotes, def.rag.clusterMinProbeVotes, 1, 5, true)
         },
         speaker: {
+            voiceprintScope: coerceEnum(speaker.voiceprintScope, ['project', 'series', 'off'] as const, def.speaker.voiceprintScope),
             camMode: coerceEnum(speaker.camMode, ['full', 'hint-only', 'off'] as const, def.speaker.camMode),
             audioSource: coerceEnum(speaker.audioSource, ['uvr-vocal', 'original'] as const, def.speaker.audioSource),
             distanceThreshold: clampNumber(speaker.distanceThreshold, def.speaker.distanceThreshold, 0.25, 0.75),

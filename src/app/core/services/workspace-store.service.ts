@@ -875,7 +875,9 @@ export class WorkspaceStoreService {
     try {
       const res = await this.bridge.extractVoiceVectors({
         projectId: project.id,
+        projectName: project.name,
         seriesId: project.seriesId || undefined,
+        episodeKey: project.episodeKey,
         sourceFilePath: media.localFilePath,
         segments: project.segments.map((s) => ({ id: s.id, start: s.start, end: s.end })),
         distanceThreshold: this.voiceVectorThreshold(),

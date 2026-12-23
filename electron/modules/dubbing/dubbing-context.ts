@@ -2,7 +2,7 @@ import { app, shell, type WebContents } from 'electron';
 import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService } from '../../services/config.service';
+import { ConfigService, type VoiceprintScope } from '../../services/config.service';
 import { GptService, RateLimitError, type AnalyzedLineResult } from '../../services/gpt.service';
 import { llmTraceService } from '../../services/llm-trace.service';
 import type { SeriesBrainService } from '../../services/series-brain.service';
@@ -17,16 +17,19 @@ import {
 export function resolveVoiceprintsPath(
   videosRoot: string,
   seriesId?: string,
-  projectId?: string
-): string {
-  // Episode/project isolation first so previous episodes' speakers never leak into a new episode.
-  if (projectId && projectId.trim()) {
-    const safeProj = projectId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
-    return path.join(videosRoot, '.dubai-work', 'projects', safeProj, 'voiceprints.json');
-  }
-  if (seriesId && seriesId.trim()) {
-    const safeSeries = seriesId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+  projectId?: string,
+  scope: VoiceprintScope = 'project'
+): string | null {
+  if (scope === 'off') return null;
+  const project = projectId?.trim();
+  const series = seriesId?.trim();
+  if (series && (scope === 'series' || !project)) {
+    const safeSeries = series.replace(/[^a-zA-Z0-9_-]/g, '_');
     return path.join(videosRoot, '.dubai-work', '_series_brain', safeSeries, 'voiceprints.json');
+  }
+  if (project) {
+    const safeProj = project.replace(/[^a-zA-Z0-9_-]/g, '_');
+    return path.join(videosRoot, '.dubai-work', 'projects', safeProj, 'voiceprints.json');
   }
   return path.join(videosRoot, 'voiceprints.json');
 }
@@ -597,8 +600,14 @@ export class DubbingContext {
     return dir;
   }
 
-  getVoiceprintsPath(seriesId?: string, projectId?: string): string {
-    const vpPath = resolveVoiceprintsPath(this.getVideosRoot(), seriesId, projectId);
+  getVoiceprintsPath(
+    seriesId?: string,
+    projectId?: string,
+    scope: VoiceprintScope = 'project'
+  ): string | null {
+    if (scope === 'off') return null;
+    const vpPath = resolveVoiceprintsPath(this.getVideosRoot(), seriesId, projectId, scope);
+    if (!vpPath) return null;
     const dir = path.dirname(vpPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     return vpPath;

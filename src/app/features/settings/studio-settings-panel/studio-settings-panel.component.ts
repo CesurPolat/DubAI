@@ -28,6 +28,7 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   },
   speaker: {
     camMode: 'full',
+    voiceprintScope: 'project',
     audioSource: 'uvr-vocal',
     distanceThreshold: 0.5,
     autoDuckOverlap: true,

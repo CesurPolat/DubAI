@@ -25,6 +25,42 @@ export function parseWikiGenderFromWikitext(wt: string): 'female' | 'male' | 'un
   return 'unknown';
 }
 
+export function parseWikiEpisodeCharacters(charactersSection: string): string[] {
+  const nonSpeakingMarkers = new Set([
+    'cameo', 'silent', 'no dialogue', 'unvoiced', 'non-speaking',
+    'mentioned', 'mentioned only', 'pictured', 'portrait', 'corpse', 'statue'
+  ]);
+  const characters: string[] = [];
+  const seen = new Set<string>();
+  const linkPattern = /\[\[([^\]\r\n]+)\]\]/g;
+
+  for (const line of charactersSection.split(/\r?\n/)) {
+    if (!/^\s*\*/.test(line)) continue;
+    const [link] = line.matchAll(linkPattern);
+    if (!link) continue;
+
+    const outsideLinks = line.replace(linkPattern, ' ');
+    const hasNonSpeakingMarker = Array.from(outsideLinks.matchAll(/\(([^()]*)\)/g)).some(
+      ([, markers]) => markers.split(/[,;]/).some(
+        (marker) => nonSpeakingMarkers.has(marker.trim().toLowerCase().replace(/\s+/g, ' '))
+      )
+    );
+    if (hasNonSpeakingMarker) continue;
+
+    const [target, display] = link[1].split('|');
+    let name = target;
+    if (target.includes('#')) {
+      name = display ?? (target.split('#').pop() || target);
+    }
+    const cleanName = name.trim();
+    const key = cleanName.toLowerCase();
+    if (!cleanName || seen.has(key)) continue;
+    seen.add(key);
+    characters.push(cleanName);
+  }
+  return characters;
+}
+
 export class SeriesWikiService {
   private readonly visualCatalogCache = new Map<
     string,
@@ -746,28 +782,7 @@ export class SeriesWikiService {
         const plot = plotMatch ? this.cleanWikiMarkup(plotMatch[1]).slice(0, 1200) : '';
 
         const charsMatch = wt.match(/==\s*Characters\s*==([\s\S]*?)(?:\n==[^=]|$)/i);
-        const characters: string[] = [];
-        if (charsMatch) {
-          const seen = new Set<string>();
-          for (const cLine of charsMatch[1].split(/\r?\n/)) {
-            if (!/^\s*\*/.test(cLine)) continue;
-            const linkMatches = Array.from(cLine.matchAll(/\[\[([^\]]+)\]\]/g));
-            if (linkMatches.length === 0) continue;
-            const rawLink = linkMatches[0][1];
-            let name = rawLink;
-            if (rawLink.includes('|')) {
-              const [target, display] = rawLink.split('|');
-              name = target.includes('#') ? display : target;
-            } else if (rawLink.includes('#')) {
-              name = rawLink.split('#').pop() || rawLink;
-            }
-            const cleanName = name.trim();
-            if (cleanName && !seen.has(cleanName.toLowerCase())) {
-              seen.add(cleanName.toLowerCase());
-              characters.push(cleanName);
-            }
-          }
-        }
+        const characters = parseWikiEpisodeCharacters(charsMatch?.[1] ?? '');
 
         const { volumeTags, chapterSpecs } = this.parseAdaptationSpecs(
           adaptationRaw,

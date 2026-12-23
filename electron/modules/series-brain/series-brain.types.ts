@@ -178,6 +178,7 @@ export interface ResolveEpisodeContextRequest {
   episodeKey?: string;
   volumeTag?: string;
   originalLines: string[];
+  wikiOnly?: boolean;
   forceRefresh?: boolean;
   episodeTokenBudget?: number;
   clusterMaxGapChunks?: number;

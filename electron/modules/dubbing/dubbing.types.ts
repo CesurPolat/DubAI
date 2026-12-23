@@ -266,7 +266,9 @@ export interface PipelineProgressEvent {
 
 export interface VoiceVectorRequest {
   projectId: string;
+  projectName?: string;
   seriesId?: string;
+  episodeKey?: string;
   sourceFilePath: string;
   segments: Array<{ id: string; start: number; end: number }>;
   distanceThreshold?: number;

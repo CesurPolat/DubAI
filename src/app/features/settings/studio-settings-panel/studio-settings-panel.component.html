@@ -261,6 +261,34 @@
             </div>
           </div>
 
+          <!-- voiceprintScope -->
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Voiceprint Kapsamı</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Kaydedilen ses parmak izlerinin hangi kapsamda eşleştirileceğini belirler. Seri modunda yalnızca o bölümün Wiki kadrosundaki karakterler eşleştirilir.</div>
+            </div>
+            <div role="group" aria-label="Voiceprint Kapsamı" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              @for (opt of [
+                { id: 'project', label: 'Proje İçi' },
+                { id: 'series', label: 'Seri (Kadro Filtreli)' },
+                { id: 'off', label: 'Kapalı' }
+              ]; track opt.id) {
+                <button
+                  type="button"
+                  [disabled]="isSaving()"
+                  [attr.aria-pressed]="settings().speaker.voiceprintScope === opt.id"
+                  (click)="updateField('speaker', 'voiceprintScope', $any(opt.id), 'Voiceprint kapsamı')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                  [ngClass]="settings().speaker.voiceprintScope === opt.id
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                >
+                  {{ opt.label }}
+                </button>
+              }
+            </div>
+          </div>
+
           <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
             <div>
               <div class="text-xs font-medium text-slate-100">Konuşmacı gerekçesi</div>

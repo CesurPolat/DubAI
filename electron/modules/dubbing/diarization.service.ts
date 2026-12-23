@@ -3,7 +3,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { EnergyHint, SeriesCastHint } from '../ai/ai.types';
-import { ConfigService } from '../../services/config.service';
+import { ConfigService, type VoiceprintScope } from '../../services/config.service';
 import type { AnalyzedLineResult, CharacterProfile } from '../../services/gpt.service';
 import type { LlmTraceRagInfo } from '../../services/llm-trace.service';
 import type { EpisodeSharedContext } from '../../services/series-brain.service';
@@ -89,6 +89,40 @@ function sanitizeWikiCastField(value: string | undefined): string | undefined {
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned || undefined;
+}
+
+interface EpisodeVoiceprintOptions {
+  scope: VoiceprintScope;
+  episodeCharacters?: ReadonlyArray<{ name: string }>;
+  seriesCast?: ReadonlyArray<{ name: string; aliases?: string[] }>;
+}
+
+export function filterVoiceprintsForEpisode<T extends { name: string }>(
+  voiceprints: readonly T[],
+  { scope, episodeCharacters, seriesCast = [] }: EpisodeVoiceprintOptions
+): T[] {
+  if (scope === 'off') return [];
+
+  const clean = voiceprints.filter((vp) => isVoiceprintName(vp.name));
+  if (scope !== 'series' || !episodeCharacters?.length) return clean;
+
+  const normalizeName = (name: string) =>
+    sanitizeWikiCastField(name)?.toLowerCase().replace(/^(?:child|adult)\s+/, '') || '';
+  const episodeNames = new Set(episodeCharacters.map((c) => normalizeName(c.name)).filter(Boolean));
+  const allowed = new Set(episodeNames);
+  for (const character of seriesCast) {
+    const names = [character.name, ...(character.aliases || [])].map(normalizeName).filter(Boolean);
+    if (names.some((name) => episodeNames.has(name))) {
+      for (const name of names) allowed.add(name);
+    }
+  }
+
+  // Age variants can use a first name on its own, while full names still need to match exactly.
+  const firstNames = new Set(Array.from(allowed, (name) => name.split(' ')[0]));
+  return clean.filter((vp) => {
+    const name = normalizeName(vp.name);
+    return allowed.has(name) || firstNames.has(name);
+  });
 }
 
 export function buildEpisodeSeriesCast(
@@ -529,11 +563,24 @@ export class DiarizationService {
     return { pitchHz: median, audioGenderHint: 'uncertain' };
   }
 
+  private voiceVectorVoiceprintKey(
+    req: { projectId?: string; seriesId?: string },
+    options: EpisodeVoiceprintOptions
+  ): string {
+    const { scope, episodeCharacters, seriesCast } = options;
+    return JSON.stringify([
+      scope, req.seriesId, req.projectId,
+      episodeCharacters?.map((c) => c.name),
+      seriesCast?.map((c) => [c.name, c.aliases])
+    ]);
+  }
+
   private getVoiceVectorCachePath(
     sourceFilePath: string,
     segments: Array<{ id: string; start: number; end: number }>,
-    distanceThreshold = 0.5,
-    audioSource: 'uvr-vocal' | 'original' = 'uvr-vocal'
+    distanceThreshold: number,
+    audioSource: 'uvr-vocal' | 'original',
+    voiceprintKey: string
   ): string | null {
     try {
       const stat = fs.statSync(sourceFilePath);
@@ -544,7 +591,7 @@ export class DiarizationService {
       const srcTag = audioSource === 'original' ? ':orig' : '';
       const key = crypto
         .createHash('md5')
-        .update(`v7:${threshKey}${srcTag}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}`)
+        .update(`v8:${threshKey}${srcTag}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}:${voiceprintKey}`)
         .digest('hex')
         .slice(0, 16);
       return path.join(this.ctx.getVoiceVectorsCacheDir(), `vec_${key}.json`);
@@ -663,11 +710,31 @@ export class DiarizationService {
         : studio.speaker.distanceThreshold;
 
     const audioSource = studio.speaker.audioSource;
+    const scope = studio.speaker.voiceprintScope;
+    const seriesBrain = this.ctx.seriesBrainService;
+    const seriesId = req.seriesId;
+    const seriesCast = scope === 'series' && seriesId
+      ? seriesBrain?.buildAnimeCastContext(seriesId)
+      : undefined;
+    const episodeContext = scope === 'series' && seriesId && req.episodeKey !== 'off'
+      ? await seriesBrain?.resolveEpisodeSharedContext({
+          projectId: req.projectId,
+          projectName: req.projectName,
+          seriesId,
+          episodeKey: req.episodeKey,
+          originalLines: [],
+          wikiOnly: true
+        }).catch(() => null)
+      : null;
+    const voiceprintOptions: EpisodeVoiceprintOptions = {
+      scope, episodeCharacters: episodeContext?.episodeCharacters, seriesCast
+    };
     const cachePath = this.getVoiceVectorCachePath(
       req.sourceFilePath,
       valid,
       distanceThreshold,
-      audioSource
+      audioSource,
+      this.voiceVectorVoiceprintKey(req, voiceprintOptions)
     );
     if (!req.forceRefresh && cachePath && fs.existsSync(cachePath)) {
       try {
@@ -702,7 +769,8 @@ export class DiarizationService {
         signal,
         distanceThreshold,
         req.seriesId,
-        req.projectId
+        req.projectId,
+        voiceprintOptions
       );
       if (signal.aborted) {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
@@ -733,7 +801,8 @@ export class DiarizationService {
     signal?: AbortSignal,
     distanceThreshold = 0.5,
     seriesId?: string,
-    projectId?: string
+    projectId?: string,
+    voiceprintOptions: EpisodeVoiceprintOptions = { scope: 'project' }
   ): Promise<{
     segments: Record<
       string,
@@ -770,7 +839,12 @@ export class DiarizationService {
     const modelsDir = this.ctx.getSpeakerModelsDir();
     const scriptPath = path.join(modelsDir, 'speaker_embed.py');
     const modelPath = path.join(modelsDir, 'voxceleb_CAM++.onnx');
-    const voiceprints = Array.from(this.readVoiceprints(this.ctx.getVoiceprintsPath(seriesId, projectId)).values());
+    const vpPath = voiceprintOptions.scope === 'off'
+      ? null
+      : this.ctx.getVoiceprintsPath(seriesId, projectId, voiceprintOptions.scope);
+    const voiceprints = vpPath
+      ? filterVoiceprintsForEpisode(Array.from(this.readVoiceprints(vpPath).values()), voiceprintOptions)
+      : [];
     fs.writeFileSync(scriptPath, SPEAKER_EMBED_PY, 'utf-8');
 
     const runWithPython = (pyCmd: string) =>
@@ -893,11 +967,14 @@ export class DiarizationService {
   private saveClusterVoiceprints(
     clusters: Array<{ clusterId: string; voiceprintSampleCount: number; voiceprintCentroid: number[] }>,
     clusterIdentity: Map<string, { name: string; voice: string; gender: 'female' | 'male' }>,
-    seriesId?: string,
-    projectId?: string
+    seriesId: string | undefined,
+    projectId: string | undefined,
+    scope: VoiceprintScope
   ): void {
+    if (scope === 'off') return;
     try {
-      const vpPath = this.ctx.getVoiceprintsPath(seriesId, projectId);
+      const vpPath = this.ctx.getVoiceprintsPath(seriesId, projectId, scope);
+      if (!vpPath) return;
       const byName = this.readVoiceprints(vpPath);
       for (const c of clusters) {
         const { voiceprintCentroid: centroid, voiceprintSampleCount: count } = c;
@@ -964,8 +1041,68 @@ export class DiarizationService {
     const maleVoices = MALE_VOICE_SET;
     const camMode = studio.speaker.camMode;
     const ragMode = studio.rag.contextMode;
+    const scope = studio.speaker.voiceprintScope;
 
     try {
+      const rawSeriesCast =
+        req.seriesId && this.ctx.seriesBrainService
+          ? this.ctx.seriesBrainService.buildAnimeCastContext(req.seriesId)
+          : [];
+
+      // Resolve the Wiki cast before CAM++ so series voiceprints can be narrowed to this episode.
+      let episodeContext: EpisodeSharedContext | null = null;
+      let episodeCharacters: EpisodeSharedContext['episodeCharacters'] | undefined;
+      let episodeContextFromCache = false;
+      if (
+        (ragMode === 'auto' || scope === 'series') &&
+        req.seriesId &&
+        this.ctx.seriesBrainService &&
+        req.episodeKey !== 'off'
+      ) {
+        const hadCached = ragMode === 'auto' && req.projectId
+          ? this.ctx.seriesBrainService.getCachedEpisodeSharedContext(req.projectId)
+          : null;
+        const contextLabel = ragMode === 'auto'
+          ? 'Bölüm Wiki & Light Novel bağlamı hazırlanıyor...'
+          : 'Bölüm Wiki kadrosu hazırlanıyor...';
+        this.ctx.emitProgress('analyze', contextLabel, 2);
+        const seriesBrain = this.ctx.seriesBrainService;
+        const contextRequest = {
+          projectId: req.projectId || '_global',
+          projectName: req.projectName,
+          seriesId: req.seriesId,
+          episodeKey: req.episodeKey,
+          volumeTag: req.volumeTag,
+          originalLines: valid.map((s) => s.text),
+          episodeTokenBudget: studio.rag.episodeTokenBudget
+        };
+        const resolvedContext = await seriesBrain.resolveEpisodeSharedContext({
+          ...contextRequest,
+          wikiOnly: ragMode !== 'auto'
+        }).catch(() => null);
+        episodeContext = ragMode === 'auto' ? resolvedContext : null;
+        episodeCharacters = resolvedContext?.episodeCharacters;
+        if (!resolvedContext && ragMode === 'auto' && scope === 'series' && !signal.aborted) {
+          const wikiContext = await seriesBrain.resolveEpisodeSharedContext({
+            ...contextRequest,
+            wikiOnly: true
+          }).catch(() => null);
+          episodeCharacters = wikiContext?.episodeCharacters;
+        }
+        episodeContextFromCache = Boolean(
+          hadCached && episodeContext && hadCached.fingerprint === episodeContext.fingerprint
+        );
+      }
+
+      if (signal.aborted) throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+      const voiceprintOptions: EpisodeVoiceprintOptions = {
+        scope,
+        ...(scope === 'series' && {
+          episodeCharacters,
+          seriesCast: rawSeriesCast
+        })
+      };
+
       // 1. Neural 512-dim CAM++ voice embedding diarization + F0 pitch (falls back to F0-only if Python unavailable)
       let diarization: Awaited<ReturnType<DiarizationService['runSpeakerEmbeddingDiarization']>> = null;
       let fallbackPitchFrames: number[] = [];
@@ -993,14 +1130,16 @@ export class DiarizationService {
             signal,
             studio.speaker.distanceThreshold,
             req.seriesId,
-            req.projectId
+            req.projectId,
+            voiceprintOptions
           );
           if (diarization) {
             const vecCachePath = this.getVoiceVectorCachePath(
               req.sourceFilePath,
               valid,
               studio.speaker.distanceThreshold,
-              audioSource
+              audioSource,
+              this.voiceVectorVoiceprintKey(req, voiceprintOptions)
             );
             if (vecCachePath) {
               try {
@@ -1070,40 +1209,6 @@ export class DiarizationService {
       });
       const enriched = withEnergyHints(acousticSegments);
       const enrichedById = new Map(enriched.map((e) => [e.id, e]));
-
-      const rawSeriesCast =
-        req.seriesId && this.ctx.seriesBrainService
-          ? this.ctx.seriesBrainService.buildAnimeCastContext(req.seriesId)
-          : [];
-
-      // Resolve shared 2-layer Episode Context once per episode (Wiki Episode Blueprint + safe RAG Episode-Span fallback)
-      let episodeContext: EpisodeSharedContext | null = null;
-      let episodeContextFromCache = false;
-      if (
-        ragMode === 'auto' &&
-        req.seriesId &&
-        this.ctx.seriesBrainService &&
-        req.episodeKey !== 'off'
-      ) {
-        const hadCached = req.projectId
-          ? this.ctx.seriesBrainService.getCachedEpisodeSharedContext(req.projectId)
-          : null;
-        this.ctx.emitProgress('analyze', 'Bölüm Wiki & Light Novel bağlamı hazırlanıyor...', 8);
-        episodeContext = await this.ctx.seriesBrainService
-          .resolveEpisodeSharedContext({
-            projectId: req.projectId || '_global',
-            projectName: req.projectName,
-            seriesId: req.seriesId,
-            episodeKey: req.episodeKey,
-            volumeTag: req.volumeTag,
-            originalLines: valid.map((s) => s.text),
-            episodeTokenBudget: studio.rag.episodeTokenBudget
-          })
-          .catch(() => null);
-        episodeContextFromCache = Boolean(
-          hadCached && episodeContext && hadCached.fingerprint === episodeContext.fingerprint
-        );
-      }
 
       const seriesNotes =
         req.seriesId && this.ctx.seriesBrainService
@@ -1541,7 +1646,8 @@ export class DiarizationService {
           diarization.clusters,
           voiceprintIdentity,
           req.seriesId,
-          req.projectId
+          req.projectId,
+          scope
         );
         this.ctx.emitAnalysisBatch(harmonized);
 

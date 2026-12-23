@@ -286,12 +286,12 @@ export class EpisodeContextService {
     const fingerprint = crypto
       .createHash('sha1')
       .update(
-        `${req.seriesId}|${blueprint?.key || desiredKey || ''}|${req.volumeTag || ''}|${series.notes || ''}|${sampleSig}${tuningSig}|chapter-slices-v2`
+        `${req.seriesId}|${blueprint?.key || desiredKey || ''}|${req.volumeTag || ''}|${series.notes || ''}|${sampleSig}${tuningSig}|chapter-slices-v2|wiki-cast:${JSON.stringify(blueprint?.characters ?? [])}`
       )
       .digest('hex')
       .slice(0, 16);
 
-    if (!req.forceRefresh) {
+    if (!req.wikiOnly && !req.forceRefresh) {
       const cached = this.getCachedEpisodeSharedContext(req.projectId);
       if (cached && cached.fingerprint === fingerprint) {
         return cached;
@@ -327,7 +327,7 @@ export class EpisodeContextService {
       }
     }
 
-    const allChunks = this.rag.loadRagChunks(req.seriesId);
+    const allChunks = req.wikiOnly ? [] : this.rag.loadRagChunks(req.seriesId);
     const lnChunks = allChunks.filter((c) => (c.volumeTag || '').toLowerCase() !== 'wiki');
 
     let spans: ChapterSlice[] = [];
@@ -517,7 +517,7 @@ export class EpisodeContextService {
       fingerprint
     };
 
-    this.saveCachedEpisodeSharedContext(result);
+    if (!req.wikiOnly) this.saveCachedEpisodeSharedContext(result);
     return result;
   }
 }

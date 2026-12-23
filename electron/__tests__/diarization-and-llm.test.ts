@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { join } from 'node:path';
 import { LlmClientService } from '../modules/ai/llm-client.service';
 import {
   buildEpisodeSeriesCast,
   filterReliableClusterHint,
+  filterVoiceprintsForEpisode,
   isVoiceprintName,
   normalizeAnalyzedSpeakerLine,
   splitBimodalDualVoiceSpeakers,
   withEnergyHints
 } from '../modules/dubbing/diarization.service';
-import { parseWikiGenderFromWikitext } from '../modules/series-brain/wiki.service';
+import { parseWikiEpisodeCharacters, parseWikiGenderFromWikitext } from '../modules/series-brain/wiki.service';
 import { resolveVoiceprintsPath } from '../modules/dubbing/dubbing-context';
 import { ConfigService, DEFAULT_STUDIO_SETTINGS } from '../services/config.service';
 import { llmTraceService } from '../services/llm-trace.service';
@@ -223,10 +225,68 @@ test('DUB-44 splitBimodalDualVoiceSpeakers splits merged Child/Adult protagonist
 test('DUB-44 resolveVoiceprintsPath isolates voiceprints per episode/project even when seriesId is set', () => {
   const ep9Path = resolveVoiceprintsPath('/videos', 'ser_mt', 'proj-ep9');
   const ep10Path = resolveVoiceprintsPath('/videos', 'ser_mt', 'proj-ep10');
+  assert.ok(ep9Path && ep10Path);
   assert.notEqual(ep9Path, ep10Path);
   assert.match(ep9Path.replace(/\\/g, '/'), /\/\.dubai-work\/projects\/proj-ep9\/voiceprints\.json$/);
   assert.match(ep10Path.replace(/\\/g, '/'), /\/\.dubai-work\/projects\/proj-ep10\/voiceprints\.json$/);
 
   const seriesFallback = resolveVoiceprintsPath('/videos', 'ser_mt');
+  assert.ok(seriesFallback);
   assert.match(seriesFallback.replace(/\\/g, '/'), /\/\.dubai-work\/_series_brain\/ser_mt\/voiceprints\.json$/);
+});
+
+test('DUB-21 Wiki episode cast skips non-speaking appearances and preserves link names', () => {
+  const excluded = [
+    'cameo', 'silent', 'no dialogue', 'unvoiced', 'non-speaking',
+    'mentioned', 'mentioned only', 'pictured', 'portrait', 'corpse', 'statue',
+    'flashback, Silent', 'flashback; cameo'
+  ];
+  const section = [
+    ...excluded.map((marker, i) => '* [[Excluded ' + i + ']] (' + marker + ')'),
+    '* [[Rudeus Greyrat|Rudeus]]',
+    '* [[rudeus greyrat]]',
+    '* [[Characters#Sylphiette]] (flashback)',
+    '* [[Characters#Voice|Orsted]] (voice)',
+    '* [[Paul Greyrat|Paul (cameo)]]',
+    '* (silent) [[No Speaking Role]]'
+  ].join('\r\n');
+
+  assert.deepEqual(parseWikiEpisodeCharacters(section), [
+    'Rudeus Greyrat', 'Sylphiette', 'Orsted', 'Paul Greyrat'
+  ]);
+});
+
+test('DUB-21 voiceprint paths use scope precedence and fallbacks', () => {
+  const root = '/videos';
+  const project = join(root, '.dubai-work', 'projects', 'proj_9', 'voiceprints.json');
+  const series = join(root, '.dubai-work', '_series_brain', 'ser_mt', 'voiceprints.json');
+  assert.equal(resolveVoiceprintsPath(root, 'ser mt', 'proj/9', 'project'), project);
+  assert.equal(resolveVoiceprintsPath(root, 'ser mt', 'proj/9', 'series'), series);
+  assert.equal(resolveVoiceprintsPath(root, 'ser mt', '   ', 'project'), series);
+  assert.equal(resolveVoiceprintsPath(root, undefined, 'proj/9', 'series'), project);
+  assert.equal(resolveVoiceprintsPath(root, undefined, undefined, 'series'), join(root, 'voiceprints.json'));
+  assert.equal(resolveVoiceprintsPath(root, 'ser mt', 'proj/9', 'off'), null);
+});
+
+test('DUB-21 episode voiceprints apply scope, name hygiene, age variants and cast aliases', () => {
+  const episodeNames = [
+    'Rudeus Greyrat', 'Child Rudeus', 'Adult Rudeus', 'Child Rudeus Greyrat',
+    'Adult Rudeus Greyrat', 'Rudeus', 'Ruijerd Superdia', 'Ruijerd', 'Dead End'
+  ];
+  const offEpisodeNames = ['Paul Greyrat', 'Zenith Greyrat', 'Lilia', 'Zen'];
+  const voiceprints = [...episodeNames, ...offEpisodeNames, '', 'SPK_2', 'Rudeus 2'].map((name) => ({ name }));
+  const context = {
+    episodeCharacters: [{ name: 'Rudeus Greyrat' }, { name: 'Dead End' }],
+    seriesCast: [
+      { name: 'Ruijerd Superdia', aliases: ['Ruijerd', 'Dead End'] },
+      { name: 'Zenith Greyrat', aliases: ['Zen'] }
+    ]
+  };
+  const filteredNames = (scope: 'project' | 'series' | 'off', episodeCharacters = context.episodeCharacters) =>
+    filterVoiceprintsForEpisode(voiceprints, { ...context, scope, episodeCharacters }).map((vp) => vp.name);
+
+  assert.deepEqual(filteredNames('off'), []);
+  assert.deepEqual(filteredNames('project'), [...episodeNames, ...offEpisodeNames]);
+  assert.deepEqual(filteredNames('series'), episodeNames);
+  assert.deepEqual(filteredNames('series', []), [...episodeNames, ...offEpisodeNames]);
 });

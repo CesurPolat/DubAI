@@ -80,3 +80,16 @@ test('preserves valid UVR 2nd-pass karaoke settings for both Mel-Band and MDX-Ne
   assert.equal(settings.uvr.karaokePass, 'on');
   assert.equal(settings.uvr.karaokeModel, 'UVR_MDXNET_KARA_2.onnx');
 });
+
+test('DUB-21 voiceprint scope preserves valid values and defaults to project', (t) => {
+  let voiceprintScope: unknown;
+  t.mock.method(ConfigService, 'get', () => ({ speaker: { voiceprintScope } }));
+  assert.equal(DEFAULT_STUDIO_SETTINGS.speaker.voiceprintScope, 'project');
+  assert.equal(ConfigService.getStudioSettings().speaker.voiceprintScope, 'project');
+  for (const scope of ['project', 'series', 'off'] as const) {
+    voiceprintScope = scope;
+    assert.equal(ConfigService.getStudioSettings().speaker.voiceprintScope, scope);
+  }
+  voiceprintScope = 'global';
+  assert.equal(ConfigService.getStudioSettings().speaker.voiceprintScope, 'project');
+});
