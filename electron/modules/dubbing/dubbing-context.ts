@@ -14,6 +14,23 @@ import {
   type TranslatedSegmentDTO
 } from './dubbing.types';
 
+export function resolveVoiceprintsPath(
+  videosRoot: string,
+  seriesId?: string,
+  projectId?: string
+): string {
+  // Episode/project isolation first so previous episodes' speakers never leak into a new episode.
+  if (projectId && projectId.trim()) {
+    const safeProj = projectId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    return path.join(videosRoot, '.dubai-work', 'projects', safeProj, 'voiceprints.json');
+  }
+  if (seriesId && seriesId.trim()) {
+    const safeSeries = seriesId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    return path.join(videosRoot, '.dubai-work', '_series_brain', safeSeries, 'voiceprints.json');
+  }
+  return path.join(videosRoot, 'voiceprints.json');
+}
+
 export class DubbingContext {
   readonly gptService = new GptService();
   readonly voiceCalibrationService: VoiceCalibrationService;
@@ -581,20 +598,10 @@ export class DubbingContext {
   }
 
   getVoiceprintsPath(seriesId?: string, projectId?: string): string {
-    const root = this.getVideosRoot();
-    if (seriesId && seriesId.trim()) {
-      const safeSeries = seriesId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
-      const dir = path.join(root, '.dubai-work', '_series_brain', safeSeries);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      return path.join(dir, 'voiceprints.json');
-    }
-    if (projectId && projectId.trim()) {
-      const safeProj = projectId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
-      const dir = path.join(root, '.dubai-work', 'projects', safeProj);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      return path.join(dir, 'voiceprints.json');
-    }
-    return path.join(root, 'voiceprints.json');
+    const vpPath = resolveVoiceprintsPath(this.getVideosRoot(), seriesId, projectId);
+    const dir = path.dirname(vpPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    return vpPath;
   }
 
   getVoiceVectorsCacheDir(): string {

@@ -10,6 +10,7 @@ import {
   withEnergyHints
 } from '../modules/dubbing/diarization.service';
 import { parseWikiGenderFromWikitext } from '../modules/series-brain/wiki.service';
+import { resolveVoiceprintsPath } from '../modules/dubbing/dubbing-context';
 import { ConfigService, DEFAULT_STUDIO_SETTINGS } from '../services/config.service';
 import { llmTraceService } from '../services/llm-trace.service';
 import { usageLedger } from '../services/usage-ledger.service';
@@ -217,4 +218,15 @@ test('DUB-44 splitBimodalDualVoiceSpeakers splits merged Child/Adult protagonist
       ['e3', 'Eris Greyrat', 'nova']
     ]
   );
+});
+
+test('DUB-44 resolveVoiceprintsPath isolates voiceprints per episode/project even when seriesId is set', () => {
+  const ep9Path = resolveVoiceprintsPath('/videos', 'ser_mt', 'proj-ep9');
+  const ep10Path = resolveVoiceprintsPath('/videos', 'ser_mt', 'proj-ep10');
+  assert.notEqual(ep9Path, ep10Path);
+  assert.match(ep9Path.replace(/\\/g, '/'), /\/\.dubai-work\/projects\/proj-ep9\/voiceprints\.json$/);
+  assert.match(ep10Path.replace(/\\/g, '/'), /\/\.dubai-work\/projects\/proj-ep10\/voiceprints\.json$/);
+
+  const seriesFallback = resolveVoiceprintsPath('/videos', 'ser_mt');
+  assert.match(seriesFallback.replace(/\\/g, '/'), /\/\.dubai-work\/_series_brain\/ser_mt\/voiceprints\.json$/);
 });
