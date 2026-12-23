@@ -1010,6 +1010,11 @@ export class DiarizationService {
         );
       }
 
+      const seriesNotes =
+        req.seriesId && this.ctx.seriesBrainService
+          ? this.ctx.seriesBrainService.getSeries(req.seriesId)?.notes
+          : undefined;
+
       // Narrow seriesCast to the episode's Wiki cast + knownCharacters (<=15) and strip Wiki template noise
       const seriesCast = buildEpisodeSeriesCast(
         rawSeriesCast,
@@ -1138,6 +1143,7 @@ export class DiarizationService {
               ragPassages: ragCtx?.ragPassages,
               previousLines,
               episodeContext: useEpisodeContext ? episodeContext : null,
+              seriesNotes,
               ragTrace,
               skipSpeakingStyle,
               includeSpeakerReason: studio.diarization.includeSpeakerReason,

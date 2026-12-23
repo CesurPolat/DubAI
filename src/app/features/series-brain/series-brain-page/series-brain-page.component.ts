@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -6,6 +6,7 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAdd,
   matDelete,
+  matDescription,
   matFolderOpen,
   matHub,
   matImage,
@@ -15,6 +16,7 @@ import {
   matPerson,
   matPlace,
   matPublic,
+  matSave,
   matSearch,
   matSettings,
   matUploadFile
@@ -29,6 +31,7 @@ import { SeriesBrainStoreService } from '../../../core/services/series-brain-sto
     provideIcons({
       matAdd,
       matDelete,
+      matDescription,
       matFolderOpen,
       matHub,
       matImage,
@@ -38,6 +41,7 @@ import { SeriesBrainStoreService } from '../../../core/services/series-brain-sto
       matPerson,
       matPlace,
       matPublic,
+      matSave,
       matSearch,
       matSettings,
       matUploadFile
@@ -56,6 +60,14 @@ export class SeriesBrainPageComponent implements OnInit {
   readonly wikiQuery = signal<string>('');
   readonly wikiFilter = signal<'all' | 'character' | 'location'>('all');
 
+  // Series notes
+  readonly notesDraft = signal<string>('');
+  readonly notesMaxChars = 2500;
+  readonly notesDirty = computed(() => {
+    const saved = (this.store.activeSeries()?.notes || '').trim();
+    return this.notesDraft().trim() !== saved;
+  });
+
   // LN import & RAG test
   readonly importVolumeTag = signal<string>('');
   readonly ragTestQuery = signal<string>('');
@@ -63,8 +75,20 @@ export class SeriesBrainPageComponent implements OnInit {
   readonly isLnDragOver = signal<boolean>(false);
   private lnDragDepth = 0;
 
+  constructor() {
+    effect(() => {
+      const active = this.store.activeSeries();
+      this.notesDraft.set(active?.notes || '');
+    });
+  }
+
   ngOnInit(): void {
     void this.store.refreshList(true);
+  }
+
+  async onSaveNotes(): Promise<void> {
+    if (this.store.savingNotes() || !this.notesDirty()) return;
+    await this.store.saveNotes(this.notesDraft());
   }
 
   async onCreateSeries(): Promise<void> {

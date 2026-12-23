@@ -1,6 +1,9 @@
 import { ConfigService, type AiProvider } from '../../services/config.service';
 import { llmTraceService } from '../../services/llm-trace.service';
-import type { EpisodeSharedContext } from '../../services/series-brain.service';
+import {
+  normalizeSeriesNotes,
+  type EpisodeSharedContext
+} from '../../services/series-brain.service';
 import { estimateLlmCostUsd, usageLedger } from '../../services/usage-ledger.service';
 import { ALL_VOICE_CATALOG, FEMALE_VOICE_SET, MALE_VOICE_SET, getVoiceEntry } from '../../services/voice-catalog';
 import {
@@ -61,6 +64,56 @@ export function parseRetryAfterMs(response: Response, errText: string): number {
   }
 
   return 15_000;
+}
+
+export function formatSeriesNotesBlock(notes?: string | null): string {
+  const clean = normalizeSeriesNotes(notes);
+  if (!clean) return '';
+  return (
+    `SERIES USER NOTES (HIGHEST PRIORITY — ALWAYS OBEY FOR TERMINOLOGY, ADDRESSING, SPEAKER IDENTITY, AND TONE):\n` +
+    clean
+  );
+}
+
+export function buildSharedContextPrefixBlock(
+  ep?: EpisodeSharedContext | null,
+  explicitSeriesNotes?: string | null
+): string {
+  const parts: string[] = [];
+  const notesBlock = formatSeriesNotesBlock(explicitSeriesNotes ?? ep?.seriesNotes);
+  if (notesBlock) {
+    parts.push(notesBlock);
+  }
+  if (!ep) return parts.join('\n\n').trim();
+  if (ep.episodeKey || ep.episodeTitle || ep.adaptationRaw) {
+    parts.push(
+      `EPISODE BLUEPRINT (${ep.seriesName}${ep.episodeKey ? ` · ${ep.episodeKey}` : ''}${ep.episodeTitle ? ` — ${ep.episodeTitle}` : ''}${ep.adaptationRaw ? ` · Source: ${ep.adaptationRaw}` : ''}):`
+    );
+  }
+  if (ep.plot) {
+    parts.push(`Episode Plot Summary: ${ep.plot}`);
+  }
+  if (ep.episodeCharacters && ep.episodeCharacters.length > 0) {
+    const charLines = ep.episodeCharacters.slice(0, 18).map((c) => {
+      const rels = c.relations?.length
+        ? ` | Relations: ${c.relations.map((r) => `${r.relation}→${r.targetName}`).join(', ')}`
+        : '';
+      const trait = c.personality || c.summary || '';
+      return `- ${c.name} (${c.gender})${trait ? `: ${trait}` : ''}${rels}`;
+    });
+    parts.push(
+      `Episode Cast Priority Hints (not exclusive — extras/OP/ED/dual-voice protagonist still apply):\n${charLines.join('\n')}`
+    );
+  }
+  if (ep.lnContextText && ep.lnContextText.trim().length > 0) {
+    parts.push(
+      `CONTINUOUS LIGHT NOVEL REFERENCE FOR THIS EPISODE:\n` +
+        `STRICT BOUNDARY RULE: Use this Light Novel excerpt ONLY as narrative context for speaker identity, relationships, inner monologue vs spoken dialogue, and emotional delivery. ` +
+        `NEVER invent or add dialogue that is not present in the provided subtitle "items", and ALWAYS strictly obey each item's "maxChars" duration budget.\n` +
+        ep.lnContextText
+    );
+  }
+  return parts.join('\n\n').trim();
 }
 
 export class LlmClientService {
@@ -212,45 +265,21 @@ export class LlmClientService {
     return null;
   }
 
-  private buildEpisodePrefixBlock(ep?: EpisodeSharedContext | null): string {
-    if (!ep) return '';
-    const parts: string[] = [];
-    if (ep.episodeKey || ep.episodeTitle || ep.adaptationRaw) {
-      parts.push(
-        `EPISODE BLUEPRINT (${ep.seriesName}${ep.episodeKey ? ` · ${ep.episodeKey}` : ''}${ep.episodeTitle ? ` — ${ep.episodeTitle}` : ''}${ep.adaptationRaw ? ` · Source: ${ep.adaptationRaw}` : ''}):`
-      );
-    }
-    if (ep.plot) {
-      parts.push(`Episode Plot Summary: ${ep.plot}`);
-    }
-    if (ep.episodeCharacters && ep.episodeCharacters.length > 0) {
-      const charLines = ep.episodeCharacters.slice(0, 18).map((c) => {
-        const rels = c.relations?.length
-          ? ` | Relations: ${c.relations.map((r) => `${r.relation}→${r.targetName}`).join(', ')}`
-          : '';
-        const trait = c.personality || c.summary || '';
-        return `- ${c.name} (${c.gender})${trait ? `: ${trait}` : ''}${rels}`;
-      });
-      parts.push(`Episode Cast Priority Hints (not exclusive — extras/OP/ED/dual-voice protagonist still apply):\n${charLines.join('\n')}`);
-    }
-    if (ep.lnContextText && ep.lnContextText.trim().length > 0) {
-      parts.push(
-        `CONTINUOUS LIGHT NOVEL REFERENCE FOR THIS EPISODE:\n` +
-          `STRICT BOUNDARY RULE: Use this Light Novel excerpt ONLY as narrative context for speaker identity, relationships, inner monologue vs spoken dialogue, and emotional delivery. ` +
-          `NEVER invent or add dialogue that is not present in the provided subtitle "items", and ALWAYS strictly obey each item's "maxChars" duration budget.\n` +
-          ep.lnContextText
-      );
-    }
-    return parts.join('\n\n').trim();
+  private buildEpisodePrefixBlock(
+    ep?: EpisodeSharedContext | null,
+    explicitSeriesNotes?: string | null
+  ): string {
+    return buildSharedContextPrefixBlock(ep, explicitSeriesNotes);
   }
 
   private buildSystemMessage(
     baseSystemPrompt: string,
     ep: EpisodeSharedContext | null | undefined,
     provider: AiProvider,
-    model: string
+    model: string,
+    explicitSeriesNotes?: string | null
   ): { role: 'system'; content: unknown } {
-    const prefix = this.buildEpisodePrefixBlock(ep);
+    const prefix = this.buildEpisodePrefixBlock(ep, explicitSeriesNotes);
     if (!prefix) {
       return { role: 'system', content: baseSystemPrompt };
     }
@@ -356,7 +385,13 @@ export class LlmClientService {
       model: cfg.model,
       temperature: translationSettings.translateTemperature,
       messages: [
-        this.buildSystemMessage(systemPrompt, context?.episodeContext, cfg.provider, cfg.model),
+        this.buildSystemMessage(
+          systemPrompt,
+          context?.episodeContext,
+          cfg.provider,
+          cfg.model,
+          context?.seriesNotes ?? context?.seriesContext?.notes
+        ),
         { role: 'user', content: userPayloadStr }
       ]
     };
@@ -909,7 +944,13 @@ export class LlmClientService {
       model: cfg.model,
       temperature: ConfigService.getStudioSettings().translation.analyzeTemperature,
       messages: [
-        this.buildSystemMessage(systemPrompt, ragContext?.episodeContext, cfg.provider, cfg.model),
+        this.buildSystemMessage(
+          systemPrompt,
+          ragContext?.episodeContext,
+          cfg.provider,
+          cfg.model,
+          ragContext?.seriesNotes
+        ),
         { role: 'user', content: userPayloadStr }
       ]
     };

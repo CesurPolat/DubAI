@@ -16,10 +16,20 @@ export interface SeriesVisualCatalogConfig {
   wikiJsonlPath?: string;
 }
 
+export const SERIES_NOTES_MAX_CHARS = 2500;
+
+export function normalizeSeriesNotes(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, SERIES_NOTES_MAX_CHARS);
+}
+
 export interface SeriesProfile {
   id: string;
   name: string;
   description?: string;
+  notes?: string;
   createdAt: number;
   updatedAt: number;
   documents: SeriesDocumentMeta[];
@@ -54,6 +64,7 @@ export interface SeriesSummary {
   id: string;
   name: string;
   description?: string;
+  hasNotes?: boolean;
   wikiCharacterCount: number;
   wikiLocationCount: number;
   hasWiki: boolean;
@@ -86,6 +97,7 @@ export interface SeriesRagHit {
 
 export interface SeriesAnimeTranslationContext {
   seriesName: string;
+  notes?: string;
   characters: Array<{
     name: string;
     gender: string;
@@ -135,6 +147,7 @@ export interface EpisodeSharedContext {
   createdAt: number;
   seriesId: string;
   seriesName: string;
+  seriesNotes?: string;
   projectId: string;
   episodeKey?: string;
   episodeTitle?: string;

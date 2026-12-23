@@ -286,7 +286,7 @@ export class EpisodeContextService {
     const fingerprint = crypto
       .createHash('sha1')
       .update(
-        `${req.seriesId}|${blueprint?.key || desiredKey || ''}|${req.volumeTag || ''}|${sampleSig}${tuningSig}|chapter-slices-v2`
+        `${req.seriesId}|${blueprint?.key || desiredKey || ''}|${req.volumeTag || ''}|${series.notes || ''}|${sampleSig}${tuningSig}|chapter-slices-v2`
       )
       .digest('hex')
       .slice(0, 16);
@@ -495,6 +495,7 @@ export class EpisodeContextService {
       createdAt: Date.now(),
       seriesId: series.id,
       seriesName: series.name,
+      ...(series.notes ? { seriesNotes: series.notes } : {}),
       projectId: req.projectId,
       ...(blueprint?.key ? { episodeKey: blueprint.key } : desiredKey ? { episodeKey: desiredKey } : {}),
       ...(blueprint?.title ? { episodeTitle: blueprint.title } : {}),

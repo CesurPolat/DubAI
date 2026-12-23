@@ -625,6 +625,11 @@ export class TranslationService {
           original: s.originalText
         }));
 
+        const seriesNotes =
+          req.seriesId && this.ctx.seriesBrainService
+            ? this.ctx.seriesBrainService.getSeries(req.seriesId)?.notes
+            : undefined;
+
         const useSharedEpisodeLn = Boolean(episodeContext?.lnContextText?.trim());
         const hasEpisodeContext = Boolean(
           useSharedEpisodeLn || episodeContext?.plot?.trim() || episodeContext?.episodeCharacters.length
@@ -714,6 +719,7 @@ export class TranslationService {
                 next,
                 seriesContext,
                 episodeContext: hasEpisodeContext ? episodeContext : null,
+                seriesNotes,
                 ragTrace
               }
             ),

@@ -3,7 +3,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigService } from '../../services/config.service';
 import { makeId } from './series-brain.utils';
-import type { SeriesProfile, WikiNodeSummary, SeriesSummary } from './series-brain.types';
+import {
+  normalizeSeriesNotes,
+  type SeriesProfile,
+  type WikiNodeSummary,
+  type SeriesSummary
+} from './series-brain.types';
 
 export class SeriesRegistry {
   constructor(private readonly invalidateWikiCaches: (seriesId: string) => void) {}
@@ -35,10 +40,12 @@ export class SeriesRegistry {
 
   private normalizeSeriesProfile(raw: Partial<SeriesProfile>): SeriesProfile {
     const now = Date.now();
+    const notes = normalizeSeriesNotes(raw.notes);
     return {
       id: raw.id || makeId('ser'),
       name: (raw.name || '').trim() || 'Yeni Seri',
       description: (raw.description || '').trim() || undefined,
+      ...(notes ? { notes } : {}),
       createdAt: raw.createdAt || now,
       updatedAt: raw.updatedAt || raw.createdAt || now,
       documents: Array.isArray(raw.documents) ? raw.documents : [],
@@ -98,6 +105,7 @@ export class SeriesRegistry {
           id: series.id,
           name: series.name,
           description: series.description,
+          hasNotes: Boolean(series.notes),
           wikiCharacterCount,
           wikiLocationCount,
           hasWiki: Boolean(series.visualCatalog?.wikiJsonlPath && fs.existsSync(series.visualCatalog.wikiJsonlPath)),

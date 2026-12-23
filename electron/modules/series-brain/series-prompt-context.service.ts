@@ -126,13 +126,14 @@ export class SeriesPromptContextService {
       latencyMs: Date.now() - startedAt
     };
 
-    if (matchedChars.length === 0 && ragPassages.length === 0) {
+    if (matchedChars.length === 0 && ragPassages.length === 0 && !series.notes) {
       return { context: null, ragTrace };
     }
 
     return {
       context: {
         seriesName: series.name,
+        ...(series.notes ? { notes: series.notes } : {}),
         characters: matchedChars,
         ragPassages
       },
@@ -361,6 +362,11 @@ export class SeriesPromptContextService {
     }
 
     const promptParts: string[] = [];
+    if (series.notes) {
+      promptParts.push(
+        `Series "${series.name}" User Notes (HIGHEST PRIORITY — ALWAYS OBEY):\n${series.notes}`
+      );
+    }
     if (detectedScene?.summary) {
       promptParts.push(`Auto-Detected Page Scene: ${detectedScene.summary}`);
     }

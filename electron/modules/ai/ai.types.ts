@@ -40,6 +40,7 @@ export interface TranslationContextWindow {
   previous?: Array<{ speaker?: string; delivery?: string; original: string; translated: string }>;
   next?: Array<{ speaker?: string; delivery?: string; original: string }>;
   seriesContext?: SeriesAnimeTranslationContext | null;
+  seriesNotes?: string;
   episodeContext?: EpisodeSharedContext | null;
   ragTrace?: LlmTraceRagInfo | null;
 }
@@ -181,6 +182,7 @@ export interface CharacterAnalysisContext {
   ragTrace?: LlmTraceRagInfo | null;
   skipSpeakingStyle?: boolean;
   includeSpeakerReason?: boolean;
+  seriesNotes?: string;
   camMode?: 'full' | 'hint-only' | 'off';
 }
 

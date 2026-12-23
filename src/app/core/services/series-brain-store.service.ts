@@ -32,6 +32,9 @@ export class SeriesBrainStoreService {
   readonly ragHits = signal<SeriesRagHit[]>([]);
   readonly ragSearching = signal<boolean>(false);
 
+  // Series user notes
+  readonly savingNotes = signal<boolean>(false);
+
   constructor() {
     this.bridge.onMcpSync((evt) => {
       if (evt.scope !== 'series') return;
@@ -130,6 +133,29 @@ export class SeriesBrainStoreService {
       this.statusMessage.set('Seri silindi.');
     } catch (err) {
       this.errorMessage.set(`Seri silinemedi: ${(err as Error).message}`);
+    }
+  }
+
+  async saveNotes(notes: string): Promise<boolean> {
+    const cur = this.activeSeries();
+    if (!cur) return false;
+    this.savingNotes.set(true);
+    this.errorMessage.set('');
+    try {
+      const trimmed = notes.trim().slice(0, 2500) || undefined;
+      const updated = await this.bridge.seriesUpdate({
+        ...cur,
+        notes: trimmed
+      });
+      this.activeSeries.set(updated);
+      await this.refreshList(false);
+      this.statusMessage.set(trimmed ? 'Seri notları kaydedildi.' : 'Seri notları temizlendi.');
+      return true;
+    } catch (err) {
+      this.errorMessage.set(`Seri notları kaydedilemedi: ${(err as Error).message}`);
+      return false;
+    } finally {
+      this.savingNotes.set(false);
     }
   }
 
