@@ -225,101 +225,6 @@ export function normalizeAnalyzedSpeakerLine<
   return { ...line, speaker, voice };
 }
 
-export function splitBimodalDualVoiceSpeakers<
-  T extends { id: string; speaker: string; voice: string }
->(
-  lines: readonly T[],
-  metaById: ReadonlyMap<string, { pitchHz?: number; clusterId?: string }>
-): { lines: T[]; changed: T[] } {
-  const bySpeaker = new Map<string, T[]>();
-  for (const line of lines) {
-    const spk = (line.speaker || '').trim();
-    if (!spk) continue;
-    if (/^(child|adult)\s+/i.test(spk)) continue;
-    if (/^(op|ed|anlatıcı)$/i.test(spk)) continue;
-    if (/\s+\d+$/.test(spk)) continue;
-    const arr = bySpeaker.get(spk) ?? [];
-    arr.push(line);
-    bySpeaker.set(spk, arr);
-  }
-
-  const femaleVoices = new Set(['nova', 'shimmer', 'alloy', 'coral', 'sage', 'marin', 'ballad']);
-  const splitTargets = new Map<
-    string,
-    { baseFirst: string; clusterRole: Map<string, 'adult' | 'child'> }
-  >();
-
-  for (const [spk, spkLines] of bySpeaker.entries()) {
-    const lowPitches: number[] = [];
-    const highPitches: number[] = [];
-    const clusterPitches = new Map<string, number[]>();
-
-    for (const ln of spkLines) {
-      const meta = metaById.get(ln.id);
-      const p = meta?.pitchHz;
-      if (p !== undefined && p > 0) {
-        if (p < 145) lowPitches.push(p);
-        else if (p >= 190) highPitches.push(p);
-        if (meta?.clusterId) {
-          const arr = clusterPitches.get(meta.clusterId) ?? [];
-          arr.push(p);
-          clusterPitches.set(meta.clusterId, arr);
-        }
-      }
-    }
-
-    if (lowPitches.length < 3 || highPitches.length < 3) continue;
-    const lowMed = median(lowPitches);
-    const highMed = median(highPitches);
-    if (lowMed === undefined || highMed === undefined || highMed - lowMed < 85) continue;
-
-    const clusterRole = new Map<string, 'adult' | 'child'>();
-    for (const [cid, arr] of clusterPitches.entries()) {
-      const m = median(arr);
-      if (m !== undefined && m < 150) clusterRole.set(cid, 'adult');
-      else if (m !== undefined && m >= 180) clusterRole.set(cid, 'child');
-    }
-
-    const baseFirst = spk.split(/\s+/)[0];
-    splitTargets.set(spk, { baseFirst, clusterRole });
-  }
-
-  if (splitTargets.size === 0) {
-    return { lines: [...lines], changed: [] };
-  }
-
-  const changed: T[] = [];
-  const nextLines = lines.map((ln) => {
-    const target = splitTargets.get((ln.speaker || '').trim());
-    if (!target) return ln;
-
-    const meta = metaById.get(ln.id);
-    const p = meta?.pitchHz;
-    const cRole = meta?.clusterId ? target.clusterRole.get(meta.clusterId) : undefined;
-
-    let isAdult = false;
-    if (p !== undefined && p > 0 && p < 150) {
-      isAdult = true;
-    } else if (p !== undefined && p >= 180) {
-      isAdult = false;
-    } else if (cRole === 'adult') {
-      isAdult = true;
-    }
-
-    const nextSpeaker = isAdult ? `Adult ${target.baseFirst}` : `Child ${target.baseFirst}`;
-    const nextVoice = isAdult
-      ? 'echo'
-      : femaleVoices.has(ln.voice)
-        ? ln.voice
-        : 'fable';
-    const updated = { ...ln, speaker: nextSpeaker, voice: nextVoice };
-    changed.push(updated);
-    return updated;
-  });
-
-  return { lines: nextLines, changed };
-}
-
 export function withEnergyHints<T extends { loudnessDb?: number; clusterId?: string }>(
   segments: readonly T[]
 ): Array<T & { energyHint: EnergyHint | undefined }> {
@@ -1310,20 +1215,6 @@ export class DiarizationService {
 
         allResults.push(...normalizedLines);
         this.ctx.emitAnalysisBatch(normalizedLines);
-      }
-
-      // 1b. Split bimodal dual-voice protagonists (e.g. Rudeus Greyrat merged across ~105 Hz adult inner voice and ~250 Hz child speech)
-      const acousticMetaById = new Map<string, { pitchHz?: number; clusterId?: string }>();
-      for (const seg of enriched) {
-        acousticMetaById.set(seg.id, {
-          pitchHz: seg.pitchHz,
-          clusterId: diarization?.segments[seg.id]?.clusterId ?? seg.clusterId
-        });
-      }
-      const bimodalSplit = splitBimodalDualVoiceSpeakers(allResults, acousticMetaById);
-      if (bimodalSplit.changed.length > 0) {
-        allResults.splice(0, allResults.length, ...bimodalSplit.lines);
-        this.ctx.emitAnalysisBatch(bimodalSplit.changed);
       }
 
       // 2. Harmonize every acoustic voice cluster so all lines in SPK_k share the exact same speaker & voice,

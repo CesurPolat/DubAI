@@ -6,7 +6,6 @@ import {
   filterReliableClusterHint,
   isVoiceprintName,
   normalizeAnalyzedSpeakerLine,
-  splitBimodalDualVoiceSpeakers,
   withEnergyHints
 } from '../modules/dubbing/diarization.service';
 import { parseWikiGenderFromWikitext } from '../modules/series-brain/wiki.service';
@@ -173,51 +172,6 @@ test('DUB-44 parseWikiGenderFromWikitext handles inline single-line Wiki infobox
     'male'
   );
   assert.equal(parseWikiGenderFromWikitext('{{Character Infobox |Race = Human}}'), 'unknown');
-});
-
-test('DUB-44 splitBimodalDualVoiceSpeakers splits merged Child/Adult protagonist without touching normal speakers', () => {
-  const lines = [
-    { id: 'r1', speaker: 'Rudeus Greyrat', voice: 'echo' },
-    { id: 'r2', speaker: 'Rudeus Greyrat', voice: 'echo' },
-    { id: 'r3', speaker: 'Rudeus Greyrat', voice: 'echo' },
-    { id: 'r4', speaker: 'Rudeus Greyrat', voice: 'echo' },
-    { id: 'r5', speaker: 'Rudeus Greyrat', voice: 'echo' },
-    { id: 'r6', speaker: 'Rudeus Greyrat', voice: 'echo' },
-    { id: 'r7', speaker: 'Rudeus Greyrat', voice: 'echo' },
-    { id: 'e1', speaker: 'Eris Greyrat', voice: 'nova' },
-    { id: 'e2', speaker: 'Eris Greyrat', voice: 'nova' },
-    { id: 'e3', speaker: 'Eris Greyrat', voice: 'nova' }
-  ];
-  const meta = new Map([
-    ['r1', { pitchHz: 250, clusterId: 'SPK_1' }],
-    ['r2', { pitchHz: 286, clusterId: 'SPK_1' }],
-    ['r3', { pitchHz: 238, clusterId: 'SPK_1' }],
-    ['r4', { pitchHz: 121, clusterId: 'SPK_3' }],
-    ['r5', { pitchHz: 106, clusterId: 'SPK_3' }],
-    ['r6', { pitchHz: 89, clusterId: 'SPK_3' }],
-    ['r7', { pitchHz: 162, clusterId: 'SPK_3' }], // ambiguous pitch, resolved by adult SPK_3 cluster
-    ['e1', { pitchHz: 290, clusterId: 'SPK_5' }],
-    ['e2', { pitchHz: 260, clusterId: 'SPK_5' }],
-    ['e3', { pitchHz: 310, clusterId: 'SPK_5' }]
-  ]);
-
-  const res = splitBimodalDualVoiceSpeakers(lines, meta);
-  assert.equal(res.changed.length, 7);
-  assert.deepEqual(
-    res.lines.map((l) => [l.id, l.speaker, l.voice]),
-    [
-      ['r1', 'Child Rudeus', 'fable'],
-      ['r2', 'Child Rudeus', 'fable'],
-      ['r3', 'Child Rudeus', 'fable'],
-      ['r4', 'Adult Rudeus', 'echo'],
-      ['r5', 'Adult Rudeus', 'echo'],
-      ['r6', 'Adult Rudeus', 'echo'],
-      ['r7', 'Adult Rudeus', 'echo'],
-      ['e1', 'Eris Greyrat', 'nova'],
-      ['e2', 'Eris Greyrat', 'nova'],
-      ['e3', 'Eris Greyrat', 'nova']
-    ]
-  );
 });
 
 test('DUB-44 resolveVoiceprintsPath isolates voiceprints per episode/project even when seriesId is set', () => {
