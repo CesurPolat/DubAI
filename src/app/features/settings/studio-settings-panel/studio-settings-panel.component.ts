@@ -47,6 +47,7 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     ttsRefMode: 'fixed',
     sendInstructionsWithRef: true,
     autoForceInstructionsShortRef: true,
+    voiceConsistencyCheck: true,
     sendRefTranscriptText: true,
     maxTtsSpeed: 1.42,
     adjacentFadeMs: 140,

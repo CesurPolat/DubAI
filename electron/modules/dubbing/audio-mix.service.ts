@@ -9,6 +9,11 @@ import { readTtsWordTimings, writeTtsWordTimings } from '../ai/tts-client.servic
 import type { DubbingContext } from './dubbing-context';
 import { passesContinuityDriftGuard, type CleanDubReference, type TtsReferenceService } from './tts-reference.service';
 import {
+  PersistentCamVoiceWorker,
+  VoiceConsistencyTracker,
+  type VoiceEmbeddingSample
+} from './voice-consistency.service';
+import {
   execFilePromise,
   getMinSafeSnapDuration,
   isKeepOriginalText,
@@ -568,6 +573,10 @@ export class AudioMixService {
     const continuitySchedule = continuityMode ? initialScheduler.schedule : undefined;
     const continuityClips: ScheduledClip[] = [];
     const lastCleanTrDubRef = new Map<string, CleanDubReference>();
+    const camWorker = studio.dubbing.voiceConsistencyCheck
+      ? new PersistentCamVoiceWorker(this.ctx.getSpeakerModelsDir())
+      : null;
+    const voiceConsistencyTracker = new VoiceConsistencyTracker();
     let completed = 0;
     let cursor = 0;
     let workerFailed = false;
@@ -631,7 +640,8 @@ export class AudioMixService {
               exactFile, temporaryClips, cacheResult,
               {
                 cleanText, signal, ttsSpeed, supportsSpeed: refCap.supportsSpeed, refs,
-                fixedRef: speakerRefMap.get(speakerKey)?.[0]
+                fixedRef: speakerRefMap.get(speakerKey)?.[0],
+                ...(camWorker ? { voiceConsistency: { speakerKey, worker: camWorker, tracker: voiceConsistencyTracker } } : {})
               },
               (stagedFile, attemptRefs, options) => this.ctx.runWithRateLimitRetry(
                 () => this.ctx.gptService.synthesizeSpeech(text, grp.voice, stagedFile, signal, instructions, attemptRefs, effectiveForceInst, options),
@@ -880,6 +890,7 @@ export class AudioMixService {
         fitBySegmentId
       };
     } finally {
+      camWorker?.dispose();
       this.removeTemporaryClips(temporaryClips);
       this.ctx.endJob(controller);
     }
@@ -968,6 +979,11 @@ export class AudioMixService {
       fit: DubFitInfo;
     }> = [];
 
+    const camWorker = studio.dubbing.voiceConsistencyCheck
+      ? new PersistentCamVoiceWorker(this.ctx.getSpeakerModelsDir())
+      : null;
+    const voiceConsistencyTracker = new VoiceConsistencyTracker();
+
     try {
       const totalDuration = Math.max(
         req.duration || 0,
@@ -1031,7 +1047,8 @@ export class AudioMixService {
             exactFile, temporaryClips, cacheResult,
             {
               cleanText, signal, ttsSpeed, supportsSpeed: refCap.supportsSpeed, refs,
-              fixedRef: speakerRefMap.get(speakerKey)?.[0]
+              fixedRef: speakerRefMap.get(speakerKey)?.[0],
+              ...(camWorker ? { voiceConsistency: { speakerKey, worker: camWorker, tracker: voiceConsistencyTracker } } : {})
             },
             (stagedFile, attemptRefs, options) => this.ctx.runWithRateLimitRetry(
               () => this.ctx.gptService.synthesizeSpeech(text, voice, stagedFile, signal, instructions, attemptRefs, effectiveForceInst, options),
@@ -1263,6 +1280,7 @@ export class AudioMixService {
         fitBySegmentId
       };
     } finally {
+      camWorker?.dispose();
       this.removeTemporaryClips(temporaryClips);
       this.ctx.endJob(controller);
     }
@@ -1311,10 +1329,15 @@ export class AudioMixService {
       supportsSpeed: boolean;
       refs: TtsReferenceEntry[];
       fixedRef?: string;
+      voiceConsistency?: {
+        speakerKey: string;
+        worker: PersistentCamVoiceWorker;
+        tracker: VoiceConsistencyTracker;
+      };
     },
     synthesize: (filePath: string, refs: TtsReferenceEntry[], options: TtsOptions) => Promise<TtsSynthesisResult>
   ): Promise<TtsClip> {
-    const { cleanText, signal, ttsSpeed, supportsSpeed, refs, fixedRef } = request;
+    const { cleanText, signal, ttsSpeed, supportsSpeed, refs, fixedRef, voiceConsistency } = request;
     const stage = () => {
       const file = path.join(path.dirname(cacheFile), 'tmp_tts_' + crypto.randomUUID() + '.mp3');
       temporaryClips.add(file);
@@ -1352,15 +1375,16 @@ export class AudioMixService {
         return -100;
       }
     };
-    const anomaly = (clip: TtsClip, abruptTail = false) =>
+    const anomaly = (clip: TtsClip, abruptTail = false, voiceDrift = false) =>
       (abruptTail ? 'abrupt_tail' : undefined) ??
+      (voiceDrift ? 'voice_drift' : undefined) ??
       detectShortWordTtsAnomaly({ cleanText, ...clip }) ??
       detectTtsWordCoverageAnomaly({ cleanText, wordTimings: clip.wordTimings });
     const isShort = cleanText.length > 0 && cleanText.length <= 12;
-    let bestValid: { clip: TtsClip; speed?: number } | undefined;
-    let shortestAnomalous: TtsClip | undefined;
-    // Allow 1 fallback retry when a clip exhibits abrupt Early-EOS truncation (e.g. ep10 #1)
-    // or severe word-coverage drop (e.g. zero-shot language echo like ep9 #274).
+    let bestValid: { clip: TtsClip; speed?: number; sample?: VoiceEmbeddingSample | null } | undefined;
+    let bestAnomalous: { clip: TtsClip; cosine: number; sample?: VoiceEmbeddingSample | null } | undefined;
+    // Allow 1 fallback retry when a clip exhibits abrupt Early-EOS truncation (e.g. ep10 #1),
+    // CAM++ voice/gender drift (e.g. ep10 #177 Hitogami), or severe word-coverage drop (ep9 #274).
     const maxAttempts = isShort ? 3 : 2;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       signal.throwIfAborted();
@@ -1405,16 +1429,36 @@ export class AudioMixService {
         }
       }
       if (!Number.isFinite(clip.rawDurationSec) || clip.rawDurationSec < 0.15) continue;
-      if (!anomaly(clip, abruptTail)) {
-        if (!bestValid || clip.rawDurationSec < bestValid.clip.rawDurationSec) bestValid = { clip, speed };
+      let sample: VoiceEmbeddingSample | null = null;
+      let voiceDrift = false;
+      let cosine = 1;
+      if (voiceConsistency && clip.rawDurationSec >= 0.9) {
+        sample = await voiceConsistency.worker.embedFile(clip.filePath);
+        const verdict = voiceConsistency.tracker.evaluate(voiceConsistency.speakerKey, sample);
+        voiceDrift = !verdict.consistent;
+        cosine = verdict.cosine;
+      }
+      if (!anomaly(clip, abruptTail, voiceDrift)) {
+        if (!bestValid || clip.rawDurationSec < bestValid.clip.rawDurationSec) {
+          bestValid = { clip, speed, sample };
+        }
         if (attempt === 0) break;
         continue;
       }
-      if (!shortestAnomalous || clip.rawDurationSec < shortestAnomalous.rawDurationSec) shortestAnomalous = clip;
+      if (
+        !bestAnomalous ||
+        (voiceDrift && cosine > bestAnomalous.cosine) ||
+        (!voiceDrift && clip.rawDurationSec < bestAnomalous.clip.rawDurationSec)
+      ) {
+        bestAnomalous = { clip, cosine, sample };
+      }
     }
 
     if (bestValid) {
-      const { clip, speed } = bestValid;
+      const { clip, speed, sample } = bestValid;
+      if (voiceConsistency && sample) {
+        voiceConsistency.tracker.recordCleanSample(voiceConsistency.speakerKey, sample);
+      }
       if (!cacheResult || clip.fallbackUsed || speed !== ttsSpeed) return clip;
       fs.renameSync(clip.filePath, cacheFile);
       temporaryClips.delete(clip.filePath);
@@ -1425,6 +1469,7 @@ export class AudioMixService {
       }
       return { ...clip, filePath: cacheFile };
     }
+    const shortestAnomalous = bestAnomalous?.clip;
 
     // Keep the dub playable when every usable attempt is still anomalous.
     if (shortestAnomalous) return { ...shortestAnomalous, fallbackUsed: true };

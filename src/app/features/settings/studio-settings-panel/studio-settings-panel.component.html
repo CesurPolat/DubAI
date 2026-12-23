@@ -514,6 +514,27 @@
             </button>
           </div>
 
+          <!-- voiceConsistencyCheck -->
+          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Ses Tutarlılığı Kontrolü (CAM++)</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Üretilen her klibin ses vektörünü karakterin önceki temiz dublajıyla kıyaslar; cinsiyet/tını kayması algılarsa sabit referansla 1 kez yeniden üretir (0$ yerel).</div>
+            </div>
+            <button
+              type="button"
+              aria-label="Ses Tutarlılığı Kontrolü"
+              [attr.aria-pressed]="settings().dubbing.voiceConsistencyCheck"
+              [disabled]="isSaving()"
+              (click)="updateField('dubbing', 'voiceConsistencyCheck', !settings().dubbing.voiceConsistencyCheck, 'Ses tutarlılığı kontrolü')"
+              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+              [ngClass]="settings().dubbing.voiceConsistencyCheck
+                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+            >
+              {{ settings().dubbing.voiceConsistencyCheck ? 'Açık' : 'Kapalı' }}
+            </button>
+          </div>
+
           <!-- sendRefTranscriptText -->
           <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
             <div>

@@ -162,6 +162,7 @@ export interface StudioDubbingSettings {
     ttsRefMode: 'fixed' | 'per-line' | 'continuity-3ref';
     sendInstructionsWithRef: boolean;
     autoForceInstructionsShortRef: boolean;
+    voiceConsistencyCheck: boolean;
     sendRefTranscriptText: boolean;
     maxTtsSpeed: number;
     adjacentFadeMs: number;
@@ -227,6 +228,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         ttsRefMode: 'fixed',
         sendInstructionsWithRef: true,
         autoForceInstructionsShortRef: true,
+        voiceConsistencyCheck: true,
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
         adjacentFadeMs: 140,
@@ -302,6 +304,7 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             ttsRefClipCount: clampNumber(dubbing.ttsRefClipCount, def.dubbing.ttsRefClipCount, 1, 3, true),
             sendInstructionsWithRef: coerceBoolean(dubbing.sendInstructionsWithRef, def.dubbing.sendInstructionsWithRef),
             autoForceInstructionsShortRef: coerceBoolean(dubbing.autoForceInstructionsShortRef, def.dubbing.autoForceInstructionsShortRef),
+            voiceConsistencyCheck: coerceBoolean(dubbing.voiceConsistencyCheck, def.dubbing.voiceConsistencyCheck),
             sendRefTranscriptText: coerceBoolean(dubbing.sendRefTranscriptText, def.dubbing.sendRefTranscriptText),
             maxTtsSpeed: clampNumber(dubbing.maxTtsSpeed, def.dubbing.maxTtsSpeed, 1.0, 1.8),
             adjacentFadeMs: clampNumber(dubbing.adjacentFadeMs, def.dubbing.adjacentFadeMs, 0, 300, true),
