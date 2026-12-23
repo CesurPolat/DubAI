@@ -174,7 +174,10 @@ export interface StudioSettings {
     uvr: StudioUvrSettings;
     rag: StudioRagSettings;
     speaker: StudioSpeakerSettings;
-    diarization: { includeSpeakerReason: boolean };
+    diarization: {
+        includeSpeakerReason: boolean;
+        autoSplitDualVoice: boolean;
+    };
     translation: StudioTranslationSettings;
     dubbing: StudioDubbingSettings;
 }
@@ -209,7 +212,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         overlapDuckLevel: 0.45,
         namedCollisionGuard: false
     },
-    diarization: { includeSpeakerReason: true },
+    diarization: { includeSpeakerReason: true, autoSplitDualVoice: false },
     translation: {
         charsPerSecTarget: 13.5,
         translateBatchSize: 40,
@@ -282,7 +285,8 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             namedCollisionGuard: coerceBoolean(speaker.namedCollisionGuard, def.speaker.namedCollisionGuard)
         },
         diarization: {
-            includeSpeakerReason: coerceBoolean(diarization.includeSpeakerReason, def.diarization.includeSpeakerReason)
+            includeSpeakerReason: coerceBoolean(diarization.includeSpeakerReason, def.diarization.includeSpeakerReason),
+            autoSplitDualVoice: coerceBoolean(diarization.autoSplitDualVoice, def.diarization.autoSplitDualVoice)
         },
         translation: {
             charsPerSecTarget: clampNumber(translation.charsPerSecTarget, def.translation.charsPerSecTarget, 8, 22),

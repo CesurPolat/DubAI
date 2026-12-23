@@ -376,10 +376,10 @@ export class ElectronBridgeService {
         overlapDuckLevel: 0.45,
         namedCollisionGuard: false
       },
-      diarization: { includeSpeakerReason: true },
+      diarization: { includeSpeakerReason: true, autoSplitDualVoice: false },
       translation: {
         charsPerSecTarget: 13.5,
-        translateBatchSize: 80,
+        translateBatchSize: 40,
         analyzeBatchSize: 30,
         translateTemperature: 0.35,
         analyzeTemperature: 0.2,

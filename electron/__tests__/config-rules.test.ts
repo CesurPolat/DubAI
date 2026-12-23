@@ -40,13 +40,13 @@ test('fills missing settings and preserves valid booleans and reference modes', 
   t.mock.method(ConfigService, 'get', (key: string) => {
     assert.equal(key, 'studioSettings');
     return {
-      diarization: { includeSpeakerReason: false },
+      diarization: { includeSpeakerReason: false, autoSplitDualVoice: false },
       dubbing: { autoForceInstructionsShortRef: false, ttsRefMode: 'continuity-3ref' }
     };
   });
   assert.deepEqual(ConfigService.getStudioSettings(), {
     ...DEFAULT_STUDIO_SETTINGS,
-    diarization: { includeSpeakerReason: false },
+    diarization: { includeSpeakerReason: false, autoSplitDualVoice: false },
     dubbing: {
       ...DEFAULT_STUDIO_SETTINGS.dubbing,
       autoForceInstructionsShortRef: false,

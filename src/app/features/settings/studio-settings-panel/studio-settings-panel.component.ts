@@ -32,10 +32,10 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     overlapDuckLevel: 0.45,
     namedCollisionGuard: false
   },
-  diarization: { includeSpeakerReason: true },
+  diarization: { includeSpeakerReason: true, autoSplitDualVoice: false },
   translation: {
     charsPerSecTarget: 13.5,
-    translateBatchSize: 80,
+    translateBatchSize: 40,
     analyzeBatchSize: 30,
     translateTemperature: 0.35,
     analyzeTemperature: 0.2,
@@ -124,7 +124,9 @@ export class StudioSettingsPanelComponent implements OnInit {
       const defSec = DEFAULT_STUDIO_SETTINGS[sec] as unknown as Record<string, unknown>;
       counts[sec] = Object.keys(defSec).filter((k) => valuesDiffer(curSec[k], defSec[k])).length;
     }
-    counts.diarization = Number(this.isFieldModified('diarization', 'includeSpeakerReason'));
+    counts.diarization =
+      Number(this.isFieldModified('diarization', 'includeSpeakerReason')) +
+      Number(this.isFieldModified('diarization', 'autoSplitDualVoice'));
     counts.speaker += counts.diarization;
     return counts;
   });

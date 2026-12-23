@@ -230,6 +230,26 @@
             </button>
           </div>
 
+          <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Çift Sesli Karakter Bölme (Child/Adult)</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Aynı karakterde derin iç ses (&lt;145 Hz) ve yüksek çocuk sesi (&ge;190 Hz) varsa otomatik Child/Adult ayırır. Güçlü modellerde kapalı kalması önerilir.</div>
+            </div>
+            <button
+              type="button"
+              aria-label="Çift Sesli Karakter Bölme"
+              [attr.aria-pressed]="settings().diarization.autoSplitDualVoice"
+              [disabled]="isSaving()"
+              (click)="updateField('diarization', 'autoSplitDualVoice', !settings().diarization.autoSplitDualVoice, 'Çift sesli karakter bölme')"
+              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+              [ngClass]="settings().diarization.autoSplitDualVoice
+                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+            >
+              {{ settings().diarization.autoSplitDualVoice ? 'Açık' : 'Kapalı' }}
+            </button>
+          </div>
+
           <!-- audioSource -->
           <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
             <div>
