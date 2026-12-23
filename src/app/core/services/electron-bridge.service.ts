@@ -3,7 +3,8 @@ import type {
   PartialStudioSettings,
   StudioSettings,
   StudioSettingsSection,
-  TranslationRule
+  TranslationRule,
+  UiLanguage
 } from '../../../../electron/services/config.service';
 import type { Content } from '../../../../electron/DTOs/content';
 import type {
@@ -214,11 +215,19 @@ export class ElectronBridgeService {
     };
   }
 
+  async setUiLanguage(lang: UiLanguage): Promise<UiLanguage> {
+    if (this.isElectron && typeof window.API.SetUiLanguage === 'function') {
+      return window.API.SetUiLanguage(lang);
+    }
+    return lang;
+  }
+
   async getConfig(): Promise<AppConfigSummary> {
     if (this.isElectron && typeof window.API.GetConfig === 'function') {
       return window.API.GetConfig();
     }
     return {
+      uiLanguage: 'tr',
       videosDirectory: 'C:\\Users\\Studio\\Videos\\DubAI (Tarayıcı Önizleme)',
       aiProvider: 'openai',
       ttsProvider: 'openai',

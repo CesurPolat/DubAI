@@ -1,8 +1,9 @@
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component } from '@angular/core';
 
 @Component({
   selector: 'app-loading',
-  imports: [],
+  imports: [TranslatePipe],
   templateUrl: './loading.component.html',
   styleUrl: './loading.component.css'
 })

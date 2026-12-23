@@ -1,3 +1,4 @@
+import { provideTranslateService } from '@ngx-translate/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { FfmpegInstallationComponent } from './ffmpeg-installation.component';
@@ -8,6 +9,7 @@ describe('FfmpegInstallationComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
+      providers: [provideTranslateService()],
       imports: [FfmpegInstallationComponent]
     })
     .compileComponents();

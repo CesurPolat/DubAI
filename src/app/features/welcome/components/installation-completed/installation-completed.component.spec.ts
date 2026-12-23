@@ -1,3 +1,4 @@
+import { provideTranslateService } from '@ngx-translate/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { InstallationCompletedComponent } from './installation-completed.component';
@@ -8,6 +9,7 @@ describe('InstallationCompletedComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
+      providers: [provideTranslateService()],
       imports: [InstallationCompletedComponent]
     })
     .compileComponents();

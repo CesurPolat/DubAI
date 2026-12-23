@@ -1,3 +1,6 @@
+import trCatalog from '../../../core/i18n/tr.json';
+import { I18nService } from '../../../core/services/i18n.service';
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -35,20 +38,20 @@ import {
 import { StudioSettingsPanelComponent } from '../studio-settings-panel/studio-settings-panel.component';
 
 const LLM_RECOMMENDATIONS = [
-  { id: 'google/gemini-2.5-flash', label: 'Dengeli' },
-  { id: 'google/gemini-2.5-flash-lite', label: 'Ekonomik' },
-  { id: 'openai/gpt-4o-mini', label: 'Stabil' }
+  { id: 'google/gemini-2.5-flash', label: 'settings.modelLabels.balanced' },
+  { id: 'google/gemini-2.5-flash-lite', label: 'settings.modelLabels.economical' },
+  { id: 'openai/gpt-4o-mini', label: 'settings.modelLabels.stable' }
 ];
 
 const TTS_RECOMMENDATIONS = [
-  { id: 'fish-audio/s3-pro:free', label: 'Ücretsiz · Ref' },
-  { id: 'fish-audio/drama-3', label: 'Doğal · Ref' },
-  { id: 'qwen/qwen-audio-3.1-tts-next', label: 'Stabil · Ref' }
+  { id: 'fish-audio/s3-pro:free', label: 'settings.modelLabels.freeRef' },
+  { id: 'fish-audio/drama-3', label: 'settings.modelLabels.naturalRef' },
+  { id: 'qwen/qwen-audio-3.1-tts-next', label: 'settings.modelLabels.stableRef' }
 ];
 
 const UVR_RECOMMENDATION_BADGES: Partial<Record<string, string>> = {
-  'model_bs_roformer_ep_317_sdr_12.9755.ckpt': '⭐ En Temiz',
-  'UVR-MDX-NET-Inst_HQ_3.onnx': '⚡ Hızlı'
+  'model_bs_roformer_ep_317_sdr_12.9755.ckpt': 'settings.modelLabels.cleanest',
+  'UVR-MDX-NET-Inst_HQ_3.onnx': 'settings.modelLabels.fast'
 };
 
 function availableRecommendations(
@@ -63,7 +66,7 @@ function availableRecommendations(
 @Component({
   selector: 'app-settings-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, NgIcon, StudioSettingsPanelComponent],
+  imports: [TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon, StudioSettingsPanelComponent],
   providers: [
     provideIcons({
       matArrowBack,
@@ -79,7 +82,14 @@ function availableRecommendations(
   styleUrl: './settings-page.component.css'
 })
 export class SettingsPageComponent implements OnInit {
+  readonly i18n = inject(I18nService);
   private bridge = inject(ElectronBridgeService);
+
+  private localizedModelName(model: { id: string; label: string }): string {
+    const key = 'settings.modelNames.' + model.id.replace(/[^\w-]/g, '_');
+    const name = this.i18n.instant(key);
+    return name === key ? model.label : name;
+  }
 
   readonly config = signal<AppConfigSummary | null>(null);
   readonly isLoading = signal<boolean>(true);
@@ -99,13 +109,14 @@ export class SettingsPageComponent implements OnInit {
   readonly errorFeedback = signal<string>('');
   readonly openRouterModels = OPENROUTER_MODELS;
   readonly openRouterTtsModels = OPENROUTER_TTS_MODELS;
-  readonly uvrModels = UVR_MODELS.map((model) => ({
+  readonly uvrModels = computed(() => UVR_MODELS.map((model) => ({
     ...model,
-    badge: UVR_RECOMMENDATION_BADGES[model.id]
-  }));
+    label: this.localizedModelName(model),
+    badge: this.i18n.instant(UVR_RECOMMENDATION_BADGES[model.id] ?? '')
+  })));
   readonly activeUvrModelLabel = computed(() => {
     const model = this.config()?.uvrModel;
-    return this.uvrModels.find((option) => option.id === model)?.label || model || '—';
+    return this.uvrModels().find((option) => option.id === model)?.label || model || '—';
   });
   readonly liveLlmModels = signal<OpenRouterLlmModelInfo[]>([]);
   readonly isLoadingLlms = signal<boolean>(false);
@@ -121,10 +132,10 @@ export class SettingsPageComponent implements OnInit {
     hint: string;
     defaultLabel: string;
   }> = [
-    { key: 'translate', label: 'Çeviri', hint: '3 Çevir adımı', defaultLabel: 'Varsayılanı kullan' },
-    { key: 'analyze', label: 'Karakter & Tonlama', hint: '2 Sesler analizi', defaultLabel: 'Varsayılanı kullan' },
-    { key: 'shorten', label: 'AI Kısalt', hint: 'kesilen replik kısaltma', defaultLabel: 'Varsayılanı kullan' },
-    { key: 'embedding', label: 'LN RAG Embedding', hint: 'varsayılan: openai/text-embedding-3-small', defaultLabel: 'openai/text-embedding-3-small' }
+    { key: 'translate', label: 'settings.modelLabels.translation', hint: 'settings.modelLabels.step3Translate', defaultLabel: 'settings.modelLabels.useTheDefault' },
+    { key: 'analyze', label: 'settings.modelLabels.characterDelivery', hint: 'settings.modelLabels.step2AnalyzeVoices', defaultLabel: 'settings.modelLabels.useTheDefault' },
+    { key: 'shorten', label: 'settings.modelLabels.aiShortening', hint: 'settings.modelLabels.shortenClippedLines', defaultLabel: 'settings.modelLabels.useTheDefault' },
+    { key: 'embedding', label: 'settings.modelLabels.lnRagEmbedding', hint: 'settings.modelLabels.defaultOpenaiTextEmbedding3Small', defaultLabel: 'settings.modelLabels.openaiTextEmbedding3Small' }
   ];
 
   readonly liveTtsModels = signal<OpenRouterTtsModelInfo[]>([]);
@@ -156,7 +167,7 @@ export class SettingsPageComponent implements OnInit {
         ? live
         : this.openRouterModels.map((m) => ({
             id: m.id,
-            name: m.label,
+            name: this.localizedModelName(m),
             provider: m.id.split('/')[0] || 'other',
             contextLength: 0,
             promptPricePerM: null,
@@ -199,7 +210,7 @@ export class SettingsPageComponent implements OnInit {
     const target = this.activeLlmPickerTarget();
     if (!target || target === 'default') return '';
     const row = this.llmTaskRows.find((r) => r.key === target);
-    return row ? `${row.label} (${row.hint})` : target;
+    return row ? `${this.i18n.instant(row.label)} (${this.i18n.instant(row.hint)})` : target;
   });
 
   readonly llmFreeCount = computed<number>(() =>
@@ -213,7 +224,7 @@ export class SettingsPageComponent implements OnInit {
         ? live
         : this.openRouterTtsModels.map((m) => ({
             id: m.id,
-            name: m.label,
+            name: this.localizedModelName(m),
             supportedVoices: m.defaultVoice ? [m.defaultVoice] : [],
             supportsAudioReference: m.supportsAudioReference,
             maxAudioReferences: m.supportsAudioReference ? 1 : 0,
@@ -286,7 +297,8 @@ export class SettingsPageComponent implements OnInit {
     try {
       this.studioSettings.set(await this.bridge.getStudioSettings());
     } catch (err) {
-      this.showError(err instanceof Error ? err.message : 'Stüdyo ayarları yüklenemedi.');
+      console.error(err);
+      this.showError(this.i18n.instant('settings.feedback.couldNotLoadStudioSettings'));
     }
   }
 
@@ -296,9 +308,11 @@ export class SettingsPageComponent implements OnInit {
     this.isApplyingPreset.set(true);
     try {
       this.studioSettings.set(await this.bridge.setStudioSettings(STUDIO_PRESETS[id]));
-      this.showFeedback(`${this.presets[id].label} profili uygulandı (modelleriniz korundu).`);
+      const preset = this.i18n.instant('studioSettings.presets.' + id + '.label');
+      this.showFeedback(this.i18n.instant('settings.feedback.appliedThePresetAndKeptYourModels', { preset }));
     } catch (err) {
-      this.showError(err instanceof Error ? err.message : 'Stüdyo profili uygulanamadı.');
+      console.error(err);
+      this.showError(this.i18n.instant('settings.feedback.couldNotApplyTheStudioPreset'));
     } finally {
       this.isApplyingPreset.set(false);
     }
@@ -334,7 +348,8 @@ export class SettingsPageComponent implements OnInit {
     this.translationRules.set(saved);
     const toggled = saved.find((r) => r.id === ruleId);
     if (toggled) {
-      this.showFeedback(`"${toggled.title}" ${toggled.enabled ? 'etkinleştirildi' : 'kapatıldı'}.`);
+      const title = this.ruleText(toggled, 'title');
+      this.showFeedback(this.i18n.instant(toggled.enabled ? 'settings.feedback.ruleEnabled' : 'settings.feedback.ruleDisabled', { title }));
     }
   }
 
@@ -345,7 +360,7 @@ export class SettingsPageComponent implements OnInit {
   async saveRuleEdit(ruleId: string, promptText: string): Promise<void> {
     const trimmed = promptText.trim();
     if (!trimmed) {
-      this.showError('Kural metni boş olamaz.');
+      this.showError(this.i18n.instant('settings.feedback.ruleTextCannotBeEmpty'));
       return;
     }
     const next = this.translationRules().map((r) =>
@@ -354,20 +369,20 @@ export class SettingsPageComponent implements OnInit {
     const saved = await this.bridge.saveTranslationRules(next);
     this.translationRules.set(saved);
     this.expandedRuleId.set(null);
-    this.showFeedback('Çeviri kuralı güncellendi.');
+    this.showFeedback(this.i18n.instant('settings.feedback.translationRuleUpdated'));
   }
 
   async addCustomRule(): Promise<void> {
     const title = this.newRuleTitle.trim();
     const promptText = this.newRulePrompt.trim();
     if (!title || !promptText) {
-      this.showError('Kural başlığı ve talimat metni zorunludur.');
+      this.showError(this.i18n.instant('settings.feedback.ruleTitleAndInstructionsAreRequired'));
       return;
     }
     const newRule: TranslationRule = {
       id: `custom-${Date.now()}`,
       title,
-      description: this.newRuleDescription.trim() || 'Özel kullanıcı çeviri kuralı.',
+      description: this.newRuleDescription.trim(),
       promptText,
       enabled: true,
       builtIn: false
@@ -378,7 +393,7 @@ export class SettingsPageComponent implements OnInit {
     this.newRuleDescription = '';
     this.newRulePrompt = '';
     this.addingRule.set(false);
-    this.showFeedback(`Yeni kural eklendi: ${title}`);
+    this.showFeedback(this.i18n.instant('settings.feedback.addedRule', { title }));
   }
 
   async deleteCustomRule(ruleId: string): Promise<void> {
@@ -386,14 +401,14 @@ export class SettingsPageComponent implements OnInit {
     const saved = await this.bridge.saveTranslationRules(next);
     this.translationRules.set(saved);
     if (this.expandedRuleId() === ruleId) this.expandedRuleId.set(null);
-    this.showFeedback('Özel kural silindi.');
+    this.showFeedback(this.i18n.instant('settings.feedback.customRuleDeleted'));
   }
 
   async resetRulesToDefault(): Promise<void> {
     const defaults = await this.bridge.resetTranslationRules();
     this.translationRules.set(defaults);
     this.expandedRuleId.set(null);
-    this.showFeedback('Çeviri kuralları varsayılana sıfırlandı.');
+    this.showFeedback(this.i18n.instant('settings.feedback.translationRulesResetToDefaults'));
   }
 
   async loadConfig(): Promise<void> {
@@ -473,7 +488,7 @@ export class SettingsPageComponent implements OnInit {
     const dir = await this.bridge.selectDirectory();
     if (dir && dir !== '-1') {
       await this.loadConfig();
-      this.showFeedback('Çalışma klasörü güncellendi.');
+      this.showFeedback(this.i18n.instant('settings.feedback.workingFolderUpdated'));
     }
   }
 
@@ -482,8 +497,8 @@ export class SettingsPageComponent implements OnInit {
     await this.loadConfig();
     this.showFeedback(
       provider === 'openrouter'
-        ? 'Çeviri sağlayıcısı OpenRouter olarak ayarlandı.'
-        : 'Çeviri sağlayıcısı OpenAI olarak ayarlandı.'
+        ? this.i18n.instant('settings.feedback.openrouterSelectedAsTheTranslationProvider')
+        : this.i18n.instant('settings.feedback.openaiSelectedAsTheTranslationProvider')
     );
   }
 
@@ -492,8 +507,8 @@ export class SettingsPageComponent implements OnInit {
     await this.loadConfig();
     this.showFeedback(
       provider === 'openrouter'
-        ? 'Dublaj (TTS) sağlayıcısı OpenRouter olarak ayarlandı.'
-        : 'Dublaj (TTS) sağlayıcısı OpenAI olarak ayarlandı.'
+        ? this.i18n.instant('settings.feedback.openrouterSelectedAsTheDubbingTtsProvider')
+        : this.i18n.instant('settings.feedback.openaiSelectedAsTheDubbingTtsProvider')
     );
   }
 
@@ -501,26 +516,26 @@ export class SettingsPageComponent implements OnInit {
     const trimmed = this.newToken.trim();
     if (!trimmed) return;
     if (!/^[\x21-\x7E]+$/.test(trimmed)) {
-      this.showError('OpenAI API anahtarı geçersiz karakter içeriyor. Lütfen yalnızca ASCII "sk-..." anahtarını yapıştırın.');
+      this.showError(this.i18n.instant('settings.feedback.theOpenaiApiKeyContainsInvalidCharacters'));
       return;
     }
     await this.bridge.setGptToken(trimmed);
     this.newToken = '';
     await this.loadConfig();
-    this.showFeedback('OpenAI API anahtarı kaydedildi.');
+    this.showFeedback(this.i18n.instant('settings.feedback.openaiApiKeySaved'));
   }
 
   async saveOpenRouterToken(): Promise<void> {
     const trimmed = this.newOpenRouterToken.trim();
     if (!trimmed) return;
     if (!/^[\x21-\x7E]+$/.test(trimmed)) {
-      this.showError('OpenRouter API anahtarı geçersiz karakter içeriyor. Lütfen geçerli "sk-or-v1-..." anahtarını yapıştırın.');
+      this.showError(this.i18n.instant('settings.feedback.theOpenrouterApiKeyContainsInvalidCharacters'));
       return;
     }
     await this.bridge.setOpenRouterToken(trimmed);
     this.newOpenRouterToken = '';
     await this.loadConfig();
-    this.showFeedback('OpenRouter API anahtarı kaydedildi.');
+    this.showFeedback(this.i18n.instant('settings.feedback.openrouterApiKeySaved'));
   }
 
   async saveOpenRouterModel(
@@ -535,15 +550,15 @@ export class SettingsPageComponent implements OnInit {
       await this.bridge.setOpenRouterModel(targetModel);
       await this.loadConfig();
       this.activeLlmPickerTarget.set(null);
-      this.showFeedback(`OpenRouter çeviri modeli güncellendi: ${targetModel}`);
+      this.showFeedback(this.i18n.instant('settings.feedback.openrouterTranslationModelUpdated', { targetModel }));
       return;
     }
 
     await this.bridge.setOpenRouterTaskModels({ [pickerTarget]: targetModel });
     await this.loadConfig();
     this.activeLlmPickerTarget.set(null);
-    const taskLabel = this.llmTaskRows.find((r) => r.key === pickerTarget)?.label || pickerTarget;
-    this.showFeedback(`${taskLabel} modeli güncellendi: ${targetModel}`);
+    const taskLabel = this.i18n.instant(this.llmTaskRows.find((r) => r.key === pickerTarget)?.label || pickerTarget);
+    this.showFeedback(this.i18n.instant('settings.feedback.modelUpdated', { taskLabel, targetModel }));
   }
 
   async clearTaskModel(task: LlmTaskKey): Promise<void> {
@@ -552,8 +567,8 @@ export class SettingsPageComponent implements OnInit {
     if (this.activeLlmPickerTarget() === task) {
       this.activeLlmPickerTarget.set(null);
     }
-    const taskLabel = this.llmTaskRows.find((r) => r.key === task)?.label || task;
-    this.showFeedback(`${taskLabel} modeli varsayılana döndürüldü.`);
+    const taskLabel = this.i18n.instant(this.llmTaskRows.find((r) => r.key === task)?.label || task);
+    this.showFeedback(this.i18n.instant('settings.feedback.modelResetToItsDefault', { taskLabel }));
   }
 
   async saveOpenRouterTtsModel(model?: string): Promise<void> {
@@ -581,7 +596,7 @@ export class SettingsPageComponent implements OnInit {
     }
 
     this.ttsPickerOpen.set(false);
-    this.showFeedback(`OpenRouter dublaj (TTS) modeli güncellendi: ${target}`);
+    this.showFeedback(this.i18n.instant('settings.feedback.openrouterDubbingTtsModelUpdated', { target }));
   }
 
   async saveOpenRouterTtsVoice(voice?: string): Promise<void> {
@@ -591,8 +606,8 @@ export class SettingsPageComponent implements OnInit {
     await this.loadConfig();
     this.showFeedback(
       target
-        ? `OpenRouter TTS Voice ID kaydedildi: ${target}`
-        : 'OpenRouter TTS Voice ID temizlendi.'
+        ? this.i18n.instant('settings.feedback.openrouterTtsVoiceIdSaved', { target })
+        : this.i18n.instant('settings.feedback.openrouterTtsVoiceIdCleared')
     );
   }
 
@@ -602,14 +617,14 @@ export class SettingsPageComponent implements OnInit {
     await this.bridge.setOpenRouterTtsInstructions(target);
     await this.loadConfig();
     this.showFeedback(
-      target ? 'TTS konuşma stili (instructions) kaydedildi.' : 'TTS konuşma stili temizlendi.'
+      target ? this.i18n.instant('settings.feedback.ttsSpeakingStyleInstructionsSaved') : this.i18n.instant('settings.feedback.ttsSpeakingStyleCleared')
     );
   }
 
   async saveUvrModel(model: string): Promise<void> {
     await this.bridge.setUvrModel(model);
     await this.loadConfig();
-    this.showFeedback(`UVR modeli güncellendi: ${model}`);
+    this.showFeedback(this.i18n.instant('settings.feedback.uvrModelUpdated', { model }));
   }
 
   async toggleGpu(): Promise<void> {
@@ -618,8 +633,8 @@ export class SettingsPageComponent implements OnInit {
     await this.loadConfig();
     this.showFeedback(
       next
-        ? 'GPU hızlandırma (CUDA & NVENC) etkinleştirildi.'
-        : 'GPU hızlandırma kapatıldı (CPU modu).'
+        ? this.i18n.instant('settings.feedback.gpuAccelerationCudaNvencEnabled')
+        : this.i18n.instant('settings.feedback.gpuAccelerationDisabledCpuMode')
     );
   }
 
@@ -629,23 +644,27 @@ export class SettingsPageComponent implements OnInit {
     this.uvrInstallError.set('');
     this.uvrInstallStatus.set(
       gpu
-        ? 'PyTorch CUDA (~2.5 GB) ve UVR GPU paketleri indiriliyor... Bu işlem birkaç dakika sürebilir.'
-        : 'UVR CPU paketleri kuruluyor...'
+        ? this.i18n.instant('settings.feedback.downloadingPytorchCuda25GbAnd')
+        : this.i18n.instant('settings.feedback.installingUvrCpuPackages')
     );
     try {
       const res = await this.bridge.installUvrCli(gpu);
       await this.loadConfig();
       await this.refreshSystemStatus(true);
       if (res.ok) {
-        this.uvrInstallStatus.set(res.message);
-        this.showFeedback(res.message);
+        const message = this.i18n.instant(gpu ? 'settings.feedback.uvrGpuInstalled' : 'settings.feedback.uvrCpuInstalled');
+        this.uvrInstallStatus.set(message);
+        this.showFeedback(message);
       } else {
         this.uvrInstallStatus.set('');
-        this.uvrInstallError.set(res.message);
-        this.showError(res.message);
+        console.error(res.message);
+        const message = this.i18n.instant('settings.feedback.uvrInstallationFailed');
+        this.uvrInstallError.set(message);
+        this.showError(message);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'UVR kurulumu başarısız oldu.';
+      console.error(err);
+      const msg = this.i18n.instant('settings.feedback.uvrInstallationFailed');
       this.uvrInstallStatus.set('');
       this.uvrInstallError.set(msg);
       this.showError(msg);
@@ -660,6 +679,14 @@ export class SettingsPageComponent implements OnInit {
 
   onStudioSettingsError(msg: string): void {
     this.showError(msg);
+  }
+
+  ruleText(rule: TranslationRule, field: 'title' | 'description'): string {
+    const builtInRules: Partial<Record<string, { title: string; description: string }>> = trCatalog.settings.builtInRules;
+    const defaults = builtInRules[rule.id];
+    return rule.builtIn && defaults && rule[field] === defaults[field]
+      ? this.i18n.instant('settings.builtInRules.' + rule.id + '.' + field)
+      : rule[field];
   }
 
   private showFeedback(msg: string): void {

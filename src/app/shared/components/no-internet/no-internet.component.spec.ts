@@ -1,3 +1,4 @@
+import { provideTranslateService } from '@ngx-translate/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { NoInternetComponent } from './no-internet.component';
@@ -8,6 +9,7 @@ describe('NoInternetComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
+      providers: [provideTranslateService()],
       imports: [NoInternetComponent]
     })
     .compileComponents();

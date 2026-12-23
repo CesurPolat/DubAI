@@ -3,15 +3,15 @@
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
       <div class="flex items-center gap-2 flex-wrap">
-        <h2 class="font-display font-semibold text-sm text-white">Stüdyo Akışı &amp; İnce Ayarlar</h2>
+        <h2 class="font-display font-semibold text-sm text-white">{{ 'studioSettings.studioWorkflowFineTuning' | translate }}</h2>
         @if (activePresetLabel(); as label) {
           <span class="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-slate-300">
-            Profil: {{ label }}
+            {{ 'studioSettings.preset' | translate: { label: (label | translate) } }}
           </span>
         }
         @if (totalModifiedCount() > 0) {
           <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-400/25">
-            {{ totalModifiedCount() }} özelleştirildi
+            {{ 'studioSettings.customized' | translate: { count: totalModifiedCount() } }}
           </span>
         }
       </div>
@@ -23,7 +23,7 @@
         (click)="openGeneral.emit()"
         class="cursor-pointer text-xs text-violet-300 hover:text-violet-200"
       >
-        Profilleri Değiştir
+        {{ 'studioSettings.changePresets' | translate }}
       </button>
       <button
         type="button"
@@ -31,7 +31,7 @@
         [disabled]="totalModifiedCount() === 0 || isSaving() || isApplyingPreset()"
         class="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-40 disabled:pointer-events-none border border-white/[0.08] text-xs text-slate-300 transition cursor-pointer shrink-0"
       >
-        Tümünü Sıfırla
+        {{ 'studioSettings.resetAll' | translate }}
       </button>
     </div>
   </div>
@@ -47,7 +47,7 @@
           ? 'bg-violet-500/20 border-violet-400/50 text-white'
           : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
       >
-        <span>{{ tab.label }}</span>
+        <span>{{ tab.label | translate }}</span>
         @if (sectionModifiedCounts()[tab.id] > 0) {
           <span class="font-mono-code text-[10px] px-1.5 py-0.2 rounded-full bg-violet-500/25 text-violet-200 border border-violet-400/30">
             {{ sectionModifiedCounts()[tab.id] }}
@@ -62,13 +62,13 @@
     @if (activeTab() === 'uvr') {
       <div class="space-y-4">
         <section class="space-y-1.5">
-          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Vokal Ayırma</h3>
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.vocalSeparation' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             @if (uvrModels().length) {
               <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Ana UVR Modeli</div>
-                  <div class="mt-0.5 text-[11px] text-slate-400">İlk ayırma geçişinde kullanılan modeli seçin.</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.mainUvrModel' | translate }}</div>
+                  <div class="mt-0.5 text-[11px] text-slate-400">{{ 'studioSettings.chooseTheModelUsedForTheFirst' | translate }}</div>
                 </div>
                 <div class="flex flex-wrap gap-1.5">
                   @for (m of uvrModels(); track m.id) {
@@ -93,23 +93,23 @@
 
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">UVR Ayırma Kapsamı</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Seçici mod yalnızca konuşma aralıklarını ayırarak OP/ED şarkılarını ve efektleri korur; Tam mod tüm videoyu işler.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.uvrSeparationScope' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.selectiveModeSeparatesOnlySpeechIntervalsTo' | translate }}</div>
               </div>
               <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (opt of [
-                  { id: 'selective', label: 'Seçici (OP/ED Korur)' },
-                  { id: 'full', label: 'Tam Video' }
+                  { id: 'selective', label: 'studioSettings.options.selectivePreservesOpEd' },
+                  { id: 'full', label: 'studioSettings.options.fullVideo' }
                 ]; track opt.id) {
                   <button
                     [attr.aria-pressed]="settings().uvr.mode === opt.id"
-                    (click)="updateField('uvr', 'mode', $any(opt.id), 'UVR ayırma kapsamı')"
+                    (click)="updateField('uvr', 'mode', $any(opt.id), 'studioSettings.uvrSeparationScope')"
                     class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                     [ngClass]="settings().uvr.mode === opt.id
                       ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
-                    {{ opt.label }}
+                    {{ opt.label | translate }}
                   </button>
                 }
               </div>
@@ -118,21 +118,21 @@
             <div>
               <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">2. Pas Karaoke</div>
-                  <div class="text-[11px] text-slate-400 mt-0.5">Vokal kanalında kalan arka sesleri yeniden arka plana taşır.</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.secondPassKaraoke' | translate }}</div>
+                  <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.movesResidualBackgroundSoundsFromTheVocal' | translate }}</div>
                 </div>
                 <button
                   type="button"
-                  aria-label="2. Pas Arka Vokal Kurtarma"
+                  [attr.aria-label]="'studioSettings.secondPassBackgroundVocalRecovery' | translate"
                   [attr.aria-pressed]="settings().uvr.karaokePass === 'on'"
                   [disabled]="isSaving()"
-                  (click)="updateField('uvr', 'karaokePass', settings().uvr.karaokePass === 'on' ? 'off' : 'on', '2. pas arka vokal kurtarma')"
+                  (click)="updateField('uvr', 'karaokePass', settings().uvr.karaokePass === 'on' ? 'off' : 'on', 'studioSettings.secondPassBackgroundVocalRecovery')"
                   class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                   [ngClass]="settings().uvr.karaokePass === 'on'
                     ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                     : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
                 >
-                  {{ settings().uvr.karaokePass === 'on' ? 'Açık' : 'Kapalı' }}
+                  {{ (settings().uvr.karaokePass === 'on' ? 'common.on' : 'common.off') | translate }}
                 </button>
               </div>
 
@@ -145,24 +145,24 @@
                 <div class="min-h-0 overflow-hidden">
                   <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-3.5 py-2.5">
                     <div>
-                      <div class="text-[11px] font-medium text-slate-200">Karaoke Modeli</div>
-                      <div class="text-[11px] text-slate-400">Kalite için Mel-Band RoFormer, hız için MDX-Net seçin.</div>
+                      <div class="text-[11px] font-medium text-slate-200">{{ 'studioSettings.karaokeModel' | translate }}</div>
+                      <div class="text-[11px] text-slate-400">{{ 'studioSettings.chooseMelBandRoformerForQualityOr' | translate }}</div>
                     </div>
                     <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                       @for (opt of [
-                        { id: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt', label: 'Mel-Band RoFormer (GPU)' },
-                        { id: 'UVR_MDXNET_KARA_2.onnx', label: 'UVR MDX-Net Karaoke 2' }
+                        { id: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt', label: 'studioSettings.options.melBandRoFormer' },
+                        { id: 'UVR_MDXNET_KARA_2.onnx', label: 'studioSettings.options.mdxNetKaraoke' }
                       ]; track opt.id) {
                         <button
                           type="button"
                           [disabled]="settings().uvr.karaokePass !== 'on' || isSaving()"
-                          (click)="updateField('uvr', 'karaokeModel', $any(opt.id), 'Karaoke modeli')"
+                          (click)="updateField('uvr', 'karaokeModel', $any(opt.id), 'studioSettings.karaokeModel')"
                           class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                           [ngClass]="settings().uvr.karaokeModel === opt.id
                             ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                             : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                         >
-                          {{ opt.label }}
+                          {{ opt.label | translate }}
                         </button>
                       }
                     </div>
@@ -173,21 +173,21 @@
           </div>
         </section>
         <section class="space-y-1.5">
-          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">SRT Hizalama</h3>
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.srtAlignment' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Otomatik Vokal SRT Hizalama</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Altyazı zamanlarını ayrılmış vokale göre düzeltir.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.automaticVocalSrtAlignment' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.adjustsSubtitleTimingsToMatchTheSeparated' | translate }}</div>
               </div>
               <button
-                (click)="updateField('uvr', 'autoVocalSnap', !settings().uvr.autoVocalSnap, 'Otomatik vokal SRT hizalama')"
+                (click)="updateField('uvr', 'autoVocalSnap', !settings().uvr.autoVocalSnap, 'studioSettings.automaticVocalSrtAlignment')"
                 class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                 [ngClass]="settings().uvr.autoVocalSnap
                   ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
               >
-                {{ settings().uvr.autoVocalSnap ? 'Açık' : 'Kapalı' }}
+                {{ (settings().uvr.autoVocalSnap ? 'common.on' : 'common.off') | translate }}
               </button>
             </div>
           </div>
@@ -198,28 +198,28 @@
     @if (activeTab() === 'rag') {
       <div class="space-y-4">
         <section class="space-y-1.5">
-          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Çeviri Bağlamı</h3>
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.translationContext' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             <!-- contextMode -->
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Bağlam Modu</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Çeviri ve analizde seri hafızası (Wiki + Light Novel RAG) kullanım stratejisi.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.contextMode' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.howSeriesMemoryWikiLightNovelRag' | translate }}</div>
               </div>
               <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (opt of [
-                  { id: 'auto', label: 'Otomatik (Wiki+RAG)' },
-                  { id: 'classic', label: 'Klasik Pencere' },
-                  { id: 'off', label: 'Kapalı' }
+                  { id: 'auto', label: 'studioSettings.options.automaticWikiRag' },
+                  { id: 'classic', label: 'studioSettings.options.classicWindow' },
+                  { id: 'off', label: 'common.off' }
                 ]; track opt.id) {
                   <button
-                    (click)="updateField('rag', 'contextMode', $any(opt.id), 'Bağlam modu')"
+                    (click)="updateField('rag', 'contextMode', $any(opt.id), 'studioSettings.contextMode')"
                     class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                     [ngClass]="settings().rag.contextMode === opt.id
                       ? 'bg-violet-500/20 text-violet-200 border border-violet-400/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
-                    {{ opt.label }}
+                    {{ opt.label | translate }}
                   </button>
                 }
               </div>
@@ -228,8 +228,8 @@
             <!-- episodeTokenBudget -->
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Bölüm Bağlam Bütçesi (Token)</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Bölüm başına eklenecek maksimum LN/Wiki bağlam token sınırı (4.000–40.000).</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.episodeContextBudgetTokens' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.maximumLnWikiContextTokensAddedPer' | translate }}</div>
               </div>
               <div class="flex items-center gap-2">
                 <div class="flex items-center gap-1">
@@ -239,7 +239,7 @@
                     { val: 30000, label: '30K' }
                   ]; track preset.val) {
                     <button
-                      (click)="updateField('rag', 'episodeTokenBudget', preset.val, 'Bölüm bağlam bütçesi')"
+                      (click)="updateField('rag', 'episodeTokenBudget', preset.val, 'studioSettings.episodeContextBudgetTokens')"
                       class="px-2 py-1 rounded-md font-mono-code text-[11px] border transition cursor-pointer"
                       [ngClass]="settings().rag.episodeTokenBudget === preset.val
                         ? 'bg-violet-500/20 border-violet-400/40 text-violet-200 font-medium'
@@ -255,7 +255,7 @@
                   max="40000"
                   step="1000"
                   [value]="settings().rag.episodeTokenBudget"
-                  (change)="onNumericChange('rag', 'episodeTokenBudget', $event, 4000, 40000, true, 1, 'Bölüm bağlam bütçesi')"
+                  (change)="onNumericChange('rag', 'episodeTokenBudget', $event, 4000, 40000, true, 1, 'studioSettings.episodeContextBudgetTokens')"
                   (keydown.enter)="onEnterBlur($event)"
                   class="w-24 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1 text-xs text-white text-right outline-none"
                 />
@@ -266,16 +266,16 @@
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">Prompt Cache (cache_control)</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Destekleyen modellerde sistem/bağlam önbellekleme ile girdi maliyetini düşürür.</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.reducesInputCostsByCachingSystemInstructions' | translate }}</div>
               </div>
               <button
-                (click)="updateField('rag', 'enablePromptCache', !settings().rag.enablePromptCache, 'Prompt Cache')"
+                (click)="updateField('rag', 'enablePromptCache', !settings().rag.enablePromptCache, 'studioSettings.promptCache')"
                 class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                 [ngClass]="settings().rag.enablePromptCache
                   ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
               >
-                {{ settings().rag.enablePromptCache ? 'Açık' : 'Kapalı' }}
+                {{ (settings().rag.enablePromptCache ? 'common.on' : 'common.off') | translate }}
               </button>
             </div>
           </div>
@@ -286,27 +286,27 @@
     @if (activeTab() === 'speaker') {
       <div class="space-y-4">
         <section class="space-y-1.5">
-          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Konuşmacı Ayırma</h3>
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.speakerDiarization' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">CAM++ Modu</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Ses benzerliğinin konuşmacı eşleştirmesinde nasıl kullanılacağını belirler.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.camMode' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.controlsHowVoiceSimilarityIsUsedFor' | translate }}</div>
               </div>
               <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (opt of [
-                  { id: 'full', label: 'Tam Aktif' },
-                  { id: 'hint-only', label: 'Sadece İpucu' },
-                  { id: 'off', label: 'Kapalı' }
+                  { id: 'full', label: 'studioSettings.options.fullyEnabled' },
+                  { id: 'hint-only', label: 'studioSettings.options.hintOnly' },
+                  { id: 'off', label: 'common.off' }
                 ]; track opt.id) {
                   <button
-                    (click)="updateField('speaker', 'camMode', $any(opt.id), 'CAM++ modu')"
+                    (click)="updateField('speaker', 'camMode', $any(opt.id), 'studioSettings.camMode')"
                     class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                     [ngClass]="settings().speaker.camMode === opt.id
                       ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
-                    {{ opt.label }}
+                    {{ opt.label | translate }}
                   </button>
                 }
               </div>
@@ -314,22 +314,22 @@
 
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Analiz Ses Kaynağı</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Konuşmacı analizinde kullanılacak ses kanalını seçin.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.analysisAudioSource' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.chooseTheAudioTrackUsedForSpeaker' | translate }}</div>
               </div>
               <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (opt of [
-                  { id: 'uvr-vocal', label: 'UVR Vokal' },
-                  { id: 'original', label: 'Orijinal Ses' }
+                  { id: 'uvr-vocal', label: 'studioSettings.options.uvrVocals' },
+                  { id: 'original', label: 'studioSettings.options.originalAudio' }
                 ]; track opt.id) {
                   <button
-                    (click)="updateField('speaker', 'audioSource', $any(opt.id), 'CAM++ ses kaynağı')"
+                    (click)="updateField('speaker', 'audioSource', $any(opt.id), 'studioSettings.analysisAudioSource')"
                     class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                     [ngClass]="settings().speaker.audioSource === opt.id
                       ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
-                    {{ opt.label }}
+                    {{ opt.label | translate }}
                   </button>
                 }
               </div>
@@ -337,50 +337,50 @@
 
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Konuşmacı gerekçesi</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Konuşmacıyı belirleyen ipuçlarını kaydeder.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.speakerRationale' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.recordsTheCluesUsedToIdentifyThe' | translate }}</div>
               </div>
               <button
                 type="button"
-                aria-label="Konuşmacı gerekçesi"
+                [attr.aria-label]="'studioSettings.speakerRationale' | translate"
                 [attr.aria-pressed]="settings().diarization.includeSpeakerReason"
                 [disabled]="isSaving()"
-                (click)="updateField('diarization', 'includeSpeakerReason', !settings().diarization.includeSpeakerReason, 'Konuşmacı gerekçesi')"
+                (click)="updateField('diarization', 'includeSpeakerReason', !settings().diarization.includeSpeakerReason, 'studioSettings.speakerRationale')"
                 class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                 [ngClass]="settings().diarization.includeSpeakerReason
                   ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
               >
-                {{ settings().diarization.includeSpeakerReason ? 'Açık' : 'Kapalı' }}
+                {{ (settings().diarization.includeSpeakerReason ? 'common.on' : 'common.off') | translate }}
               </button>
             </div>
           </div>
         </section>
         <section class="space-y-1.5">
-          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Hafıza &amp; Çakışma</h3>
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.memoryOverlap' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Voiceprint Kapsamı</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Ses izlerini proje içinde veya bölümün Wiki kadrosu genelinde eşleştirir.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.voiceprintScope' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.matchesVoiceprintsWithinTheProjectOrAcross' | translate }}</div>
               </div>
-              <div role="group" aria-label="Voiceprint Kapsamı" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              <div role="group" [attr.aria-label]="'studioSettings.voiceprintScope' | translate" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (opt of [
-                  { id: 'project', label: 'Proje İçi' },
-                  { id: 'series', label: 'Seri (Kadro Filtreli)' },
-                  { id: 'off', label: 'Kapalı' }
+                  { id: 'project', label: 'studioSettings.options.withinProject' },
+                  { id: 'series', label: 'studioSettings.options.seriesCastFiltered' },
+                  { id: 'off', label: 'common.off' }
                 ]; track opt.id) {
                   <button
                     type="button"
                     [disabled]="isSaving()"
                     [attr.aria-pressed]="settings().speaker.voiceprintScope === opt.id"
-                    (click)="updateField('speaker', 'voiceprintScope', $any(opt.id), 'Voiceprint kapsamı')"
+                    (click)="updateField('speaker', 'voiceprintScope', $any(opt.id), 'studioSettings.voiceprintScope')"
                     class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                     [ngClass]="settings().speaker.voiceprintScope === opt.id
                       ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
-                    {{ opt.label }}
+                    {{ opt.label | translate }}
                   </button>
                 }
               </div>
@@ -389,24 +389,24 @@
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-100">
-                  Çakışan Konuşmacı Ayrıştırma
-                  <span class="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-400">Deneysel</span>
+                  {{ 'studioSettings.overlappingSpeakerSeparation' | translate }}
+                  <span class="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-400">{{ 'studioSettings.experimental' | translate }}</span>
                 </div>
-                <div class="text-[11px] text-slate-400 mt-0.5">ClearerVoice-Studio kuruluysa üst üste konuşan iki kişinin sesini ayırır.</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.separatesTwoOverlappingVoicesWhenClearervoiceStudio' | translate }}</div>
               </div>
-              <div role="group" aria-label="Çakışan Konuşmacı Ayrıştırma" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              <div role="group" [attr.aria-label]="'studioSettings.overlappingSpeakerSeparation' | translate" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (mode of overlapSeparationOptions; track mode.id) {
                   <button
                     type="button"
                     [disabled]="isSaving()"
                     [attr.aria-pressed]="settings().speaker.overlapSeparation === mode.id"
-                    (click)="updateField('speaker', 'overlapSeparation', mode.id, 'Çakışan konuşmacı ayrıştırma')"
+                    (click)="updateField('speaker', 'overlapSeparation', mode.id, 'studioSettings.overlappingSpeakerSeparation')"
                     class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                     [ngClass]="settings().speaker.overlapSeparation === mode.id
                       ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
-                    {{ mode.label }}
+                    {{ mode.label | translate }}
                   </button>
                 }
               </div>
@@ -414,23 +414,23 @@
 
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Çakışma Kısma</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Üst üste konuşmalarda kısa veya arka plandaki replikleri kısar.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.overlapDucking' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.lowersShortOrBackgroundLinesWhenSpeakers' | translate }}</div>
               </div>
               <button
-                (click)="updateField('speaker', 'autoDuckOverlap', !settings().speaker.autoDuckOverlap, 'Çakışma kısma')"
+                (click)="updateField('speaker', 'autoDuckOverlap', !settings().speaker.autoDuckOverlap, 'studioSettings.overlapDucking')"
                 class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                 [ngClass]="settings().speaker.autoDuckOverlap
                   ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
               >
-                {{ settings().speaker.autoDuckOverlap ? 'Açık' : 'Kapalı' }}
+                {{ (settings().speaker.autoDuckOverlap ? 'common.on' : 'common.off') | translate }}
               </button>
             </div>
 
             @if (settings().speaker.autoDuckOverlap) {
               <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-                <span class="text-[11px] text-slate-300">Kısma Seviyesi (%15–%90)</span>
+                <span class="text-[11px] text-slate-300">{{ 'studioSettings.duckingLevel1590' | translate }}</span>
                 <div class="flex items-center gap-2.5">
                   <input
                     type="range"
@@ -438,7 +438,7 @@
                     max="90"
                     step="5"
                     [value]="formatPercent(settings().speaker.overlapDuckLevel)"
-                    (change)="onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'Çakışma kısma seviyesi')"
+                    (change)="onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'studioSettings.duckingLevel1590')"
                     class="w-28 accent-emerald-400 cursor-pointer"
                   />
                   <div class="flex items-center gap-1">
@@ -448,7 +448,7 @@
                       max="90"
                       step="5"
                       [value]="formatPercent(settings().speaker.overlapDuckLevel)"
-                      (change)="onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'Çakışma kısma seviyesi')"
+                      (change)="onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'studioSettings.duckingLevel1590')"
                       (keydown.enter)="onEnterBlur($event)"
                       class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                     />
@@ -461,23 +461,23 @@
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-100">
-                  Çift Sesli Karakter Bölme (Child/Adult)
-                  <span class="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-400">Deneysel</span>
+                  {{ 'studioSettings.splitDualVoiceCharacterChildAdult' | translate }}
+                  <span class="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-400">{{ 'studioSettings.experimental' | translate }}</span>
                 </div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Aynı karakterin derin iç sesini ve tiz çocuk sesini ayrı değerlendirir.</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.treatsACharacterSDeepInnerVoice' | translate }}</div>
               </div>
               <button
                 type="button"
-                aria-label="Çift Sesli Karakter Bölme"
+                [attr.aria-label]="'studioSettings.splitDualVoiceCharacter' | translate"
                 [attr.aria-pressed]="settings().diarization.autoSplitDualVoice"
                 [disabled]="isSaving()"
-                (click)="updateField('diarization', 'autoSplitDualVoice', !settings().diarization.autoSplitDualVoice, 'Çift sesli karakter bölme')"
+                (click)="updateField('diarization', 'autoSplitDualVoice', !settings().diarization.autoSplitDualVoice, 'studioSettings.splitDualVoiceCharacterChildAdult')"
                 class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                 [ngClass]="settings().diarization.autoSplitDualVoice
                   ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
               >
-                {{ settings().diarization.autoSplitDualVoice ? 'Açık' : 'Kapalı' }}
+                {{ (settings().diarization.autoSplitDualVoice ? 'common.on' : 'common.off') | translate }}
               </button>
             </div>
           </div>
@@ -488,13 +488,13 @@
     @if (activeTab() === 'translation') {
       <div class="space-y-4">
         <section class="space-y-1.5">
-          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Süre &amp; Toplu İşleme</h3>
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.timingBatching' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             <!-- charsPerSecTarget -->
             <div class="p-3 space-y-2">
               <div>
-                <div class="text-xs font-medium text-slate-100">Hedef Konuşma Hızı</div>
-                <div class="text-[11px] text-slate-400">Karakter / saniye (8–22)</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.targetSpeakingRate' | translate }}</div>
+                <div class="text-[11px] text-slate-400">{{ 'studioSettings.charactersPerSecond822' | translate }}</div>
               </div>
               <div class="flex items-center justify-between gap-2">
                 <input
@@ -503,19 +503,19 @@
                   max="22"
                   step="0.5"
                   [value]="settings().translation.charsPerSecTarget"
-                  (change)="onNumericChange('translation', 'charsPerSecTarget', $event, 8, 22, false, 1, 'Hedef konuşma hızı')"
+                  (change)="onNumericChange('translation', 'charsPerSecTarget', $event, 8, 22, false, 1, 'studioSettings.targetSpeakingRate')"
                   (keydown.enter)="onEnterBlur($event)"
                   class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
                 />
-                <span class="text-[11px] font-mono-code text-slate-400 shrink-0">krk/sn</span>
+                <span class="text-[11px] font-mono-code text-slate-400 shrink-0">{{ 'studioSettings.charsS' | translate }}</span>
               </div>
             </div>
 
             <!-- translateBatchSize -->
             <div class="p-3 space-y-2">
               <div>
-                <div class="text-xs font-medium text-slate-100">Çeviri Paket Boyutu</div>
-                <div class="text-[11px] text-slate-400">İstek başına satır (15–120)</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.translationBatchSize' | translate }}</div>
+                <div class="text-[11px] text-slate-400">{{ 'studioSettings.linesPerRequest15120' | translate }}</div>
               </div>
               <div class="flex items-center justify-between gap-2">
                 <input
@@ -524,19 +524,19 @@
                   max="120"
                   step="5"
                   [value]="settings().translation.translateBatchSize"
-                  (change)="onNumericChange('translation', 'translateBatchSize', $event, 15, 120, true, 1, 'Çeviri paket boyutu')"
+                  (change)="onNumericChange('translation', 'translateBatchSize', $event, 15, 120, true, 1, 'studioSettings.translationBatchSize')"
                   (keydown.enter)="onEnterBlur($event)"
                   class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
                 />
-                <span class="text-[11px] font-mono-code text-slate-400 shrink-0">satır</span>
+                <span class="text-[11px] font-mono-code text-slate-400 shrink-0">{{ 'studioSettings.lines' | translate }}</span>
               </div>
             </div>
 
             <!-- analyzeBatchSize -->
             <div class="p-3 space-y-2">
               <div>
-                <div class="text-xs font-medium text-slate-100">Analiz Paket Boyutu</div>
-                <div class="text-[11px] text-slate-400">İstek başına satır (10–60)</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.analysisBatchSize' | translate }}</div>
+                <div class="text-[11px] text-slate-400">{{ 'studioSettings.linesPerRequest1060' | translate }}</div>
               </div>
               <div class="flex items-center justify-between gap-2">
                 <input
@@ -545,11 +545,11 @@
                   max="60"
                   step="5"
                   [value]="settings().translation.analyzeBatchSize"
-                  (change)="onNumericChange('translation', 'analyzeBatchSize', $event, 10, 60, true, 1, 'Analiz paket boyutu')"
+                  (change)="onNumericChange('translation', 'analyzeBatchSize', $event, 10, 60, true, 1, 'studioSettings.analysisBatchSize')"
                   (keydown.enter)="onEnterBlur($event)"
                   class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
                 />
-                <span class="text-[11px] font-mono-code text-slate-400 shrink-0">satır</span>
+                <span class="text-[11px] font-mono-code text-slate-400 shrink-0">{{ 'studioSettings.lines' | translate }}</span>
               </div>
             </div>
           </div>
@@ -560,34 +560,34 @@
     @if (activeTab() === 'dubbing') {
       <div class="space-y-4">
         <section class="space-y-1.5">
-          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Ses Klonlama (Ref)</h3>
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.voiceCloningReference' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">TTS Referans Modu</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.ttsReferenceMode' | translate }}</div>
                 <div class="text-[11px] text-slate-400">
                   @switch (settings().dubbing.ttsRefMode) {
-                    @case ('per-line') { En az 2 sn temiz satırda kendi sesi, kısa satırda sabit kimlik. }
-                    @case ('continuity-3ref') { Orijinal kimlik · Önceki temiz TR dublaj (drift korumalı) · Satırın kendi sesi. }
-                    @default { Konuşmacının en temiz 1–3 orijinal klibi (varsayılan). }
+                    @case ('per-line') { {{ 'studioSettings.usesTheLineSOwnVoiceFor' | translate }} }
+                    @case ('continuity-3ref') { {{ 'studioSettings.originalVoiceIdentityPreviousCleanTurkishDub' | translate }} }
+                    @default { {{ 'studioSettings.theSpeakerSCleanest13Original' | translate }} }
                   }
                 </div>
               </div>
               <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (opt of [
-                  { id: 'fixed', label: 'Sabit (Konuşmacı)' },
-                  { id: 'per-line', label: 'Satır Bazlı (≥2sn + Fallback)' },
-                  { id: 'continuity-3ref', label: '×3 Süreklilik (Kimlik + Önceki TR + Satır)' }
+                  { id: 'fixed', label: 'studioSettings.options.fixedPerSpeaker' },
+                  { id: 'per-line', label: 'studioSettings.options.perLine2SFallback' },
+                  { id: 'continuity-3ref', label: 'studioSettings.options.threeReferenceContinuity' }
                 ]; track opt.id) {
                   <button
-                    (click)="updateField('dubbing', 'ttsRefMode', $any(opt.id), 'TTS referans modu')"
+                    (click)="updateField('dubbing', 'ttsRefMode', $any(opt.id), 'studioSettings.ttsReferenceMode')"
                     [attr.aria-pressed]="settings().dubbing.ttsRefMode === opt.id"
                     class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                     [ngClass]="settings().dubbing.ttsRefMode === opt.id
                       ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
-                    {{ opt.label }}
+                    {{ opt.label | translate }}
                   </button>
                 }
               </div>
@@ -595,22 +595,22 @@
 
             <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Referans Ses Kaynağı</div>
-                <div class="text-[11px] text-slate-400">Klonlama kliplerinin alınacağı ses kanalını seçin.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.referenceAudioSource' | translate }}</div>
+                <div class="text-[11px] text-slate-400">{{ 'studioSettings.chooseTheTrackFromWhichReferenceClips' | translate }}</div>
               </div>
               <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (opt of [
-                  { id: 'uvr-vocal', label: 'UVR Vokal' },
-                  { id: 'original', label: 'Orijinal Ses' }
+                  { id: 'uvr-vocal', label: 'studioSettings.options.uvrVocals' },
+                  { id: 'original', label: 'studioSettings.options.originalAudio' }
                 ]; track opt.id) {
                   <button
-                    (click)="updateField('dubbing', 'ttsRefSource', $any(opt.id), 'TTS referans ses kaynağı')"
+                    (click)="updateField('dubbing', 'ttsRefSource', $any(opt.id), 'studioSettings.referenceAudioSource')"
                     class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                     [ngClass]="settings().dubbing.ttsRefSource === opt.id
                       ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                   >
-                    {{ opt.label }}
+                    {{ opt.label | translate }}
                   </button>
                 }
               </div>
@@ -618,13 +618,13 @@
 
             <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Referans Klip Sayısı</div>
-                <div class="text-[11px] text-slate-400">Konuşmacı başına gönderilecek klip sayısını belirler.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.referenceClipCount' | translate }}</div>
+                <div class="text-[11px] text-slate-400">{{ 'studioSettings.setsTheNumberOfClipsSentPer' | translate }}</div>
               </div>
               <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                 @for (cnt of [1, 2, 3]; track cnt) {
                   <button
-                    (click)="updateField('dubbing', 'ttsRefClipCount', cnt, 'Referans klip sayısı')"
+                    (click)="updateField('dubbing', 'ttsRefClipCount', cnt, 'studioSettings.referenceClipCount')"
                     class="px-2.5 py-1 rounded-md font-mono-code text-[11px] font-medium transition cursor-pointer"
                     [ngClass]="settings().dubbing.ttsRefClipCount === cnt
                       ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
@@ -638,52 +638,52 @@
 
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Kısa referansta tonlama talimatı</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Kısa veya yedek referanslarda tonlama talimatını otomatik gönderir.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.deliveryInstructionsForShortReferences' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.automaticallySendsDeliveryInstructionsWithShortOr' | translate }}</div>
               </div>
               <button
                 type="button"
-                aria-label="Kısa referansta tonlama talimatı"
+                [attr.aria-label]="'studioSettings.deliveryInstructionsForShortReferences' | translate"
                 [attr.aria-pressed]="settings().dubbing.autoForceInstructionsShortRef"
                 [disabled]="isSaving()"
-                (click)="updateField('dubbing', 'autoForceInstructionsShortRef', !settings().dubbing.autoForceInstructionsShortRef, 'Kısa referansta tonlama talimatı')"
+                (click)="updateField('dubbing', 'autoForceInstructionsShortRef', !settings().dubbing.autoForceInstructionsShortRef, 'studioSettings.deliveryInstructionsForShortReferences')"
                 class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                 [ngClass]="settings().dubbing.autoForceInstructionsShortRef
                   ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
               >
-                {{ settings().dubbing.autoForceInstructionsShortRef ? 'Açık' : 'Kapalı' }}
+                {{ (settings().dubbing.autoForceInstructionsShortRef ? 'common.on' : 'common.off') | translate }}
               </button>
             </div>
           </div>
         </section>
         <section class="space-y-1.5">
-          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Kalite &amp; Hız</h3>
+          <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.qualitySpeed' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Ses Tutarlılığı Kontrolü (CAM++)</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Karakterin sesi değişirse klibi sabit referansla bir kez yeniden üretir.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.voiceConsistencyCheckCam' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.regeneratesTheClipOnceWithAFixed' | translate }}</div>
               </div>
               <button
                 type="button"
-                aria-label="Ses Tutarlılığı Kontrolü"
+                [attr.aria-label]="'studioSettings.voiceConsistencyCheck' | translate"
                 [attr.aria-pressed]="settings().dubbing.voiceConsistencyCheck"
                 [disabled]="isSaving()"
-                (click)="updateField('dubbing', 'voiceConsistencyCheck', !settings().dubbing.voiceConsistencyCheck, 'Ses tutarlılığı kontrolü')"
+                (click)="updateField('dubbing', 'voiceConsistencyCheck', !settings().dubbing.voiceConsistencyCheck, 'studioSettings.voiceConsistencyCheck')"
                 class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                 [ngClass]="settings().dubbing.voiceConsistencyCheck
                   ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
               >
-                {{ settings().dubbing.voiceConsistencyCheck ? 'Açık' : 'Kapalı' }}
+                {{ (settings().dubbing.voiceConsistencyCheck ? 'common.on' : 'common.off') | translate }}
               </button>
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Maksimum TTS Hızı</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Süreye sığmayan seslerin hızlandırılacağı üst sınır (1.00x–1.80x).</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.maximumTtsSpeed' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.upperLimitForSpeedingUpSpeechThat' | translate }}</div>
               </div>
               <div class="flex items-center gap-2.5">
                 <input
@@ -692,7 +692,7 @@
                   max="1.8"
                   step="0.02"
                   [value]="settings().dubbing.maxTtsSpeed"
-                  (change)="onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'Maksimum TTS hızı')"
+                  (change)="onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'studioSettings.maximumTtsSpeed')"
                   class="w-28 accent-emerald-400 cursor-pointer"
                 />
                 <div class="flex items-center gap-1">
@@ -702,7 +702,7 @@
                     max="1.80"
                     step="0.02"
                     [value]="settings().dubbing.maxTtsSpeed"
-                    (change)="onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'Maksimum TTS hızı')"
+                    (change)="onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'studioSettings.maximumTtsSpeed')"
                     (keydown.enter)="onEnterBlur($event)"
                     class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                   />
@@ -713,33 +713,33 @@
 
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Referans Transkripti</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Telaffuz için referans klibin metnini TTS modeline gönderir.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.referenceTranscript' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.sendsTheReferenceClipTranscriptToThe' | translate }}</div>
               </div>
               <button
-                (click)="updateField('dubbing', 'sendRefTranscriptText', !settings().dubbing.sendRefTranscriptText, 'Ref klip transkripti')"
+                (click)="updateField('dubbing', 'sendRefTranscriptText', !settings().dubbing.sendRefTranscriptText, 'studioSettings.referenceTranscript')"
                 class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                 [ngClass]="settings().dubbing.sendRefTranscriptText
                   ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
               >
-                {{ settings().dubbing.sendRefTranscriptText ? 'Açık' : 'Kapalı' }}
+                {{ (settings().dubbing.sendRefTranscriptText ? 'common.on' : 'common.off') | translate }}
               </button>
             </div>
 
             <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">speakingStyle Gönderimi</div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Klonlama modeline ton ve duygu talimatlarını iletir.</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.sendSpeakingstyle' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.sendsToneAndEmotionInstructionsToThe' | translate }}</div>
               </div>
               <button
-                (click)="updateField('dubbing', 'sendInstructionsWithRef', !settings().dubbing.sendInstructionsWithRef, 'speakingStyle gönderimi')"
+                (click)="updateField('dubbing', 'sendInstructionsWithRef', !settings().dubbing.sendInstructionsWithRef, 'studioSettings.sendSpeakingstyle')"
                 class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                 [ngClass]="settings().dubbing.sendInstructionsWithRef
                   ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
               >
-                {{ settings().dubbing.sendInstructionsWithRef ? 'Açık' : 'Kapalı' }}
+                {{ (settings().dubbing.sendInstructionsWithRef ? 'common.on' : 'common.off') | translate }}
               </button>
             </div>
           </div>
@@ -754,14 +754,14 @@
         class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/25 hover:bg-black/40 border border-white/[0.06] transition cursor-pointer"
       >
         <div class="flex items-center gap-2">
-          <span class="text-xs font-medium text-slate-200">Gelişmiş Ayarlar</span>
+          <span class="text-xs font-medium text-slate-200">{{ 'studioSettings.advancedSettings' | translate }}</span>
           @if (activeAdvancedModifiedCount() > 0) {
             <span class="font-mono-code text-[10px] px-1.5 py-0.2 rounded-full bg-violet-500/20 text-violet-300 border border-violet-400/30">
-              {{ activeAdvancedModifiedCount() }} özelleştirildi
+              {{ 'studioSettings.customized' | translate: { count: activeAdvancedModifiedCount() } }}
             </span>
           }
         </div>
-        <span class="text-[11px] text-slate-400">{{ advancedOpen() ? 'Gizle ▴' : 'Göster ▾' }}</span>
+        <span class="text-[11px] text-slate-400">{{ (advancedOpen() ? 'studioSettings.options.hide' : 'studioSettings.options.show') | translate }}</span>
       </button>
 
       @if (advancedOpen()) {
@@ -771,7 +771,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Başlangıç Payı (Lead)</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.leadPadding' | translate }}</div>
                   <div class="text-[11px] text-slate-400">0–300 ms</div>
                 </div>
                 <div class="flex items-center gap-1">
@@ -781,7 +781,7 @@
                     max="300"
                     step="10"
                     [value]="settings().uvr.snapLeadPaddingMs"
-                    (change)="onNumericChange('uvr', 'snapLeadPaddingMs', $event, 0, 300, true, 1, 'Başlangıç payı')"
+                    (change)="onNumericChange('uvr', 'snapLeadPaddingMs', $event, 0, 300, true, 1, 'studioSettings.leadPadding')"
                     (keydown.enter)="onEnterBlur($event)"
                     class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                   />
@@ -791,7 +791,7 @@
 
               <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Bitiş Payı (Tail)</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.tailPadding' | translate }}</div>
                   <div class="text-[11px] text-slate-400">0–400 ms</div>
                 </div>
                 <div class="flex items-center gap-1">
@@ -801,7 +801,7 @@
                     max="400"
                     step="10"
                     [value]="settings().uvr.snapTailPaddingMs"
-                    (change)="onNumericChange('uvr', 'snapTailPaddingMs', $event, 0, 400, true, 1, 'Bitiş payı')"
+                    (change)="onNumericChange('uvr', 'snapTailPaddingMs', $event, 0, 400, true, 1, 'studioSettings.tailPadding')"
                     (keydown.enter)="onEnterBlur($event)"
                     class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                   />
@@ -811,8 +811,8 @@
 
               <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Min. Güvenli Süre</div>
-                  <div class="text-[11px] text-slate-400">0.20–1.50 sn</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.minimumSafeDuration' | translate }}</div>
+                  <div class="text-[11px] text-slate-400">{{ 'studioSettings.020150S' | translate }}</div>
                 </div>
                 <div class="flex items-center gap-1">
                   <input
@@ -821,18 +821,18 @@
                     max="1.50"
                     step="0.05"
                     [value]="settings().uvr.snapMinSafeDurationSec"
-                    (change)="onNumericChange('uvr', 'snapMinSafeDurationSec', $event, 0.2, 1.5, false, 1, 'Min. güvenli süre')"
+                    (change)="onNumericChange('uvr', 'snapMinSafeDurationSec', $event, 0.2, 1.5, false, 1, 'studioSettings.minimumSafeDuration')"
                     (keydown.enter)="onEnterBlur($event)"
                     class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                   />
-                  <span class="text-[11px] font-mono-code text-slate-400">sn</span>
+                  <span class="text-[11px] font-mono-code text-slate-400">{{ 'studioSettings.s' | translate }}</span>
                 </div>
               </div>
 
               <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Min. Karakter Hızı</div>
-                  <div class="text-[11px] text-slate-400">10–40 krk/sn</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.minimumCharacterRate' | translate }}</div>
+                  <div class="text-[11px] text-slate-400">{{ 'studioSettings.1040CharsS' | translate }}</div>
                 </div>
                 <div class="flex items-center gap-1">
                   <input
@@ -841,11 +841,11 @@
                     max="40"
                     step="1"
                     [value]="settings().uvr.snapMinCharsPerSec"
-                    (change)="onNumericChange('uvr', 'snapMinCharsPerSec', $event, 10, 40, true, 1, 'Min. karakter hızı')"
+                    (change)="onNumericChange('uvr', 'snapMinCharsPerSec', $event, 10, 40, true, 1, 'studioSettings.minimumCharacterRate')"
                     (keydown.enter)="onEnterBlur($event)"
                     class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                   />
-                  <span class="text-[11px] font-mono-code text-slate-400">krk/sn</span>
+                  <span class="text-[11px] font-mono-code text-slate-400">{{ 'studioSettings.charsS' | translate }}</span>
                 </div>
               </div>
             </div>
@@ -856,8 +856,8 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Küme Maks. Parça Boşluğu</div>
-                  <div class="text-[11px] text-slate-400">3–40 chunk</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.maximumClusterChunkGap' | translate }}</div>
+                  <div class="text-[11px] text-slate-400">{{ 'studioSettings.340Chunks' | translate }}</div>
                 </div>
                 <div class="flex items-center gap-1">
                   <input
@@ -866,18 +866,18 @@
                     max="40"
                     step="1"
                     [value]="settings().rag.clusterMaxGapChunks"
-                    (change)="onNumericChange('rag', 'clusterMaxGapChunks', $event, 3, 40, true, 1, 'Küme maks. parça boşluğu')"
+                    (change)="onNumericChange('rag', 'clusterMaxGapChunks', $event, 3, 40, true, 1, 'studioSettings.maximumClusterChunkGap')"
                     (keydown.enter)="onEnterBlur($event)"
                     class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                   />
-                  <span class="text-[11px] font-mono-code text-slate-400">chunk</span>
+                  <span class="text-[11px] font-mono-code text-slate-400">{{ 'studioSettings.chunks' | translate }}</span>
                 </div>
               </div>
 
               <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Küme Min. Probe Oyu</div>
-                  <div class="text-[11px] text-slate-400">1–5 oy</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.minimumClusterProbeVotes' | translate }}</div>
+                  <div class="text-[11px] text-slate-400">{{ 'studioSettings.15Votes' | translate }}</div>
                 </div>
                 <div class="flex items-center gap-1">
                   <input
@@ -886,11 +886,11 @@
                     max="5"
                     step="1"
                     [value]="settings().rag.clusterMinProbeVotes"
-                    (change)="onNumericChange('rag', 'clusterMinProbeVotes', $event, 1, 5, true, 1, 'Küme min. probe oyu')"
+                    (change)="onNumericChange('rag', 'clusterMinProbeVotes', $event, 1, 5, true, 1, 'studioSettings.minimumClusterProbeVotes')"
                     (keydown.enter)="onEnterBlur($event)"
                     class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                   />
-                  <span class="text-[11px] font-mono-code text-slate-400">oy</span>
+                  <span class="text-[11px] font-mono-code text-slate-400">{{ 'studioSettings.votes' | translate }}</span>
                 </div>
               </div>
             </div>
@@ -901,8 +901,8 @@
             <div class="space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Benzerlik Mesafe Eşiği</div>
-                  <div class="text-[11px] text-slate-400">Vektör kümeleme eşiği (0.25–0.75)</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.similarityDistanceThreshold' | translate }}</div>
+                  <div class="text-[11px] text-slate-400">{{ 'studioSettings.vectorClusteringThreshold025075' | translate }}</div>
                 </div>
                 <input
                   type="number"
@@ -910,7 +910,7 @@
                   max="0.75"
                   step="0.02"
                   [value]="settings().speaker.distanceThreshold"
-                  (change)="onNumericChange('speaker', 'distanceThreshold', $event, 0.25, 0.75, false, 1, 'Benzerlik mesafe eşiği')"
+                  (change)="onNumericChange('speaker', 'distanceThreshold', $event, 0.25, 0.75, false, 1, 'studioSettings.similarityDistanceThreshold')"
                   (keydown.enter)="onEnterBlur($event)"
                   class="w-24 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2.5 py-1 text-xs text-white text-right outline-none"
                 />
@@ -918,17 +918,17 @@
 
               <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">İsimli karakterlerde Collision Guard</div>
-                  <div class="text-[11px] text-slate-400">Farklı isimli karakterlerin aynı ses kümesine birleşmesini engeller.</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.collisionGuardForNamedCharacters' | translate }}</div>
+                  <div class="text-[11px] text-slate-400">{{ 'studioSettings.preventsCharactersWithDifferentNamesFromMerging' | translate }}</div>
                 </div>
                 <button
-                  (click)="updateField('speaker', 'namedCollisionGuard', !settings().speaker.namedCollisionGuard, 'Collision Guard')"
+                  (click)="updateField('speaker', 'namedCollisionGuard', !settings().speaker.namedCollisionGuard, 'studioSettings.collisionGuardForNamedCharacters')"
                   class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                   [ngClass]="settings().speaker.namedCollisionGuard
                     ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                     : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
                 >
-                  {{ settings().speaker.namedCollisionGuard ? 'Açık' : 'Kapalı' }}
+                  {{ (settings().speaker.namedCollisionGuard ? 'common.on' : 'common.off') | translate }}
                 </button>
               </div>
             </div>
@@ -939,7 +939,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Çeviri Temperature</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.translationTemperature' | translate }}</div>
                   <div class="text-[11px] text-slate-400">0.00–1.00</div>
                 </div>
                 <input
@@ -948,7 +948,7 @@
                   max="1"
                   step="0.05"
                   [value]="settings().translation.translateTemperature"
-                  (change)="onNumericChange('translation', 'translateTemperature', $event, 0, 1, false, 1, 'Çeviri temperature')"
+                  (change)="onNumericChange('translation', 'translateTemperature', $event, 0, 1, false, 1, 'studioSettings.translationTemperature')"
                   (keydown.enter)="onEnterBlur($event)"
                   class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
                 />
@@ -956,7 +956,7 @@
 
               <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Analiz Temperature</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.analysisTemperature' | translate }}</div>
                   <div class="text-[11px] text-slate-400">0.00–1.00</div>
                 </div>
                 <input
@@ -965,7 +965,7 @@
                   max="1"
                   step="0.05"
                   [value]="settings().translation.analyzeTemperature"
-                  (change)="onNumericChange('translation', 'analyzeTemperature', $event, 0, 1, false, 1, 'Analiz temperature')"
+                  (change)="onNumericChange('translation', 'analyzeTemperature', $event, 0, 1, false, 1, 'studioSettings.analysisTemperature')"
                   (keydown.enter)="onEnterBlur($event)"
                   class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
                 />
@@ -973,7 +973,7 @@
 
               <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">Kısaltma Temperature</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.shorteningTemperature' | translate }}</div>
                   <div class="text-[11px] text-slate-400">0.00–1.00</div>
                 </div>
                 <input
@@ -982,7 +982,7 @@
                   max="1"
                   step="0.05"
                   [value]="settings().translation.shortenTemperature"
-                  (change)="onNumericChange('translation', 'shortenTemperature', $event, 0, 1, false, 1, 'Kısaltma temperature')"
+                  (change)="onNumericChange('translation', 'shortenTemperature', $event, 0, 1, false, 1, 'studioSettings.shorteningTemperature')"
                   (keydown.enter)="onEnterBlur($event)"
                   class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
                 />
@@ -996,7 +996,7 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                   <div>
-                    <div class="text-xs font-medium text-slate-100">Komşu Klip Geçişi (Fade)</div>
+                    <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.adjacentClipFade' | translate }}</div>
                     <div class="text-[11px] text-slate-400">0–300 ms</div>
                   </div>
                   <div class="flex items-center gap-1">
@@ -1006,7 +1006,7 @@
                       max="300"
                       step="10"
                       [value]="settings().dubbing.adjacentFadeMs"
-                      (change)="onNumericChange('dubbing', 'adjacentFadeMs', $event, 0, 300, true, 1, 'Komşu klip geçişi')"
+                      (change)="onNumericChange('dubbing', 'adjacentFadeMs', $event, 0, 300, true, 1, 'studioSettings.adjacentClipFade')"
                       (keydown.enter)="onEnterBlur($event)"
                       class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                     />
@@ -1016,8 +1016,8 @@
 
                 <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                   <div>
-                    <div class="text-xs font-medium text-slate-100">Min. Referans Ses Seviyesi</div>
-                    <div class="text-[11px] text-slate-400">-50 ile -15 dB</div>
+                    <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.minimumReferenceAudioLevel' | translate }}</div>
+                    <div class="text-[11px] text-slate-400">{{ 'studioSettings.50To15Db' | translate }}</div>
                   </div>
                   <div class="flex items-center gap-1">
                     <input
@@ -1026,7 +1026,7 @@
                       max="-15"
                       step="1"
                       [value]="settings().dubbing.refMinVolumeDb"
-                      (change)="onNumericChange('dubbing', 'refMinVolumeDb', $event, -50, -15, true, 1, 'Min. referans ses seviyesi')"
+                      (change)="onNumericChange('dubbing', 'refMinVolumeDb', $event, -50, -15, true, 1, 'studioSettings.minimumReferenceAudioLevel')"
                       (keydown.enter)="onEnterBlur($event)"
                       class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
                     />
@@ -1037,39 +1037,39 @@
 
               <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">-16 LUFS referans normalizasyonu</div>
-                  <div class="text-[11px] text-slate-400">TTS referans ses kliplerini göndermeden önce standart ses yüksekliğine dengeler.</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.16LufsReferenceNormalization' | translate }}</div>
+                  <div class="text-[11px] text-slate-400">{{ 'studioSettings.normalizesReferenceClipsToAStandardLoudness' | translate }}</div>
                 </div>
                 <button
-                  (click)="updateField('dubbing', 'normalizeRefLufs', !settings().dubbing.normalizeRefLufs, '-16 LUFS normalizasyonu')"
+                  (click)="updateField('dubbing', 'normalizeRefLufs', !settings().dubbing.normalizeRefLufs, 'studioSettings.16LufsReferenceNormalization')"
                   class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
                   [ngClass]="settings().dubbing.normalizeRefLufs
                     ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                     : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
                 >
-                  {{ settings().dubbing.normalizeRefLufs ? 'Açık' : 'Kapalı' }}
+                  {{ (settings().dubbing.normalizeRefLufs ? 'common.on' : 'common.off') | translate }}
                 </button>
               </div>
 
               <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
                 <div>
-                  <div class="text-xs font-medium text-slate-100">LLM Trace Kayıt Modu</div>
-                  <div class="text-[11px] text-slate-400">Hata ayıklama ve izleme için istek/yanıt kayıt detayı.</div>
+                  <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.llmTraceLoggingMode' | translate }}</div>
+                  <div class="text-[11px] text-slate-400">{{ 'studioSettings.requestAndResponseDetailForDebuggingAnd' | translate }}</div>
                 </div>
                 <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
                   @for (opt of [
-                    { id: 'full', label: 'Tam Payload' },
-                    { id: 'summary', label: 'Özet' },
-                    { id: 'off', label: 'Kapalı' }
+                    { id: 'full', label: 'studioSettings.options.fullPayload' },
+                    { id: 'summary', label: 'studioSettings.options.summary' },
+                    { id: 'off', label: 'common.off' }
                   ]; track opt.id) {
                     <button
-                      (click)="updateField('dubbing', 'llmTraceMode', $any(opt.id), 'LLM Trace modu')"
+                      (click)="updateField('dubbing', 'llmTraceMode', $any(opt.id), 'studioSettings.llmTraceLoggingMode')"
                       class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                       [ngClass]="settings().dubbing.llmTraceMode === opt.id
                         ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
                         : 'text-slate-400 hover:text-slate-200 border border-transparent'"
                     >
-                      {{ opt.label }}
+                      {{ opt.label | translate }}
                     </button>
                   }
                 </div>
@@ -1083,14 +1083,14 @@
     <!-- Tab Footer Bar -->
     <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
       <span class="text-[11px] text-slate-400">
-        Değişiklikler anında kaydedilir ve sonraki stüdyo işlemlerine uygulanır.
+        {{ 'studioSettings.changesAreSavedImmediatelyAndApplyTo' | translate }}
       </span>
       <button
         (click)="resetSection(activeTab())"
         [disabled]="activeSectionModifiedCount() === 0 || isSaving()"
         class="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-40 disabled:pointer-events-none border border-white/[0.08] text-[11px] text-slate-300 transition cursor-pointer"
       >
-        Bu Grubu Varsayılana Sıfırla
+        {{ 'studioSettings.resetThisGroupToDefaults' | translate }}
       </button>
     </div>
   </div>

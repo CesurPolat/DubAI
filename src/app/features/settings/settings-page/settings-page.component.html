@@ -5,13 +5,13 @@
       <a
         routerLink="/home"
         class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-        title="Stüdyoya Dön"
+        [title]="'settings.backToStudio' | translate"
       >
         <ng-icon name="matArrowBack" class="text-xl"></ng-icon>
       </a>
       <div>
-        <h1 class="font-display font-bold text-base text-white">Stüdyo Ayarları</h1>
-        <p class="text-[11px] text-slate-400">Çalışma dizini, AI sağlayıcıları (OpenAI / OpenRouter) ve sistem bağımlılıkları</p>
+        <h1 class="font-display font-bold text-base text-white">{{ 'settings.studioSettings' | translate }}</h1>
+        <p class="text-[11px] text-slate-400">{{ 'settings.workingDirectoryAiProvidersOpenaiOpenrouterAnd' | translate }}</p>
       </div>
     </div>
 
@@ -19,7 +19,7 @@
       routerLink="/welcome"
       class="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition cursor-pointer"
     >
-      Kurulum Sihirbazını Aç
+      {{ 'settings.openSetupWizard' | translate }}
     </a>
   </header>
 
@@ -28,7 +28,7 @@
     <div class="max-w-5xl mx-auto flex flex-col md:flex-row gap-6 items-start">
       <!-- Left Sidebar Navigation (sticky on desktop, horizontal pill bar on narrow screens) -->
       <nav
-        aria-label="Ayar Bölümleri"
+        [attr.aria-label]="'settings.settingsSections' | translate"
         class="w-full md:w-56 shrink-0 md:sticky md:top-6 flex md:flex-col gap-1.5 overflow-x-auto md:overflow-visible pb-1 md:pb-0"
       >
         <button
@@ -38,7 +38,7 @@
             ? 'bg-sky-500/15 border-sky-400/45 text-white shadow-sm'
             : 'bg-[#0f1524]/70 border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
         >
-          <span>Genel</span>
+          <span>{{ 'settings.general' | translate }}</span>
         </button>
 
         <button
@@ -48,7 +48,7 @@
             ? 'bg-sky-500/15 border-sky-400/45 text-white shadow-sm'
             : 'bg-[#0f1524]/70 border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
         >
-          <span>AI &amp; Modeller</span>
+          <span>{{ 'settings.aiModels' | translate }}</span>
         </button>
 
         <button
@@ -58,7 +58,7 @@
             ? 'bg-sky-500/15 border-sky-400/45 text-white shadow-sm'
             : 'bg-[#0f1524]/70 border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
         >
-          <span>Stüdyo Akışı</span>
+          <span>{{ 'settings.studioWorkflow' | translate }}</span>
         </button>
 
         <button
@@ -68,7 +68,7 @@
             ? 'bg-violet-500/15 border-violet-400/45 text-white shadow-sm'
             : 'bg-[#0f1524]/70 border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
         >
-          <span>Çeviri Kuralları</span>
+          <span>{{ 'settings.translationRules' | translate }}</span>
           <span
             class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-400/25"
           >
@@ -83,7 +83,7 @@
             ? 'bg-emerald-500/15 border-emerald-400/45 text-white shadow-sm'
             : 'bg-[#0f1524]/70 border-white/[0.06] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
         >
-          <span>Sistem &amp; Kurulum</span>
+          <span>{{ 'settings.systemSetup' | translate }}</span>
         </button>
       </nav>
 
@@ -104,12 +104,21 @@
       }
 
       @if (activeSection() === 'general') {
+        <div class="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3">
+          <label for="interface-language" class="text-sm font-medium text-slate-200">{{ 'common.interfaceLanguage' | translate }}</label>
+          <select id="interface-language" class="rounded-lg border border-white/15 bg-slate-900 px-3 py-1.5 text-sm text-white"
+                  [ngModel]="i18n.lang()" (ngModelChange)="i18n.setLanguage($event)">
+            <option value="tr" lang="tr">Türkçe</option>
+            <option value="en" lang="en">English</option>
+          </select>
+        </div>
+
       <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3" aria-labelledby="studio-presets-heading">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2">
-            <h2 id="studio-presets-heading" class="font-display font-semibold text-sm text-white">Hazır Stüdyo Profilleri</h2>
+            <h2 id="studio-presets-heading" class="font-display font-semibold text-sm text-white">{{ 'settings.studioPresets' | translate }}</h2>
             @if (activePreset() === 'custom') {
-              <span class="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300">Özel</span>
+              <span class="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300">{{ 'common.custom' | translate }}</span>
             }
           </div>
           <button
@@ -117,7 +126,7 @@
             (click)="activeSection.set('studio')"
             class="cursor-pointer text-xs text-violet-300 hover:text-violet-200"
           >
-            İnce Ayarları Özelleştir →
+            {{ 'settings.customizeFineTuning' | translate }}
           </button>
         </div>
         <div class="grid gap-2 sm:grid-cols-3">
@@ -134,12 +143,12 @@
             >
               <span class="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
                 <span aria-hidden="true">{{ presets[id].icon }}</span>
-                {{ presets[id].label }}
+                {{ ('studioSettings.presets.' + id + '.label') | translate }}
                 @if (id === 'balanced') {
-                  <span class="rounded bg-violet-500/15 px-1.5 py-0.5 text-[9px] text-violet-300">Önerilen</span>
+                  <span class="rounded bg-violet-500/15 px-1.5 py-0.5 text-[9px] text-violet-300">{{ 'settings.recommended' | translate }}</span>
                 }
               </span>
-              <span class="mt-1 block text-[11px] leading-snug text-slate-400">{{ presets[id].subtitle }}</span>
+              <span class="mt-1 block text-[11px] leading-snug text-slate-400">{{ ('studioSettings.presets.' + id + '.subtitle') | translate }}</span>
             </button>
           }
         </div>
@@ -149,32 +158,32 @@
       <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 class="font-display font-semibold text-sm text-white">Medya &amp; Proje Klasörü</h2>
-            <p class="text-xs text-slate-400 mt-0.5">Önizleme dosyaları, üretilen dublaj kanalları ve dışa aktarımlar buraya kaydedilir.</p>
+            <h2 class="font-display font-semibold text-sm text-white">{{ 'settings.mediaProjectFolder' | translate }}</h2>
+            <p class="text-xs text-slate-400 mt-0.5">{{ 'settings.previewFilesGeneratedDubTracksAndExports' | translate }}</p>
           </div>
           <button
             (click)="changeDirectory()"
             class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-medium text-white transition cursor-pointer"
           >
             <ng-icon name="matFolderOpen" class="text-base text-sky-400"></ng-icon>
-            <span>Klasör Seç</span>
+            <span>{{ 'settings.chooseFolder' | translate }}</span>
           </button>
         </div>
 
         <div class="font-mono-code text-xs text-slate-300 bg-black/35 border border-white/[0.08] rounded-xl px-3.5 py-2.5 break-all">
-          {{ config()?.videosDirectory || 'Henüz klasör seçilmedi' }}
+          {{ config()?.videosDirectory || ('settings.noFolderSelected' | translate) }}
         </div>
       </section>
 
       <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 class="font-display font-semibold text-sm text-white">GPU Hızlandırma (CUDA &amp; NVENC)</h2>
+            <h2 class="font-display font-semibold text-sm text-white">{{ 'settings.gpuAccelerationCudaNvenc' | translate }}</h2>
             <p class="mt-0.5 text-xs text-slate-400">
               @if ((isLoading() || isCheckingSystem()) && !config()?.systemStatusChecked) {
-                Kontrol ediliyor...
+                {{ 'common.checking' | translate }}
               } @else {
-                {{ config()?.gpuName ? ('Algılanan GPU: ' + config()?.gpuName) : 'NVIDIA GPU algılanmadı (CPU modu önerilir)' }}
+                {{ config()?.gpuName ? ('settings.detectedGpu' | translate: { name: config()?.gpuName }) : ('settings.noNvidiaGpuDetectedCpuModeRecommended' | translate) }}
               }
             </p>
           </div>
@@ -188,7 +197,7 @@
               ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
               : 'bg-white/[0.05] border-white/[0.1] text-slate-400 hover:text-slate-200'"
           >
-            {{ config()?.useGpu ? 'GPU Aktif' : 'Kapalı (CPU)' }}
+            {{ (config()?.useGpu ? 'settings.gpuEnabled' : 'settings.offCpu') | translate }}
           </button>
         </div>
       </section>
@@ -199,14 +208,14 @@
       <!-- Provider Selectors (Translation + Dubbing TTS) -->
       <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-4">
         <div>
-          <h2 class="font-display font-semibold text-sm text-white">AI Sağlayıcı Seçimi</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Çeviri ve dublaj (TTS) adımları için OpenAI veya OpenRouter seçebilirsiniz.</p>
+          <h2 class="font-display font-semibold text-sm text-white">{{ 'settings.aiProviderSelection' | translate }}</h2>
+          <p class="text-xs text-slate-400 mt-0.5">{{ 'settings.chooseOpenaiOrOpenrouterForTranslationAnd' | translate }}</p>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <!-- Translation Provider -->
           <div class="space-y-2">
-            <span class="block text-[11px] font-medium text-slate-300">Çeviri Sağlayıcısı</span>
+            <span class="block text-[11px] font-medium text-slate-300">{{ 'settings.translationProvider' | translate }}</span>
             <div class="grid grid-cols-2 gap-2">
               <button
                 (click)="selectProvider('openai')"
@@ -226,14 +235,14 @@
                   : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
               >
                 <span class="block text-xs font-semibold">OpenRouter</span>
-                <span class="block text-[10px] text-slate-400 mt-0.5">Çoklu model</span>
+                <span class="block text-[10px] text-slate-400 mt-0.5">{{ 'settings.multipleModels' | translate }}</span>
               </button>
             </div>
           </div>
 
           <!-- Dubbing TTS Provider -->
           <div class="space-y-2">
-            <span class="block text-[11px] font-medium text-slate-300">Dublaj (TTS) Sağlayıcısı</span>
+            <span class="block text-[11px] font-medium text-slate-300">{{ 'settings.dubbingTtsProvider' | translate }}</span>
             <div class="grid grid-cols-2 gap-2">
               <button
                 (click)="selectTtsProvider('openai')"
@@ -267,16 +276,16 @@
       >
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="font-display font-semibold text-sm text-white">OpenRouter API Anahtarı & Model</h2>
-            <p class="text-xs text-slate-400 mt-0.5">Çeviri sağlayıcısı OpenRouter seçiliyken kullanılır.</p>
+            <h2 class="font-display font-semibold text-sm text-white">{{ 'settings.openrouterApiKeyModel' | translate }}</h2>
+            <p class="text-xs text-slate-400 mt-0.5">{{ 'settings.usedWhenOpenrouterIsSelectedAsThe' | translate }}</p>
           </div>
           @if (config()?.hasOpenRouterToken) {
             <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
-              Kayıtlı ({{ config()?.maskedOpenRouterToken }})
+              {{ 'settings.saved' | translate: { token: config()?.maskedOpenRouterToken } }}
             </span>
           } @else {
             <span class="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/25">
-              Tanımlı Değil
+              {{ 'settings.notConfigured' | translate }}
             </span>
           }
         </div>
@@ -293,7 +302,7 @@
             <button
               (click)="showOpenRouterTokenInput.set(!showOpenRouterTokenInput())"
               class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
-              title="Göster / Gizle"
+              [title]="'settings.showHide' | translate"
             >
               <ng-icon [name]="showOpenRouterTokenInput() ? 'matVisibilityOff' : 'matVisibility'" class="text-base"></ng-icon>
             </button>
@@ -304,7 +313,7 @@
             [disabled]="!newOpenRouterToken.trim()"
             class="px-4 py-2 rounded-xl bg-violet-500 hover:bg-violet-400 disabled:opacity-45 text-white text-xs font-semibold transition cursor-pointer"
           >
-            Kaydet
+            {{ 'settings.save' | translate }}
           </button>
         </div>
 
@@ -312,26 +321,26 @@
         <div class="space-y-2 pt-2 border-t border-white/[0.06]">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <label class="block text-[11px] text-slate-400">
-              OpenRouter Çeviri (LLM) Modeli
+              {{ 'settings.openrouterTranslationLlmModel' | translate }}
               @if (liveLlmModels().length > 0) {
-                <span class="text-slate-500">({{ liveLlmModels().length }} canlı model)</span>
+                <span class="text-slate-500">{{ 'settings.liveModels' | translate: { count: liveLlmModels().length } }}</span>
               }
             </label>
             @if (config()?.aiProvider === 'openrouter' && recommendedLlmModels().length) {
-              <div role="group" aria-label="Önerilen modeller" class="order-last flex min-w-0 basis-full items-center gap-1.5 overflow-x-auto whitespace-nowrap sm:order-none sm:basis-auto">
+              <div role="group" [attr.aria-label]="'settings.recommendedModels' | translate" class="order-last flex min-w-0 basis-full items-center gap-1.5 overflow-x-auto whitespace-nowrap sm:order-none sm:basis-auto">
                 @for (model of recommendedLlmModels(); track model.id) {
                   <button
                     type="button"
                     (click)="saveOpenRouterModel(model.id, 'default')"
                     [attr.aria-pressed]="config()?.openRouterModel === model.id"
-                    [attr.aria-label]="model.label + ' · ' + model.id"
+                    [attr.aria-label]="(model.label | translate) + ' · ' + model.id"
                     [title]="model.id"
                     class="shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-[11px] transition"
                     [ngClass]="config()?.openRouterModel === model.id
                       ? 'border-violet-400/50 bg-violet-500/20 text-violet-200'
                       : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'"
                   >
-                    {{ model.label }}
+                    {{ model.label | translate }}
                   </button>
                 }
               </div>
@@ -340,7 +349,7 @@
               (click)="loadLiveLlmModels(true)"
               class="ml-auto shrink-0 text-[11px] text-violet-400 hover:text-violet-300 cursor-pointer"
             >
-              {{ isLoadingLlms() ? 'Yükleniyor...' : 'Yenile' }}
+              {{ (isLoadingLlms() ? 'common.loading' : 'common.refresh') | translate }}
             </button>
           </div>
 
@@ -359,7 +368,7 @@
                 </span>
                 @if (activeLiveLlmModel()?.isFree) {
                   <span class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
-                    Ücretsiz
+                    {{ 'common.free' | translate }}
                   </span>
                 } @else if (activeLiveLlmModel()?.promptPricePerM !== null && activeLiveLlmModel()?.promptPricePerM !== undefined) {
                   <span class="px-1.5 py-0.2 rounded bg-white/[0.06] text-slate-300 border border-white/[0.1] text-[9px] font-mono-code">
@@ -377,7 +386,7 @@
               </div>
             </div>
             <span class="text-[11px] font-medium text-violet-300 shrink-0 px-2.5 py-1 rounded-lg bg-violet-500/15 border border-violet-400/25">
-              {{ activeLlmPickerTarget() === 'default' ? 'Kapat ▴' : 'Değiştir ▾' }}
+              {{ (activeLlmPickerTarget() === 'default' ? 'common.closePicker' : 'common.changePicker') | translate }}
             </span>
           </div>
 
@@ -386,12 +395,12 @@
             <div class="p-3 rounded-xl bg-black/50 border border-violet-400/25 space-y-2.5">
               @if (activePickerTargetLabel()) {
                 <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-violet-500/15 border border-violet-400/30 text-[11px]">
-                  <span class="text-violet-200 font-medium">Hedef Görev: {{ activePickerTargetLabel() }}</span>
+                  <span class="text-violet-200 font-medium">{{ 'settings.targetTask' | translate: { task: activePickerTargetLabel() } }}</span>
                   <button
                     (click)="activeLlmPickerTarget.set(null)"
                     class="text-[10px] text-violet-300 hover:text-white cursor-pointer"
                   >
-                    Kapat ✕
+                    {{ 'settings.close' | translate }}
                   </button>
                 </div>
               }
@@ -400,13 +409,13 @@
                   type="text"
                   [ngModel]="llmModelSearch()"
                   (ngModelChange)="llmModelSearch.set($event)"
-                  placeholder="LLM ara... (ör. gemini, claude, gpt, deepseek, qwen)"
+                  [placeholder]="'settings.searchLlmsEGGeminiClaudeGpt' | translate"
                   class="flex-1 min-w-[180px] bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
                 />
                 <div class="flex flex-wrap items-center gap-1">
                   @for (f of [
-                    { id: 'all', label: 'Tümü' },
-                    { id: 'free', label: 'Ücretsiz' },
+                    { id: 'all', label: 'common.all' },
+                    { id: 'free', label: 'common.free' },
                     { id: 'google', label: 'Google' },
                     { id: 'openai', label: 'OpenAI' },
                     { id: 'anthropic', label: 'Anthropic' },
@@ -419,7 +428,7 @@
                         ? 'bg-violet-500/25 border-violet-400/50 text-violet-200 font-medium'
                         : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
                     >
-                      {{ f.label }}
+                      {{ f.id === 'all' || f.id === 'free' ? (f.label | translate) : f.label }}
                     </button>
                   }
                 </div>
@@ -446,7 +455,7 @@
                       }
                       @if (m.isFree) {
                         <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
-                          Ücretsiz
+                          {{ 'common.free' | translate }}
                         </span>
                       } @else if (m.promptPricePerM !== null) {
                         <span class="px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-300 text-[9px] font-mono-code">
@@ -456,13 +465,13 @@
                     </div>
                   </button>
                 } @empty {
-                  <div class="px-3 py-4 text-center text-[11px] text-slate-500">Eşleşen çeviri modeli bulunamadı.</div>
+                  <div class="px-3 py-4 text-center text-[11px] text-slate-500">{{ 'settings.noMatchingTranslationModelFound' | translate }}</div>
                 }
               </div>
 
               @if (filteredLlmModels().length > 40) {
                 <div class="text-[10px] text-slate-500 text-right">
-                  İlk 40 sonuç gösteriliyor (+{{ filteredLlmModels().length - 40 }} model daha — arama ile daraltabilirsiniz)
+                  {{ 'settings.showingTheFirst40ResultsMoreModels' | translate: { count: filteredLlmModels().length - 40 } }}
                 </div>
               }
 
@@ -471,7 +480,7 @@
                   type="text"
                   [(ngModel)]="openRouterModelInput"
                   (keydown.enter)="saveOpenRouterModel()"
-                  placeholder="Özel model ID gir... (ör. google/gemini-2.5-flash)"
+                  [placeholder]="'settings.enterACustomModelIdEG' | translate"
                   class="flex-1 font-mono-code bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
                 />
                 <button
@@ -479,7 +488,7 @@
                   [disabled]="!openRouterModelInput.trim()"
                   class="px-3 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 disabled:opacity-45 text-violet-100 text-[11px] font-medium transition cursor-pointer"
                 >
-                  Uygula
+                  {{ 'settings.apply' | translate }}
                 </button>
               </div>
             </div>
@@ -492,10 +501,10 @@
               class="w-full flex items-center justify-between gap-2 px-3.5 py-2 text-left hover:bg-white/[0.03] transition cursor-pointer"
             >
               <div class="flex items-center gap-2">
-                <span class="text-[11px] font-medium text-slate-200">Görev Bazlı Model Seçimi (İsteğe Bağlı)</span>
+                <span class="text-[11px] font-medium text-slate-200">{{ 'settings.perTaskModelSelectionOptional' | translate }}</span>
                 @if (activeTaskOverridesCount() > 0) {
                   <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-400/30 text-[9px] font-semibold">
-                    {{ activeTaskOverridesCount() }} özel
+                    {{ 'settings.custom2' | translate: { count: activeTaskOverridesCount() } }}
                   </span>
                 }
               </div>
@@ -508,8 +517,8 @@
                   <div class="flex items-center justify-between gap-3 px-3.5 py-2">
                     <div class="min-w-0 flex-1">
                       <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="text-[11px] font-medium text-slate-200">{{ row.label }}</span>
-                        <span class="text-[10px] text-slate-500">({{ row.hint }})</span>
+                        <span class="text-[11px] font-medium text-slate-200">{{ row.label | translate }}</span>
+                        <span class="text-[10px] text-slate-500">({{ row.hint | translate }})</span>
                       </div>
                       @if (getTaskModelOverride(row.key)) {
                         <div class="text-[10px] font-mono-code text-violet-300 truncate mt-0.5">
@@ -517,7 +526,7 @@
                         </div>
                       } @else {
                         <div class="text-[10px] italic text-slate-500 truncate mt-0.5">
-                          {{ row.defaultLabel }}
+                          {{ row.defaultLabel | translate }}
                         </div>
                       }
                     </div>
@@ -527,7 +536,7 @@
                           (click)="clearTaskModel(row.key)"
                           class="px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[10px] text-slate-300 transition cursor-pointer"
                         >
-                          Varsayılan
+                          {{ 'settings.default' | translate }}
                         </button>
                       }
                       <button
@@ -537,7 +546,7 @@
                           ? 'bg-violet-500/25 border-violet-400/50 text-violet-200'
                           : 'bg-violet-500/15 hover:bg-violet-500/25 border-violet-400/25 text-violet-300'"
                       >
-                        {{ activeLlmPickerTarget() === row.key ? 'Kapat ▴' : 'Seç ▾' }}
+                        {{ (activeLlmPickerTarget() === row.key ? 'common.closePicker' : 'settings.select') | translate }}
                       </button>
                     </div>
                   </div>
@@ -551,26 +560,26 @@
         <div class="space-y-2 pt-2 border-t border-white/[0.06]">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <label class="block text-[11px] text-slate-400">
-              OpenRouter Dublaj (TTS) Modeli
+              {{ 'settings.openrouterDubbingTtsModel' | translate }}
               @if (liveTtsModels().length > 0) {
-                <span class="text-slate-500">({{ liveTtsModels().length }} canlı model · {{ cloneModelCount() }} Ref Ses)</span>
+                <span class="text-slate-500">{{ 'settings.liveModelsSupportReferenceAudio' | translate: { count: liveTtsModels().length, referenceCount: cloneModelCount() } }}</span>
               }
             </label>
             @if (recommendedTtsModels().length) {
-              <div role="group" aria-label="Önerilen modeller" class="order-last flex min-w-0 basis-full items-center gap-1.5 overflow-x-auto whitespace-nowrap sm:order-none sm:basis-auto">
+              <div role="group" [attr.aria-label]="'settings.recommendedModels' | translate" class="order-last flex min-w-0 basis-full items-center gap-1.5 overflow-x-auto whitespace-nowrap sm:order-none sm:basis-auto">
                 @for (model of recommendedTtsModels(); track model.id) {
                   <button
                     type="button"
                     (click)="saveOpenRouterTtsModel(model.id)"
                     [attr.aria-pressed]="config()?.openRouterTtsModel === model.id"
-                    [attr.aria-label]="model.label + ' · ' + model.id"
+                    [attr.aria-label]="(model.label | translate) + ' · ' + model.id"
                     [title]="model.id"
                     class="shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-[11px] transition"
                     [ngClass]="config()?.openRouterTtsModel === model.id
                       ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
                       : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'"
                   >
-                    {{ model.label }}
+                    {{ model.label | translate }}
                   </button>
                 }
               </div>
@@ -579,7 +588,7 @@
               (click)="loadLiveTtsModels(true)"
               class="ml-auto shrink-0 text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
             >
-              {{ isLoadingVoices() ? 'Yükleniyor...' : 'Yenile' }}
+              {{ (isLoadingVoices() ? 'common.loading' : 'common.refresh') | translate }}
             </button>
           </div>
 
@@ -598,12 +607,12 @@
                 </span>
                 @if (activeLiveTtsModel()?.supportsAudioReference) {
                   <span class="px-1.5 py-0.2 rounded bg-violet-500/20 text-violet-300 border border-violet-400/30 text-[9px] font-semibold">
-                    Ref Ses{{ (activeLiveTtsModel()?.maxAudioReferences || 0) > 1 ? ' ×' + activeLiveTtsModel()?.maxAudioReferences : '' }}
+                    {{ 'settings.referenceAudio' | translate: { multiplier: (activeLiveTtsModel()?.maxAudioReferences || 0) > 1 ? ' ×' + activeLiveTtsModel()?.maxAudioReferences : '' } }}
                   </span>
                 }
                 @if (activeLiveTtsModel()?.isFree) {
                   <span class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
-                    Ücretsiz
+                    {{ 'common.free' | translate }}
                   </span>
                 }
               </div>
@@ -612,14 +621,14 @@
               </div>
             </div>
             <span class="text-[11px] font-medium text-emerald-300 shrink-0 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/25">
-              {{ ttsPickerOpen() ? 'Kapat ▴' : 'Değiştir ▾' }}
+              {{ (ttsPickerOpen() ? 'common.closePicker' : 'common.changePicker') | translate }}
             </span>
           </div>
 
           @if (activeLiveTtsModel()?.supportsAudioReference) {
             <div class="px-3 py-2 rounded-lg bg-violet-500/10 border border-violet-400/25 text-[11px] text-violet-200">
-              <strong>Stateless Ses Klonlama Aktif:</strong> Bu model en fazla
-              <strong>{{ activeLiveTtsModel()?.maxAudioReferences }}</strong> referans ses klibi destekler. Dublajda her konuşmacının orijinal ses örneği otomatik gönderilir.
+              <strong>{{ 'settings.statelessVoiceCloningEnabled' | translate }}</strong> {{ 'settings.thisModelSupportsUpTo' | translate }}
+              <strong>{{ activeLiveTtsModel()?.maxAudioReferences }}</strong> {{ 'settings.referenceAudioClipsEachSpeakerSOriginal' | translate }}
             </div>
           }
 
@@ -631,7 +640,7 @@
                   type="text"
                   [ngModel]="ttsModelSearch()"
                   (ngModelChange)="ttsModelSearch.set($event)"
-                  placeholder="TTS ara... (ör. fish, drama, qwen, gemini, eleven)"
+                  [placeholder]="'settings.searchTtsModelsEGFishDrama' | translate"
                   class="flex-1 min-w-[180px] bg-black/40 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
                 />
                 <div class="flex items-center gap-1">
@@ -642,7 +651,7 @@
                       ? 'bg-white/[0.12] border-white/25 text-white font-medium'
                       : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
                   >
-                    Tümü
+                    {{ 'common.all' | translate }}
                   </button>
                   <button
                     (click)="ttsModelFilter.set('clone')"
@@ -651,7 +660,7 @@
                       ? 'bg-violet-500/25 border-violet-400/50 text-violet-200 font-medium'
                       : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
                   >
-                    Ref Ses ({{ cloneModelCount() }})
+                    {{ 'settings.referenceAudio2' | translate: { count: cloneModelCount() } }}
                   </button>
                   <button
                     (click)="ttsModelFilter.set('free')"
@@ -660,7 +669,7 @@
                       ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200 font-medium'
                       : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
                   >
-                    Ücretsiz ({{ freeModelCount() }})
+                    {{ 'settings.free2' | translate: { count: freeModelCount() } }}
                   </button>
                 </div>
               </div>
@@ -681,18 +690,18 @@
                     <div class="flex items-center gap-1.5 shrink-0">
                       @if (m.supportsAudioReference) {
                         <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-400/30 text-[9px] font-semibold">
-                          Ref Ses{{ m.maxAudioReferences > 1 ? ' ×' + m.maxAudioReferences : '' }}
+                          {{ 'settings.referenceAudio' | translate: { multiplier: m.maxAudioReferences > 1 ? ' ×' + m.maxAudioReferences : '' } }}
                         </span>
                       }
                       @if (m.isFree) {
                         <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
-                          Ücretsiz
+                          {{ 'common.free' | translate }}
                         </span>
                       }
                     </div>
                   </button>
                 } @empty {
-                  <div class="px-3 py-4 text-center text-[11px] text-slate-500">Eşleşen TTS modeli bulunamadı.</div>
+                  <div class="px-3 py-4 text-center text-[11px] text-slate-500">{{ 'settings.noMatchingTtsModelFound' | translate }}</div>
                 }
               </div>
 
@@ -701,7 +710,7 @@
                   type="text"
                   [(ngModel)]="openRouterTtsModelInput"
                   (keydown.enter)="saveOpenRouterTtsModel()"
-                  placeholder="Özel TTS model ID gir... (ör. fish-audio/drama-3)"
+                  [placeholder]="'settings.enterACustomTtsModelIdE' | translate"
                   class="flex-1 font-mono-code bg-black/40 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
                 />
                 <button
@@ -709,7 +718,7 @@
                   [disabled]="!openRouterTtsModelInput.trim()"
                   class="px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/40 disabled:opacity-45 text-emerald-100 text-[11px] font-medium transition cursor-pointer"
                 >
-                  Uygula
+                  {{ 'settings.apply' | translate }}
                 </button>
               </div>
             </div>
@@ -721,14 +730,14 @@
           <div class="space-y-2 pt-2 border-t border-white/[0.06]">
             <div class="flex items-center justify-between">
               <label class="block text-[11px] text-slate-400">
-                OpenRouter TTS Voice / Reference ID
-                <span class="text-slate-500">(Özel sabit sesli modeller için)</span>
+                {{ 'settings.openrouterTtsVoiceReferenceId' | translate }}
+                <span class="text-slate-500">{{ 'settings.forCustomModelsWithAFixedVoice' | translate }}</span>
               </label>
               <button
                 (click)="loadLiveTtsModels(true)"
                 class="text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
               >
-                {{ isLoadingVoices() ? 'Yükleniyor...' : 'Sesleri Yenile' }}
+                {{ (isLoadingVoices() ? 'common.loading' : 'settings.refreshVoices') | translate }}
               </button>
             </div>
 
@@ -753,14 +762,14 @@
                 type="text"
                 [(ngModel)]="openRouterTtsVoiceInput"
                 (keydown.enter)="saveOpenRouterTtsVoice()"
-                placeholder="Modelin desteklediği ses ID'si..."
+                [placeholder]="'settings.voiceIdSupportedByTheModel' | translate"
                 class="flex-1 font-mono-code bg-black/35 border border-white/[0.1] focus:border-emerald-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
               />
               <button
                 (click)="saveOpenRouterTtsVoice()"
                 class="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 text-xs font-medium transition cursor-pointer"
               >
-                Voice ID Kaydet
+                {{ 'settings.saveVoiceId' | translate }}
               </button>
             </div>
           </div>
@@ -769,21 +778,21 @@
         <!-- Optional TTS Style / Instructions -->
         <div class="space-y-2 pt-2 border-t border-white/[0.06]">
           <label class="block text-[11px] text-slate-400">
-            TTS Konuşma Stili / Instructions <span class="text-slate-500">(İsteğe bağlı — Gemini TTS & GPT-4o Mini TTS)</span>
+            {{ 'settings.ttsSpeakingStyleInstructions' | translate }} <span class="text-slate-500">{{ 'settings.optionalForGeminiTtsGpt4oMini' | translate }}</span>
           </label>
           <div class="flex items-center gap-2">
             <input
               type="text"
               [(ngModel)]="openRouterTtsInstructionsInput"
               (keydown.enter)="saveOpenRouterTtsInstructions()"
-              placeholder="ör. Speak naturally and clearly, Speak angry..."
+              [placeholder]="'settings.eGSpeakNaturallyAndClearlySpeak' | translate"
               class="flex-1 bg-black/35 border border-white/[0.1] focus:border-emerald-400/60 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
             />
             <button
               (click)="saveOpenRouterTtsInstructions()"
               class="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-slate-100 text-xs font-medium transition cursor-pointer"
             >
-              Stili Kaydet
+              {{ 'settings.saveStyle' | translate }}
             </button>
           </div>
         </div>
@@ -796,18 +805,18 @@
       >
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="font-display font-semibold text-sm text-white">OpenAI API Anahtarı</h2>
+            <h2 class="font-display font-semibold text-sm text-white">{{ 'settings.openaiApiKey' | translate }}</h2>
             <p class="text-xs text-slate-400 mt-0.5">
-              OpenAI çeviri ve dublaj ses sentezi (TTS) için kullanılır.
+              {{ 'settings.openaiHandlesTranslationAndDubbingSpeechSynthesis' | translate }}
             </p>
           </div>
           @if (config()?.hasGptToken) {
             <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
-              Kayıtlı ({{ config()?.maskedGptToken }})
+              {{ 'settings.saved' | translate: { token: config()?.maskedGptToken } }}
             </span>
           } @else {
             <span class="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/25">
-              Tanımlı Değil
+              {{ 'settings.notConfigured' | translate }}
             </span>
           }
         </div>
@@ -824,7 +833,7 @@
             <button
               (click)="showTokenInput.set(!showTokenInput())"
               class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
-              title="Göster / Gizle"
+              [title]="'settings.showHide' | translate"
             >
               <ng-icon [name]="showTokenInput() ? 'matVisibilityOff' : 'matVisibility'" class="text-base"></ng-icon>
             </button>
@@ -835,7 +844,7 @@
             [disabled]="!newToken.trim()"
             class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 text-xs font-semibold transition cursor-pointer"
           >
-            Kaydet
+            {{ 'settings.save' | translate }}
           </button>
         </div>
       </section>
@@ -849,7 +858,7 @@
           [isApplyingPreset]="isApplyingPreset()"
           (openGeneral)="activeSection.set('general')"
           [uvrModel]="config()?.uvrModel"
-          [uvrModels]="uvrModels"
+          [uvrModels]="uvrModels()"
           (uvrModelChange)="saveUvrModel($event)"
           (feedback)="onStudioSettingsFeedback($event)"
           (errorFeedback)="onStudioSettingsError($event)"
@@ -862,13 +871,13 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div class="flex items-center gap-2">
-              <h2 class="font-display font-semibold text-sm text-white">Çeviri &amp; Dublaj Kuralları</h2>
+              <h2 class="font-display font-semibold text-sm text-white">{{ 'settings.translationDubbingRules' | translate }}</h2>
               <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-400/25">
-                {{ enabledRulesCount() }}/{{ translationRules().length }} aktif
+                {{ 'settings.active' | translate: { enabled: enabledRulesCount(), total: translationRules().length } }}
               </span>
             </div>
             <p class="text-xs text-slate-400 mt-0.5">
-              1 Çevir adımında yapay zekâya gönderilen dublaj adaptasyon kurallarını açıp kapatın, düzenleyin veya kendi kurallarınızı ekleyin.
+              {{ 'settings.enableDisableEditOrAddTheDubbing' | translate }}
             </p>
           </div>
           <div class="flex items-center gap-2">
@@ -876,14 +885,14 @@
               (click)="addingRule.set(!addingRule())"
               class="px-3 py-1.5 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/35 text-xs font-medium text-violet-200 transition cursor-pointer"
             >
-              {{ addingRule() ? 'Vazgeç' : '+ Yeni Kural Ekle' }}
+              {{ (addingRule() ? 'settings.cancel' : 'settings.addRule2') | translate }}
             </button>
             <button
               (click)="resetRulesToDefault()"
               class="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs text-slate-300 transition cursor-pointer"
-              title="Hazır kuralları varsayılan haline döndür"
+              [title]="'settings.restoreBuiltInRulesToTheirDefaults' | translate"
             >
-              Varsayılana Sıfırla
+              {{ 'settings.resetToDefaults' | translate }}
             </button>
           </div>
         </div>
@@ -894,20 +903,20 @@
               <input
                 type="text"
                 [(ngModel)]="newRuleTitle"
-                placeholder="Kural başlığı (ör. Büyü adlarını İngilizce bırak)"
+                [placeholder]="'settings.ruleTitleEGLeaveSpellNames' | translate"
                 class="bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
               />
               <input
                 type="text"
                 [(ngModel)]="newRuleDescription"
-                placeholder="Kısa açıklama (isteğe bağlı)"
+                [placeholder]="'settings.shortDescriptionOptional' | translate"
                 class="bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
               />
             </div>
             <textarea
               rows="3"
               [(ngModel)]="newRulePrompt"
-              placeholder="AI'a gidecek kural talimatı (Türkçe veya İngilizce yazabilirsiniz)..."
+              [placeholder]="'settings.instructionsSentToTheAiWriteIn' | translate"
               class="w-full bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none resize-y"
             ></textarea>
             <div class="flex justify-end">
@@ -916,7 +925,7 @@
                 [disabled]="!newRuleTitle.trim() || !newRulePrompt.trim()"
                 class="px-3.5 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 disabled:opacity-45 text-slate-950 text-xs font-semibold transition cursor-pointer"
               >
-                Kuralı Ekle
+                {{ 'settings.addRule' | translate }}
               </button>
             </div>
           </div>
@@ -931,15 +940,15 @@
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-2">
-                    <span class="text-xs font-semibold text-slate-100">{{ rule.title }}</span>
+                    <span class="text-xs font-semibold text-slate-100">{{ ruleText(rule, 'title') }}</span>
                     @if (!rule.builtIn) {
                       <span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25">
-                        Özel
+                        {{ 'common.custom' | translate }}
                       </span>
                     }
                   </div>
                   @if (rule.description) {
-                    <p class="text-[11px] text-slate-400 mt-0.5 leading-snug">{{ rule.description }}</p>
+                    <p class="text-[11px] text-slate-400 mt-0.5 leading-snug">{{ ruleText(rule, 'description') }}</p>
                   }
                 </div>
 
@@ -948,14 +957,14 @@
                     (click)="toggleRuleEditor(rule.id)"
                     class="px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-slate-300 transition cursor-pointer"
                   >
-                    {{ expandedRuleId() === rule.id ? 'Gizle' : 'Düzenle' }}
+                    {{ (expandedRuleId() === rule.id ? 'settings.hide' : 'settings.edit') | translate }}
                   </button>
                   @if (!rule.builtIn) {
                     <button
                       (click)="deleteCustomRule(rule.id)"
                       class="px-2 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 text-[11px] text-rose-300 transition cursor-pointer"
                     >
-                      Sil
+                      {{ 'settings.delete' | translate }}
                     </button>
                   }
                   <button
@@ -965,7 +974,7 @@
                       ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                       : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
                   >
-                    {{ rule.enabled ? 'Açık' : 'Kapalı' }}
+                    {{ (rule.enabled ? 'common.on' : 'common.off') | translate }}
                   </button>
                 </div>
               </div>
@@ -983,7 +992,7 @@
                       (click)="saveRuleEdit(rule.id, rulePromptInput.value)"
                       class="px-3 py-1 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/35 text-xs text-violet-200 font-medium transition cursor-pointer"
                     >
-                      Metni Kaydet
+                      {{ 'settings.saveText' | translate }}
                     </button>
                   </div>
                 </div>
@@ -999,8 +1008,8 @@
       <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="font-display font-semibold text-sm text-white">Sistem Bağımlılıkları</h2>
-            <p class="text-xs text-slate-400 mt-0.5">Yerel ses/video işleme araçlarının durumu</p>
+            <h2 class="font-display font-semibold text-sm text-white">{{ 'settings.systemDependencies' | translate }}</h2>
+            <p class="text-xs text-slate-400 mt-0.5">{{ 'settings.statusOfLocalAudioAndVideoProcessing' | translate }}</p>
           </div>
           <button
             (click)="refreshSystemStatus(true)"
@@ -1008,7 +1017,7 @@
             class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-50 text-xs text-slate-300 transition cursor-pointer"
           >
             <ng-icon name="matRefresh" class="text-sm"></ng-icon>
-            <span>{{ isCheckingSystem() ? 'Kontrol ediliyor...' : 'Yenile' }}</span>
+            <span>{{ (isCheckingSystem() ? 'common.checking' : 'common.refresh') | translate }}</span>
           </button>
         </div>
 
@@ -1016,19 +1025,19 @@
           <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 flex items-center justify-between">
             <div>
               <p class="text-xs font-medium text-white">FFmpeg</p>
-              <p class="text-[11px] text-slate-400">Ses ayrıştırma ve render</p>
+              <p class="text-[11px] text-slate-400">{{ 'settings.audioSeparationAndRendering' | translate }}</p>
             </div>
             @if (isCheckingSystem() && !config()?.systemStatusChecked) {
-              <span class="text-xs text-slate-400 font-medium">Kontrol ediliyor...</span>
+              <span class="text-xs text-slate-400 font-medium">{{ 'common.checking' | translate }}</span>
             } @else if (config()?.ffmpegInstalled) {
               <span class="flex items-center gap-1 text-xs text-emerald-400 font-medium">
                 <ng-icon name="matCheckCircle" class="text-base"></ng-icon>
-                Hazır
+                {{ 'settings.ready' | translate }}
               </span>
             } @else {
               <span class="flex items-center gap-1 text-xs text-rose-400 font-medium">
                 <ng-icon name="matError" class="text-base"></ng-icon>
-                Bulunamadı
+                {{ 'settings.notFound' | translate }}
               </span>
             }
           </div>
@@ -1036,39 +1045,39 @@
           <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 flex items-center justify-between">
             <div>
               <p class="text-xs font-medium text-white">yt-dlp</p>
-              <p class="text-[11px] text-slate-400">Web medya metadata çekimi</p>
+              <p class="text-[11px] text-slate-400">{{ 'settings.webMediaMetadataRetrieval' | translate }}</p>
             </div>
             <span class="font-mono-code text-[11px] text-sky-300 bg-sky-500/10 px-2 py-0.5 rounded">
-              execFile aktif
+              {{ 'settings.execfileActive' | translate }}
             </span>
           </div>
 
           <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 sm:col-span-2 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <p class="text-xs font-medium text-white">UVR Ses Ayrıştırıcı <span class="text-slate-400">(audio-separator)</span></p>
+              <p class="text-xs font-medium text-white">{{ 'settings.uvrAudioSeparator' | translate }} <span class="text-slate-400">(audio-separator)</span></p>
               <div class="flex flex-wrap items-center gap-2">
                 @if (isCheckingSystem() && !config()?.systemStatusChecked) {
-                  <span class="text-xs text-slate-400 font-medium">Kontrol ediliyor...</span>
+                  <span class="text-xs text-slate-400 font-medium">{{ 'common.checking' | translate }}</span>
                 } @else if (config()?.uvrInstalled && config()?.uvrCudaReady) {
                   <span class="flex items-center gap-1 text-xs text-emerald-400 font-medium">
                     <ng-icon name="matCheckCircle" class="text-base"></ng-icon>
-                    CUDA Hazır
+                    {{ 'settings.cudaReady' | translate }}
                   </span>
                 } @else if (config()?.uvrInstalled) {
                   <span class="flex items-center gap-1 text-xs text-amber-300 font-medium">
                     <ng-icon name="matError" class="text-base"></ng-icon>
-                    Sadece CPU (CUDA eksik)
+                    {{ 'settings.cpuOnlyCudaMissing' | translate }}
                   </span>
                 } @else {
-                  <span class="text-xs font-medium text-slate-400">Kurulu değil</span>
+                  <span class="text-xs font-medium text-slate-400">{{ 'settings.notInstalled' | translate }}</span>
                 }
                 <button
                   (click)="installUvr(true)"
                   [disabled]="isInstallingUvr()"
                   class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 disabled:opacity-50 text-[11px] font-medium text-emerald-200 transition cursor-pointer"
-                  title="PyTorch CUDA + audio-separator[gpu] kur/güncelle"
+                  [title]="'settings.installOrUpdatePytorchCudaAudioSeparator' | translate"
                 >
-                  {{ isInstallingUvr() ? 'Kuruluyor...' : (config()?.uvrCudaReady ? 'CUDA Yeniden Kur' : 'GPU (CUDA) Kur') }}
+                  {{ (isInstallingUvr() ? 'settings.installing' : (config()?.uvrCudaReady ? 'settings.reinstallCuda' : 'settings.installGpuCuda')) | translate }}
                 </button>
                 @if (!config()?.uvrInstalled) {
                   <button
@@ -1076,7 +1085,7 @@
                     [disabled]="isInstallingUvr()"
                     class="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 disabled:opacity-50 text-[11px] font-medium text-cyan-200 transition cursor-pointer"
                   >
-                    CPU Kur
+                    {{ 'settings.installCpuVersion' | translate }}
                   </button>
                 }
               </div>
@@ -1094,13 +1103,13 @@
             }
 
             <div class="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[11px]">
-              <p class="min-w-0 break-words text-slate-400">Aktif model <span class="text-slate-200">{{ activeUvrModelLabel() }}</span></p>
+              <p class="min-w-0 break-words text-slate-400">{{ 'settings.activeModel' | translate }} <span class="text-slate-200">{{ activeUvrModelLabel() }}</span></p>
               <button
                 type="button"
                 (click)="studioPanel.selectTab('uvr'); activeSection.set('studio')"
                 class="shrink-0 cursor-pointer text-violet-300 hover:text-violet-200"
               >
-                UVR Ayarlarına Git
+                {{ 'settings.openUvrSettings' | translate }}
               </button>
             </div>
           </div>

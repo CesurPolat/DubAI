@@ -1,3 +1,4 @@
+import { provideTranslateService } from '@ngx-translate/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { GptTokenComponent } from './gpt-token.component';
@@ -8,6 +9,7 @@ describe('GptTokenComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
+      providers: [provideTranslateService()],
       imports: [GptTokenComponent]
     })
     .compileComponents();

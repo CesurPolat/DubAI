@@ -155,3 +155,25 @@ test('DUB-21 voiceprint scope preserves valid values and defaults to project', (
   voiceprintScope = 'global';
   assert.equal(ConfigService.getStudioSettings().speaker.voiceprintScope, 'project');
 });
+
+test('defaults to Turkish and persists only supported interface languages', (t) => {
+  let saved: unknown;
+  t.mock.method(ConfigService, 'get', (key: string) => {
+    assert.equal(key, 'uiLanguage');
+    return saved;
+  });
+  const set = t.mock.method(ConfigService, 'set', (key: string, value: unknown) => {
+    assert.equal(key, 'uiLanguage');
+    saved = value;
+  });
+
+  assert.equal(ConfigService.getUiLanguage(), 'tr');
+  saved = 'fr';
+  assert.equal(ConfigService.getUiLanguage(), 'tr');
+  assert.equal(ConfigService.setUiLanguage('en'), 'en');
+  assert.equal(ConfigService.getUiLanguage(), 'en');
+  assert.equal(ConfigService.setUiLanguage('fr' as never), 'en');
+  assert.equal(ConfigService.setUiLanguage('tr'), 'tr');
+  assert.equal(ConfigService.getUiLanguage(), 'tr');
+  assert.equal(set.mock.callCount(), 2);
+});

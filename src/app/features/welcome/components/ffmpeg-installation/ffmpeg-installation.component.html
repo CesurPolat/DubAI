@@ -3,17 +3,17 @@
     <app-ffmpeg-icon></app-ffmpeg-icon>
 
     <h2 class="text-2xl ml-1">
-        FFmpeg Installation
+        {{ 'welcome.ffmpegInstallation.ffmpegInstallation' | translate }}
     </h2>
 
 </div>
 
 <p class="mt-2 text-sm text-white w-sm">
-    To use the application, please first install FFmpeg. You can learn how to install it with this <a
-        class="font-medium underline" target="_blank" href="https://www.youtube.com/watch?v=JR36oH35Fgg">video</a>.
+    {{ 'welcome.ffmpegInstallation.toUseTheApplicationPleaseFirstInstall' | translate }} <a
+        class="font-medium underline" target="_blank" href="https://www.youtube.com/watch?v=JR36oH35Fgg">{{ 'welcome.ffmpegInstallation.video' | translate }}</a>.
 
 
 </p>
 
 <button (click)="ffmpegInstallation()"
-    class="mt-4 px-4 py-2 bg-white text-blue-400 rounded float-end inline-flex items-center hover:bg-gray-200 cursor-pointer">Retry</button>
+    class="mt-4 px-4 py-2 bg-white text-blue-400 rounded float-end inline-flex items-center hover:bg-gray-200 cursor-pointer">{{ 'common.retry' | translate }}</button>

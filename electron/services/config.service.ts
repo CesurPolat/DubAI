@@ -343,7 +343,10 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
     };
 }
 
+export type UiLanguage = 'tr' | 'en';
+
 interface ConfigSchema {
+    uiLanguage?: UiLanguage;
     videosDirectory?: string;
     gptToken?: string;
     aiProvider?: AiProvider;
@@ -417,6 +420,16 @@ export class ConfigService {
         } else {
             this.store.set(key, value as Exclude<ConfigSchema[K], undefined>);
         }
+    }
+
+    static getUiLanguage(): UiLanguage {
+        return this.get('uiLanguage') === 'en' ? 'en' : 'tr';
+    }
+
+    static setUiLanguage(lang: UiLanguage): UiLanguage {
+        if (lang !== 'tr' && lang !== 'en') return this.getUiLanguage();
+        this.set('uiLanguage', lang);
+        return lang;
     }
 
     /**

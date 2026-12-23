@@ -1,8 +1,9 @@
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, EventEmitter, Output } from '@angular/core';
 
 @Component({
   selector: 'app-welcome',
-  imports: [],
+  imports: [TranslatePipe],
   templateUrl: './welcome.component.html',
   styleUrl: './welcome.component.css'
 })

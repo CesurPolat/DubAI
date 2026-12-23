@@ -1,7 +1,9 @@
+import { I18nService } from '../../../core/services/i18n.service';
+import { TranslatePipe } from '@ngx-translate/core';
 import { CommonModule } from '@angular/common';
 import { Component, computed, inject, input, model, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { STUDIO_PRESET_META, detectStudioPreset } from '../../../../../shared/studio-presets';
+import { detectStudioPreset } from '../../../../../shared/studio-presets';
 import {
   PartialStudioSettings,
   StudioSettings,
@@ -68,11 +70,11 @@ interface StudioTabItem {
 }
 
 const STUDIO_TABS: readonly StudioTabItem[] = [
-  { id: 'uvr', label: 'UVR & SRT' },
-  { id: 'rag', label: 'LN & RAG' },
-  { id: 'speaker', label: 'Ses & Karakter' },
-  { id: 'translation', label: 'Çeviri & Süre' },
-  { id: 'dubbing', label: 'Dublaj & İz' }
+  { id: 'uvr', label: 'studioSettings.tabs.uvr' },
+  { id: 'rag', label: 'studioSettings.tabs.rag' },
+  { id: 'speaker', label: 'studioSettings.tabs.speaker' },
+  { id: 'translation', label: 'studioSettings.tabs.translation' },
+  { id: 'dubbing', label: 'studioSettings.tabs.dubbing' }
 ];
 
 const ADVANCED_KEYS: Record<StudioSettingsSection, readonly string[]> = {
@@ -94,10 +96,11 @@ function valuesDiffer(a: unknown, b: unknown): boolean {
 @Component({
   selector: 'app-studio-settings-panel',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [TranslatePipe, CommonModule, FormsModule],
   templateUrl: './studio-settings-panel.component.html'
 })
 export class StudioSettingsPanelComponent {
+  readonly i18n = inject(I18nService);
   private bridge = inject(ElectronBridgeService);
 
   readonly openGeneral = output<void>();
@@ -106,8 +109,8 @@ export class StudioSettingsPanelComponent {
 
   readonly tabs = STUDIO_TABS;
   readonly overlapSeparationOptions = [
-    { id: 'off', label: 'Kapalı' },
-    { id: 'mossformer2', label: 'MossFormer2 (16kHz)' }
+    { id: 'off', label: 'common.off' },
+    { id: 'mossformer2', label: 'studioSettings.options.mossformer2' }
   ] as const;
   readonly uvrModel = input<string>();
   readonly uvrModels = input<readonly { id: string; label: string; badge?: string }[]>([]);
@@ -123,7 +126,7 @@ export class StudioSettingsPanelComponent {
     const settings = this.savedSettings();
     if (!settings) return null;
     const preset = detectStudioPreset(settings);
-    return preset === 'custom' ? 'Özel' : STUDIO_PRESET_META[preset].label;
+    return preset === 'custom' ? 'common.custom' : 'studioSettings.presets.' + preset + '.label';
   });
 
   readonly sectionModifiedCounts = computed<Record<StudioSettingsSection, number>>(() => {
@@ -188,9 +191,10 @@ export class StudioSettingsPanelComponent {
       };
       const updated = await this.bridge.setStudioSettings(partial);
       this.savedSettings.set(updated);
-      this.feedback.emit(label ? `${label} güncellendi.` : 'Stüdyo ayarı kaydedildi.');
+      this.feedback.emit(label ? this.i18n.instant('studioSettings.feedback.updated', { label: this.i18n.instant(label) }) : this.i18n.instant('studioSettings.feedback.studioSettingSaved'));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Stüdyo ayarı kaydedilemedi.';
+      console.error(err);
+      const msg = this.i18n.instant('studioSettings.feedback.couldNotSaveTheStudioSetting');
       this.errorFeedback.emit(msg);
     } finally {
       this.isSaving.set(false);
@@ -234,10 +238,11 @@ export class StudioSettingsPanelComponent {
     try {
       const updated = await this.bridge.resetStudioSettings(section);
       this.savedSettings.set(updated);
-      const tabLabel = this.tabs.find((t) => t.id === section)?.label ?? section;
-      this.feedback.emit(`${tabLabel} ayarları varsayılana sıfırlandı.`);
+      const tabLabel = this.i18n.instant(this.tabs.find((tab) => tab.id === section)?.label ?? section);
+      this.feedback.emit(this.i18n.instant('studioSettings.feedback.settingsResetToDefaults', { tabLabel }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Grup ayarları sıfırlanamadı.';
+      console.error(err);
+      const msg = this.i18n.instant('studioSettings.feedback.couldNotResetTheGroupSettings');
       this.errorFeedback.emit(msg);
     } finally {
       this.isSaving.set(false);
@@ -251,9 +256,10 @@ export class StudioSettingsPanelComponent {
     try {
       const updated = await this.bridge.resetStudioSettings();
       this.savedSettings.set(updated);
-      this.feedback.emit('Tüm stüdyo ince ayarları varsayılana sıfırlandı.');
+      this.feedback.emit(this.i18n.instant('studioSettings.feedback.allStudioSettingsResetToDefaults'));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Stüdyo ayarları sıfırlanamadı.';
+      console.error(err);
+      const msg = this.i18n.instant('studioSettings.feedback.couldNotResetStudioSettings');
       this.errorFeedback.emit(msg);
     } finally {
       this.isSaving.set(false);

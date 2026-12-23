@@ -5,7 +5,8 @@ import {
   PartialStudioSettings,
   StudioSettings,
   StudioSettingsSection,
-  TranslationRule
+  TranslationRule,
+  UiLanguage
 } from './services/config.service';
 import {
   AppConfigSummary,
@@ -91,6 +92,7 @@ export interface IAPIs {
   GetSystemStatus: (forceRefresh?: boolean) => Promise<SystemStatusSummary>;
   SetupChecker: () => Promise<SetupStatus>;
   GetConfig: () => Promise<AppConfigSummary>;
+  SetUiLanguage: (lang: UiLanguage) => Promise<UiLanguage>;
   SelectMediaFile: () => Promise<SelectedMediaFile | null>;
   GetTranslationRules: () => Promise<TranslationRule[]>;
   SaveTranslationRules: (rules: TranslationRule[]) => Promise<TranslationRule[]>;
@@ -228,6 +230,7 @@ const APIs: IAPIs = {
     ipcRenderer.invoke('getSystemStatus', forceRefresh),
   SetupChecker: () => ipcRenderer.invoke('setupChecker'),
   GetConfig: () => ipcRenderer.invoke('getConfig'),
+  SetUiLanguage: (lang) => ipcRenderer.invoke('setUiLanguage', lang),
   SelectMediaFile: () => ipcRenderer.invoke('selectMediaFile'),
   GetTranslationRules: () => ipcRenderer.invoke('getTranslationRules'),
   SaveTranslationRules: (rules: TranslationRule[]) => ipcRenderer.invoke('saveTranslationRules', rules),

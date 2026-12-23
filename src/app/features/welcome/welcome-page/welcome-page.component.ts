@@ -1,4 +1,6 @@
-import { Component } from '@angular/core';
+import { TranslatePipe } from '@ngx-translate/core';
+import { I18nService } from '../../../core/services/i18n.service';
+import { Component, inject } from '@angular/core';
 import { WelcomeComponent } from '../components/welcome/welcome.component';
 import { FolderSelectionComponent } from "../components/folder-selection/folder-selection.component";
 import { CommonModule } from '@angular/common';
@@ -15,11 +17,12 @@ export type WelcomePageViews = 'welcome' | 'folderSelection' | 'gptToken' | 'ffm
 
 @Component({
   selector: 'app-welcome-page',
-  imports: [WelcomeComponent, FolderSelectionComponent, GptTokenComponent, FfmpegInstallationComponent, InstallationCompletedComponent, NoInternetComponent, LoadingComponent, CommonModule],
+  imports: [TranslatePipe, WelcomeComponent, FolderSelectionComponent, GptTokenComponent, FfmpegInstallationComponent, InstallationCompletedComponent, NoInternetComponent, LoadingComponent, CommonModule],
   templateUrl: './welcome-page.component.html',
   styleUrl: './welcome-page.component.css'
 })
 export class WelcomePageComponent {
+  readonly i18n = inject(I18nService);
 
   currentView: WelcomePageViews = 'welcome';
 

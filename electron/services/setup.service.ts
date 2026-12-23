@@ -9,7 +9,8 @@ import {
   PartialStudioSettings,
   StudioSettings,
   StudioSettingsSection,
-  TranslationRule
+  TranslationRule,
+  UiLanguage
 } from "./config.service";
 
 export enum SetupStatus {
@@ -205,6 +206,7 @@ export interface SystemStatusSummary {
 }
 
 export interface AppConfigSummary {
+  uiLanguage: UiLanguage;
   videosDirectory: string;
   aiProvider: AiProvider;
   ttsProvider: AiProvider;
@@ -278,6 +280,7 @@ export class SetupService {
     );
     ipcMain.handle('setupChecker', async () => this.setupChecker());
     ipcMain.handle('getConfig', async () => this.getConfig());
+    ipcMain.handle('setUiLanguage', (_event, lang: UiLanguage) => ConfigService.setUiLanguage(lang));
     ipcMain.handle('selectMediaFile', () => this.selectMediaFile());
     ipcMain.handle('getTranslationRules', () => ConfigService.getTranslationRules());
     ipcMain.handle('saveTranslationRules', (_e, rules: TranslationRule[]) =>
@@ -609,6 +612,7 @@ export class SetupService {
     const useGpu = storedUseGpu !== undefined ? storedUseGpu : Boolean(gpuName);
 
     return {
+      uiLanguage: ConfigService.getUiLanguage(),
       videosDirectory,
       aiProvider,
       ttsProvider,

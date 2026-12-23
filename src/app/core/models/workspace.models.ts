@@ -10,7 +10,8 @@ import type {
   StudioTranslationSettings,
   StudioUvrSettings,
   UvrKaraokeModel,
-  UvrKaraokePassMode
+  UvrKaraokePassMode,
+  UiLanguage
 } from '../../../../electron/services/config.service';
 
 export type {
@@ -25,7 +26,8 @@ export type {
   StudioTranslationSettings,
   StudioUvrSettings,
   UvrKaraokeModel,
-  UvrKaraokePassMode
+  UvrKaraokePassMode,
+  UiLanguage
 };
 
 export type SegmentStatus = 'draft' | 'translated' | 'dubbed';
@@ -212,6 +214,7 @@ export interface SystemStatusSummary {
 }
 
 export interface AppConfigSummary {
+  uiLanguage: UiLanguage;
   videosDirectory: string;
   aiProvider: AiProvider;
   ttsProvider: AiProvider;

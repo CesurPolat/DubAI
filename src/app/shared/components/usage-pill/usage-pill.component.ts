@@ -1,3 +1,5 @@
+import { I18nService } from '../../../core/services/i18n.service';
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, HostListener, computed, effect, inject, input, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
@@ -11,24 +13,15 @@ import {
 } from '@ng-icons/material-icons/baseline';
 import type {
   GlobalUsageSummary,
-  UsageOperation
+  UsageOperation,
+  UsageUnitLabel
 } from '../../../../../electron/services/usage-ledger.service';
 import { UsageStoreService } from '../../../core/services/usage-store.service';
-
-const OP_LABELS: Record<UsageOperation, string> = {
-  translate: 'Çeviri (LLM)',
-  analyze: 'Karakter & Ton Analizi',
-  tts: 'TTS Dublaj',
-  calibrate: 'Ses Kalibrasyonu',
-  'manga-colorize': 'Manga Renklendirme',
-  'manga-vlm': 'Manga VLM Analiz',
-  embedding: 'LN RAG Embedding'
-};
 
 @Component({
   selector: 'app-usage-pill',
   standalone: true,
-  imports: [CommonModule, NgIcon],
+  imports: [TranslatePipe, CommonModule, NgIcon],
   providers: [
     provideIcons({
       matBolt,
@@ -42,6 +35,7 @@ const OP_LABELS: Record<UsageOperation, string> = {
   templateUrl: './usage-pill.component.html'
 })
 export class UsagePillComponent {
+  readonly i18n = inject(I18nService);
   readonly usage = inject(UsageStoreService);
 
   readonly projectId = input<string | undefined>(undefined);
@@ -106,7 +100,11 @@ export class UsagePillComponent {
   }
 
   opLabel(op: UsageOperation): string {
-    return OP_LABELS[op] || op;
+    return this.i18n.instant('shared.usagePill.operations.' + op);
+  }
+
+  unitLabel(unit: UsageUnitLabel): string {
+    return this.i18n.instant('shared.usagePill.units.' + unit);
   }
 
   shortModel(model: string): string {
@@ -131,7 +129,7 @@ export class UsagePillComponent {
 
   formatTime(ts: number): string {
     try {
-      return new Date(ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+      return new Date(ts).toLocaleTimeString(this.i18n.lang(), { hour: '2-digit', minute: '2-digit' });
     } catch {
       return '';
     }

@@ -1,3 +1,4 @@
+import { I18nService } from './core/services/i18n.service';
 import { Component, inject } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
 import { ElectronBridgeService } from './core/services/electron-bridge.service';
@@ -15,6 +16,7 @@ export class AppComponent {
   private bridge = inject(ElectronBridgeService);
 
   constructor() {
+    inject(I18nService);
     this.bridge.setupChecker().then((status: number) => {
       if (status === 0) {
         if (this.router.url === '/' || this.router.url === '') {

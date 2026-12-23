@@ -1,5 +1,12 @@
 <div class=" text-white h-screen flex flex-col items-center justify-center transition duration-300" 
      [ngClass]="backgroundColor">
+     <div role="group" [attr.aria-label]="'common.interfaceLanguage' | translate"
+          class="fixed right-4 top-4 z-50 flex gap-1 rounded-full border border-white/20 bg-black/40 p-1">
+       <button type="button" class="rounded-full px-3 py-1 text-xs font-semibold aria-pressed:bg-white aria-pressed:text-slate-900"
+               lang="tr" aria-label="Türkçe" [attr.aria-pressed]="i18n.lang() === 'tr'" (click)="i18n.setLanguage('tr')">TR</button>
+       <button type="button" class="rounded-full px-3 py-1 text-xs font-semibold aria-pressed:bg-white aria-pressed:text-slate-900"
+               lang="en" aria-label="English" [attr.aria-pressed]="i18n.lang() === 'en'" (click)="i18n.setLanguage('en')">EN</button>
+     </div>
      
      <app-welcome id="welcome" class="component" (startInstallation)="startInstallation()"></app-welcome>
      <app-folder-selection id="folderSelection" class="component" (folderSelectedEvent)="startInstallation()"></app-folder-selection>

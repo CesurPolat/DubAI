@@ -1,3 +1,4 @@
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, EventEmitter, Output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -7,7 +8,7 @@ import { GptIconComponent } from '../../../../shared/icons/gpt-icon/gpt-icon.com
 
 @Component({
   selector: 'app-gpt-token',
-  imports: [GptIconComponent, CommonModule, FormsModule, NgIcon],
+  imports: [TranslatePipe, GptIconComponent, CommonModule, FormsModule, NgIcon],
   providers: [provideIcons({ matArrowRightAlt })],
   templateUrl: './gpt-token.component.html',
   styleUrl: './gpt-token.component.css'

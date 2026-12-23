@@ -1,9 +1,10 @@
+import { TranslatePipe } from '@ngx-translate/core';
 import { Component, EventEmitter, Output } from '@angular/core';
 import { FfmpegIconComponent } from '../../../../shared/icons/ffmpeg-icon/ffmpeg-icon.component';
 
 @Component({
   selector: 'app-ffmpeg-installation',
-  imports: [FfmpegIconComponent],
+  imports: [TranslatePipe, FfmpegIconComponent],
   templateUrl: './ffmpeg-installation.component.html',
   styleUrl: './ffmpeg-installation.component.css'
 })

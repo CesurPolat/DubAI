@@ -6,7 +6,7 @@
     [ngClass]="panelOpen()
       ? 'bg-amber-500/20 border-amber-400/45 text-amber-100'
       : 'bg-amber-500/10 hover:bg-amber-500/18 border-amber-400/25 text-amber-200'"
-    title="Global maliyet, model kırılımı ve OpenRouter bakiye detayları"
+    [title]="'shared.usagePill.globalCostModelBreakdownAndOpenrouterBalance' | translate"
   >
     <ng-icon name="matPayments" class="text-xs text-amber-300 shrink-0"></ng-icon>
     <span class="font-mono-code">
@@ -15,11 +15,11 @@
     @if (remainingBalance() !== null) {
       <span class="text-amber-500/50 hidden xl:inline">·</span>
       <span class="hidden xl:inline font-mono-code text-emerald-300">
-        Kalan ${{ remainingBalance()! | number: '1.2-2' }}
+        {{ 'shared.usagePill.remaining' | translate: { amount: remainingBalance()! | number: '1.2-2' } }}
       </span>
     }
     @if (hasHighReasoning()) {
-      <span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="Yüksek reasoning token kullanımı tespit edildi"></span>
+      <span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" [title]="'shared.usagePill.highReasoningTokenUsageDetected' | translate"></span>
     }
     <ng-icon name="matExpandMore" class="text-xs text-amber-300/80 -mr-0.5"></ng-icon>
   </button>
@@ -35,12 +35,12 @@
         <div class="min-w-0">
           <div class="flex items-center gap-1.5">
             <ng-icon name="matPayments" class="text-sm text-amber-400"></ng-icon>
-            <h3 class="text-xs font-semibold text-white">Maliyet & Tüketim Takibi</h3>
+            <h3 class="text-xs font-semibold text-white">{{ 'shared.usagePill.costUsage' | translate }}</h3>
           </div>
           @if (scope() === 'project' && projectName()) {
-            <p class="text-[10px] text-slate-400 truncate mt-0.5">Proje: {{ projectName() }}</p>
+            <p class="text-[10px] text-slate-400 truncate mt-0.5">{{ 'shared.usagePill.project' | translate: { name: projectName() } }}</p>
           } @else {
-            <p class="text-[10px] text-slate-400 mt-0.5">Dublaj + Manga + Series Brain (Global)</p>
+            <p class="text-[10px] text-slate-400 mt-0.5">{{ 'shared.usagePill.dubbingMangaSeriesBrainGlobal' | translate }}</p>
           }
         </div>
 
@@ -54,7 +54,7 @@
                   ? 'bg-sky-500/25 text-sky-200 font-medium'
                   : 'text-slate-400 hover:text-slate-200'"
               >
-                Bu Proje
+                {{ 'shared.usagePill.thisProject' | translate }}
               </button>
               <button
                 (click)="scope.set('global')"
@@ -63,7 +63,7 @@
                   ? 'bg-sky-500/25 text-sky-200 font-medium'
                   : 'text-slate-400 hover:text-slate-200'"
               >
-                Tümü
+                {{ 'common.all' | translate }}
               </button>
             </div>
           }
@@ -72,7 +72,7 @@
             (click)="usage.refreshAll()"
             [disabled]="usage.isLoadingCredits()"
             class="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-            title="Yenile"
+            [title]="'common.refresh' | translate"
           >
             <ng-icon name="matRefresh" class="text-sm" [class.animate-spin]="usage.isLoadingCredits()"></ng-icon>
           </button>
@@ -81,7 +81,7 @@
             <button
               (click)="clearActiveScope()"
               class="p-1 rounded-md text-slate-400 hover:text-rose-300 hover:bg-rose-500/15 transition cursor-pointer"
-              [title]="scope() === 'project' ? 'Bu projenin kayıtlarını sıfırla' : 'Tüm tüketim defterini sıfırla'"
+              [title]="(scope() === 'project' ? 'shared.usagePill.clearThisProjectSRecords' : 'shared.usagePill.clearAllUsageRecords') | translate"
             >
               <ng-icon name="matDeleteOutline" class="text-sm"></ng-icon>
             </button>
@@ -90,7 +90,7 @@
           <button
             (click)="panelOpen.set(false)"
             class="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-            title="Kapat"
+            [title]="'shared.usagePill.close' | translate"
           >
             <ng-icon name="matClose" class="text-sm"></ng-icon>
           </button>
@@ -101,32 +101,32 @@
         <!-- Top KPI Cards -->
         <div class="grid grid-cols-3 gap-2">
           <div class="rounded-xl bg-black/30 border border-white/[0.07] p-2.5">
-            <span class="block text-[10px] text-slate-400">Toplam Harcama</span>
+            <span class="block text-[10px] text-slate-400">{{ 'shared.usagePill.totalSpend' | translate }}</span>
             <span class="block font-mono-code text-sm font-semibold text-amber-300 mt-0.5">
               {{ sum.hasEstimated ? '~' : '' }}{{ formatUsd(sum.totalCostUsd) }}
             </span>
             <span class="block text-[9px] text-slate-500 mt-0.5">
-              {{ sum.totalRequests }} istek · {{ sum.totalUnits }} birim
+              {{ 'shared.usagePill.requestsUnits' | translate: { requests: sum.totalRequests, units: sum.totalUnits } }}
             </span>
           </div>
 
           <div class="rounded-xl bg-black/30 border border-white/[0.07] p-2.5">
-            <span class="block text-[10px] text-slate-400">Bugün / Aylık</span>
+            <span class="block text-[10px] text-slate-400">{{ 'shared.usagePill.todayThisMonth' | translate }}</span>
             <span class="block font-mono-code text-xs font-semibold text-emerald-300 mt-1">
               {{ formatUsd(sum.todayCostUsd) }}
             </span>
             <span class="block font-mono-code text-[10px] text-slate-400 mt-0.5">
-              Ay: {{ formatUsd(sum.monthCostUsd) }}
+              {{ 'shared.usagePill.month' | translate: { cost: formatUsd(sum.monthCostUsd) } }}
             </span>
           </div>
 
           <div class="rounded-xl bg-black/30 border border-white/[0.07] p-2.5">
-            <span class="block text-[10px] text-slate-400">Toplam Token</span>
+            <span class="block text-[10px] text-slate-400">{{ 'shared.usagePill.totalTokens' | translate }}</span>
             <span class="block font-mono-code text-xs font-semibold text-sky-300 mt-1">
               {{ sum.totalTokens | number }}
             </span>
             <span class="block font-mono-code text-[9px] text-slate-500 mt-0.5 truncate">
-              {{ sum.promptTokens | number }} in · {{ sum.completionTokens | number }} out
+              {{ 'shared.usagePill.inOut' | translate: { input: sum.promptTokens | number, output: sum.completionTokens | number } }}
             </span>
           </div>
         </div>
@@ -135,11 +135,11 @@
           <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-[10px] text-amber-200">
             <div class="flex items-center gap-1.5">
               <ng-icon name="matBolt" class="text-xs text-amber-400 shrink-0"></ng-icon>
-              <span>Gizli Reasoning Token: <strong class="font-mono-code">{{ sum.reasoningTokens | number }}</strong></span>
+              <span>{{ 'shared.usagePill.hiddenReasoningTokens' | translate }} <strong class="font-mono-code">{{ sum.reasoningTokens | number }}</strong></span>
             </div>
             @if (sum.highReasoningRequests > 0) {
               <span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 font-medium">
-                {{ sum.highReasoningRequests }} yüksek düşünme
+                {{ 'shared.usagePill.highReasoningRequests' | translate: { count: sum.highReasoningRequests } }}
               </span>
             }
           </div>
@@ -149,7 +149,7 @@
         @if (sum.byOperation.length > 0) {
           <div class="space-y-1.5">
             <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              İşlem Kırılımı (Tane Başı Maliyet)
+              {{ 'shared.usagePill.operationBreakdownCostPerUnit' | translate }}
             </span>
             <div class="rounded-xl bg-black/25 border border-white/[0.07] divide-y divide-white/[0.05]">
               @for (op of sum.byOperation; track op.op) {
@@ -157,9 +157,9 @@
                   <div class="min-w-0">
                     <span class="block font-medium text-slate-200 truncate">{{ opLabel(op.op) }}</span>
                     <span class="block text-[10px] text-slate-500 font-mono-code">
-                      {{ op.units | number }} {{ op.unitLabel }}
-                      @if (op.chars > 0) { · {{ op.chars | number }} krk }
-                      @else if (op.totalTokens > 0) { · {{ op.totalTokens | number }} tok }
+                      {{ op.units | number }} {{ unitLabel(op.unitLabel) }}
+                      @if (op.chars > 0) { {{ 'shared.usagePill.chars' | translate: { count: op.chars | number } }} }
+                      @else if (op.totalTokens > 0) { {{ 'shared.usagePill.tokens' | translate: { count: op.totalTokens | number } }} }
                     </span>
                   </div>
                   <div class="text-right shrink-0 font-mono-code">
@@ -167,7 +167,7 @@
                       {{ op.hasEstimated ? '~' : '' }}{{ formatUsd(op.costUsd) }}
                     </span>
                     <span class="block text-[10px] text-slate-400">
-                      {{ formatUnitCost(op.costUsd, op.units, op.unitLabel) }}
+                      {{ formatUnitCost(op.costUsd, op.units, unitLabel(op.unitLabel)) }}
                     </span>
                   </div>
                 </div>
@@ -180,7 +180,7 @@
         @if (sum.byModel.length > 0) {
           <div class="space-y-1.5">
             <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Model Kıyaslama ({{ sum.byModel.length }} model)
+              {{ 'shared.usagePill.modelComparisonModels' | translate: { count: sum.byModel.length } }}
             </span>
             <div class="rounded-xl bg-black/25 border border-white/[0.07] divide-y divide-white/[0.05]">
               @for (m of sum.byModel; track m.provider + ':' + m.model) {
@@ -193,15 +193,15 @@
                       @if (m.highReasoningRequests > 0) {
                         <span
                           class="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] shrink-0"
-                          title="Yüksek reasoning token tüketti"
+                          [title]="'shared.usagePill.usedAHighNumberOfReasoningTokens' | translate"
                         >
                           ⚡
                         </span>
                       }
                     </div>
                     <span class="block text-[10px] text-slate-500 font-mono-code">
-                      {{ m.provider }} · {{ m.units | number }} {{ m.unitLabel }}
-                      @if (m.chars > 0) { · {{ m.chars | number }} krk }
+                      {{ m.provider }} · {{ m.units | number }} {{ unitLabel(m.unitLabel) }}
+                      @if (m.chars > 0) { {{ 'shared.usagePill.chars' | translate: { count: m.chars | number } }} }
                     </span>
                   </div>
                   <div class="text-right shrink-0 font-mono-code">
@@ -209,7 +209,7 @@
                       {{ m.hasEstimated ? '~' : '' }}{{ formatUsd(m.costUsd) }}
                     </span>
                     <span class="block text-[10px] text-slate-400">
-                      {{ formatUnitCost(m.costUsd, m.units, m.unitLabel) }}
+                      {{ formatUnitCost(m.costUsd, m.units, unitLabel(m.unitLabel)) }}
                     </span>
                   </div>
                 </div>
@@ -218,7 +218,7 @@
           </div>
         } @else {
           <div class="rounded-xl bg-black/25 border border-dashed border-white/[0.08] p-4 text-center text-[11px] text-slate-400">
-            Henüz kayıtlı harcama yok. Çeviri, karakter analizi, TTS dublaj veya manga renklendirme çalıştırdığında burada canlı birikecek.
+            {{ 'shared.usagePill.noSpendingRecordedYetTranslationCharacterAnalysis' | translate }}
           </div>
         }
 
@@ -226,7 +226,7 @@
         @if (sum.recent.length > 0) {
           <div class="space-y-1">
             <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              Son İşlemler
+              {{ 'shared.usagePill.recentOperations' | translate }}
             </span>
             <div class="max-h-28 overflow-y-auto rounded-lg bg-black/20 border border-white/[0.05] divide-y divide-white/[0.04]">
               @for (item of sum.recent.slice(0, 8); track item.id) {
@@ -250,22 +250,22 @@
         <div class="pt-2.5 border-t border-white/[0.08] space-y-1 text-[11px]">
           @if (cr.ok) {
             <div class="flex items-center justify-between">
-              <span class="text-slate-400">OpenRouter Kalan Bakiye</span>
+              <span class="text-slate-400">{{ 'shared.usagePill.openrouterRemainingBalance' | translate }}</span>
               <span class="font-mono-code font-semibold text-emerald-300">
                 ${{ cr.remainingCredits | number: '1.4-4' }}
               </span>
             </div>
             @if (cr.keyLimit !== null && cr.keyLimitRemaining !== null) {
               <div class="flex items-center justify-between text-[10px]">
-                <span class="text-slate-500">API Key Limiti</span>
+                <span class="text-slate-500">{{ 'shared.usagePill.apiKeyLimit' | translate }}</span>
                 <span class="font-mono-code text-slate-300">
                   ${{ cr.keyLimitRemaining | number: '1.4-4' }} / ${{ cr.keyLimit | number: '1.2-2' }}
                 </span>
               </div>
             }
             <div class="flex items-center justify-between text-[10px] text-slate-500">
-              <span>Key Bugün: <span class="font-mono-code text-slate-300">${{ cr.keyUsageDaily | number: '1.4-4' }}</span></span>
-              <span>Key Aylık: <span class="font-mono-code text-slate-300">${{ cr.keyUsageMonthly | number: '1.4-4' }}</span></span>
+              <span>{{ 'shared.usagePill.keyToday' | translate }} <span class="font-mono-code text-slate-300">${{ cr.keyUsageDaily | number: '1.4-4' }}</span></span>
+              <span>{{ 'shared.usagePill.keyThisMonth' | translate }} <span class="font-mono-code text-slate-300">${{ cr.keyUsageMonthly | number: '1.4-4' }}</span></span>
             </div>
           } @else {
             <p class="text-[10px] text-slate-500">{{ cr.error }}</p>
