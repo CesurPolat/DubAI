@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { LlmClientService } from '../modules/ai/llm-client.service';
-import { isVoiceprintName, withEnergyHints } from '../modules/dubbing/diarization.service';
+import {
+  buildEpisodeSeriesCast,
+  filterReliableClusterHint,
+  isVoiceprintName,
+  normalizeAnalyzedSpeakerLine,
+  withEnergyHints
+} from '../modules/dubbing/diarization.service';
 import { ConfigService, DEFAULT_STUDIO_SETTINGS } from '../services/config.service';
 import { llmTraceService } from '../services/llm-trace.service';
 import { usageLedger } from '../services/usage-ledger.service';
@@ -11,7 +17,7 @@ test('classifies loudness relative to the cluster median or the episode median',
     { loudnessDb: -25, clusterId: 'A' },
     { loudnessDb: -20, clusterId: 'A' },
     { loudnessDb: -20, clusterId: 'A' },
-    { loudnessDb: -16, clusterId: 'A' },
+    { loudnessDb: -15.5, clusterId: 'A' },
     ...Array.from({ length: 5 }, () => ({ loudnessDb: -24 })),
     { loudnessDb: -19 },
     { loudnessDb: -80, clusterId: 'A' },
@@ -22,6 +28,77 @@ test('classifies loudness relative to the cluster median or the episode median',
     'normal', 'normal', 'normal', 'normal', 'normal',
     'loud', 'quiet', undefined
   ]);
+});
+
+test('DUB-39 classifies quiet UVR vocal baselines (-27 dB) relatively without false quiet flags', () => {
+  const hints = withEnergyHints([
+    { loudnessDb: -27 },
+    { loudnessDb: -27.5 },
+    { loudnessDb: -26.8 },
+    { loudnessDb: -32.5 },
+    { loudnessDb: -22.0 }
+  ]).map(({ energyHint }) => energyHint);
+  assert.deepEqual(hints, ['normal', 'normal', 'normal', 'quiet', 'loud']);
+});
+
+test('DUB-39 suppresses singleton and short (<1.6s) voiceCluster hints', () => {
+  assert.equal(filterReliableClusterHint('SPK_36', 1, 2.5), undefined);
+  assert.equal(filterReliableClusterHint('SPK_9', 8, 1.55), undefined);
+  assert.equal(filterReliableClusterHint('SPK_2', 12, 1.6), 'SPK_2');
+  assert.equal(filterReliableClusterHint(undefined, 12, 3.0), undefined);
+});
+
+test('DUB-39 narrows seriesCast to episode cast + knownCharacters and strips Wiki template artifacts', () => {
+  const raw = [
+    { name: 'Rudeus Greyrat |race= Human', aliases: ['Rudy', '|status= Alive'], gender: 'male' as const, ageGroup: 'child', personality: 'Smart {{cite}} |hair= Brown' },
+    { name: 'Eris Greyrat', aliases: [], gender: 'female' as const, ageGroup: 'child' },
+    { name: 'Adult Rudeus', aliases: [], gender: 'male' as const, ageGroup: 'adult' },
+    ...Array.from({ length: 40 }, (_, i) => ({
+      name: `Unrelated Char ${i + 1}`,
+      aliases: [],
+      gender: 'male' as const,
+      ageGroup: 'adult'
+    }))
+  ];
+  const narrowed = buildEpisodeSeriesCast(
+    raw,
+    [{ name: 'Eris Greyrat', gender: 'female' }, { name: 'Ruijerd Superdia', gender: 'male' }],
+    [{ name: 'Adult Rudeus' }],
+    15
+  );
+  assert.deepEqual(narrowed.map((c) => c.name), ['Eris Greyrat', 'Ruijerd Superdia', 'Adult Rudeus']);
+  // Verify Wiki artifact stripping when Rudeus is in episode cast
+  const cleaned = buildEpisodeSeriesCast(raw, [{ name: 'Rudeus Greyrat' }], [], 15);
+  assert.equal(cleaned[0].name, 'Rudeus Greyrat');
+  assert.deepEqual(cleaned[0].aliases, ['Rudy']);
+  assert.equal(cleaned[0].personality, 'Smart');
+});
+
+test('DUB-39 normalizes Anatıcı/OP and applies acoustic-confirmed Child -> Adult guard safely', () => {
+  assert.equal(normalizeAnalyzedSpeakerLine({ speaker: 'Anatıcı', voice: 'onyx' }).speaker, 'Anlatıcı');
+  assert.equal(
+    normalizeAnalyzedSpeakerLine({ speaker: 'Adult Rudeus', voice: 'echo', speakerReason: 'OP açılış başlık kartı' }).speaker,
+    'OP'
+  );
+
+  const adultProfileByBaseName = new Map([['rudeus', { name: 'Adult Rudeus', voice: 'echo' }]]);
+  const adultClusterByBaseName = new Map([['rudeus', 'SPK_2']]);
+
+  // ep9 #280-283: baritone 90Hz + SPK_2 mislabeled as Child Rudeus -> corrected to Adult Rudeus
+  const fixedAdult = normalizeAnalyzedSpeakerLine(
+    { speaker: 'Child Rudeus', voice: 'fable' },
+    { pitchHz: 90, clusterId: 'SPK_2', adultProfileByBaseName, adultClusterByBaseName }
+  );
+  assert.equal(fixedAdult.speaker, 'Adult Rudeus');
+  assert.equal(fixedAdult.voice, 'echo');
+
+  // ep9 #236 boundary: high-pitched 230Hz child voice must NEVER be overridden to Adult Rudeus
+  const keptChild = normalizeAnalyzedSpeakerLine(
+    { speaker: 'Child Rudeus', voice: 'fable' },
+    { pitchHz: 230, clusterId: 'SPK_2', adultProfileByBaseName, adultClusterByBaseName }
+  );
+  assert.equal(keptChild.speaker, 'Child Rudeus');
+  assert.equal(keptChild.voice, 'fable');
 });
 
 test('allows canonical voiceprint names and rejects generic labels and numbered clones', () => {

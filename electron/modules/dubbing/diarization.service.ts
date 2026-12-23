@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { EnergyHint } from '../ai/ai.types';
+import type { EnergyHint, SeriesCastHint } from '../ai/ai.types';
 import { ConfigService } from '../../services/config.service';
 import type { AnalyzedLineResult, CharacterProfile } from '../../services/gpt.service';
 import type { LlmTraceRagInfo } from '../../services/llm-trace.service';
@@ -60,10 +60,169 @@ function median(values: number[]): number | undefined {
 }
 
 function classifyEnergy(loudnessDb: number, baselineDb?: number): EnergyHint {
+  // Keep true silence (-60 dBFS or below) quiet, otherwise classify purely relative to the median
+  // so quiet UVR vocal tracks (~-27 dBFS average) don't mark normal dialogue as quiet.
+  if (loudnessDb <= -60) return 'quiet';
   const deltaDb = loudnessDb - (baselineDb ?? loudnessDb);
-  if (deltaDb <= -4.5 || loudnessDb <= -27) return 'quiet';
-  if (deltaDb >= 4 || loudnessDb >= -14) return 'loud';
+  if (deltaDb <= -5) return 'quiet';
+  if (deltaDb >= 4.5) return 'loud';
   return 'normal';
+}
+
+export function filterReliableClusterHint(
+  clusterId: string | undefined,
+  clusterSize: number,
+  durationSec: number
+): string | undefined {
+  if (!clusterId || clusterSize <= 1 || !Number.isFinite(durationSec) || durationSec < 1.6) {
+    return undefined;
+  }
+  return clusterId;
+}
+
+function sanitizeWikiCastField(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const cleaned = value
+    .replace(/\{\{[^}]*\}\}/g, ' ')
+    .replace(/\|\s*[a-zA-Z0-9_-]+\s*=[^|\n]*/g, ' ')
+    .replace(/\|+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || undefined;
+}
+
+export function buildEpisodeSeriesCast(
+  rawSeriesCast: readonly SeriesCastHint[],
+  episodeCharacters: ReadonlyArray<{ name: string; gender?: string; personality?: string }> = [],
+  knownCharacters: ReadonlyArray<{ name: string }> = [],
+  maxCast = 15
+): SeriesCastHint[] {
+  const sanitizeEntry = (entry: SeriesCastHint): SeriesCastHint | null => {
+    const name = sanitizeWikiCastField(entry.name);
+    if (!name) return null;
+    const aliases = (entry.aliases || [])
+      .map((a) => sanitizeWikiCastField(a))
+      .filter((a): a is string => Boolean(a))
+      .filter((a) => a.toLowerCase() !== name.toLowerCase());
+    const personality = sanitizeWikiCastField(entry.personality);
+    const speechStyle = sanitizeWikiCastField(entry.speechStyle);
+    return {
+      ...entry,
+      name,
+      aliases,
+      ...(personality ? { personality } : { personality: undefined }),
+      ...(speechStyle ? { speechStyle } : { speechStyle: undefined })
+    };
+  };
+
+  const cleanRaw = rawSeriesCast.map(sanitizeEntry).filter((c): c is SeriesCastHint => c !== null);
+  if (episodeCharacters.length === 0) {
+    return cleanRaw.slice(0, maxCast);
+  }
+
+  const epNames = new Set(
+    episodeCharacters
+      .map((c) => sanitizeWikiCastField(c.name)?.toLowerCase())
+      .filter((n): n is string => Boolean(n))
+  );
+  const knownNames = new Set(
+    knownCharacters
+      .map((c) => c.name?.trim().toLowerCase())
+      .filter((n): n is string => Boolean(n))
+  );
+
+  const matchesSet = (c: SeriesCastHint, set: Set<string>): boolean =>
+    set.has(c.name.toLowerCase()) || (c.aliases || []).some((a) => set.has(a.toLowerCase()));
+
+  const selected: SeriesCastHint[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (entry: SeriesCastHint) => {
+    const key = entry.name.toLowerCase();
+    if (seen.has(key) || selected.length >= maxCast) return;
+    seen.add(key);
+    selected.push(entry);
+  };
+
+  // 1. Episode Wiki cast matched in seriesCast
+  for (const c of cleanRaw) {
+    if (matchesSet(c, epNames)) pushUnique(c);
+  }
+  // 2. Episode Wiki cast not yet in seriesCast
+  for (const c of episodeCharacters) {
+    const name = sanitizeWikiCastField(c.name);
+    if (!name || seen.has(name.toLowerCase())) continue;
+    const personality = sanitizeWikiCastField(c.personality);
+    pushUnique({
+      name,
+      aliases: [],
+      gender: c.gender === 'female' || c.gender === 'male' ? c.gender : 'unknown',
+      ageGroup: 'adult',
+      ...(personality ? { personality } : {})
+    });
+  }
+  // 3. Already-known characters in the current episode/voiceprints (e.g. Adult Rudeus)
+  for (const c of cleanRaw) {
+    if (matchesSet(c, knownNames)) pushUnique(c);
+  }
+
+  return selected;
+}
+
+export function normalizeAnalyzedSpeakerLine<
+  T extends { speaker: string; voice: string; speakingStyle?: string; speakerReason?: string }
+>(
+  line: T,
+  ctx: {
+    pitchHz?: number;
+    clusterId?: string;
+    adultClusterByBaseName?: ReadonlyMap<string, string>;
+    adultProfileByBaseName?: ReadonlyMap<string, { name: string; voice: string }>;
+  } = {}
+): T {
+  let speaker = (line.speaker || '').trim();
+  let voice = line.voice;
+  const reason = (line.speakerReason || '').trim();
+
+  // 1. Normalize narrator typos ("Anatıcı", "Anlatici", "Narrator")
+  if (/^(anat[ıi]c[ıi]|anlatici|narrator)$/i.test(speaker)) {
+    speaker = 'Anlatıcı';
+  }
+
+  // 2. Normalize OP/ED meta lines when speakerReason explicitly marks OP/ED song or title card
+  if (
+    !/^(op|ed)$/i.test(speaker) &&
+    /\b(op|opening|açılış|jenerik)\b/i.test(reason) &&
+    /(şarkı|song|lyric|jenerik|title|başlık|müzik|op\b)/i.test(reason)
+  ) {
+    speaker = 'OP';
+  } else if (
+    !/^(op|ed)$/i.test(speaker) &&
+    /\b(ed|ending|kapanış)\b/i.test(reason) &&
+    /(şarkı|song|lyric|jenerik|müzik|ed\b)/i.test(reason)
+  ) {
+    speaker = 'ED';
+  }
+
+  // 3. Acoustic-confirmed Child -> Adult inner-monologue/narration guard:
+  // Never override high-pitched child speech (>= 180 Hz) by text alone; require low baritone pitch (< 150 Hz)
+  // or explicit match to the speaker's Adult acoustic cluster.
+  const childMatch = /^child\s+(.+)$/i.exec(speaker);
+  if (childMatch) {
+    const baseKey = childMatch[1].trim().toLowerCase();
+    const adultProf = ctx.adultProfileByBaseName?.get(baseKey);
+    const highChildPitch = ctx.pitchHz !== undefined && ctx.pitchHz >= 180;
+    if (adultProf && !highChildPitch) {
+      const lowAdultPitch = ctx.pitchHz !== undefined && ctx.pitchHz > 0 && ctx.pitchHz < 150;
+      const adultCluster = ctx.adultClusterByBaseName?.get(baseKey);
+      const matchesAdultCluster = Boolean(adultCluster && ctx.clusterId && ctx.clusterId === adultCluster);
+      if (lowAdultPitch || matchesAdultCluster) {
+        speaker = adultProf.name;
+        voice = adultProf.voice;
+      }
+    }
+  }
+
+  return { ...line, speaker, voice };
 }
 
 export function withEnergyHints<T extends { loudnessDb?: number; clusterId?: string }>(
@@ -785,16 +944,19 @@ export class DiarizationService {
         }
       }
 
+      const clusterSizeById = new Map((diarization?.clusters || []).map((c) => [c.clusterId, c.count]));
       const acousticSegments = valid.map((seg) => {
         const dSeg = diarization?.segments[seg.id];
         const loudnessDb = this.estimateSegmentLoudness(energyFrames, seg.start, seg.end);
+        const durationSec = Math.max(0, seg.end - seg.start);
         if (dSeg) {
+          const clusterSize = dSeg.clusterId ? (clusterSizeById.get(dSeg.clusterId) ?? 0) : 0;
           return {
             ...seg,
             loudnessDb,
             pitchHz: dSeg.pitchHz ?? undefined,
             audioGenderHint: dSeg.genderHint,
-            clusterId: dSeg.clusterId ?? undefined,
+            clusterId: filterReliableClusterHint(dSeg.clusterId ?? undefined, clusterSize, durationSec),
             matchedSpeaker:
               dSeg.voiceprintEligible && isVoiceprintName(dSeg.matchedSpeaker)
                 ? dSeg.matchedSpeaker
@@ -848,29 +1010,13 @@ export class DiarizationService {
         );
       }
 
-      // Prioritize Wiki episode characters at top of seriesCast (without excluding other series characters)
-      let seriesCast = rawSeriesCast;
-      if (episodeContext && episodeContext.episodeCharacters.length > 0) {
-        const epNames = new Set(episodeContext.episodeCharacters.map((c) => c.name.toLowerCase()));
-        const prioritized = rawSeriesCast.filter(
-          (c) => epNames.has(c.name.toLowerCase()) || (c.aliases || []).some((a) => epNames.has(a.toLowerCase()))
-        );
-        const rest = rawSeriesCast.filter((c) => !prioritized.includes(c));
-        const existingLower = new Set(rawSeriesCast.map((c) => c.name.toLowerCase()));
-        const extraEpChars = episodeContext.episodeCharacters
-          .filter((c) => !existingLower.has(c.name.toLowerCase()))
-          .map((c) => ({
-            name: c.name,
-            aliases: [] as string[],
-            gender: (c.gender === 'female' || c.gender === 'male' ? c.gender : 'unknown') as
-              | 'female'
-              | 'male'
-              | 'unknown',
-            ageGroup: 'adult',
-            ...(c.personality ? { personality: c.personality } : {})
-          }));
-        seriesCast = [...prioritized, ...extraEpChars, ...rest];
-      }
+      // Narrow seriesCast to the episode's Wiki cast + knownCharacters (<=15) and strip Wiki template noise
+      const seriesCast = buildEpisodeSeriesCast(
+        rawSeriesCast,
+        episodeContext?.episodeCharacters || [],
+        knownCharacters,
+        15
+      );
 
       const preferredVoiceByChar = new Map<string, string>();
       for (const sc of seriesCast) {
@@ -1010,7 +1156,38 @@ export class DiarizationService {
           }
         }
 
-        const normalizedLines = res.lines.map((line) => {
+        const adultProfileByBaseName = new Map<string, { name: string; voice: string }>();
+        for (const [k, prof] of canonicalBySpeaker) {
+          const m = /^adult\s+(.+)$/i.exec(k);
+          if (m) adultProfileByBaseName.set(m[1].trim(), { name: prof.name, voice: prof.voice });
+        }
+        for (const sc of seriesCast) {
+          const m = /^adult\s+(.+)$/i.exec(sc.name.trim().toLowerCase());
+          if (m && !adultProfileByBaseName.has(m[1].trim())) {
+            adultProfileByBaseName.set(m[1].trim(), {
+              name: sc.name,
+              voice: sc.preferredVoice || 'echo'
+            });
+          }
+        }
+        const adultClusterByBaseName = new Map<string, string>();
+        for (const r of allResults) {
+          const m = /^adult\s+(.+)$/i.exec(r.speaker.trim().toLowerCase());
+          const cid = diarization?.segments[r.id]?.clusterId;
+          if (m && cid && !adultClusterByBaseName.has(m[1].trim())) {
+            adultClusterByBaseName.set(m[1].trim(), cid);
+          }
+        }
+
+        const normalizedLines = res.lines.map((rawLine) => {
+          const segMeta = enrichedById.get(rawLine.id);
+          const rawClusterId = diarization?.segments[rawLine.id]?.clusterId ?? segMeta?.clusterId;
+          const line = normalizeAnalyzedSpeakerLine(rawLine, {
+            pitchHz: segMeta?.pitchHz,
+            clusterId: rawClusterId,
+            adultClusterByBaseName,
+            adultProfileByBaseName
+          });
           const key = line.speaker.toLowerCase();
           let voice = line.voice;
 

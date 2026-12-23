@@ -833,8 +833,9 @@ export class LlmClientService {
           `ALWAYS match speakers to their canonical name in "seriesCast" (or concise canonical first name consistent with "knownCharacters", e.g. "Paul", "Zenith", "Lilia", "Sylphie", "Roxy", "Ghislaine", "Adult Rudeus", "Child Rudeus") instead of generic labels like "Erkek 1" or "Kadın 1" whenever the character can be inferred from dialogue, names, relationships, or LN RAG! `
         : '';
     const nonDialogueRule =
-      `- SONGS & META LINES RULE: Label opening/ending song lyrics as "OP" or "ED", and episode title / next-episode preview lines as "Anlatıcı" — never misattribute songs or previews to a story character. ` +
-      `- DUAL-VOICE PROTAGONIST RULE: If a protagonist has a distinct adult inner monologue voice vs child spoken voice (different voiceCluster/pitchHz and reflective narration vs direct dialogue), distinguish them cleanly (e.g. "Adult Rudeus" vs "Child Rudeus"). `;
+      `- SONGS & META LINES RULE: Label opening/ending song lyrics and episode title cards as "OP" or "ED", and next-episode preview / omniscient narration lines as "Anlatıcı" (spell it accurately, never "Anatıcı") — never misattribute songs or title cards to a story character. ` +
+      `- DUAL-VOICE PROTAGONIST RULE: If a protagonist has a distinct adult inner monologue voice vs child spoken voice (different voiceCluster/pitchHz and reflective narration vs direct dialogue), distinguish them cleanly (e.g. "Adult Rudeus" vs "Child Rudeus"). ` +
+      `- ADDRESSING & MONOLOGUE CONTINUITY RULE: Characters do NOT address themselves by their own name or title (e.g., "Ruijerd! ..." is NOT spoken by Ruijerd; "Chief, please." is NOT spoken by the Chief). Keep split sentences and uninterrupted emotional monologues on the same speaker unless a clear turn-change occurs. `;
 
     const userAnalysisPayload: Record<string, unknown> = {
       knownCharacters,
