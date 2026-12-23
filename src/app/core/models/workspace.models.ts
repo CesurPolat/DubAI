@@ -8,7 +8,9 @@ import type {
   StudioSettingsSection,
   StudioSpeakerSettings,
   StudioTranslationSettings,
-  StudioUvrSettings
+  StudioUvrSettings,
+  UvrKaraokeModel,
+  UvrKaraokePassMode
 } from '../../../../electron/services/config.service';
 
 export type {
@@ -21,7 +23,9 @@ export type {
   StudioSettingsSection,
   StudioSpeakerSettings,
   StudioTranslationSettings,
-  StudioUvrSettings
+  StudioUvrSettings,
+  UvrKaraokeModel,
+  UvrKaraokePassMode
 };
 
 export type SegmentStatus = 'draft' | 'translated' | 'dubbed';

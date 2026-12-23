@@ -59,7 +59,7 @@ test('defaults invalid booleans and modes and clamps legacy numeric settings', (
   t.mock.method(ConfigService, 'get', () => ({
     diarization: { includeSpeakerReason: 'false' },
     dubbing: { autoForceInstructionsShortRef: 0, ttsRefMode: 'unknown', ttsRefClipCount: '4', maxTtsSpeed: '1.25' },
-    uvr: { snapMinCharsPerSec: '7' }
+    uvr: { snapMinCharsPerSec: '7', karaokePass: 'invalid', karaokeModel: 'nonexistent.ckpt' }
   }));
   const settings = ConfigService.getStudioSettings();
   assert.equal(settings.diarization.includeSpeakerReason, true);
@@ -68,4 +68,15 @@ test('defaults invalid booleans and modes and clamps legacy numeric settings', (
   assert.equal(settings.dubbing.ttsRefClipCount, 3);
   assert.equal(settings.dubbing.maxTtsSpeed, 1.25);
   assert.equal(settings.uvr.snapMinCharsPerSec, 10);
+  assert.equal(settings.uvr.karaokePass, 'off');
+  assert.equal(settings.uvr.karaokeModel, 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt');
+});
+
+test('preserves valid UVR 2nd-pass karaoke settings for both Mel-Band and MDX-Net models', (t) => {
+  t.mock.method(ConfigService, 'get', () => ({
+    uvr: { karaokePass: 'on', karaokeModel: 'UVR_MDXNET_KARA_2.onnx' }
+  }));
+  const settings = ConfigService.getStudioSettings();
+  assert.equal(settings.uvr.karaokePass, 'on');
+  assert.equal(settings.uvr.karaokeModel, 'UVR_MDXNET_KARA_2.onnx');
 });

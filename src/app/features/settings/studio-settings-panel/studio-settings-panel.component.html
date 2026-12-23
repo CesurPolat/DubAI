@@ -95,6 +95,57 @@
               }
             </div>
           </div>
+
+          <!-- karaokePass + karaokeModel -->
+          <div class="rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <div class="text-xs font-medium text-slate-100">2. Pas Arka Vokal Kurtarma (Karaoke)</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">Vokal kanalına kaçan kalabalık kahkahası, arka uğultu ve şarkı armonilerini ayırıp arka plana geri ekler; ön diyaloğu temizler.</div>
+              </div>
+              <button
+                type="button"
+                aria-label="2. Pas Arka Vokal Kurtarma"
+                [attr.aria-pressed]="settings().uvr.karaokePass === 'on'"
+                [disabled]="isSaving()"
+                (click)="updateField('uvr', 'karaokePass', settings().uvr.karaokePass === 'on' ? 'off' : 'on', '2. pas arka vokal kurtarma')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+                [ngClass]="settings().uvr.karaokePass === 'on'
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ settings().uvr.karaokePass === 'on' ? 'Açık' : 'Kapalı' }}
+              </button>
+            </div>
+
+            <div
+              class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.06] transition"
+              [ngClass]="settings().uvr.karaokePass === 'on' ? '' : 'opacity-45 pointer-events-none'"
+            >
+              <div>
+                <div class="text-[11px] font-medium text-slate-200">Karaoke Modeli</div>
+                <div class="text-[11px] text-slate-400">Mel-Band RoFormer (GPU · yüksek kalite) veya UVR MDX-Net Karaoke 2 (hızlı · hafif).</div>
+              </div>
+              <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                @for (opt of [
+                  { id: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt', label: 'Mel-Band RoFormer (GPU)' },
+                  { id: 'UVR_MDXNET_KARA_2.onnx', label: 'UVR MDX-Net Karaoke 2' }
+                ]; track opt.id) {
+                  <button
+                    type="button"
+                    [disabled]="settings().uvr.karaokePass !== 'on' || isSaving()"
+                    (click)="updateField('uvr', 'karaokeModel', $any(opt.id), 'Karaoke modeli')"
+                    class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                    [ngClass]="settings().uvr.karaokeModel === opt.id
+                      ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                  >
+                    {{ opt.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
         </div>
       }
 

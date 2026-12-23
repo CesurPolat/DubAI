@@ -12,6 +12,8 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   uvr: {
     autoVocalSnap: true,
     mode: 'selective',
+    karaokePass: 'off',
+    karaokeModel: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt',
     snapLeadPaddingMs: 50,
     snapTailPaddingMs: 100,
     snapMinSafeDurationSec: 0.45,

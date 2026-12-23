@@ -3,7 +3,7 @@ import { execFile, spawn } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService } from '../../services/config.service';
+import { ConfigService, type StudioUvrSettings, type UvrKaraokeModel, type UvrKaraokePassMode } from '../../services/config.service';
 import type { DubbingContext } from './dubbing-context';
 import {
   BROWSER_FRIENDLY_AUDIO,
@@ -23,6 +23,77 @@ import {
   type SubtitleSegmentDTO,
   type SynthesizeDubRequest
 } from './dubbing.types';
+
+export interface UvrCacheKeyParams {
+  sourceFilePath: string;
+  size: number;
+  mtimeMs: number;
+  uvrModel: string;
+  speechRanges?: Array<{ start: number; end: number }>;
+  karaokePass?: UvrKaraokePassMode;
+  karaokeModel?: UvrKaraokeModel;
+}
+
+export function shouldRunKaraokePass(
+  uvrSettings: Pick<StudioUvrSettings, 'karaokePass' | 'karaokeModel'>,
+  primaryModel: string,
+  hasVocalFile: boolean
+): boolean {
+  if (!hasVocalFile) return false;
+  if (uvrSettings.karaokePass !== 'on') return false;
+  if (!uvrSettings.karaokeModel) return false;
+  return primaryModel.trim().toLowerCase() !== uvrSettings.karaokeModel.trim().toLowerCase();
+}
+
+export function buildUvrCacheKey(params: UvrCacheKeyParams): string {
+  const rangesFingerprint =
+    params.speechRanges && params.speechRanges.length > 0
+      ? `sel:${crypto
+          .createHash('md5')
+          .update(
+            params.speechRanges
+              .map((r) => `${Math.round(r.start * 10)}-${Math.round(r.end * 10)}`)
+              .join(',')
+          )
+          .digest('hex')
+          .slice(0, 12)}`
+      : 'full';
+  const karaokeActive =
+    params.karaokePass === 'on' &&
+    Boolean(params.karaokeModel) &&
+    params.uvrModel.trim().toLowerCase() !== String(params.karaokeModel).trim().toLowerCase();
+  const karaokeFingerprint = karaokeActive ? `:kara:${params.karaokeModel}` : '';
+  return crypto
+    .createHash('md5')
+    .update(
+      `${params.sourceFilePath}:${params.size}:${params.mtimeMs}:${params.uvrModel}:${rangesFingerprint}${karaokeFingerprint}`
+    )
+    .digest('hex')
+    .slice(0, 14);
+}
+
+export function pickSeparatedStemFiles(
+  files: string[],
+  targetExt: string
+): { instFile: string | null; vocalFile: string | null } {
+  const extLower = targetExt.toLowerCase();
+  const generated = files
+    .filter((f) => f.toLowerCase().endsWith(extLower))
+    .sort((a, b) => {
+      const aInst = a.toLowerCase().includes('instrumental') ? 0 : 1;
+      const bInst = b.toLowerCase().includes('instrumental') ? 0 : 1;
+      return aInst - bInst;
+    });
+  if (generated.length === 0) {
+    return { instFile: null, vocalFile: null };
+  }
+  const instFile = generated.find((f) => /instrumental/i.test(f)) || generated[0];
+  const vocalFile =
+    generated.find((f) => /vocal/i.test(f) && f !== instFile) ||
+    generated.find((f) => f !== instFile) ||
+    null;
+  return { instFile, vocalFile };
+}
 
 export class UvrVocalService {
   constructor(private readonly ctx: DubbingContext) {}
@@ -364,26 +435,20 @@ export class UvrVocalService {
     }
 
     const uvrModel = (ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx').trim();
-    const uvrMode = ConfigService.getStudioSettings().uvr.mode;
+    const uvrSettings = ConfigService.getStudioSettings().uvr;
+    const uvrMode = uvrSettings.mode;
+    const karaokeEnabled = shouldRunKaraokePass(uvrSettings, uvrModel, true);
     const effectiveSpeechRanges = uvrMode === 'full' ? undefined : req.speechRanges;
     const stat = fs.statSync(req.sourceFilePath);
-    const rangesFingerprint =
-      effectiveSpeechRanges && effectiveSpeechRanges.length > 0
-        ? `sel:${crypto
-            .createHash('md5')
-            .update(
-              effectiveSpeechRanges
-                .map((r) => `${Math.round(r.start * 10)}-${Math.round(r.end * 10)}`)
-                .join(',')
-            )
-            .digest('hex')
-            .slice(0, 12)}`
-        : 'full';
-    const cacheKey = crypto
-      .createHash('md5')
-      .update(`${req.sourceFilePath}:${stat.size}:${stat.mtimeMs}:${uvrModel}:${rangesFingerprint}`)
-      .digest('hex')
-      .slice(0, 14);
+    const cacheKey = buildUvrCacheKey({
+      sourceFilePath: req.sourceFilePath,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      uvrModel,
+      speechRanges: effectiveSpeechRanges,
+      karaokePass: uvrSettings.karaokePass,
+      karaokeModel: uvrSettings.karaokeModel
+    });
 
     const workDir = this.ctx.getProjectSubDir(req.projectId, 'uvr');
     const finalInstPath = path.join(workDir, `uvr_${cacheKey}_instrumental.mp3`);
@@ -487,6 +552,7 @@ with open(req['manifest'], 'w', encoding='utf-8') as f:
       }
 
       const useGpu = Boolean(ConfigService.get('useGpu'));
+      const firstPassSpan = karaokeEnabled ? 42 : 64;
       this.ctx.emitProgress(
         'uvr',
         useSelective
@@ -497,92 +563,75 @@ with open(req['manifest'], 'w', encoding='utf-8') as f:
 
       const uvrOutDir = path.join(tmpDir, 'uvr_out');
       fs.mkdirSync(uvrOutDir, { recursive: true });
-      const uvrArgs = [
-        ...uvrCmd.prefixArgs,
-        uvrInputWav,
-        '--output_dir',
-        uvrOutDir,
-        '--output_format',
-        useSelective ? 'wav' : 'mp3',
-        '--model_file_dir',
+      const firstPassFormat = useSelective || karaokeEnabled ? 'wav' : 'mp3';
+      await this.runAudioSeparator({
+        uvrCmd,
+        inputWav: uvrInputWav,
+        outDir: uvrOutDir,
+        outputFormat: firstPassFormat,
         modelsDir,
-        '--model_filename',
-        uvrModel,
-        ...(useGpu ? ['--use_autocast'] : [])
-      ];
-
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(uvrCmd.cmd, uvrArgs, { windowsHide: true });
-        this.ctx.activeChildProcess = child;
-        let outputTail = '';
-        let fakePct = 24;
-
-        const onAbort = () => {
-          if (!child.killed) child.kill('SIGTERM');
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
-
-        const handleOutput = (chunk: Buffer) => {
-          const text = chunk.toString('utf-8');
-          outputTail = (outputTail + text).slice(-1500);
-          const pctMatch = text.match(/(\d{1,3})%/);
-          if (pctMatch) {
-            const rawPct = Math.min(100, Number(pctMatch[1]));
-            const mapped = 24 + Math.round(rawPct * 0.64);
-            this.ctx.emitProgress('uvr', `UVR: Arka plan ayrıştırılıyor (${rawPct}%)...`, mapped);
-          } else if (fakePct < 86) {
-            fakePct = Math.min(86, fakePct + 1);
-            this.ctx.emitProgress('uvr', `UVR: Model çalışıyor (${uvrModel})...`, fakePct);
-          }
-        };
-
-        child.stdout.on('data', handleOutput);
-        child.stderr.on('data', handleOutput);
-
-        child.on('error', (err) => {
-          signal.removeEventListener('abort', onAbort);
-          if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
-          reject(err);
-        });
-
-        child.on('close', (code) => {
-          signal.removeEventListener('abort', onAbort);
-          if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
-          if (code === 0) {
-            resolve();
-          } else if (signal.aborted || child.killed) {
-            reject(new Error('İşlem kullanıcı tarafından iptal edildi.'));
-          } else {
-            reject(new Error(`UVR ayrıştırma başarısız (kod ${code}): ${outputTail.slice(-260)}`));
-          }
-        });
+        modelName: uvrModel,
+        useGpu,
+        signal,
+        progressStart: 24,
+        progressSpan: firstPassSpan,
+        labelPrefix: 'UVR: Arka plan ayrıştırılıyor'
       });
 
-      const targetExt = useSelective ? '.wav' : '.mp3';
-      const generated = fs
-        .readdirSync(uvrOutDir)
-        .filter((f) => f.toLowerCase().endsWith(targetExt))
-        .sort((a, b) => {
-          const aInst = a.toLowerCase().includes('instrumental') ? 0 : 1;
-          const bInst = b.toLowerCase().includes('instrumental') ? 0 : 1;
-          return aInst - bInst;
-        });
+      const targetExt = `.${firstPassFormat}`;
+      const { instFile, vocalFile } = pickSeparatedStemFiles(fs.readdirSync(uvrOutDir), targetExt);
 
-      if (generated.length === 0) {
+      if (!instFile) {
         throw new Error('UVR çıktı dosyası üretilemedi.');
       }
 
-      const instFile = generated.find((f) => /instrumental/i.test(f)) || generated[0];
-      const vocalFile =
-        generated.find((f) => /vocal/i.test(f) && f !== instFile) ||
-        generated.find((f) => f !== instFile);
       const generatedPath = path.join(uvrOutDir, instFile);
-      const generatedVocalPath = vocalFile ? path.join(uvrOutDir, vocalFile) : null;
+      let generatedVocalPath = vocalFile ? path.join(uvrOutDir, vocalFile) : null;
+      let karaokeBackingPath: string | null = null;
+
+      if (shouldRunKaraokePass(uvrSettings, uvrModel, Boolean(generatedVocalPath && fs.existsSync(generatedVocalPath)))) {
+        const karaokeModel = uvrSettings.karaokeModel;
+        const karaOutDir = path.join(tmpDir, 'kara_out');
+        fs.mkdirSync(karaOutDir, { recursive: true });
+        this.ctx.emitProgress(
+          'uvr',
+          `UVR 2. Pas (Karaoke): Arka vokal/kahkahalar kurtarılıyor (${karaokeModel})...`,
+          68
+        );
+        try {
+          await this.runAudioSeparator({
+            uvrCmd,
+            inputWav: generatedVocalPath!,
+            outDir: karaOutDir,
+            outputFormat: 'wav',
+            modelsDir,
+            modelName: karaokeModel,
+            useGpu,
+            signal,
+            progressStart: 68,
+            progressSpan: 20,
+            labelPrefix: 'UVR 2. Pas (Karaoke)'
+          });
+          const karaStems = pickSeparatedStemFiles(fs.readdirSync(karaOutDir), '.wav');
+          if (karaStems.instFile && karaStems.vocalFile) {
+            karaokeBackingPath = path.join(karaOutDir, karaStems.instFile);
+            generatedVocalPath = path.join(karaOutDir, karaStems.vocalFile);
+          }
+        } catch (err) {
+          if (signal.aborted) {
+            throw err;
+          }
+          console.warn('[UVR] 2. pas karaoke ayrıştırma başarısız, 1. pas sonuçları kullanılacak:', err);
+          this.ctx.emitProgress('uvr', 'UVR 2. pas atlandı, 1. pas sonuçları kullanılıyor...', 89);
+        }
+      }
 
       if (useSelective) {
         this.ctx.emitProgress(
           'uvr',
-          'UVR: Konuşma bölgeleri orijinal ses efektleriyle yumuşak geçişle birleştiriliyor...',
+          karaokeBackingPath
+            ? 'UVR: Kurtarılan arka vokaller ve konuşma bölgeleri yumuşak geçişle birleştiriliyor...'
+            : 'UVR: Konuşma bölgeleri orijinal ses efektleriyle yumuşak geçişle birleştiriliyor...',
           91
         );
         const splicedWav = path.join(tmpDir, 'spliced_inst.wav');
@@ -595,6 +644,9 @@ sep, sr2 = sf.read(req['sep'], dtype='float32', always_2d=True)
 sep_vocal = None
 if req.get('sepVocal'):
     sep_vocal, _ = sf.read(req['sepVocal'], dtype='float32', always_2d=True)
+sep_backing = None
+if req.get('sepBacking'):
+    sep_backing, _ = sf.read(req['sepBacking'], dtype='float32', always_2d=True)
 with open(req['manifest'], 'r', encoding='utf-8') as f:
     manifest = json.load(f)['zones']
 out = orig.copy()
@@ -608,6 +660,14 @@ for z in manifest:
         continue
     seg_orig = orig[os_i:os_i + length]
     seg_sep = sep[ps_i:ps_i + length]
+    if sep_backing is not None:
+        blen = min(length, sep_backing.shape[0] - ps_i)
+        if blen > 0:
+            seg_sep = seg_sep.copy()
+            b_slice = sep_backing[ps_i:ps_i + blen]
+            if b_slice.shape[1] != seg_sep.shape[1]:
+                b_slice = np.repeat(b_slice[:, :1], seg_sep.shape[1], axis=1)
+            seg_sep[:blen] = np.clip(seg_sep[:blen] + b_slice, -0.99, 0.99)
     w = np.ones((length, 1), dtype=np.float32)
     fl = min(fade_len, length // 3)
     if fl > 1:
@@ -630,6 +690,7 @@ if out_vocal is not None and req.get('outVocal'):
             orig: extractedWav,
             sep: generatedPath,
             sepVocal: generatedVocalPath,
+            sepBacking: karaokeBackingPath,
             manifest: manifestPath,
             out: splicedWav,
             outVocal: generatedVocalPath ? splicedVocalWav : null
@@ -652,7 +713,35 @@ if out_vocal is not None and req.get('outVocal'):
           );
         }
       } else {
-        fs.copyFileSync(generatedPath, finalInstPath);
+        if (karaokeBackingPath && fs.existsSync(karaokeBackingPath)) {
+          this.ctx.emitProgress('uvr', 'UVR: Arka plan ve kurtarılan arka vokaller birleştiriliyor...', 94);
+          await this.ctx.runFfmpegSimple(
+            [
+              '-y',
+              '-i',
+              generatedPath,
+              '-i',
+              karaokeBackingPath,
+              '-filter_complex',
+              '[0:a][1:a]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.98[out]',
+              '-map',
+              '[out]',
+              '-c:a',
+              'libmp3lame',
+              '-b:a',
+              '192k',
+              finalInstPath
+            ],
+            signal
+          );
+        } else if (firstPassFormat === 'wav') {
+          await this.ctx.runFfmpegSimple(
+            ['-y', '-i', generatedPath, '-c:a', 'libmp3lame', '-b:a', '192k', finalInstPath],
+            signal
+          );
+        } else {
+          fs.copyFileSync(generatedPath, finalInstPath);
+        }
         if (generatedVocalPath && fs.existsSync(generatedVocalPath)) {
           try {
             await this.ctx.runFfmpegSimple(
@@ -906,6 +995,82 @@ if out_vocal is not None and req.get('outVocal'):
     });
 
     return { segments: snapped, snappedCount, deltasById };
+  }
+
+  private async runAudioSeparator(opts: {
+    uvrCmd: { cmd: string; prefixArgs: string[] };
+    inputWav: string;
+    outDir: string;
+    outputFormat: 'wav' | 'mp3';
+    modelsDir: string;
+    modelName: string;
+    useGpu: boolean;
+    signal: AbortSignal;
+    progressStart: number;
+    progressSpan: number;
+    labelPrefix: string;
+  }): Promise<void> {
+    const uvrArgs = [
+      ...opts.uvrCmd.prefixArgs,
+      opts.inputWav,
+      '--output_dir',
+      opts.outDir,
+      '--output_format',
+      opts.outputFormat,
+      '--model_file_dir',
+      opts.modelsDir,
+      '--model_filename',
+      opts.modelName,
+      ...(opts.useGpu ? ['--use_autocast'] : [])
+    ];
+
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(opts.uvrCmd.cmd, uvrArgs, { windowsHide: true });
+      this.ctx.activeChildProcess = child;
+      let outputTail = '';
+      let fakePct = opts.progressStart;
+      const maxFakePct = Math.min(90, opts.progressStart + Math.max(2, opts.progressSpan - 2));
+
+      const onAbort = () => {
+        if (!child.killed) child.kill('SIGTERM');
+      };
+      opts.signal.addEventListener('abort', onAbort, { once: true });
+
+      const handleOutput = (chunk: Buffer) => {
+        const text = chunk.toString('utf-8');
+        outputTail = (outputTail + text).slice(-1500);
+        const pctMatch = text.match(/(\d{1,3})%/);
+        if (pctMatch) {
+          const rawPct = Math.min(100, Number(pctMatch[1]));
+          const mapped = opts.progressStart + Math.round((rawPct / 100) * opts.progressSpan);
+          this.ctx.emitProgress('uvr', `${opts.labelPrefix} (${rawPct}%)...`, mapped);
+        } else if (fakePct < maxFakePct) {
+          fakePct = Math.min(maxFakePct, fakePct + 1);
+          this.ctx.emitProgress('uvr', `${opts.labelPrefix} (${opts.modelName})...`, fakePct);
+        }
+      };
+
+      child.stdout.on('data', handleOutput);
+      child.stderr.on('data', handleOutput);
+
+      child.on('error', (err) => {
+        opts.signal.removeEventListener('abort', onAbort);
+        if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
+        reject(err);
+      });
+
+      child.on('close', (code) => {
+        opts.signal.removeEventListener('abort', onAbort);
+        if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
+        if (code === 0) {
+          resolve();
+        } else if (opts.signal.aborted || child.killed) {
+          reject(new Error('İşlem kullanıcı tarafından iptal edildi.'));
+        } else {
+          reject(new Error(`UVR ayrıştırma başarısız (kod ${code}): ${outputTail.slice(-260)}`));
+        }
+      });
+    });
   }
 
   private async resolveUvrCommand(): Promise<{ cmd: string; prefixArgs: string[] } | null> {
