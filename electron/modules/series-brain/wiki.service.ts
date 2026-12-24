@@ -12,6 +12,34 @@ import type {
   SeriesVisualCatalogHit
 } from './series-brain.types';
 
+function* readWikiRecords(wikiPath: string): Generator<{ title: string; wikitext: string }, void> {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(wikiPath, 'utf-8');
+  } catch (error) {
+    throw new Error('Wiki dosyası okunamadı. Dosyayı yeniden bağlayın ve erişim izinlerini kontrol edin.', { cause: error });
+  }
+  let skipped = 0;
+  let accepted = 0;
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const record = JSON.parse(line);
+      if (record?.is_redirect === true) continue;
+      if (typeof record?.title === 'string' && typeof record.wikitext === 'string') {
+        accepted++;
+        yield { title: record.title.trim(), wikitext: record.wikitext };
+        continue;
+      }
+    } catch {
+      // A malformed line does not invalidate the rest of the export.
+    }
+    skipped++;
+  }
+  if (skipped) console.warn(`[SeriesBrain] Skipped ${skipped} malformed Wiki records`, wikiPath);
+  if (skipped && !accepted) throw new Error('Wiki dosyasında geçerli kayıt bulunamadı. Geçerli bir Wiki JSONL dışa aktarımı bağlayın.');
+}
+
 export function parseWikiGenderFromWikitext(wt: string): 'female' | 'male' | 'unknown' {
   const m = wt.match(/\|\s*(?:gender|sex)\s*=\s*([^\n|}\]]+)/i);
   if (!m) return 'unknown';
@@ -89,6 +117,7 @@ export class SeriesWikiService {
 
   invalidateCatalogCaches(seriesId: string): void {
     this.wikiGraphCache.delete(seriesId);
+    this.wikiEpisodesCache.delete(seriesId);
     this.visualCatalogCache.delete(seriesId);
   }
 
@@ -101,6 +130,9 @@ export class SeriesWikiService {
       filters: [{ name: 'Wiki JSONL', extensions: ['jsonl', 'json'] }]
     });
     if (res.canceled || !res.filePaths[0]) return null;
+    if (readWikiRecords(res.filePaths[0]).next().done) {
+      throw new Error('Wiki dosyasında geçerli kayıt bulunamadı. Geçerli bir Wiki JSONL dışa aktarımı bağlayın.');
+    }
     series.visualCatalog = {
       rootDir: series.visualCatalog?.rootDir || '',
       manifestPath: series.visualCatalog?.manifestPath || '',
@@ -142,8 +174,8 @@ export class SeriesWikiService {
     limit = 24
   ): WikiSearchHit[] {
     const series = this.registry.getSeries(seriesId);
-    if (!series) return [];
-    const nodes = this.loadWikiGraph(series);
+    if (!series) throw new Error('Seri profili bulunamadı veya okunamadı. Seri dosyasını kontrol edin.');
+    const nodes = this.loadWikiGraph(series, true);
     if (nodes.size === 0) return [];
 
     const q = (query || '').trim().toLowerCase();
@@ -493,31 +525,18 @@ export class SeriesWikiService {
     return parseWikiGenderFromWikitext(wt);
   }
 
-  loadWikiGraph(series: SeriesProfile): Map<string, WikiNodeSummary> {
+  loadWikiGraph(series: SeriesProfile, reportReadError = false): Map<string, WikiNodeSummary> {
     const wikiPath = series.visualCatalog?.wikiJsonlPath;
-    if (!wikiPath || !fs.existsSync(wikiPath)) {
-      return new Map();
-    }
+    if (!wikiPath) return new Map();
     const cached = this.wikiGraphCache.get(series.id);
-    if (cached && cached.wikiJsonlPath === wikiPath) {
+    if (cached && cached.wikiJsonlPath === wikiPath && fs.existsSync(wikiPath)) {
       return cached.nodesByLowerTitle;
     }
 
     const nodes = new Map<string, WikiNodeSummary>();
 
     try {
-      const lines = fs.readFileSync(wikiPath, 'utf-8').split(/\r?\n/);
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        let rec: { title?: string; is_redirect?: boolean; wikitext?: string };
-        try {
-          rec = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (rec.is_redirect) continue;
-        const title = (rec.title || '').trim();
-        const wt = rec.wikitext || '';
+      for (const { title, wikitext: wt } of readWikiRecords(wikiPath)) {
         if (!title || title.includes('/') || wt.length < 80) continue;
 
         const cats = Array.from(wt.matchAll(/\[\[Category:([^|\]]+)/gi)).map((m) =>
@@ -582,8 +601,9 @@ export class SeriesWikiService {
       }
 
       this.wikiGraphCache.set(series.id, { wikiJsonlPath: wikiPath, nodesByLowerTitle: nodes });
-    } catch {
-      // ignore malformed wiki file
+    } catch (error) {
+      if (reportReadError) throw error;
+      console.warn('[SeriesBrain] Could not load linked Wiki graph', wikiPath, error);
     }
     return nodes;
   }
@@ -750,17 +770,7 @@ export class SeriesWikiService {
 
     const episodes: WikiEpisodeBlueprint[] = [];
     try {
-      const raw = fs.readFileSync(wikiPath, 'utf-8');
-      for (const line of raw.split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        let obj: { title?: string; wikitext?: string };
-        try {
-          obj = JSON.parse(line) as { title?: string; wikitext?: string };
-        } catch {
-          continue;
-        }
-        const wt = obj.wikitext || '';
-        const title = (obj.title || '').trim();
+      for (const { title, wikitext: wt } of readWikiRecords(wikiPath)) {
         if (!title || !/\{\{Infobox Anime Episode/i.test(wt)) continue;
 
         const infoboxStart = wt.search(/\{\{Infobox Anime Episode/i);
@@ -803,6 +813,7 @@ export class SeriesWikiService {
       }
     } catch (err) {
       console.warn('[SeriesBrain] Failed to parse wiki episodes:', err);
+      return [];
     }
 
     episodes.sort((a, b) => a.season - b.season || a.episode - b.episode);

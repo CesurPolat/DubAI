@@ -2,11 +2,13 @@ import { app, shell, type WebContents } from 'electron';
 import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { isAbortLikeError } from '../../../shared/error-format';
 import { ConfigService, type VoiceprintScope } from '../../services/config.service';
 import { GptService, RateLimitError, type AnalyzedLineResult } from '../../services/gpt.service';
 import { llmTraceService } from '../../services/llm-trace.service';
 import type { SeriesBrainService } from '../../services/series-brain.service';
 import { VoiceCalibrationService } from '../../services/voice-calibration.service';
+import { writeTextAtomically } from '../atomic-file';
 import {
   execFilePromise,
   type PipelineProgressEvent,
@@ -81,12 +83,19 @@ export class DubbingContext {
     try {
       const idxPath = this.getWorkspaceIndexPath();
       if (!fs.existsSync(idxPath)) return {};
-      return JSON.parse(fs.readFileSync(idxPath, 'utf-8')) as {
-        activeProjectId?: string;
-        projectOrder?: string[];
-        projectFolders?: Record<string, string>;
+      const index = JSON.parse(fs.readFileSync(idxPath, 'utf-8'));
+      if (!index || typeof index !== 'object' || Array.isArray(index)) return {};
+      const folders = index.projectFolders;
+      return {
+        activeProjectId: typeof index.activeProjectId === 'string' ? index.activeProjectId : undefined,
+        projectOrder: Array.isArray(index.projectOrder) ? index.projectOrder.filter((id: unknown) => typeof id === 'string') : [],
+        projectFolders: Object.assign(Object.create(null), Object.fromEntries(
+          Object.entries(folders && typeof folders === 'object' && !Array.isArray(folders) ? folders : {})
+            .filter(([, folder]) => typeof folder === 'string' && /^[a-zA-Z0-9_-]+$/.test(folder))
+        ))
       };
-    } catch {
+    } catch (error) {
+      console.warn('[Dubbing] Could not read workspace index. Recovering from project files.', error);
       return {};
     }
   }
@@ -174,9 +183,10 @@ export class DubbingContext {
         activeProjectId?: string;
         projects?: Array<{ id: string; name?: string; [key: string]: unknown }>;
       };
-      const projects = Array.isArray(parsed.projects) ? parsed.projects : [];
+      if (!Array.isArray(parsed?.projects)) return false;
+      const projects = parsed.projects;
       const prevIdx = this.readWorkspaceIndex();
-      const projectFolders: Record<string, string> = { ...(prevIdx.projectFolders || {}) };
+      const projectFolders: Record<string, string> = Object.assign(Object.create(null), prevIdx.projectFolders);
       const projectOrder: string[] = [];
 
       for (const proj of projects) {
@@ -191,10 +201,9 @@ export class DubbingContext {
         for (const sub of ['preview', 'dubs', 'uvr', 'exports']) {
           fs.mkdirSync(path.join(projectDir, sub), { recursive: true });
         }
-        fs.writeFileSync(
+        writeTextAtomically(
           path.join(projectDir, 'project.json'),
-          JSON.stringify(proj, null, 2),
-          'utf-8'
+          JSON.stringify(proj, null, 2)
         );
       }
 
@@ -206,7 +215,7 @@ export class DubbingContext {
         }
       }
 
-      fs.writeFileSync(
+      writeTextAtomically(
         this.getWorkspaceIndexPath(),
         JSON.stringify(
           {
@@ -216,11 +225,11 @@ export class DubbingContext {
           },
           null,
           2
-        ),
-        'utf-8'
+        )
       );
       return true;
-    } catch {
+    } catch (error) {
+      console.error('[Dubbing] Could not save workspace', error);
       return false;
     }
   }
@@ -241,11 +250,13 @@ export class DubbingContext {
             id?: string;
             [key: string]: unknown;
           };
-          if (proj?.id) {
+          if (typeof proj?.id === 'string' && typeof proj['name'] === 'string' &&
+              Array.isArray(proj['mediaAssets']) && Array.isArray(proj['segments']) &&
+              [...proj['mediaAssets'], ...proj['segments']].every((item) => item && typeof item.id === 'string')) {
             loadedById.set(proj.id, proj as { id: string; [key: string]: unknown });
           }
-        } catch {
-          // Skip corrupted project.json
+        } catch (error) {
+          console.warn('[Dubbing] Could not read project', pjPath, error);
         }
       }
 
@@ -262,7 +273,7 @@ export class DubbingContext {
           ordered.push(leftover);
         }
         return JSON.stringify({
-          activeProjectId: idx.activeProjectId || ordered[0]?.id,
+          activeProjectId: ordered.some(({ id }) => id === idx.activeProjectId) ? idx.activeProjectId : ordered[0]?.id,
           projects: ordered
         });
       }
@@ -271,13 +282,13 @@ export class DubbingContext {
       const legacyPath = path.join(this.getBaseWorkRoot(), 'workspace_state.json');
       if (fs.existsSync(legacyPath)) {
         const raw = fs.readFileSync(legacyPath, 'utf-8');
-        this.saveWorkspaceState(raw);
-        return raw;
+        return this.saveWorkspaceState(raw) ? raw : null;
       }
 
       return null;
-    } catch {
-      return null;
+    } catch (error) {
+      console.error('[Dubbing] Could not load workspace', error);
+      throw error;
     }
   }
 
@@ -435,10 +446,7 @@ export class DubbingContext {
   }
 
   isAbortError(err: unknown): boolean {
-    return (
-      err instanceof Error &&
-      (err.name === 'AbortError' || err.message.includes('iptal edildi'))
-    );
+    return isAbortLikeError(err);
   }
 
   sleepCancellable(ms: number, signal: AbortSignal): Promise<void> {

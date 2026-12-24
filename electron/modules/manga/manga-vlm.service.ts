@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { formatUserFacingError } from '../../../shared/error-format';
 import { ConfigService } from '../../services/config.service';
 import type {
   MangaDetectedSceneHint,
@@ -15,15 +16,16 @@ export class MangaVlmService {
     private readonly seriesBrainService?: SeriesBrainService
   ) {}
 
-  public prepareSeriesContext(req: MangaColorizeRequest) {
+  public prepareSeriesContext(req: MangaColorizeRequest, signal: AbortSignal) {
     if (!req.seriesId || !this.seriesBrainService) return undefined;
-    return this.loadSeriesContext(req, req.seriesId, this.seriesBrainService);
+    return this.loadSeriesContext(req, req.seriesId, this.seriesBrainService, signal);
   }
 
   private async loadSeriesContext(
     req: MangaColorizeRequest,
     seriesId: string,
-    seriesBrain: SeriesBrainService
+    seriesBrain: SeriesBrainService,
+    signal: AbortSignal
   ) {
     let effectiveReq: MangaColorizeRequest = req;
     let seriesName: string | undefined;
@@ -41,7 +43,8 @@ export class MangaVlmService {
     const vlmRes = await this.analyzeMangaPageScene(
       req.sourcePath,
       seriesId,
-      req.customPrompt
+      req.customPrompt,
+      signal
     );
     const detectedScene = vlmRes.scene;
 
@@ -50,7 +53,8 @@ export class MangaVlmService {
       req.customPrompt || '',
       (req.characters || []).map((c) => c.name),
       req.volumeTag,
-      detectedScene
+      detectedScene,
+      signal
     );
     if (seriesCtx) {
       seriesName = seriesCtx.seriesName;
@@ -219,7 +223,8 @@ export class MangaVlmService {
   private async analyzeMangaPageScene(
     sourcePath: string,
     seriesId: string,
-    customPrompt?: string
+    customPrompt: string | undefined,
+    signal: AbortSignal
   ): Promise<{ scene: MangaDetectedSceneHint | null; modelUsed?: string; error?: string }> {
     if (!this.seriesBrainService) return { scene: null, error: 'SeriesBrainService yok' };
     const hints = this.seriesBrainService.buildMangaSceneHints(seriesId);
@@ -255,20 +260,17 @@ export class MangaVlmService {
         'X-Title': 'DubAI Manga Scene Analyzer'
       };
     } else {
-      return { scene: null, error: 'OpenAI veya OpenRouter API anahtarı tanımlı değil' };
+      return { scene: null, error: 'Sahne analizi için Ayarlar’dan bir OpenAI veya OpenRouter API anahtarı ekleyin.' };
     }
 
     const castList = hints.castList;
     const locList = hints.locList;
 
     const pageDataUrl = fileToDataUrl(sourcePath, 896);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
-
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
-        signal: controller.signal,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
@@ -313,8 +315,7 @@ export class MangaVlmService {
       });
 
       if (!res.ok) {
-        const errBody = await res.text().catch(() => res.statusText);
-        return { scene: null, modelUsed: model, error: `HTTP ${res.status}: ${errBody.slice(0, 140)}` };
+        throw new Error(`Sahne analizi başarısız (HTTP ${res.status}).`);
       }
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -326,7 +327,7 @@ export class MangaVlmService {
           completion_tokens_details?: { reasoning_tokens?: number };
         };
       };
-      if (data.usage) {
+      if (data?.usage) {
         const promptTokens = Number(data.usage.prompt_tokens || 0);
         const completionTokens = Number(data.usage.completion_tokens || 0);
         const reasoningTokens = Number(data.usage.completion_tokens_details?.reasoning_tokens || 0);
@@ -354,7 +355,9 @@ export class MangaVlmService {
           isEstimated
         });
       }
-      const raw = (data.choices?.[0]?.message?.content || '')
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content !== 'string') throw new SyntaxError('VLM response content is missing');
+      const raw = content
         .trim()
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```$/i, '')
@@ -362,9 +365,14 @@ export class MangaVlmService {
       const first = raw.indexOf('{');
       const last = raw.lastIndexOf('}');
       if (first === -1 || last <= first) {
-        return { scene: null, modelUsed: model, error: 'Model geçerli JSON döndürmedi' };
+        throw new SyntaxError('VLM response is not a JSON object');
       }
       const parsed = JSON.parse(raw.slice(first, last + 1)) as MangaDetectedSceneHint;
+      if (!Array.isArray(parsed.characters) && !Array.isArray(parsed.relationClues) &&
+          !Array.isArray(parsed.visualKeywords) && typeof parsed.location !== 'string' &&
+          typeof parsed.summary !== 'string') {
+        throw new SyntaxError('VLM response has no recognized scene fields');
+      }
       return {
         modelUsed: model,
         scene: {
@@ -382,13 +390,14 @@ export class MangaVlmService {
         }
       };
     } catch (err) {
+      signal.throwIfAborted();
       return {
         scene: null,
         modelUsed: model,
-        error: err instanceof Error ? err.message : String(err)
+        error: err instanceof SyntaxError
+          ? 'Sahne analizi modeli geçersiz bir yanıt verdi. Görseli veya modeli kontrol edip tekrar deneyin.'
+          : formatUserFacingError(err, 'Sahne analizi tamamlanamadı.').message
       };
-    } finally {
-      clearTimeout(timer);
     }
   }
 }

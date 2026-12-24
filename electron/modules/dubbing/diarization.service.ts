@@ -1027,6 +1027,7 @@ export class DiarizationService {
           if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
           resolve(code === 0 && stdout.trim() ? stdout.trim() : null);
         });
+        child.stdin.on('error', () => resolve(null));
 
         try {
           child.stdin.write(

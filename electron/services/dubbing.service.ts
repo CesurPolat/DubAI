@@ -2,6 +2,7 @@ import { ipcMain, type WebContents } from 'electron';
 import { AudioMixService } from '../modules/dubbing/audio-mix.service';
 import { DiarizationService } from '../modules/dubbing/diarization.service';
 import { DubbingContext } from '../modules/dubbing/dubbing-context';
+import { requireSourceMedia } from '../modules/dubbing/source-media';
 import { OverlapSeparationService } from '../modules/dubbing/overlap-separation.service';
 import { SttService, type TranscribeMediaRequest, type TranscribeMediaResult } from '../modules/dubbing/stt.service';
 import type {
@@ -209,11 +210,13 @@ export class DubbingService {
     return this.diarization.autoMatchClusterVoices(clusters);
   }
 
-  extractVoiceVectors(req: VoiceVectorRequest): Promise<VoiceVectorMapResult> {
+  async extractVoiceVectors(req: VoiceVectorRequest): Promise<VoiceVectorMapResult> {
+    requireSourceMedia(req.sourceFilePath);
     return this.diarization.extractVoiceVectors(req);
   }
 
-  analyzeCharacters(req: AnalyzeCharactersRequest): Promise<AnalyzedLineResult[]> {
+  async analyzeCharacters(req: AnalyzeCharactersRequest): Promise<AnalyzedLineResult[]> {
+    if (req.sourceFilePath !== undefined) requireSourceMedia(req.sourceFilePath);
     return this.diarization.analyzeCharacters(req);
   }
 

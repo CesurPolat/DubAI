@@ -223,6 +223,10 @@ export class PersistentCamVoiceWorker {
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true
         });
+        child.stdin.on('error', (error) => {
+          console.warn('[Dubbing] Voice consistency worker stopped accepting input', error.message);
+          if (!child.killed) child.kill();
+        });
         const rl = readline.createInterface({ input: child.stdout });
         const timer = setTimeout(() => {
           try { child.kill(); } catch { /* ignore */ }

@@ -167,7 +167,8 @@ export class SeriesPromptContextService {
     queryHint: string,
     existingChapterCharNames: string[] = [],
     volumeTag?: string,
-    detectedScene?: MangaDetectedSceneHint | null
+    detectedScene?: MangaDetectedSceneHint | null,
+    signal?: AbortSignal
   ): Promise<SeriesMangaContext | null> {
     const series = this.registry.getSeries(seriesId);
     if (!series) return null;
@@ -347,7 +348,7 @@ export class SeriesPromptContextService {
       );
       const targetVol = volumeTag || (hasWikiDoc ? 'Wiki' : undefined);
       const ragQuery = `${ragQueryTerms.join(' ')} appearance hair eyes outfit color`;
-      const rawHits = await this.rag.queryRag(seriesId, ragQuery, 3, targetVol);
+      const rawHits = await this.rag.queryRag(seriesId, ragQuery, 3, targetVol, { signal });
 
       const verifyTokens = tokenizeText(ragQueryTerms.join(' ')).filter((t) => t.length >= 3);
       const filteredHits = rawHits.filter((h) => {

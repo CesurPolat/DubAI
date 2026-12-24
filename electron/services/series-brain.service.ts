@@ -144,7 +144,8 @@ export class SeriesBrainService {
     topK = 4,
     volumeTag?: string
   ): Promise<SeriesRagHit[]> {
-    return this.rag.queryRag(seriesId, query, topK, volumeTag);
+    if (!this.registry.getSeries(seriesId)) throw new Error('Seri profili bulunamadı veya okunamadı.');
+    return this.rag.queryRag(seriesId, query, topK, volumeTag, { requireHealthyIndex: true });
   }
 
   buildAnimeCastContext(seriesId: string): Array<{
@@ -203,10 +204,11 @@ export class SeriesBrainService {
     queryHint: string,
     existingChapterCharNames: string[] = [],
     volumeTag?: string,
-    detectedScene?: MangaDetectedSceneHint | null
+    detectedScene?: MangaDetectedSceneHint | null,
+    signal?: AbortSignal
   ): Promise<SeriesMangaContext | null> {
     return this.promptContext.buildMangaColorizeContext(
-      seriesId, queryHint, existingChapterCharNames, volumeTag, detectedScene
+      seriesId, queryHint, existingChapterCharNames, volumeTag, detectedScene, signal
     );
   }
 

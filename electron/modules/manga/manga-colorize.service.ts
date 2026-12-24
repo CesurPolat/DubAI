@@ -1,10 +1,9 @@
 import { spawn } from 'child_process';
-import type { ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigService } from '../../services/config.service';
 import { usageLedger } from '../../services/usage-ledger.service';
-import { fileToDataUrl, prepareImageForApi, resolveEffectiveBase } from './manga-io.service';
+import { fileToDataUrl, prepareImageForApi, requireMangaPageImage, resolveEffectiveBase } from './manga-io.service';
 import type { MangaIoService } from './manga-io.service';
 import type { MangaVlmService } from './manga-vlm.service';
 import { execFilePromise } from './manga.types';
@@ -19,7 +18,6 @@ import type {
 
 export class MangaColorizeService {
   private activeAbortController: AbortController | null = null;
-  private activeChildProcess: ChildProcess | null = null;
 
   constructor(
     private readonly io: MangaIoService,
@@ -28,12 +26,30 @@ export class MangaColorizeService {
   ) {}
 
   public async colorizePage(req: MangaColorizeRequest): Promise<MangaColorizeResult> {
-    if (!req.sourcePath || !fs.existsSync(req.sourcePath)) {
-      throw new Error('Kaynak manga sayfası diskte bulunamadı.');
+    requireMangaPageImage(req.sourcePath);
+    if (req.baseMode && req.baseMode !== 'original' && req.baseVersionPath) {
+      requireMangaPageImage(req.baseVersionPath);
     }
+    if (this.activeAbortController) throw new Error('Bir sayfa zaten işleniyor. Tamamlanmasını bekleyin.');
+    const controller = new AbortController();
+    this.activeAbortController = controller;
+    try {
+      return await this.runColorizePage(req, controller.signal);
+    } finally {
+      this.activeAbortController = null;
+    }
+  }
 
-    const pendingContext = this.vlm.prepareSeriesContext(req);
+  private async runColorizePage(req: MangaColorizeRequest, signal: AbortSignal): Promise<MangaColorizeResult> {
+    const apiKey = req.provider === 'openrouter'
+      ? this.validateAsciiKey(ConfigService.get('openRouterToken'), 'OpenRouter API anahtarı', 'sk-or-v1-...')
+      : req.provider === 'openai'
+        ? this.validateAsciiKey(ConfigService.get('gptToken'), 'OpenAI API anahtarı', 'sk-...')
+        : '';
+
+    const pendingContext = this.vlm.prepareSeriesContext(req, signal);
     const context = pendingContext ? await pendingContext : undefined;
+    signal.throwIfAborted();
     const effectiveReq = context?.effectiveReq ?? req;
     const detectedScene = context?.detectedScene;
 
@@ -92,12 +108,13 @@ export class MangaColorizeService {
 
     let result: MangaColorizeResult;
     if (effectiveReq.provider === 'openrouter') {
-      result = await this.colorizeViaOpenRouter(effectiveReq, prompt, outputPath);
+      result = await this.colorizeViaOpenRouter(effectiveReq, prompt, outputPath, signal, apiKey);
     } else if (effectiveReq.provider === 'openai') {
-      result = await this.colorizeViaOpenAI(effectiveReq, prompt, outputPath);
+      result = await this.colorizeViaOpenAI(effectiveReq, prompt, outputPath, signal, apiKey);
     } else {
-      result = await this.colorizeViaLocal(effectiveReq, prompt, outputPath);
+      result = await this.colorizeViaLocal(effectiveReq, prompt, outputPath, signal);
     }
+    signal.throwIfAborted();
     usageLedger.record({
       area: 'manga',
       op: 'manga-colorize',
@@ -117,18 +134,8 @@ export class MangaColorizeService {
   }
 
   public cancelColorize(): boolean {
-    if (this.activeAbortController) {
-      this.activeAbortController.abort();
-      this.activeAbortController = null;
-    }
-    if (this.activeChildProcess) {
-      try {
-        this.activeChildProcess.kill('SIGTERM');
-      } catch {
-        // Ignore
-      }
-      this.activeChildProcess = null;
-    }
+    if (!this.activeAbortController) return false;
+    this.activeAbortController.abort();
     return true;
   }
 
@@ -300,13 +307,10 @@ export class MangaColorizeService {
   private async colorizeViaOpenRouter(
     req: MangaColorizeRequest,
     prompt: string,
-    outputPath: string
+    outputPath: string,
+    signal: AbortSignal,
+    apiKey: string
   ): Promise<MangaColorizeResult> {
-    const apiKey = this.validateAsciiKey(
-      ConfigService.get('openRouterToken'),
-      'OpenRouter API anahtarı',
-      'sk-or-v1-...'
-    );
     const rawModel = (
       req.openRouterModel ||
       ConfigService.get('mangaOpenRouterModel') ||
@@ -454,9 +458,6 @@ export class MangaColorizeService {
       progress: 40
     });
 
-    const controller = new AbortController();
-    this.activeAbortController = controller;
-
     const commonHeaders = {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -468,7 +469,7 @@ export class MangaColorizeService {
       // 1. Primary: OpenRouter Unified Images API (/api/v1/images)
       const imagesResponse = await fetch('https://openrouter.ai/api/v1/images', {
         method: 'POST',
-        signal: controller.signal,
+        signal,
         headers: commonHeaders,
         body: JSON.stringify({
           model,
@@ -500,7 +501,7 @@ export class MangaColorizeService {
         if (first?.b64_json) {
           fs.writeFileSync(finalOutputPath, Buffer.from(first.b64_json, 'base64'));
         } else if (first?.url) {
-          await this.saveImageFromDataOrUrl(first.url, finalOutputPath);
+          await this.saveImageFromDataOrUrl(first.url, finalOutputPath, signal);
         } else {
           throw new Error(`Model (${model}) boş görsel yanıtı döndürdü.`);
         }
@@ -610,7 +611,7 @@ export class MangaColorizeService {
 
       const chatResponse = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
-        signal: controller.signal,
+        signal,
         headers: commonHeaders,
         body: JSON.stringify({
           model,
@@ -654,7 +655,7 @@ export class MangaColorizeService {
         );
       }
 
-      await this.saveImageFromDataOrUrl(imageUrl, outputPath);
+      await this.saveImageFromDataOrUrl(imageUrl, outputPath, signal);
 
       const promptTokens = Number(data?.usage?.prompt_tokens || 0);
       const completionTokens = Number(data?.usage?.completion_tokens || 0);
@@ -680,15 +681,11 @@ export class MangaColorizeService {
           isEstimated: false
         }
       };
-    } catch (err) {
-      if ((err as Error)?.name === 'AbortError') {
-        throw new Error('Renklendirme kullanıcı tarafından iptal edildi.');
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new Error('OpenRouter geçersiz bir görsel yanıtı döndürdü. Modeli kontrol edip tekrar deneyin.', { cause: error });
       }
-      throw err;
-    } finally {
-      if (this.activeAbortController === controller) {
-        this.activeAbortController = null;
-      }
+      throw error;
     }
   }
 
@@ -740,14 +737,10 @@ export class MangaColorizeService {
   private async colorizeViaOpenAI(
     req: MangaColorizeRequest,
     prompt: string,
-    outputPath: string
+    outputPath: string,
+    signal: AbortSignal,
+    apiKey: string
   ): Promise<MangaColorizeResult> {
-    const apiKey = this.validateAsciiKey(
-      ConfigService.get('gptToken'),
-      'OpenAI API anahtarı',
-      'sk-...'
-    );
-
     const formData = new FormData();
     formData.append('model', 'gpt-image-1');
     formData.append('prompt', prompt);
@@ -803,13 +796,10 @@ export class MangaColorizeService {
       progress: 40
     });
 
-    const controller = new AbortController();
-    this.activeAbortController = controller;
-
     try {
       const response = await fetch('https://api.openai.com/v1/images/edits', {
         method: 'POST',
-        signal: controller.signal,
+        signal,
         headers: {
           Authorization: `Bearer ${apiKey}`
         },
@@ -840,7 +830,7 @@ export class MangaColorizeService {
       if (first?.b64_json) {
         fs.writeFileSync(outputPath, Buffer.from(first.b64_json, 'base64'));
       } else if (first?.url) {
-        await this.saveImageFromDataOrUrl(first.url, outputPath);
+        await this.saveImageFromDataOrUrl(first.url, outputPath, signal);
       } else {
         throw new Error('OpenAI görüntü yanıtı boş döndü.');
       }
@@ -873,26 +863,23 @@ export class MangaColorizeService {
           isEstimated: true
         }
       };
-    } catch (err) {
-      if ((err as Error)?.name === 'AbortError') {
-        throw new Error('Renklendirme kullanıcı tarafından iptal edildi.');
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new Error('OpenAI geçersiz bir görsel yanıtı döndürdü. Modeli kontrol edip tekrar deneyin.', { cause: error });
       }
-      throw err;
-    } finally {
-      if (this.activeAbortController === controller) {
-        this.activeAbortController = null;
-      }
+      throw error;
     }
   }
 
   private async colorizeViaLocal(
     req: MangaColorizeRequest,
     prompt: string,
-    outputPath: string
+    outputPath: string,
+    signal: AbortSignal
   ): Promise<MangaColorizeResult> {
     const scriptPath = (req.localScriptPath || ConfigService.get('mangaLocalScriptPath') || '').trim();
     if (scriptPath) {
-      return this.colorizeViaLocalPythonScript(req, scriptPath, prompt, outputPath);
+      return this.colorizeViaLocalPythonScript(req, scriptPath, prompt, outputPath, signal);
     }
 
     const endpoint = (
@@ -912,9 +899,6 @@ export class MangaColorizeService {
       label: `Lokal sunucu (${endpoint}) ile renklendiriliyor...`,
       progress: 40
     });
-
-    const controller = new AbortController();
-    this.activeAbortController = controller;
 
     try {
       // Support both Automatic1111 /sdapi/v1/img2img and custom /colorize endpoints
@@ -939,7 +923,7 @@ export class MangaColorizeService {
 
       const response = await fetch(targetUrl, {
         method: 'POST',
-        signal: controller.signal,
+        signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
@@ -955,8 +939,8 @@ export class MangaColorizeService {
         output?: string;
       };
 
-      const rawImg = data.image || data.images?.[0] || data.output;
-      if (!rawImg) {
+      const rawImg = data?.image || data?.images?.[0] || data?.output;
+      if (typeof rawImg !== 'string' || !rawImg) {
         throw new Error('Lokal sunucu yanıtında görsel verisi ("image" veya "images[0]") bulunamadı.');
       }
 
@@ -964,7 +948,7 @@ export class MangaColorizeService {
         rawImg.startsWith('data:') || rawImg.startsWith('http')
           ? rawImg
           : `data:image/png;base64,${rawImg}`,
-        outputPath
+        outputPath, signal
       );
 
       this.emitProgress({
@@ -980,17 +964,11 @@ export class MangaColorizeService {
         modelUsed: targetUrl,
         usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: 0 }
       };
-    } catch (err) {
-      if ((err as Error)?.name === 'AbortError') {
-        throw new Error('Renklendirme kullanıcı tarafından iptal edildi.');
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new Error('Lokal sunucu geçersiz bir görsel yanıtı döndürdü. Sunucu ayarlarını kontrol edin.', { cause: error });
       }
-      throw new Error(
-        `Lokal renklendirme başarısız: ${(err as Error)?.message || 'Sunucuya erişilemedi'}`
-      );
-    } finally {
-      if (this.activeAbortController === controller) {
-        this.activeAbortController = null;
-      }
+      throw error;
     }
   }
 
@@ -998,7 +976,8 @@ export class MangaColorizeService {
     req: MangaColorizeRequest,
     scriptPath: string,
     prompt: string,
-    outputPath: string
+    outputPath: string,
+    signal: AbortSignal
   ): Promise<MangaColorizeResult> {
     if (!fs.existsSync(scriptPath)) {
       return Promise.reject(new Error(`Lokal Python scripti bulunamadı: ${scriptPath}`));
@@ -1024,8 +1003,7 @@ export class MangaColorizeService {
         prompt
       ];
 
-      const child = spawn('python', args, { windowsHide: true });
-      this.activeChildProcess = child;
+      const child = spawn('python', args, { windowsHide: true, signal });
 
       let stderr = '';
       child.stderr.on('data', (chunk: Buffer) => {
@@ -1033,12 +1011,18 @@ export class MangaColorizeService {
       });
 
       child.on('error', (err) => {
-        if (this.activeChildProcess === child) this.activeChildProcess = null;
-        reject(new Error(`Python çalıştırılamadı: ${err.message}`));
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
+        reject(new Error('Python çalıştırılamadı. Ayarlar > Sistem ve Kurulum bölümünden Python kurulumunu kontrol edin.', { cause: err }));
       });
 
       child.on('close', (code) => {
-        if (this.activeChildProcess === child) this.activeChildProcess = null;
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
         if (code !== 0) {
           reject(
             new Error(
@@ -1069,7 +1053,8 @@ export class MangaColorizeService {
     });
   }
 
-  private async saveImageFromDataOrUrl(imageSource: string, outputPath: string): Promise<void> {
+  private async saveImageFromDataOrUrl(imageSource: string, outputPath: string, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
     if (imageSource.startsWith('data:')) {
       const commaIdx = imageSource.indexOf(',');
       if (commaIdx === -1) {
@@ -1081,11 +1066,12 @@ export class MangaColorizeService {
     }
 
     if (imageSource.startsWith('http://') || imageSource.startsWith('https://')) {
-      const res = await fetch(imageSource);
+      const res = await fetch(imageSource, { signal });
       if (!res.ok) {
         throw new Error(`Üretilen görsel indirilemedi (HTTP ${res.status}).`);
       }
       const arrayBuf = await res.arrayBuffer();
+      signal.throwIfAborted();
       fs.writeFileSync(outputPath, Buffer.from(arrayBuf));
       return;
     }

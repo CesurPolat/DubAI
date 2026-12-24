@@ -3,11 +3,33 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PDFDocument } from 'pdf-lib';
 import { ConfigService } from '../../services/config.service';
+import { writeTextAtomically } from '../atomic-file';
 import { IMAGE_EXTENSIONS, MIME_BY_EXT } from './manga.types';
 import type { MangaColorizeRequest, MangaExportPageItem, SelectedMangaImage } from './manga.types';
 
 function naturalSort(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function isMangaWorkspace(workspace: unknown): boolean {
+  const chapters = (workspace as { chapters?: unknown } | null)?.chapters;
+  return Array.isArray(chapters) && chapters.every((chapter) =>
+    typeof chapter?.id === 'string' && typeof chapter.name === 'string' &&
+    (chapter.pages == null || (Array.isArray(chapter.pages) && chapter.pages.every((page: { id?: unknown } | null) =>
+      typeof page?.id === 'string'
+    ))) &&
+    (chapter.characters == null || (Array.isArray(chapter.characters) && chapter.characters.every((character: { name?: unknown } | null) =>
+      typeof character?.name === 'string'
+    )))
+  );
+}
+
+export function requireMangaPageImage(filePath: string, fileName?: string): void {
+  if (!filePath || !fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
+    const page = fileName || (filePath && path.basename(filePath));
+    throw new Error(`${page ? `"${page}" manga sayfası` : 'Kaynak manga sayfası'} diskte bulunamadı. Görseli yeniden içe aktarın.`);
+  }
+  fs.accessSync(filePath, fs.constants.R_OK);
 }
 
 export class MangaIoService {
@@ -144,26 +166,36 @@ export class MangaIoService {
 
   public saveState(json: string): boolean {
     try {
-      fs.writeFileSync(this.getStateFilePath(), json, 'utf-8');
+      if (!isMangaWorkspace(JSON.parse(json))) return false;
+      writeTextAtomically(this.getStateFilePath(), json);
       return true;
-    } catch {
+    } catch (error) {
+      console.error('[Manga] Could not save workspace', error);
       return false;
     }
   }
 
   public loadState(): string | null {
+    const p = this.getStateFilePath();
     try {
-      const p = this.getStateFilePath();
-      if (!fs.existsSync(p)) return null;
-      return fs.readFileSync(p, 'utf-8');
-    } catch {
-      return null;
+      const raw = fs.readFileSync(p, 'utf-8');
+      const workspace = JSON.parse(raw);
+      if (!isMangaWorkspace(workspace)) throw new SyntaxError('Invalid manga workspace');
+      return raw;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      if (error instanceof SyntaxError) {
+        console.warn('[Manga] Ignoring damaged workspace file', p, error.message);
+        return null;
+      }
+      throw error;
     }
   }
 
   public async openFolder(chapterId?: string): Promise<boolean> {
     const target = chapterId ? this.getChapterColorizedDir(chapterId) : this.getMangaRootDir();
-    await shell.openPath(target);
+    const error = await shell.openPath(target);
+    if (error) throw new Error('Manga klasörü açılamadı. Klasör yolunu ve erişim izinlerini kontrol edin.');
     return true;
   }
 
@@ -172,6 +204,7 @@ export class MangaIoService {
     defaultName?: string
   ): Promise<string | null> {
     if (!pages || pages.length === 0) return null;
+    for (const page of pages) requireMangaPageImage(page.sourcePath, page.fileName);
 
     if (pages.length === 1) {
       const item = pages[0];
@@ -200,7 +233,6 @@ export class MangaIoService {
     }
 
     pages.forEach((p, idx) => {
-      if (!fs.existsSync(p.sourcePath)) return;
       const ext = path.extname(p.sourcePath) || '.png';
       const base = path.basename(p.fileName, path.extname(p.fileName));
       const num = String(idx + 1).padStart(3, '0');
@@ -217,6 +249,7 @@ export class MangaIoService {
     defaultName?: string
   ): Promise<string | null> {
     if (!pages || pages.length === 0) return null;
+    for (const page of pages) requireMangaPageImage(page.sourcePath, page.fileName);
 
     const cleanName = (defaultName || 'manga-colorized')
       .replace(/[<>:"/\\|?*]+/g, '_')
@@ -233,7 +266,6 @@ export class MangaIoService {
     let addedCount = 0;
 
     for (const item of pages) {
-      if (!item.sourcePath || !fs.existsSync(item.sourcePath)) continue;
       const bytes = fs.readFileSync(item.sourcePath);
       if (bytes.length < 8) continue;
 

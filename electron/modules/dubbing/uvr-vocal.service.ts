@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigService, type StudioUvrSettings, type UvrKaraokeModel, type UvrKaraokePassMode } from '../../services/config.service';
 import type { DubbingContext } from './dubbing-context';
+import { requireSourceMedia } from './source-media';
 import {
   BROWSER_FRIENDLY_AUDIO,
   BROWSER_FRIENDLY_VIDEO,
@@ -231,9 +232,7 @@ export class UvrVocalService {
   }
 
   public async inspectMedia(filePath: string): Promise<MediaProbeResult> {
-    if (!filePath || !fs.existsSync(filePath)) {
-      throw new Error('Medya dosyası diskte bulunamadı.');
-    }
+    requireSourceMedia(filePath);
 
     const stat = fs.statSync(filePath);
     let stdout = '';
@@ -384,6 +383,7 @@ export class UvrVocalService {
   }
 
   public async extractSubtitleTrack(filePath: string, streamIndex: number): Promise<SubtitleSegmentDTO[]> {
+    requireSourceMedia(filePath);
     this.ctx.emitProgress('subtitle', 'MKV gömülü altyazı çıkarılıyor...', 35);
     const { stdout } = await execFilePromise(
       'ffmpeg',
@@ -430,9 +430,7 @@ export class UvrVocalService {
   }
 
   public async separateVocals(req: SeparateVocalsRequest): Promise<SeparateVocalsResult> {
-    if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
-      throw new Error('UVR için kaynak medya dosyası bulunamadı.');
-    }
+    requireSourceMedia(req.sourceFilePath);
 
     const uvrModel = (ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx').trim();
     const uvrSettings = ConfigService.getStudioSettings().uvr;
@@ -749,11 +747,13 @@ if out_vocal is not None and req.get('outVocal'):
               signal
             );
           } catch {
+            signal.throwIfAborted();
             fs.copyFileSync(generatedVocalPath, finalVocalPath);
           }
         }
       }
 
+      signal.throwIfAborted();
       const savedVocalPath =
         fs.existsSync(finalVocalPath) && fs.statSync(finalVocalPath).size > 0
           ? finalVocalPath
@@ -822,11 +822,8 @@ if out_vocal is not None and req.get('outVocal'):
     const vocalCandidate =
       (req.vocalPath && fs.existsSync(req.vocalPath) ? req.vocalPath : null) ||
       (cachedVocal && fs.existsSync(cachedVocal) ? cachedVocal : null);
-    const audioPath =
-      vocalCandidate || (req.sourceFilePath && fs.existsSync(req.sourceFilePath) ? req.sourceFilePath : null);
-    if (!audioPath) {
-      return { snappedCount: 0, savedSilenceSec: 0, usedVocalTrack: false, updates: [] };
-    }
+    const audioPath = vocalCandidate || req.sourceFilePath;
+    requireSourceMedia(audioPath);
 
     let totalDuration = segments.reduce((acc, s) => Math.max(acc, s.end), 0);
     const probedDur = await this.ctx.probeAudioDuration(audioPath).catch(() => 0);
@@ -1127,6 +1124,10 @@ if out_vocal is not None and req.get('outVocal'):
   ): Promise<boolean> {
     const execPy = (pyCmd: string) =>
       new Promise<boolean>((resolve) => {
+        if (signal?.aborted) {
+          resolve(false);
+          return;
+        }
         const child = spawn(pyCmd, ['-c', code], {
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true
@@ -1147,6 +1148,7 @@ if out_vocal is not None and req.get('outVocal'):
           if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
           resolve(exitCode === 0);
         });
+        child.stdin.on('error', () => resolve(false));
         try {
           child.stdin.write(JSON.stringify(payload));
           child.stdin.end();

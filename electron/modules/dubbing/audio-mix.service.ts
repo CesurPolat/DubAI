@@ -7,6 +7,8 @@ import { ConfigService, type StudioSettings } from '../../services/config.servic
 import { resolveTtsPricePerMChars } from '../../services/usage-ledger.service';
 import type { TtsOptions, TtsReferenceEntry, TtsSynthesisResult, TtsWordTiming } from '../ai/ai.types';
 import { readTtsWordTimings, writeTtsWordTimings } from '../ai/tts-client.service';
+import { requireSourceMedia } from './source-media';
+import { writeTextAtomically } from '../atomic-file';
 import type { DubbingContext } from './dubbing-context';
 import type { OverlapSeparationService } from './overlap-separation.service';
 import { deriveSceneEmotionFlow, resolveVoiceIdentityKey } from './scene-emotion.service';
@@ -465,21 +467,23 @@ export function readDubCheckpoint(checkpointPath: string): DubCheckpoint {
     if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return {};
     return Object.fromEntries(Object.entries(entries).filter(([, entry]) =>
       entry && typeof entry.inputFingerprint === 'string' && typeof entry.filePath === 'string' &&
-      Number.isFinite(entry.rawDurationSec) && entry.rawDurationSec > 0
+      Number.isFinite(entry.rawDurationSec) && entry.rawDurationSec > 0 &&
+      (entry.segmentIds === undefined || isSegmentIdArray(entry.segmentIds)) &&
+      (entry.wordTimings === undefined || (Array.isArray(entry.wordTimings) && entry.wordTimings.every(
+        (word: TtsWordTiming) => word && typeof word.word === 'string' && Number.isFinite(word.start) && Number.isFinite(word.end)
+      )))
     ));
   } catch {
     return {};
   }
 }
 
+function isSegmentIdArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === 'string');
+}
+
 export function writeDubCheckpoint(checkpointPath: string, entries: DubCheckpoint): void {
-  const temporaryPath = checkpointPath + '.' + crypto.randomUUID() + '.tmp';
-  try {
-    fs.writeFileSync(temporaryPath, JSON.stringify(entries), 'utf-8');
-    fs.renameSync(temporaryPath, checkpointPath);
-  } finally {
-    fs.rmSync(temporaryPath, { force: true });
-  }
+  writeTextAtomically(checkpointPath, JSON.stringify(entries));
 }
 
 export function clearDubCheckpoint(checkpointPath: string): void {
@@ -912,6 +916,7 @@ export class AudioMixService {
   }
 
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
+    if (req.sourceFilePath !== undefined) requireSourceMedia(req.sourceFilePath);
     const timeline = [...req.segments].sort((a, b) => a.start - b.start || a.end - b.end);
     const sceneEmotionMap = deriveSceneEmotionFlow(timeline.map((seg) => ({ ...seg, text: seg.translatedText })));
     const rawTargets = timeline.filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText));
@@ -1337,6 +1342,7 @@ export class AudioMixService {
   }
 
   private async preparePartialDubPlan(req: PartialDubRequest, signal: AbortSignal, reportProgress = false) {
+    if (req.sourceFilePath !== undefined) requireSourceMedia(req.sourceFilePath);
     const workDir = this.ctx.getProjectSubDir(req.projectId, 'dubs');
     const sceneEmotionMap = deriveSceneEmotionFlow(req.segments.map((seg) => ({ ...seg, text: seg.translatedText })));
     const styleFor = (seg: DubSegment) => sceneEmotionMap.get(seg.id)?.effectiveStyle ?? seg.speakingStyle?.trim() ?? '';
@@ -2160,8 +2166,10 @@ export class AudioMixService {
       const groups = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
       if (!Array.isArray(groups)) return [];
       return groups.filter((group): group is DubMixGroup =>
-        group && typeof group.groupId === 'string' && Array.isArray(group.segmentIds) &&
-        group.segmentIds.length > 0 && group.segmentIds.every((id: unknown) => typeof id === 'string') &&
+        group && typeof group.groupId === 'string' && isSegmentIdArray(group.segmentIds) &&
+        group.segmentIds.length > 0 &&
+        (group.sourceSegmentIds === undefined || isSegmentIdArray(group.sourceSegmentIds)) &&
+        (group.lastGoodClip?.segmentIds === undefined || isSegmentIdArray(group.lastGoodClip.segmentIds)) &&
         Number.isFinite(group.playStart) && group.playStart >= 0 &&
         Number.isFinite(group.playEnd) && group.playEnd > group.playStart
       );
@@ -2196,7 +2204,7 @@ export class AudioMixService {
       reviewReason: clip.fit?.reviewReason,
       lastGoodClip: clip.lastGoodClip
     }));
-    fs.writeFileSync(`${trackPath}.mix-manifest.json`, JSON.stringify([...retainedGroups, ...groups]), 'utf-8');
+    writeTextAtomically(`${trackPath}.mix-manifest.json`, JSON.stringify([...retainedGroups, ...groups]));
   }
 
   private async prepareMixClips<T extends MixClip & {
@@ -2871,9 +2879,7 @@ export class AudioMixService {
   }
 
   async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {
-    if (!req.sourceFilePath || !fs.existsSync(req.sourceFilePath)) {
-      throw new Error('Kaynak video dosyası bulunamadı.');
-    }
+    requireSourceMedia(req.sourceFilePath);
     if (req.mixMode === 'instrumental') {
       if (!req.instrumentalPath || !fs.existsSync(req.instrumentalPath)) {
         throw new Error('Arka plan müziği dışa aktarımı için önce UVR adımını çalıştırmalısınız.');

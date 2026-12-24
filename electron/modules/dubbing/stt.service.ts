@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { createInterface, type Interface } from 'node:readline';
 import { stripInlineAudioTags } from '../../../shared/inline-audio-tags';
+import { requireSourceMedia } from './source-media';
 import { ASR_VERIFICATION_MODES, DEFAULT_STT_SETTINGS, STT_ENGINES, STT_MODELS } from '../../../shared/studio-presets';
 import { ConfigService } from '../../services/config.service';
 import { usageLedger } from '../../services/usage-ledger.service';
@@ -398,6 +399,7 @@ export class SttService {
     onProgress?: (progress: number) => void;
   }): Promise<TranscribeMediaResult> {
     signal?.throwIfAborted();
+    requireSourceMedia(mediaPath);
     const openRouterKey = engine === 'openrouter' ? getOpenRouterSttKey() : undefined;
     const workDir = await fs.mkdtemp(path.join(tmpdir(), 'dubai-stt-'));
     const worker = engine === 'faster-whisper' ? new PersistentSttWorker(model, workDir) : undefined;

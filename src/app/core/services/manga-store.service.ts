@@ -1,3 +1,4 @@
+import { formatUserFacingError } from '../../../../shared/error-format';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { ElectronBridgeService } from './electron-bridge.service';
 import {
@@ -200,12 +201,24 @@ export class MangaStoreService {
     void this.refreshCredits();
   }
 
+  private reportError(error: unknown, fallback: string): void {
+    const { message, isAbort } = formatUserFacingError(error, fallback);
+    if (isAbort) {
+      this.errorMessage.set('');
+      this.showInfo(message);
+    } else {
+      this.errorMessage.set(message);
+    }
+  }
+
   async refreshCredits(): Promise<void> {
     if (this.isLoadingCredits()) return;
     this.isLoadingCredits.set(true);
     try {
       const res = await this.bridge.mangaGetOpenRouterCredits();
       this.credits.set(res);
+    } catch (error) {
+      this.reportError(error, 'OpenRouter bakiyesi sorgulanamadı.');
     } finally {
       this.isLoadingCredits.set(false);
     }
@@ -310,8 +323,8 @@ export class MangaStoreService {
             : hydrated[0].id;
         this.activeChapterId.set(targetId);
       }
-    } catch {
-      // Ignore corrupt persisted state
+    } catch (error) {
+      this.reportError(error, 'Manga çalışma alanı yüklenemedi.');
     }
   }
 
@@ -322,7 +335,9 @@ export class MangaStoreService {
         chapters: this.chapters(),
         activeChapterId: this.activeChapterId()
       });
-      void this.bridge.mangaSaveState(payload);
+      void this.bridge.mangaSaveState(payload).then((saved) => {
+        if (!saved) this.reportError(undefined, 'Manga çalışma alanı kaydedilemedi. Disk alanını ve klasör izinlerini kontrol edin.');
+      }).catch((error) => this.reportError(error, 'Manga çalışma alanı kaydedilemedi.'));
     }, 450);
   }
 
@@ -398,7 +413,10 @@ export class MangaStoreService {
 
   // Page Import & Management
   async importImagesDialog(): Promise<void> {
-    const selected = await this.bridge.mangaSelectImages();
+    const selected = await this.bridge.mangaSelectImages().catch((error) => {
+      this.reportError(error, 'Manga görselleri seçilemedi.');
+      return [];
+    });
     if (!selected.length) return;
     const pdfs = selected.filter((f) => f.ext === 'pdf' || PDF_EXT_REGEX.test(f.name));
     const images = selected.filter((f) => f.ext !== 'pdf' && !PDF_EXT_REGEX.test(f.name));
@@ -411,13 +429,19 @@ export class MangaStoreService {
   }
 
   async importPdfDialog(): Promise<void> {
-    const selected = await this.bridge.mangaSelectPdf();
+    const selected = await this.bridge.mangaSelectPdf().catch((error) => {
+      this.reportError(error, 'PDF seçilemedi.');
+      return null;
+    });
     if (!selected) return;
     await this.importPdfFromPath(selected.path, selected.name);
   }
 
   async importFolderDialog(): Promise<void> {
-    const selected = await this.bridge.mangaSelectFolder();
+    const selected = await this.bridge.mangaSelectFolder().catch((error) => {
+      this.reportError(error, 'Manga klasörü açılamadı.');
+      return [];
+    });
     if (selected.length > 0) {
       this.addSelectedImages(selected);
       this.showInfo(`${selected.length} manga sayfası klasörden eklendi.`);
@@ -476,9 +500,7 @@ export class MangaStoreService {
       await this.extractPdfBytes(bytes, fileName);
     } catch (err) {
       this.pdfImportStatus.set('');
-      this.errorMessage.set(
-        `PDF içe aktarma hatası: ${err instanceof Error ? err.message : 'Bilinmeyen hata'}`
-      );
+      this.reportError(err, 'PDF içe aktarma hatası.');
     }
   }
 
@@ -558,9 +580,7 @@ export class MangaStoreService {
       this.appendPages(extractedPages);
       this.showInfo(`"${pdfFileName}" içinden ${extractedPages.length} sayfa başarıyla eklendi.`);
     } catch (err) {
-      this.errorMessage.set(
-        `PDF işleme hatası: ${err instanceof Error ? err.message : 'PDF açılamadı'}`
-      );
+      this.reportError(err, 'PDF işleme hatası.');
     } finally {
       this.pdfImportStatus.set('');
     }
@@ -930,7 +950,10 @@ export class MangaStoreService {
   }
 
   async pickCustomPromptReference(): Promise<void> {
-    const selected = await this.bridge.mangaSelectReferenceImage();
+    const selected = await this.bridge.mangaSelectReferenceImage().catch((error) => {
+      this.reportError(error, 'Referans görsel seçilemedi.');
+      return null;
+    });
     if (!selected) return;
     this.updateSettings({
       customPromptRefPath: selected.path,
@@ -1010,7 +1033,10 @@ export class MangaStoreService {
   }
 
   async pickCharacterReference(charId: string): Promise<void> {
-    const selected = await this.bridge.mangaSelectReferenceImage();
+    const selected = await this.bridge.mangaSelectReferenceImage().catch((error) => {
+      this.reportError(error, 'Referans görsel seçilemedi.');
+      return null;
+    });
     if (!selected) return;
     this.updateCharacter(charId, {
       referenceImagePath: selected.path,
@@ -1026,7 +1052,10 @@ export class MangaStoreService {
   }
 
   async pickLocalScript(): Promise<void> {
-    const scriptPath = await this.bridge.mangaSelectLocalScript();
+    const scriptPath = await this.bridge.mangaSelectLocalScript().catch((error) => {
+      this.reportError(error, 'Python scripti seçilemedi.');
+      return null;
+    });
     if (scriptPath) {
       this.updateSettings({ localScriptPath: scriptPath });
     }
@@ -1041,6 +1070,8 @@ export class MangaStoreService {
         settings.localScriptPath
       );
       this.localCheckResult.set(res);
+    } catch (error) {
+      this.reportError(error, 'Lokal renklendirme sunucusu denetlenemedi.');
     } finally {
       this.isCheckingLocal.set(false);
     }
@@ -1087,16 +1118,12 @@ export class MangaStoreService {
   async cancelBatch(): Promise<void> {
     this.cancelRequested = true;
     this.pauseRequested = false;
-    await this.bridge.mangaCancelColorize();
-    this.batchState.set({
-      running: false,
-      paused: false,
-      currentIndex: 0,
-      total: 0,
-      currentPageName: '',
-      label: '',
-      progress: 0
-    });
+    try {
+      await this.bridge.mangaCancelColorize();
+      this.showInfo('Renklendirme iptal edildi.');
+    } catch (error) {
+      this.reportError(error, 'Renklendirme iptal edilemedi.');
+    }
   }
 
   private async waitWhilePaused(): Promise<void> {
@@ -1309,7 +1336,16 @@ export class MangaStoreService {
           }
           completedCount++;
         } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Renklendirme başarısız oldu.';
+          const { message: msg, isAbort } = formatUserFacingError(err, 'Renklendirme başarısız oldu.');
+          if (isAbort) {
+            this.cancelRequested = true;
+            this.setPageState(pageId, {
+              status: page.status === 'processing' ? 'pending' : page.status,
+              errorMessage: page.errorMessage
+            });
+            this.reportError(err, msg);
+            break;
+          }
           this.setPageState(pageId, {
             status: 'error',
             errorMessage: msg
@@ -1326,6 +1362,8 @@ export class MangaStoreService {
             : `${completedCount}/${total} sayfa başarıyla renklendirildi.`
         );
       }
+    } catch (error) {
+      this.reportError(error, 'Renklendirme kuyruğu tamamlanamadı.');
     } finally {
       this.batchState.set({
         running: false,
@@ -1370,7 +1408,7 @@ export class MangaStoreService {
         this.showInfo(`Sayfa kaydedildi: ${saved}`);
       }
     } catch (err) {
-      this.errorMessage.set(err instanceof Error ? err.message : 'Dışa aktarma başarısız.');
+      this.reportError(err, 'Dışa aktarma başarısız.');
     }
   }
 
@@ -1391,7 +1429,7 @@ export class MangaStoreService {
         this.showInfo(`${ready.length} renkli sayfa dışa aktarıldı.`);
       }
     } catch (err) {
-      this.errorMessage.set(err instanceof Error ? err.message : 'Toplu dışa aktarma başarısız.');
+      this.reportError(err, 'Toplu dışa aktarma başarısız.');
     }
   }
 
@@ -1420,11 +1458,15 @@ export class MangaStoreService {
         this.showInfo(`PDF başarıyla kaydedildi (${items.length} sayfa): ${saved}`);
       }
     } catch (err) {
-      this.errorMessage.set(err instanceof Error ? err.message : 'PDF dışa aktarma başarısız.');
+      this.reportError(err, 'PDF dışa aktarma başarısız.');
     }
   }
 
   async openOutputFolder(): Promise<void> {
-    await this.bridge.mangaOpenFolder(this.activeChapterId());
+    try {
+      await this.bridge.mangaOpenFolder(this.activeChapterId());
+    } catch (error) {
+      this.reportError(error, 'Manga klasörü açılamadı.');
+    }
   }
 }

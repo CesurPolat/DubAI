@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigService } from '../../services/config.service';
 import { estimateLlmCostUsd, usageLedger } from '../../services/usage-ledger.service';
+import { writeTextAtomically } from '../atomic-file';
 import type { SeriesRegistry } from './series-registry';
 import { EPUB_PDF_EXTRACT_PY } from './series-brain.types';
 import { dotCosine, makeId, tokenizeText } from './series-brain.utils';
@@ -13,6 +14,20 @@ import type {
   SeriesRagChunk,
   SeriesRagHit
 } from './series-brain.types';
+
+const damagedIndexMessage = 'LN indeksi okunamadı. İndeksi yedekten geri yükleyin veya belgeleri yeni bir seriye yeniden ekleyin.';
+
+function isEmbedding(value: unknown): value is number[] {
+  return Array.isArray(value) && value.length > 0 && value.every(Number.isFinite);
+}
+
+function isRagChunk(chunk: SeriesRagChunk | null): chunk is SeriesRagChunk {
+  return Boolean(chunk && typeof chunk.id === 'string' && typeof chunk.docId === 'string' &&
+    typeof chunk.docTitle === 'string' && typeof chunk.text === 'string' && chunk.text.trim() &&
+    Number.isInteger(chunk.chunkIndex) && (chunk.volumeTag === undefined || typeof chunk.volumeTag === 'string') &&
+    (chunk.embedding === undefined || (Array.isArray(chunk.embedding) &&
+      (chunk.embedding.length === 0 || isEmbedding(chunk.embedding)))));
+}
 
 export class LnRagService {
   constructor(
@@ -32,27 +47,39 @@ export class LnRagService {
     }
   }
 
-  loadRagChunks(seriesId: string): SeriesRagChunk[] {
+  loadRagChunks(seriesId: string, requireHealthyIndex = false): SeriesRagChunk[] {
     const p = this.getRagIndexPath(seriesId);
-    if (!fs.existsSync(p)) return [];
     try {
       const parsed = JSON.parse(fs.readFileSync(p, 'utf-8')) as { chunks?: SeriesRagChunk[] };
-      return Array.isArray(parsed?.chunks) ? parsed.chunks : [];
-    } catch {
+      if (!Array.isArray(parsed?.chunks)) throw new SyntaxError('Expected LN chunks');
+      const chunks = parsed.chunks.filter(isRagChunk);
+      if (chunks.length !== parsed.chunks.length) {
+        if (requireHealthyIndex) throw new SyntaxError('Invalid LN chunks');
+        console.warn('[SeriesBrain] Skipped damaged LN chunks', p);
+      }
+      return chunks;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      if (requireHealthyIndex) throw new Error(damagedIndexMessage, { cause: error });
+      console.warn('[SeriesBrain] Could not read LN index', p, error);
       return [];
     }
   }
 
   private saveRagChunks(seriesId: string, chunks: SeriesRagChunk[]): void {
     const p = this.getRagIndexPath(seriesId);
-    fs.writeFileSync(p, JSON.stringify({ version: 1, updatedAt: Date.now(), chunks }), 'utf-8');
+    writeTextAtomically(p, JSON.stringify({ version: 1, updatedAt: Date.now(), chunks }));
   }
 
   private async extractDocumentText(filePath: string): Promise<string> {
     const ext = path.extname(filePath).toLowerCase();
+    if (!fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`"${path.basename(filePath)}" bulunamadı. Belgeyi yeniden seçin.`);
+    }
     if (ext === '.txt' || ext === '.md') {
       return fs.readFileSync(filePath, 'utf-8');
     }
+    if (ext !== '.epub' && ext !== '.pdf') throw new Error('EPUB, PDF, TXT veya Markdown belgesi seçin.');
 
     const scriptPath = path.join(this.registry.getRootDir(), 'extract_ln_doc.py');
     fs.writeFileSync(scriptPath, EPUB_PDF_EXTRACT_PY, 'utf-8');
@@ -62,7 +89,8 @@ export class LnRagService {
       new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => {
         const child = spawn(cmd, [scriptPath], {
           stdio: ['pipe', 'pipe', 'pipe'],
-          windowsHide: true
+          windowsHide: true,
+          timeout: 120_000
         });
         let stdout = '';
         let stderr = '';
@@ -72,6 +100,7 @@ export class LnRagService {
         child.on('close', (code) =>
           resolve({ ok: code === 0 && stdout.trim().length > 0, stdout, stderr })
         );
+        child.stdin.on('error', (err) => { stderr += `\n${err.message}`; });
         child.stdin.write(payload);
         child.stdin.end();
       });
@@ -79,7 +108,8 @@ export class LnRagService {
     let res = await runPy('py');
     if (!res.ok) res = await runPy('python');
     if (!res.ok) {
-      throw new Error(`Belge okunamadı (${ext}): ${res.stderr.slice(-300)}`);
+      console.warn('[SeriesBrain] Document extraction failed', filePath, res.stderr.slice(-300));
+      throw new Error(`"${path.basename(filePath)}" okunamadı. Belgenin açılabildiğini ve Ayarlar > Sistem ve Kurulum bölümünde Python’un hazır olduğunu kontrol edin.`);
     }
     const startMarker = '__DUBAI_JSON_START__';
     const endMarker = '__DUBAI_JSON_END__';
@@ -94,8 +124,12 @@ export class LnRagService {
         jsonPayload = res.stdout.slice(braceIdx).trim();
       }
     }
-    const parsed = JSON.parse(jsonPayload) as { text?: string };
-    return parsed?.text || '';
+    try {
+      const parsed = JSON.parse(jsonPayload) as { text?: string };
+      return typeof parsed?.text === 'string' ? parsed.text : '';
+    } catch (error) {
+      throw new Error('Belgeden okunabilir metin çıkarılamadı. Belgeyi yeniden kaydedin veya TXT olarak içe aktarın.', { cause: error });
+    }
   }
 
   private chunkDocumentText(
@@ -163,8 +197,7 @@ export class LnRagService {
     volumeTag?: string,
     providedPath?: string
   ): Promise<SeriesProfile | null> {
-    const series = this.registry.getSeries(seriesId);
-    if (!series) throw new Error('Seri bulunamadı.');
+    if (!this.registry.getSeries(seriesId)) throw new Error('Seri profili bulunamadı veya okunamadı.');
 
     let filePath = providedPath;
     if (!filePath) {
@@ -190,8 +223,11 @@ export class LnRagService {
 
     const docId = makeId('doc');
     const newChunks = this.chunkDocumentText(text, docId, title, cleanVol);
-    const existingChunks = this.loadRagChunks(seriesId);
-    this.saveRagChunks(seriesId, [...existingChunks, ...newChunks]);
+    if (newChunks.length === 0) throw new Error(`"${fileName}" indekslemek için çok kısa. En az 40 karakter içeren bir belge seçin.`);
+    const series = this.registry.getSeries(seriesId);
+    if (!series) throw new Error('Seri profili bulunamadı veya okunamadı.');
+    const existingChunks = this.loadRagChunks(seriesId, true);
+    if (!existingChunks.length && series.documents.some((doc) => doc.chunkCount > 0)) throw new Error(damagedIndexMessage);
 
     const docMeta: SeriesDocumentMeta = {
       id: docId,
@@ -205,8 +241,14 @@ export class LnRagService {
       addedAt: Date.now()
     };
 
-    series.documents = [...(series.documents || []), docMeta];
-    const saved = this.registry.saveSeries(series);
+    this.saveRagChunks(seriesId, [...existingChunks, ...newChunks]);
+    let saved: SeriesProfile;
+    try {
+      saved = this.registry.saveSeries({ ...series, documents: [...series.documents, docMeta] });
+    } catch (error) {
+      this.saveRagChunks(seriesId, existingChunks);
+      throw error;
+    }
     this.emitProgress(
       'series',
       `"${fileName}" indekslendi (${newChunks.length} parça hazır).`,
@@ -217,11 +259,18 @@ export class LnRagService {
 
   deleteDocument(seriesId: string, docId: string): SeriesProfile | null {
     const series = this.registry.getSeries(seriesId);
-    if (!series) return null;
+    if (!series) throw new Error('Seri profili bulunamadı veya okunamadı.');
+    const chunks = this.loadRagChunks(seriesId, true);
+    if (!chunks.length && series.documents.some((doc) => doc.chunkCount > 0 && doc.id !== docId)) throw new Error(damagedIndexMessage);
     series.documents = (series.documents || []).filter((d) => d.id !== docId);
-    const remaining = this.loadRagChunks(seriesId).filter((c) => c.docId !== docId);
+    const remaining = chunks.filter((c) => c.docId !== docId);
     this.saveRagChunks(seriesId, remaining);
-    return this.registry.saveSeries(series);
+    try {
+      return this.registry.saveSeries(series);
+    } catch (error) {
+      this.saveRagChunks(seriesId, chunks);
+      throw error;
+    }
   }
 
   private getEmbeddingConfig(): {
@@ -267,13 +316,15 @@ export class LnRagService {
     return null;
   }
 
-  private async fetchEmbeddings(texts: string[]): Promise<number[][]> {
+  private async fetchEmbeddings(texts: string[], signal?: AbortSignal): Promise<number[][]> {
     const cfg = this.getEmbeddingConfig();
     if (!cfg) {
-      throw new Error('Embedding için geçerli bir OpenAI veya OpenRouter API anahtarı bulunamadı.');
+      throw new Error('Vektör indeksleme için Ayarlar’dan bir OpenAI veya OpenRouter API anahtarı ekleyin.');
     }
+    const timeout = AbortSignal.timeout(60_000);
     const response = await fetch(cfg.endpoint, {
       method: 'POST',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: {
         Authorization: `Bearer ${cfg.apiKey}`,
         'Content-Type': 'application/json',
@@ -292,8 +343,8 @@ export class LnRagService {
       data?: Array<{ embedding?: number[]; index?: number }>;
       usage?: { prompt_tokens?: number; total_tokens?: number; cost?: number };
     };
-    const promptTokens = Number(data.usage?.prompt_tokens || data.usage?.total_tokens || 0);
-    let costUsd = Number(data.usage?.cost ?? NaN);
+    const promptTokens = Number(data?.usage?.prompt_tokens || data?.usage?.total_tokens || 0);
+    let costUsd = Number(data?.usage?.cost ?? NaN);
     let isEstimated = false;
     if (!Number.isFinite(costUsd) || costUsd < 0) {
       const est = estimateLlmCostUsd(cfg.model, promptTokens, 0);
@@ -313,15 +364,28 @@ export class LnRagService {
       costUsd,
       isEstimated
     });
-    const rows = (data.data || []).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-    return rows.map((r) => (r.embedding || []).map((v) => Math.round(v * 1e5) / 1e5));
+    const rows = Array.isArray(data?.data) ? data.data : [];
+    const vectors = rows.map((row) => row?.embedding);
+    if (rows.length !== texts.length || !vectors.every(isEmbedding) ||
+      !vectors.every((vector) => vector.length === vectors[0].length)) {
+      throw new Error('Vektör modeli eksik veya geçersiz veri döndürdü. Modeli kontrol edip indekslemeyi tekrar deneyin.');
+    }
+    if (rows.some((row) => row.index !== undefined)) {
+      if (!rows.every((row) => Number.isInteger(row.index) && row.index! >= 0 && row.index! < rows.length) ||
+          new Set(rows.map((row) => row.index)).size !== rows.length) {
+        throw new Error('Vektör modeli geçersiz parça sırası döndürdü. Modeli kontrol edip indekslemeyi tekrar deneyin.');
+      }
+      rows.sort((a, b) => a.index! - b.index!);
+    }
+    return rows.map((row) => row.embedding!.map((v) => Math.round(v * 1e5) / 1e5));
   }
 
   async embedSeriesIndex(seriesId: string): Promise<SeriesProfile> {
     const series = this.registry.getSeries(seriesId);
     if (!series) throw new Error('Seri bulunamadı.');
 
-    const chunks = this.loadRagChunks(seriesId);
+    const chunks = this.loadRagChunks(seriesId, true);
+    if (!chunks.length && series.documents.some((doc) => doc.chunkCount > 0)) throw new Error(damagedIndexMessage);
     const pending = chunks.filter((c) => !c.embedding || c.embedding.length === 0);
     if (pending.length === 0) {
       this.emitProgress('series', 'Tüm LN parçalarının vektör indeksi zaten güncel.', 100);
@@ -347,20 +411,28 @@ export class LnRagService {
       done += batch.length;
     }
 
-    this.saveRagChunks(seriesId, chunks);
+    const currentSeries = this.registry.getSeries(seriesId);
+    if (!currentSeries) throw new Error('Seri profili bulunamadı veya okunamadı.');
+    const embeddingsById = new Map(pending.map((chunk) => [chunk.id, chunk.embedding]));
+    const currentChunks = this.loadRagChunks(seriesId, true).map((chunk) => {
+      const embedding = embeddingsById.get(chunk.id);
+      return embedding && !chunk.embedding?.length ? { ...chunk, embedding } : chunk;
+    });
+    if (!currentChunks.length && currentSeries.documents.some((doc) => doc.chunkCount > 0)) throw new Error(damagedIndexMessage);
+    this.saveRagChunks(seriesId, currentChunks);
 
     // Update per-document embedded counts
     const countByDoc = new Map<string, number>();
-    for (const c of chunks) {
+    for (const c of currentChunks) {
       if (c.embedding?.length) {
         countByDoc.set(c.docId, (countByDoc.get(c.docId) || 0) + 1);
       }
     }
-    series.documents = (series.documents || []).map((d) => ({
+    currentSeries.documents = currentSeries.documents.map((d) => ({
       ...d,
       embeddedCount: countByDoc.get(d.id) || 0
     }));
-    const saved = this.registry.saveSeries(series);
+    const saved = this.registry.saveSeries(currentSeries);
     this.emitProgress('series', `Vektör indeksi hazır (${done} yeni parça eklendi).`, 100);
     return saved;
   }
@@ -373,9 +445,16 @@ export class LnRagService {
     seriesId: string,
     query: string,
     topK = 4,
-    volumeTag?: string
+    volumeTag?: string,
+    options: { requireHealthyIndex?: boolean; signal?: AbortSignal } = {}
   ): Promise<SeriesRagHit[]> {
-    const allChunks = this.loadRagChunks(seriesId);
+    const { signal, requireHealthyIndex } = options;
+    signal?.throwIfAborted();
+    const allChunks = this.loadRagChunks(seriesId, requireHealthyIndex);
+    if (requireHealthyIndex && !allChunks.length &&
+      this.registry.getSeries(seriesId)?.documents.some((doc) => doc.chunkCount > 0)) {
+      throw new Error(damagedIndexMessage);
+    }
     if (allChunks.length === 0 || !query.trim()) return [];
 
     const cleanVol = (volumeTag || '').trim().toLowerCase();
@@ -431,7 +510,7 @@ export class LnRagService {
 
     if (hasEmbeddings && this.getEmbeddingConfig()) {
       try {
-        const [qEmb] = await this.fetchEmbeddings([query.slice(0, 1500)]);
+        const [qEmb] = await this.fetchEmbeddings([query.slice(0, 1500)], signal);
         if (qEmb?.length) {
           isHybrid = true;
           vecRanked = chunks
@@ -442,8 +521,9 @@ export class LnRagService {
             .filter((x) => x.score > 0.15)
             .sort((a, b2) => b2.score - a.score);
         }
-      } catch {
-        // Gracefully fall back to BM25-only
+      } catch (error) {
+        signal?.throwIfAborted();
+        console.warn('[SeriesBrain] Semantic search unavailable. Using keyword search.', error);
       }
     }
 

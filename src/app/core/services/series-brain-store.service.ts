@@ -1,3 +1,4 @@
+import { formatUserFacingError } from '../../../../shared/error-format';
 import { Injectable, NgZone, inject, signal } from '@angular/core';
 import { ElectronBridgeService } from './electron-bridge.service';
 import type {
@@ -51,6 +52,12 @@ export class SeriesBrainStoreService {
     });
   }
 
+  private reportError(error: unknown, fallback: string): void {
+    const { message, isAbort } = formatUserFacingError(error, fallback);
+    this.errorMessage.set(isAbort ? '' : message);
+    if (isAbort) this.statusMessage.set(message);
+  }
+
   getMediaUrl(filePath: string): string {
     return this.bridge.getMediaUrl(filePath);
   }
@@ -77,7 +84,7 @@ export class SeriesBrainStoreService {
         this.wikiHits.set([]);
       }
     } catch (err) {
-      this.errorMessage.set(`Seri listesi yüklenemedi: ${(err as Error).message}`);
+      this.reportError(err, 'Seri listesi yüklenemedi.');
     }
   }
 
@@ -93,13 +100,13 @@ export class SeriesBrainStoreService {
     try {
       const series = await this.bridge.seriesGet(seriesId);
       this.activeSeries.set(series);
-      if (series) {
-        await this.searchWiki('', 'all');
-      } else {
+      if (!series) {
         this.wikiHits.set([]);
+        throw new Error('Seri profili bulunamadı veya okunamadı. Seri dosyasını kontrol edin.');
       }
+      await this.searchWiki('', 'all');
     } catch (err) {
-      this.errorMessage.set(`Seri yüklenemedi: ${(err as Error).message}`);
+      this.reportError(err, 'Seri yüklenemedi.');
     } finally {
       this.loading.set(false);
     }
@@ -117,14 +124,14 @@ export class SeriesBrainStoreService {
       this.statusMessage.set(`"${created.name}" serisi oluşturuldu.`);
       return created;
     } catch (err) {
-      this.errorMessage.set(`Seri oluşturulamadı: ${(err as Error).message}`);
+      this.reportError(err, 'Seri oluşturulamadı.');
       return null;
     }
   }
 
   async deleteSeries(seriesId: string): Promise<void> {
     try {
-      await this.bridge.seriesDelete(seriesId);
+      if (!(await this.bridge.seriesDelete(seriesId))) throw new Error('Silinecek seri bulunamadı. Listeyi yenileyin.');
       if (this.activeSeries()?.id === seriesId) {
         this.activeSeries.set(null);
         this.wikiHits.set([]);
@@ -132,7 +139,7 @@ export class SeriesBrainStoreService {
       await this.refreshList(true);
       this.statusMessage.set('Seri silindi.');
     } catch (err) {
-      this.errorMessage.set(`Seri silinemedi: ${(err as Error).message}`);
+      this.reportError(err, 'Seri silinemedi.');
     }
   }
 
@@ -152,7 +159,7 @@ export class SeriesBrainStoreService {
       this.statusMessage.set(trimmed ? 'Seri notları kaydedildi.' : 'Seri notları temizlendi.');
       return true;
     } catch (err) {
-      this.errorMessage.set(`Seri notları kaydedilemedi: ${(err as Error).message}`);
+      this.reportError(err, 'Seri notları kaydedilemedi.');
       return false;
     } finally {
       this.savingNotes.set(false);
@@ -172,7 +179,7 @@ export class SeriesBrainStoreService {
         this.statusMessage.set('Wiki JSONL dosyası bağlandı.');
       }
     } catch (err) {
-      this.errorMessage.set(`Wiki dosyası bağlanamadı: ${(err as Error).message}`);
+      this.reportError(err, 'Wiki dosyası bağlanamadı.');
     }
   }
 
@@ -189,7 +196,7 @@ export class SeriesBrainStoreService {
         this.statusMessage.set('Görsel katalog klasörü bağlandı.');
       }
     } catch (err) {
-      this.errorMessage.set(`Görsel katalog bağlanamadı: ${(err as Error).message}`);
+      this.reportError(err, 'Görsel katalog bağlanamadı.');
     }
   }
 
@@ -204,7 +211,8 @@ export class SeriesBrainStoreService {
       const hits = await this.bridge.seriesSearchWiki(cur.id, query.trim(), type, 24);
       this.wikiHits.set(hits);
     } catch (err) {
-      this.errorMessage.set(`Wiki araması başarısız: ${(err as Error).message}`);
+      this.wikiHits.set([]);
+      this.reportError(err, 'Wiki araması başarısız.');
     } finally {
       this.wikiSearching.set(false);
     }
@@ -223,7 +231,7 @@ export class SeriesBrainStoreService {
         this.statusMessage.set('Light Novel indekslendi (BM25 RAG aktif).');
       }
     } catch (err) {
-      this.errorMessage.set(`Belge yüklenemedi: ${(err as Error).message}`);
+      this.reportError(err, 'Belge yüklenemedi.');
     } finally {
       this.busyAction.set('');
     }
@@ -259,7 +267,7 @@ export class SeriesBrainStoreService {
         this.statusMessage.set(`${importedCount} Light Novel belgesi indekslendi.`);
       }
     } catch (err) {
-      this.errorMessage.set(`Belge yüklenemedi: ${(err as Error).message}`);
+      this.reportError(err, 'Belge yüklenemedi.');
     } finally {
       this.busyAction.set('');
     }
@@ -276,7 +284,7 @@ export class SeriesBrainStoreService {
         this.statusMessage.set('Belge ve RAG parçaları silindi.');
       }
     } catch (err) {
-      this.errorMessage.set(`Belge silinemedi: ${(err as Error).message}`);
+      this.reportError(err, 'Belge silinemedi.');
     }
   }
 
@@ -291,7 +299,7 @@ export class SeriesBrainStoreService {
       await this.refreshList(false);
       this.statusMessage.set('Hibrit vektör indeksi güncel.');
     } catch (err) {
-      this.errorMessage.set(`Vektör indeksleme hatası: ${(err as Error).message}`);
+      this.reportError(err, 'Vektör indeksleme hatası.');
     } finally {
       this.busyAction.set('');
     }
@@ -311,7 +319,8 @@ export class SeriesBrainStoreService {
       );
       this.ragHits.set(hits);
     } catch (err) {
-      this.errorMessage.set(`RAG araması başarısız: ${(err as Error).message}`);
+      this.ragHits.set([]);
+      this.reportError(err, 'RAG araması başarısız.');
     } finally {
       this.ragSearching.set(false);
     }

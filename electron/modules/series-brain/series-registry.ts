@@ -2,6 +2,7 @@ import { app } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigService } from '../../services/config.service';
+import { writeTextAtomically } from '../atomic-file';
 import { makeId } from './series-brain.utils';
 import {
   normalizeSeriesNotes,
@@ -27,9 +28,12 @@ export class SeriesRegistry {
     return dir;
   }
 
+  private resolveSeriesDir(seriesId: string): string {
+    return path.join(this.getRootDir(), seriesId.replace(/[^a-zA-Z0-9_-]/g, '_'));
+  }
+
   getSeriesDir(seriesId: string): string {
-    const safe = seriesId.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const dir = path.join(this.getRootDir(), safe);
+    const dir = this.resolveSeriesDir(seriesId);
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   }
@@ -48,8 +52,14 @@ export class SeriesRegistry {
       ...(notes ? { notes } : {}),
       createdAt: raw.createdAt || now,
       updatedAt: raw.updatedAt || raw.createdAt || now,
-      documents: Array.isArray(raw.documents) ? raw.documents : [],
-      ...(raw.visualCatalog ? { visualCatalog: raw.visualCatalog } : {})
+      documents: Array.isArray(raw.documents) ? raw.documents.filter((doc) =>
+        doc && typeof doc.id === 'string' && typeof doc.title === 'string' &&
+        (doc.volumeTag === undefined || typeof doc.volumeTag === 'string')
+      ) : [],
+      ...(raw.visualCatalog && typeof raw.visualCatalog.rootDir === 'string' &&
+        typeof raw.visualCatalog.manifestPath === 'string' &&
+        (raw.visualCatalog.wikiJsonlPath === undefined || typeof raw.visualCatalog.wikiJsonlPath === 'string')
+        ? { visualCatalog: raw.visualCatalog } : {})
     };
   }
 
@@ -57,10 +67,13 @@ export class SeriesRegistry {
     const seriesPath = path.join(dirPath, 'series.json');
     if (fs.existsSync(seriesPath)) {
       try {
-        return this.normalizeSeriesProfile(
-          JSON.parse(fs.readFileSync(seriesPath, 'utf-8')) as Partial<SeriesProfile>
-        );
-      } catch {
+        const raw = JSON.parse(fs.readFileSync(seriesPath, 'utf-8'));
+        if (typeof raw?.id !== 'string' || !raw.id.trim() || typeof raw.name !== 'string') {
+          throw new SyntaxError('Expected series ID and name');
+        }
+        return this.normalizeSeriesProfile(raw);
+      } catch (error) {
+        console.warn('[SeriesBrain] Could not load series profile', seriesPath, error);
         return null;
       }
     }
@@ -70,9 +83,10 @@ export class SeriesRegistry {
         const migrated = this.normalizeSeriesProfile(
           JSON.parse(fs.readFileSync(legacyPath, 'utf-8')) as Partial<SeriesProfile>
         );
-        fs.writeFileSync(seriesPath, JSON.stringify(migrated, null, 2), 'utf-8');
+        writeTextAtomically(seriesPath, JSON.stringify(migrated, null, 2));
         return migrated;
-      } catch {
+      } catch (error) {
+        console.warn('[SeriesBrain] Could not migrate legacy series profile', legacyPath, error);
         return null;
       }
     }
@@ -119,8 +133,8 @@ export class SeriesRegistry {
           embeddedChunks,
           updatedAt: series.updatedAt || series.createdAt || 0
         });
-      } catch {
-        // skip corrupted entry
+      } catch (error) {
+        console.warn('[SeriesBrain] Could not summarize series', series.id, error);
       }
     }
 
@@ -129,7 +143,7 @@ export class SeriesRegistry {
 
   getSeries(seriesId: string): SeriesProfile | null {
     if (!seriesId) return null;
-    const dir = path.join(this.getRootDir(), seriesId.replace(/[^a-zA-Z0-9_-]/g, '_'));
+    const dir = this.resolveSeriesDir(seriesId);
     if (!fs.existsSync(dir)) return null;
     return this.readSeriesFromDir(dir);
   }
@@ -154,14 +168,14 @@ export class SeriesRegistry {
       ...this.normalizeSeriesProfile(series),
       updatedAt: Date.now()
     };
-    fs.writeFileSync(this.getSeriesPath(next.id), JSON.stringify(next, null, 2), 'utf-8');
+    writeTextAtomically(this.getSeriesPath(next.id), JSON.stringify(next, null, 2));
     this.invalidateWikiCaches(next.id);
     return next;
   }
 
   deleteSeries(seriesId: string): boolean {
     if (!seriesId) return false;
-    const dir = this.getSeriesDir(seriesId);
+    const dir = this.resolveSeriesDir(seriesId);
     if (fs.existsSync(dir)) {
       fs.rmSync(dir, { recursive: true, force: true });
       this.invalidateWikiCaches(seriesId);

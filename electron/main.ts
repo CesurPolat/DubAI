@@ -11,6 +11,14 @@ import { SeriesBrainService } from './services/series-brain.service';
 import { McpServerService } from './services/mcp-server.service';
 import { usageLedger } from './services/usage-ledger.service';
 import { llmTraceService } from './services/llm-trace.service';
+import { formatUserFacingError } from '../shared/error-format';
+
+process.on('uncaughtException', (error, origin) => {
+  console.error(`[Main] Uncaught exception (${origin})`, error);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[Main] Unhandled promise rejection', reason);
+});
 
 let mcpServerService: McpServerService | null = null;
 
@@ -47,11 +55,13 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 function registerMediaProtocol(): void {
-  protocol.handle('dubai-media', (request) => {
+  protocol.handle('dubai-media', async (request) => {
+    let requestedPath: string | null = null;
     try {
       const reqUrl = new URL(request.url);
       const filePath = reqUrl.searchParams.get('path');
-      if (!filePath || !fs.existsSync(filePath)) {
+      requestedPath = filePath;
+      if (!filePath) {
         return new Response('Media file not found', { status: 404 });
       }
 
@@ -61,9 +71,18 @@ function registerMediaProtocol(): void {
         return new Response('Unsupported media type', { status: 403 });
       }
 
-      const stat = fs.statSync(filePath);
+      const stat = await fs.promises.stat(filePath);
+      if (!stat.isFile()) return new Response('Media file not found', { status: 404 });
       const fileSize = stat.size;
       const rangeHeader = request.headers.get('range');
+      const openStream = async (range?: { start: number; end: number }): Promise<ReadableStream> => {
+        const file = await fs.promises.open(filePath, 'r');
+        const stream = file.createReadStream(range);
+        stream.on('error', (error) => {
+          console.error('[Main] Media stream failed', { filePath, range, error });
+        });
+        return Readable.toWeb(stream) as ReadableStream;
+      };
 
       if (rangeHeader) {
         const match = rangeHeader.match(/bytes=(\d*)-(\d*)/);
@@ -77,8 +96,7 @@ function registerMediaProtocol(): void {
         }
 
         const chunkSize = end - start + 1;
-        const stream = fs.createReadStream(filePath, { start, end });
-        const webStream = Readable.toWeb(stream) as ReadableStream;
+        const webStream = await openStream({ start, end });
         return new Response(webStream, {
           status: 206,
           headers: {
@@ -90,8 +108,7 @@ function registerMediaProtocol(): void {
         });
       }
 
-      const stream = fs.createReadStream(filePath);
-      const webStream = Readable.toWeb(stream) as ReadableStream;
+      const webStream = await openStream();
       return new Response(webStream, {
         status: 200,
         headers: {
@@ -100,8 +117,11 @@ function registerMediaProtocol(): void {
           'Accept-Ranges': 'bytes'
         }
       });
-    } catch {
-      return new Response('Failed to stream media', { status: 500 });
+    } catch (error) {
+      console.error('[Main] Could not open media', { filePath: requestedPath, error });
+      const { code, message } = formatUserFacingError(error);
+      const status = code === 'ENOENT' ? 404 : code === 'EACCES' || code === 'EPERM' ? 403 : 500;
+      return new Response(message, { status });
     }
   });
 }
@@ -116,6 +136,9 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs')
     }
+  });
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[Main] Renderer process exited', { windowId: win.id, ...details });
   });
 
   const setupService = new SetupService();
@@ -146,11 +169,10 @@ function createWindow() {
     webInstallationService.downloadEventListener(event, item, webContents)
   );
 
-  if (app.isPackaged) {
-    win.loadFile(path.join(__dirname, '../dub-ai/browser/index.html'));
-  } else {
-    win.loadURL('http://localhost:4200/');
-  }
+  const loadWindow = app.isPackaged
+    ? win.loadFile(path.join(__dirname, '../dub-ai/browser/index.html'))
+    : win.loadURL('http://localhost:4200/');
+  void loadWindow.catch((error) => console.error('[Main] Could not load application window', error));
 }
 
 app.whenReady().then(() => {

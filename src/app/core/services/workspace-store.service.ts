@@ -1,3 +1,4 @@
+import { formatUserFacingError, stripElectronIpcPrefix } from '../../../../shared/error-format';
 import { I18nService } from './i18n.service';
 import { Injectable, NgZone, computed, effect, inject, signal } from '@angular/core';
 import {
@@ -211,7 +212,9 @@ export class WorkspaceStoreService {
       if (this.saveTimer) clearTimeout(this.saveTimer);
       this.saveTimer = setTimeout(() => {
         const payload = JSON.stringify({ activeProjectId, projects });
-        this.bridge.saveWorkspaceState(payload).catch(() => {});
+        void this.bridge.saveWorkspaceState(payload).then((saved) => {
+          if (!saved) this.reportError(undefined, 'Çalışma alanı kaydedilemedi. Disk alanını ve klasör izinlerini kontrol edin.');
+        }).catch((error) => this.reportError(error, 'Çalışma alanı kaydedilemedi.'));
       }, 600);
     });
   }
@@ -237,8 +240,8 @@ export class WorkspaceStoreService {
           this.statusMessage.set(this.i18n.instant('studio.feedback.projectRestored', { name: activeProj?.name ?? '' }));
         }
       }
-    } catch {
-      // Ignore corrupted saved state
+    } catch (error) {
+      this.reportError(error, 'Çalışma alanı yüklenemedi.');
     } finally {
       this.hydrated = true;
     }
@@ -264,13 +267,19 @@ export class WorkspaceStoreService {
           }
         }
       }
-    } catch {
-      // Ignore transient read error
+    } catch (error) {
+      this.reportError(error, 'Çalışma alanı yenilenemedi.');
     } finally {
       queueMicrotask(() => {
         this.hydrated = true;
       });
     }
+  }
+
+  private reportError(error: unknown, fallback: string): void {
+    const { message, isAbort } = formatUserFacingError(error, fallback);
+    this.errorMessage.set(isAbort ? '' : message);
+    this.statusMessage.set(isAbort ? this.i18n.instant('studio.feedback.cancelled') : message);
   }
 
   clearError(): void {
@@ -280,19 +289,25 @@ export class WorkspaceStoreService {
   async togglePauseActiveJob(): Promise<void> {
     const state = this.jobState();
     if (!state.running) return;
-    if (state.paused) {
-      await this.bridge.resumePipeline();
-    } else {
-      await this.bridge.pausePipeline();
+    try {
+      if (state.paused) await this.bridge.resumePipeline();
+      else await this.bridge.pausePipeline();
+    } catch (error) {
+      this.reportError(error, 'İşlem duraklatılamadı veya devam ettirilemedi.');
     }
   }
 
   async cancelActiveJob(): Promise<void> {
     if (!this.jobState().running) return;
-    this.activeTranscription = undefined;
-    await this.bridge.cancelPipeline();
-    this.jobState.set({ running: false, label: '', progress: 0, paused: false });
-    this.statusMessage.set(this.i18n.instant('studio.feedback.cancelled'));
+    try {
+      await this.bridge.cancelPipeline();
+      this.activeTranscription = undefined;
+      this.jobState.set({ running: false, label: '', progress: 0, paused: false });
+      this.errorMessage.set('');
+      this.statusMessage.set(this.i18n.instant('studio.feedback.cancelled'));
+    } catch (error) {
+      this.reportError(error, 'İşlem iptal edilemedi.');
+    }
   }
 
   private pipelineProgressLabel(stage: string, detail: string, paused?: boolean): string {
@@ -413,7 +428,13 @@ export class WorkspaceStoreService {
   }
 
   async openProjectFolder(projectId?: string): Promise<void> {
-    await this.bridge.openProjectFolder(projectId);
+    try {
+      if (!(await this.bridge.openProjectFolder(projectId))) {
+        throw new Error('Proje klasörü açılamadı. Klasör yolunu ve izinlerini kontrol edin.');
+      }
+    } catch (error) {
+      this.reportError(error, 'Proje klasörü açılamadı.');
+    }
   }
 
   deleteProject(projectId: string): void {
@@ -448,7 +469,9 @@ export class WorkspaceStoreService {
 
     // Delete project folder AFTER switching away so <video>/<audio> release Windows file locks first
     setTimeout(() => {
-      this.bridge.deleteProjectFiles(projectId).catch(() => {});
+      void this.bridge.deleteProjectFiles(projectId).then((deleted) => {
+        if (!deleted) this.reportError(undefined, 'Proje dosyaları silinemedi. Dosyaları kullanan uygulamaları kapatın.');
+      }).catch((error) => this.reportError(error, 'Proje dosyaları silinemedi.'));
     }, 300);
 
     this.statusMessage.set(this.i18n.instant('studio.feedback.projectDeleted', { name: target.name }));
@@ -512,7 +535,11 @@ export class WorkspaceStoreService {
   }
 
   async importLocalViaDialog(): Promise<MediaAsset | null> {
-    const selected = await this.bridge.selectMediaFile();
+    this.errorMessage.set('');
+    const selected = await this.bridge.selectMediaFile().catch((error) => {
+      this.reportError(error, this.i18n.instant('studio.feedback.mediaFailed'));
+      return null;
+    });
     if (!selected) return null;
     return this.importLocalFilePath(selected.path);
   }
@@ -641,11 +668,9 @@ export class WorkspaceStoreService {
 
       return this.activeMedia();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.mediaFailed');
-      this.errorMessage.set(msg);
-      this.statusMessage.set(msg);
+      this.reportError(err, this.i18n.instant('studio.feedback.mediaFailed'));
       this.jobState.set({ running: false, label: '', progress: 0 });
-      throw err;
+      return null;
     }
   }
 
@@ -661,9 +686,7 @@ export class WorkspaceStoreService {
       this.patchMediaAsset(media.id, { activeSubtitleTrackIndex: streamIndex });
       this.statusMessage.set(this.i18n.instant('studio.feedback.trackLoaded', { count: segments.length }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.trackFailed');
-      this.errorMessage.set(msg);
-      this.statusMessage.set(msg);
+      this.reportError(err, this.i18n.instant('studio.feedback.trackFailed'));
     } finally {
       this.jobState.set({ running: false, label: '', progress: 0 });
     }
@@ -683,9 +706,7 @@ export class WorkspaceStoreService {
       this.replaceActiveSegments(readySegments);
       this.statusMessage.set(this.i18n.instant('studio.feedback.srtLoaded', { count: readySegments.length }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.srtReadFailed');
-      this.errorMessage.set(msg);
-      this.statusMessage.set(msg);
+      this.reportError(err, this.i18n.instant('studio.feedback.srtReadFailed'));
     }
   }
 
@@ -722,16 +743,14 @@ export class WorkspaceStoreService {
       this.statusMessage.set(this.i18n.instant('studio.feedback.sttLoaded', { count: segments.length }));
     } catch (error) {
       if (this.activeTranscription !== transcription) return;
-      const detail = error instanceof Error ? error.message : '';
-      if (detail.includes('STT_CANCELLED')) return;
+      const detail = stripElectronIpcPrefix(error instanceof Error ? error.message : '');
       const key = detail.includes('FASTER_WHISPER_NOT_INSTALLED') ? 'sttMissingFasterWhisper'
         : detail.includes('PYTHON_NOT_AVAILABLE') ? 'sttMissingPython'
         : detail.includes('STT_OPENAI_KEY_REQUIRED') ? 'sttMissingOpenAiKey'
         : detail.includes('STT_OPENROUTER_KEY_REQUIRED') ? 'sttMissingOpenRouterKey'
         : 'sttFailed';
-      const message = this.i18n.instant('studio.feedback.' + key);
-      this.errorMessage.set(message);
-      this.statusMessage.set(message);
+      const fallback = this.i18n.instant('studio.feedback.' + key);
+      this.reportError(key === 'sttFailed' ? error : fallback, fallback);
     } finally {
       if (this.activeTranscription === transcription) {
         this.activeTranscription = undefined;
@@ -959,8 +978,9 @@ export class WorkspaceStoreService {
         this.i18n.instant('studio.feedback.vectorsReady', { processed: res.embeddedSegments, total: res.totalSegments, clusters: res.clusters.length, cache: res.cached ? this.i18n.instant('studio.feedback.cached') : '' })
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.vectorsFailed');
-      this.voiceVectorError.set(msg);
+      const error = formatUserFacingError(err, this.i18n.instant('studio.feedback.vectorsFailed'));
+      if (error.isAbort) this.reportError(err, error.message);
+      else this.voiceVectorError.set(error.message);
     } finally {
       this.voiceVectorLoading.set(false);
     }
@@ -1134,8 +1154,8 @@ export class WorkspaceStoreService {
     try {
       const status = await this.bridge.getVoiceCatalogStatus();
       this.voiceCatalogStatus.set(status);
-    } catch {
-      // ignore
+    } catch (error) {
+      this.reportError(error, 'Ses kataloğu yüklenemedi.');
     }
   }
 
@@ -1150,7 +1170,7 @@ export class WorkspaceStoreService {
         this.i18n.instant('studio.feedback.calibrated', { calibrated: status.calibratedCount, total: status.totalVoices, provider: status.providerGroup.toUpperCase() })
       );
     } catch (err) {
-      this.statusMessage.set(this.i18n.instant('studio.feedback.calibrationFailed', { error: (err as Error).message }));
+      this.reportError(err, this.i18n.instant('studio.feedback.calibrationFailed', { error: '' }));
     } finally {
       this.voiceCalibrationLoading.set(false);
     }
@@ -1252,7 +1272,7 @@ export class WorkspaceStoreService {
         this.i18n.instant('studio.feedback.voiceMatchReady', { count: Object.keys(result.assignments).length, provider: result.providerGroup.toUpperCase(), mode: modeLabel })
       );
     } catch (err) {
-      this.statusMessage.set(this.i18n.instant('studio.feedback.voiceMatchFailed', { error: (err as Error).message }));
+      this.reportError(err, this.i18n.instant('studio.feedback.voiceMatchFailed', { error: '' }));
     }
   }
 
@@ -1348,7 +1368,7 @@ export class WorkspaceStoreService {
             ? this.i18n.instant('studio.feedback.uvrSelective', { percent: res.processedPct })
             : '';
         let snapNote = '';
-        const studioSettings = await this.bridge.getStudioSettings().catch(() => null);
+        const studioSettings = await this.bridge.getStudioSettings();
         const autoVocalSnap = studioSettings ? studioSettings.uvr.autoVocalSnap : true;
         if (autoVocalSnap && res.vocalPath && project.segments.length > 0) {
           this.jobState.set({
@@ -1366,9 +1386,7 @@ export class WorkspaceStoreService {
           this.i18n.instant('studio.feedback.uvrReady', { mode: modeNote, alignment: snapNote })
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.uvrFailed');
-        this.errorMessage.set(msg);
-        this.statusMessage.set(msg);
+        this.reportError(err, this.i18n.instant('studio.feedback.uvrFailed'));
       } finally {
         this.jobState.set({ running: false, label: '', progress: 0, paused: false });
       }
@@ -1424,9 +1442,7 @@ export class WorkspaceStoreService {
           this.i18n.instant('studio.feedback.analyzed', { characters: uniqueSpeakers, lines: results.length })
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.analysisFailed');
-        this.errorMessage.set(msg);
-        this.statusMessage.set(msg);
+        this.reportError(err, this.i18n.instant('studio.feedback.analysisFailed'));
       } finally {
         this.jobState.set({ running: false, label: '', progress: 0, paused: false });
       }
@@ -1469,9 +1485,7 @@ export class WorkspaceStoreService {
           this.i18n.instant('studio.feedback.translated', { count: results.length, language: project.targetLang.toUpperCase() })
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.translationFailed');
-        this.errorMessage.set(msg);
-        this.statusMessage.set(msg);
+        this.reportError(err, this.i18n.instant('studio.feedback.translationFailed'));
       } finally {
         this.jobState.set({ running: false, label: '', progress: 0, paused: false });
       }
@@ -1562,9 +1576,7 @@ export class WorkspaceStoreService {
             : '';
         this.statusMessage.set(this.i18n.instant('studio.feedback.dubReady', { groups: groupInfo, background: bgInfo }));
       } catch (err) {
-        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.dubFailed');
-        this.errorMessage.set(msg);
-        this.statusMessage.set(msg);
+        this.reportError(err, this.i18n.instant('studio.feedback.dubFailed'));
       } finally {
         this.jobState.set({ running: false, label: '', progress: 0 });
       }
@@ -1682,9 +1694,7 @@ export class WorkspaceStoreService {
           : this.i18n.instant('studio.feedback.partialDubReady', { count: res.synthesizedIds.length })
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.partialDubFailed');
-      this.errorMessage.set(msg);
-      this.statusMessage.set(msg);
+      this.reportError(err, this.i18n.instant('studio.feedback.partialDubFailed'));
     } finally {
       this.partialDubbingSegmentIds.set(new Set());
       this.jobState.set({ running: false, label: '', progress: 0 });
@@ -1767,9 +1777,7 @@ export class WorkspaceStoreService {
       }
       this.statusMessage.set(this.i18n.instant('studio.feedback.shortened', { count: byId.size }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.shorteningFailed');
-      this.errorMessage.set(msg);
-      this.statusMessage.set(msg);
+      this.reportError(err, this.i18n.instant('studio.feedback.shorteningFailed'));
     } finally {
       this.jobState.set({ running: false, label: '', progress: 0 });
     }
@@ -1840,9 +1848,7 @@ export class WorkspaceStoreService {
       return { snappedCount: res.snappedCount, savedSilenceSec: res.savedSilenceSec };
     } catch (err) {
       if (!options?.silent) {
-        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.alignFailed');
-        this.errorMessage.set(msg);
-        this.statusMessage.set(msg);
+        this.reportError(err, this.i18n.instant('studio.feedback.alignFailed'));
       }
       return null;
     }
@@ -1877,7 +1883,8 @@ export class WorkspaceStoreService {
     this.projects.update((list) =>
       list.map((p) => (p.id === id ? { ...p, seriesId: clean, episodeKey: undefined, updatedAt: 'Az önce' } : p))
     );
-    void this.bridge.seriesClearCachedEpisodeContext(id);
+    void this.bridge.seriesClearCachedEpisodeContext(id)
+      .catch((error) => this.reportError(error, 'Önceki bölüm bağlamı temizlenemedi.'));
   }
 
   setActiveProjectEpisodeKey(episodeKey: string | null): void {
@@ -1951,9 +1958,7 @@ export class WorkspaceStoreService {
         this.statusMessage.set(this.i18n.instant('studio.feedback.videoCancelled'));
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.videoFailed');
-      this.errorMessage.set(msg);
-      this.statusMessage.set(msg);
+      this.reportError(err, this.i18n.instant('studio.feedback.videoFailed'));
     } finally {
       this.jobState.set({ running: false, label: '', progress: 0 });
     }
@@ -1989,9 +1994,7 @@ export class WorkspaceStoreService {
           this.statusMessage.set(this.i18n.instant('studio.feedback.srtCancelled'));
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.srtSaveFailed');
-        this.errorMessage.set(msg);
-        this.statusMessage.set(msg);
+        this.reportError(err, this.i18n.instant('studio.feedback.srtSaveFailed'));
       }
       return;
     }

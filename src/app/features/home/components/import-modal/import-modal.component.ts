@@ -12,6 +12,7 @@ import {
 } from '@ng-icons/material-icons/baseline';
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
 import { LoadingComponent } from '../../../../shared/components/loading/loading.component';
+import { formatUserFacingError } from '../../../../../../shared/error-format';
 
 @Component({
   selector: 'app-import-modal',
@@ -58,9 +59,9 @@ export class ImportModalComponent {
       this.urlInput = '';
       this.store.importModalOpen.set(false);
     } catch (err) {
-      this.errorMessage.set(
-        err instanceof Error ? err.message : this.i18n.instant('importModal.feedback.metadataFailed')
-      );
+      const error = formatUserFacingError(err, this.i18n.instant('importModal.feedback.metadataFailed'));
+      if (error.isAbort) this.store.statusMessage.set(this.i18n.instant('studio.feedback.cancelled'));
+      else this.errorMessage.set(error.message);
     } finally {
       this.isLoading.set(false);
     }
@@ -72,9 +73,13 @@ export class ImportModalComponent {
       const asset = await this.store.importLocalViaDialog();
       if (asset) {
         this.store.importModalOpen.set(false);
+      } else {
+        this.errorMessage.set(this.store.errorMessage());
       }
     } catch (err) {
-      this.errorMessage.set(err instanceof Error ? err.message : this.i18n.instant('importModal.feedback.fileSelectionFailed'));
+      const error = formatUserFacingError(err, this.i18n.instant('importModal.feedback.fileSelectionFailed'));
+      if (error.isAbort) this.store.statusMessage.set(this.i18n.instant('studio.feedback.cancelled'));
+      else this.errorMessage.set(error.message);
     }
   }
 
