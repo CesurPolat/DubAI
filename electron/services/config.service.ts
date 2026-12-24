@@ -33,7 +33,13 @@ const previousDefaultPrompts = new Map([
         `STRICT DUBBING LENGTH BUDGET: Each item includes a target "maxChars" derived from its real spoken duration (~13.5 Turkish chars/sec). ` +
         `NEVER exceed "maxChars" by more than ~10% on tight lines (< 2.8s). Drop redundant pronouns ("ben/sen/biz/o" when already in the verb suffix) and filler words, and choose punchy, concise spoken Turkish phrases so the voice actor NEVER rushes or gets clipped at the end.`],
     ['honorifics-strip',
-        `VOCATIVES & HONORIFICS: NEVER keep Japanese suffixes (-chan, -kun, -san, -sama) in Turkish dubbing (e.g. "Rudy-chan" -> "Rudy"). "Dear!" / "Honey!" -> "Canım!" / "Hayatım!" (NEVER adjective-only "Sevgili!"). For maids/servants, translate "Master / Young Master" as "Efendim / Genç Efendi" (NOT "Usta", which is for martial/magic masters).`]
+        `VOCATIVES & HONORIFICS: NEVER keep Japanese suffixes (-chan, -kun, -san, -sama) in Turkish dubbing (e.g. "Rudy-chan" -> "Rudy"). "Dear!" / "Honey!" -> "Canım!" / "Hayatım!" (NEVER adjective-only "Sevgili!"). For maids/servants, translate "Master / Young Master" as "Efendim / Genç Efendi" (NOT "Usta", which is for martial/magic masters).`],
+    ['keep-nonverbal',
+        `KEEP ORIGINAL AUDIO (NON-VERBAL, SONGS & PREVIEWS): Return literally "[ORİJİNAL]" as translatedText in ALL of these cases: ` +
+        `(a) PURELY short non-verbal vocalizations, grunts, gasps, sighs, laughs ("Huh?", "Eh?", "Uh...", "Hmm", "Hmph!", "Tch", "Ugh", "Agh", "Whoa", "Haha", "Hehe", "[sighs]", "(gasps)", "..."). ` +
+        `(b) SONG LYRICS — Opening (OP), Ending (ED), insert songs, or speaker "OP"/"ED". NEVER translate song lyrics! ` +
+        `(c) NEXT-EPISODE PREVIEW / META MARKERS ("Preview", "Next time", "ED START", "OP START"). ` +
+        `Do NOT use "[ORİJİNAL]" for meaningful dialogue words like "No!", "Wait!", "Why?", "What?!", "Stop!", "Hey!".`]
 ]);
 
 export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
@@ -71,15 +77,12 @@ export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
     {
         id: 'keep-nonverbal',
         title: 'Sözsüz Sesler & Şarkıları [ORİJİNAL] Bırak',
-        description: 'OP/ED şarkı sözleri, gülüş, nefes, inleme ve bölüm önizleme kartlarını orijinal seste bırakır.',
+        description: 'OP/ED şarkı sözlerini, sözsüz sesleri, bölüm önizlemelerini ve çevrilmemiş kurmaca/fantastik dildeki replikleri orijinal seste bırakır.',
         enabled: true,
         builtIn: true,
         promptText:
-            `KEEP ORIGINAL AUDIO (NON-VERBAL, SONGS & PREVIEWS): Return literally "[ORİJİNAL]" as translatedText in ALL of these cases: ` +
-            `(a) PURELY short non-verbal vocalizations, grunts, gasps, sighs, laughs ("Huh?", "Eh?", "Uh...", "Hmm", "Hmph!", "Tch", "Ugh", "Agh", "Whoa", "Haha", "Hehe", "[sighs]", "(gasps)", "..."). ` +
-            `(b) SONG LYRICS — Opening (OP), Ending (ED), insert songs, or speaker "OP"/"ED". NEVER translate song lyrics! ` +
-            `(c) NEXT-EPISODE PREVIEW / META MARKERS ("Preview", "Next time", "ED START", "OP START"). ` +
-            `Do NOT use "[ORİJİNAL]" for meaningful dialogue words like "No!", "Wait!", "Why?", "What?!", "Stop!", "Hey!".`
+            previousDefaultPrompts.get('keep-nonverbal') +
+            ` (d) UNTRANSLATED FANTASY / FICTIONAL / FOREIGN LANGUAGES — Unintelligible in-world fantasy/constructed languages or intentionally untranslated foreign utterances (e.g. Demon/Beast/new-world speech left untranslated in source subtitles). Return "[ORİJİNAL]" instead of copying gibberish or letting TTS mispronounce them.`
     },
     {
         id: 'keep-long-shouts',

@@ -23,6 +23,7 @@ import {
   matSettings,
   matUploadFile
 } from '@ng-icons/material-icons/baseline';
+import { I18nService } from '../../../core/services/i18n.service';
 import { SeriesBrainStoreService } from '../../../core/services/series-brain-store.service';
 
 @Component({
@@ -54,6 +55,7 @@ import { SeriesBrainStoreService } from '../../../core/services/series-brain-sto
 })
 export class SeriesBrainPageComponent implements OnInit {
   readonly store = inject(SeriesBrainStoreService);
+  private readonly i18n = inject(I18nService);
 
   // Create series form
   readonly newSeriesName = signal<string>('');
@@ -87,6 +89,13 @@ export class SeriesBrainPageComponent implements OnInit {
 
   ngOnInit(): void {
     void this.store.refreshList(true);
+  }
+
+  onInsertGlossaryTemplate(): void {
+    const template = this.i18n.instant('seriesBrain.notes.templateContent');
+    this.notesDraft.update((draft) =>
+      (draft.trim() ? draft + '\n\n' + template : template).slice(0, this.notesMaxChars)
+    );
   }
 
   async onSaveNotes(): Promise<void> {

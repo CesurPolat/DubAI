@@ -1447,6 +1447,9 @@
       "unsaved": "Kaydedilmedi",
       "saving": "Kaydediliyor...",
       "save": "Kaydet",
+      "insertTemplate": "Şablon ekle",
+      "insertTemplateTooltip": "Hitap ve Terim Sözlüğü şablonunu notlara ekle",
+      "templateContent": "Hitap ve Terim Sözlüğü\n\nHitap ve üslup\n- Konuşan → muhatap: hitap biçimi, sen/siz kullanımı\n\nBüyüler ve terimler\n- Kaynak büyü veya terim → tercih edilen çeviri\n- İsimler ve unvanlar → tercih edilen yazım veya çeviri",
       "saveTooltip": "Seri notlarını kaydet (Ctrl+S)",
       "placeholder": "Terimler: Man-God = Hitogami · Demon Continent = Şeytan Kıtası · Dead End = çevirme\nHitap: Rudeus -> Roxy \"Ustam\" (asla \"Üstam\") · Eris -> Rudeus senli benli\nSes: Adult Rudeus sadece iç ses/anlatıcı · Hitogami alaycı ve fısıltılı"
     },

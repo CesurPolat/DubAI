@@ -356,6 +356,9 @@ export class LlmClientService {
     if (context?.next && context.next.length > 0) {
       userPayload['nextContext'] = context.next;
     }
+    if (context?.qualityRetry) {
+      userPayload['qualityRetry'] = context.qualityRetry;
+    }
     if (context?.seriesContext) {
       userPayload['seriesContext'] = context.seriesContext;
     }
@@ -376,6 +379,9 @@ export class LlmClientService {
       (customRulesBlock ? `${customRulesBlock} ` : '') +
       characterDeliveryRule +
       seriesBrainRule +
+      (context?.qualityRetry
+        ? " QUALITY RETRY: Each qualityRetry entry lists the current translation, flagged issues and neighboring IDs. Re-read each item’s own source before rewriting. For cps-overflow, fit the spoken time while preserving the meaning. Replace double hyphens with natural punctuation, translate copied source dialogue, and fix duplicated lines using the correct source and neighboring context. Keep the original item IDs."
+        : '') +
       ` Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`;
     const userPayloadStr = JSON.stringify(userPayload);
     const activeRuleSummary = applicableRules.map((r) => ({ id: r.id, title: r.title }));
@@ -475,7 +481,7 @@ export class LlmClientService {
     }
 
     const parsed = this.parseTranslationJson(rawContent);
-    if (parsed) {
+    if (parsed || context?.qualityRetry) {
       llmTraceService.record({
         projectId: this.getUsageContext().projectId || '_global',
         projectName: this.getUsageContext().projectName,
@@ -493,11 +499,12 @@ export class LlmClientService {
         systemPrompt,
         userPayload: userPayloadStr,
         rawResponse: rawContent,
-        savedOutputs: parsed,
+        ...(parsed ? { savedOutputs: parsed } : { error: 'Malformed JSON during translation quality retry.' }),
         fallbackUsed: false,
         ...usageMetrics,
         latencyMs: Date.now() - startedAt
       });
+      if (!parsed) throw new Error('Malformed JSON during translation quality retry.');
       return parsed;
     }
 

@@ -1447,6 +1447,9 @@
       "unsaved": "Unsaved",
       "saving": "Saving…",
       "save": "Save",
+      "insertTemplate": "Insert template",
+      "insertTemplateTooltip": "Add the Address & Glossary Template to the notes",
+      "templateContent": "Address & Glossary\n\nAddress and register\n- Speaker → listener: form of address, familiar/formal register\n\nSpells and terms\n- Source spell or term → preferred translation\n- Names and titles → preferred spelling or translation",
       "saveTooltip": "Save series notes (Ctrl+S)",
       "placeholder": "Terms: Man-God = Hitogami · Demon Continent = Şeytan Kıtası · Dead End = keep untranslated\nAddress: Rudeus -> Roxy \"Master\" · Eris -> Rudeus casual\nVoice: Adult Rudeus inner monologue/narrator only · Hitogami sarcastic and whispered"
     },

@@ -4,7 +4,8 @@ import * as crypto from 'crypto';
 import { ConfigService } from '../../services/config.service';
 import type { LlmTraceRagInfo } from '../../services/llm-trace.service';
 import type { EpisodeSharedContext } from '../../services/series-brain.service';
-import { findTranslationBatchEnd } from '../ai/ai.types';
+import { stripInlineAudioTags } from '../../../shared/inline-audio-tags';
+import { findTranslationBatchEnd, type TranslationContextWindow, type TranslationInputItem } from '../ai/ai.types';
 import { fetchOpenRouterLlmCatalog, fetchOpenRouterTtsCatalog } from '../../services/setup.service';
 import {
   estimateLlmCostUsd,
@@ -24,6 +25,197 @@ import {
   type TranslatedSegmentDTO
 } from './dubbing.types';
 import { UvrVocalService } from './uvr-vocal.service';
+
+export type TranslationQualityIssue = 'cps-overflow' | 'dangling-dash' | 'source-copy' | 'line-shift';
+
+interface TranslationQualityItem {
+  id: string;
+  sourceText: string;
+  translatedText: string;
+  durationSec: number;
+}
+
+interface TranslationQualityOptions {
+  maxCps?: number;
+  sameLanguage?: boolean;
+}
+
+function normalizeQualityText(text: string): string {
+  return stripInlineAudioTags(text)
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/\p{P}+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function detectTranslationQualityIssues(
+  items: ReadonlyArray<TranslationQualityItem>,
+  { maxCps = 18, sameLanguage = false }: TranslationQualityOptions = {}
+): Map<string, TranslationQualityIssue[]> {
+  const flagged = new Map<string, TranslationQualityIssue[]>();
+  let previousSource = '';
+  let previousTranslation = '';
+
+  for (const { id, sourceText, translatedText, durationSec } of items) {
+    const source = normalizeQualityText(sourceText);
+    const keepOriginal = isKeepOriginalText(translatedText);
+    const clean = stripInlineAudioTags(translatedText).trim();
+    const normalized = keepOriginal ? '' : normalizeQualityText(clean);
+    const issues: TranslationQualityIssue[] = [];
+
+    if (!keepOriginal) {
+      if (clean.length >= 14 && durationSec >= 0.4 && clean.length / durationSec > maxCps) {
+        issues.push('cps-overflow');
+      }
+      if (clean.includes('--')) {
+        issues.push('dangling-dash');
+      }
+      if (!sameLanguage && source === normalized &&
+          (source.split(' ').filter((word) => /\p{L}/u.test(word)).length >= 3 ||
+            (source.match(/\p{L}/gu)?.length ?? 0) >= 12)) {
+        issues.push('source-copy');
+      }
+      if (normalized.length >= 12 && normalized === previousTranslation && source !== previousSource) {
+        issues.push('line-shift');
+      }
+    }
+
+    if (issues.length) flagged.set(id, issues);
+    previousSource = source;
+    previousTranslation = normalized;
+  }
+
+  return flagged;
+}
+
+export function pickBetterTranslation(
+  original: string,
+  candidate: string,
+  durationSec: number,
+  sourceText: string,
+  sameLanguage: boolean,
+  neighbors: { previous?: TranslationQualityItem; next?: TranslationQualityItem; id?: string } = {}
+): string {
+  const candidateText = stripInlineAudioTags(candidate).trim();
+  if (!candidateText || candidate.trim() === original.trim()) return original;
+
+  const { previous, next, id = '' } = neighbors;
+  const scan = (translatedText: string) => detectTranslationQualityIssues(
+    [
+      ...(previous ? [previous] : []),
+      { id, sourceText, translatedText, durationSec },
+      ...(next ? [next] : [])
+    ],
+    { sameLanguage }
+  );
+  const originalFlags = scan(original);
+  const candidateFlags = scan(candidate);
+  const originalIssues = originalFlags.get(id) ?? [];
+  const candidateIssues = candidateFlags.get(id) ?? [];
+
+  if (candidateIssues.includes('line-shift') && !originalIssues.includes('line-shift')) return original;
+  if (next && candidateFlags.get(next.id)?.includes('line-shift') &&
+      !originalFlags.get(next.id)?.includes('line-shift')) return original;
+
+  if (candidateIssues.length < originalIssues.length) return candidate.trim();
+  if (originalIssues.length === 1 && originalIssues[0] === 'cps-overflow' &&
+      candidateIssues.length === 1 && candidateIssues[0] === 'cps-overflow' &&
+      candidateText.length <= stripInlineAudioTags(original).trim().length * 0.9) {
+    return candidate.trim();
+  }
+  return original;
+}
+
+type QualityRetryItem = TranslationInputItem & TranslationQualityItem;
+
+interface QualityGateOptions {
+  sameLanguage: boolean;
+  signal: AbortSignal;
+  translateBatch: (
+    items: TranslationInputItem[],
+    context: TranslationContextWindow,
+    signal: AbortSignal
+  ) => Promise<Record<string, string>>;
+}
+
+const QUALITY_RETRY_BATCH_SIZE = 18;
+
+export async function runPostTranslationQualityGate(
+  items: ReadonlyArray<QualityRetryItem>,
+  { sameLanguage, signal, translateBatch }: QualityGateOptions
+): Promise<TranslatedSegmentDTO[]> {
+  signal.throwIfAborted();
+  const issuesById = detectTranslationQualityIssues(items, { sameLanguage });
+  const flaggedIndices = items.flatMap((item, index) => issuesById.has(item.id) ? [index] : []);
+  if (!flaggedIndices.length) return [];
+
+  const working = [...items];
+  const improved: TranslatedSegmentDTO[] = [];
+
+  for (let start = 0; start < flaggedIndices.length; start += QUALITY_RETRY_BATCH_SIZE) {
+    signal.throwIfAborted();
+    const indices = flaggedIndices.slice(start, start + QUALITY_RETRY_BATCH_SIZE);
+    const targets = new Set(indices);
+    const getNeighbors = (offset: number) => indices
+      .map((index) => index + offset)
+      .filter((index) => working[index] && !targets.has(index))
+      .map((index) => working[index]);
+    const contextLine = (item: QualityRetryItem) => ({
+      id: item.id,
+      speaker: item.speaker,
+      delivery: item.speakingStyle,
+      original: item.sourceText
+    });
+    const context: TranslationContextWindow = {
+      previous: getNeighbors(-1).map((item) => ({ ...contextLine(item), translated: item.translatedText })),
+      next: getNeighbors(1).map(contextLine),
+      qualityRetry: indices.map((index) => {
+        const item = working[index];
+        return {
+          id: item.id,
+          translatedText: item.translatedText,
+          issues: issuesById.get(item.id)!,
+          previousId: working[index - 1]?.id,
+          nextId: working[index + 1]?.id
+        };
+      })
+    };
+
+    let candidates: Record<string, string>;
+    try {
+      candidates = await translateBatch(
+        indices.map((index) => {
+          const { sourceText, translatedText, durationSec, ...item } = working[index];
+          return { ...item, continuesNext: item.continuesNext && targets.has(index + 1) };
+        }),
+        context,
+        signal
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      console.warn('[DubAI] Translation quality retry failed:', error);
+      continue;
+    }
+    signal.throwIfAborted();
+
+    for (const index of indices) {
+      const item = working[index];
+      const candidate = candidates[item.id];
+      if (typeof candidate !== 'string') continue;
+      const better = pickBetterTranslation(item.translatedText, candidate, item.durationSec, item.sourceText, sameLanguage, {
+        id: item.id,
+        previous: working[index - 1],
+        next: working[index + 1]
+      });
+      if (better !== item.translatedText) {
+        working[index] = { ...item, translatedText: better };
+        improved.push({ id: item.id, translatedText: better });
+      }
+    }
+  }
+  return improved;
+}
 
 export class TranslationService {
   constructor(
@@ -588,6 +780,16 @@ export class TranslationService {
     }
 
     try {
+      const seriesNotes =
+        req.seriesId && this.ctx.seriesBrainService
+          ? this.ctx.seriesBrainService.getSeries(req.seriesId)?.notes
+          : undefined;
+
+      const useSharedEpisodeLn = Boolean(episodeContext?.lnContextText?.trim());
+      const hasEpisodeContext = Boolean(
+        useSharedEpisodeLn || episodeContext?.plot?.trim() || episodeContext?.episodeCharacters.length
+      );
+
       let cursor = 0;
       while (cursor < validSegments.length) {
         await this.ctx.waitIfPaused(signal);
@@ -634,15 +836,6 @@ export class TranslationService {
           original: s.originalText
         }));
 
-        const seriesNotes =
-          req.seriesId && this.ctx.seriesBrainService
-            ? this.ctx.seriesBrainService.getSeries(req.seriesId)?.notes
-            : undefined;
-
-        const useSharedEpisodeLn = Boolean(episodeContext?.lnContextText?.trim());
-        const hasEpisodeContext = Boolean(
-          useSharedEpisodeLn || episodeContext?.plot?.trim() || episodeContext?.episodeCharacters.length
-        );
         let seriesContext = null;
         let ragTrace: LlmTraceRagInfo;
 
@@ -778,6 +971,57 @@ export class TranslationService {
           }
           // Cursor stays at the first still-untranslated segment in the next loop iteration
         }
+      }
+
+      const qualityItems = validSegments.map((seg) => {
+        const slotDuration = seg.end - seg.start;
+        const durationSec = slotDuration < 0.4 ? slotDuration : this.measureActiveSpeechDuration(
+          origPeaks, totalDuration, seg.start, seg.end, speechThreshold
+        );
+        return {
+          id: seg.id,
+          text: seg.text,
+          sourceText: seg.text,
+          translatedText: translatedById.get(seg.id) ?? '',
+          start: seg.start,
+          end: seg.end,
+          durationSec,
+          spokenDurationSec: durationSec,
+          speaker: seg.speaker,
+          speakingStyle: seg.speakingStyle,
+          continuesNext: seg.continuesNext
+        };
+      });
+      const improved = await runPostTranslationQualityGate(qualityItems, {
+        sameLanguage: req.sourceLang.trim().toLowerCase() === req.targetLang.trim().toLowerCase(),
+        signal,
+        translateBatch: async (items, context, retrySignal) => {
+          await this.ctx.waitIfPaused(retrySignal);
+          this.ctx.emitProgress(
+            'translate',
+            `Çeviri kalite kontrolü: ${items.length} replik yeniden çevriliyor...`,
+            97
+          );
+          return this.ctx.runWithRateLimitRetry(
+            () => this.ctx.gptService.translateBatch(items, req.sourceLang, req.targetLang, retrySignal, {
+              ...context,
+              seriesNotes,
+              episodeContext: hasEpisodeContext ? episodeContext : null
+            }),
+            'translate',
+            97,
+            retrySignal
+          );
+        }
+      });
+      if (improved.length) {
+        for (const dto of improved) translatedById.set(dto.id, dto.translatedText);
+        const improvedById = new Map(improved.map((dto) => [dto.id, dto]));
+        for (let i = 0; i < translated.length; i++) {
+          const dto = improvedById.get(translated[i].id);
+          if (dto) translated[i] = dto;
+        }
+        this.ctx.emitTranslationBatch(improved);
       }
 
       this.ctx.emitProgress('translate', 'Çeviri tamamlandı.', 100);

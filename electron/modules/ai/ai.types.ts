@@ -37,8 +37,15 @@ export function findTranslationBatchEnd(
 }
 
 export interface TranslationContextWindow {
-  previous?: Array<{ speaker?: string; delivery?: string; original: string; translated: string }>;
-  next?: Array<{ speaker?: string; delivery?: string; original: string }>;
+  previous?: Array<{ id?: string; speaker?: string; delivery?: string; original: string; translated: string }>;
+  next?: Array<{ id?: string; speaker?: string; delivery?: string; original: string }>;
+  qualityRetry?: Array<{
+    id: string;
+    translatedText: string;
+    issues: readonly string[];
+    previousId?: string;
+    nextId?: string;
+  }>;
   seriesContext?: SeriesAnimeTranslationContext | null;
   seriesNotes?: string;
   episodeContext?: EpisodeSharedContext | null;
