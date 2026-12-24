@@ -1,6 +1,8 @@
 import { Component, HostListener, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { TranslatePipe } from '@ngx-translate/core';
+import { PanelLayoutService } from '../../../core/services/panel-layout.service';
+import { PanelResizerComponent } from '../../../shared/components/panel-resizer/panel-resizer.component';
 import { MangaStoreService } from '../../../core/services/manga-store.service';
 import { MangaTopbarComponent } from '../components/manga-topbar/manga-topbar.component';
 import { MangaPagesSidebarComponent } from '../components/manga-pages-sidebar/manga-pages-sidebar.component';
@@ -16,7 +18,8 @@ import { MangaInspectorComponent } from '../components/manga-inspector/manga-ins
     MangaTopbarComponent,
     MangaPagesSidebarComponent,
     MangaCanvasStageComponent,
-    MangaInspectorComponent
+    MangaInspectorComponent,
+    PanelResizerComponent
   ],
   templateUrl: './manga-page.component.html'
 })
@@ -24,7 +27,17 @@ export class MangaPageComponent {
   readonly store = inject(MangaStoreService);
   readonly isDraggingFile = signal<boolean>(false);
 
+  readonly panelLayout = inject(PanelLayoutService);
   private dragCounter = 0;
+
+  constructor() {
+    this.onWindowResize();
+  }
+
+  @HostListener('window:resize')
+  onWindowResize(): void {
+    this.panelLayout.clampToViewport(window.innerWidth, window.innerHeight);
+  }
 
   @HostListener('window:dragenter', ['$event'])
   onWindowDragEnter(event: DragEvent): void {

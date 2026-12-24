@@ -15,17 +15,49 @@
     </div>
   }
 
-  <!-- Center 2-Column Focus Dubbing Workspace -->
-  <div class="flex-1 min-h-0 flex overflow-hidden">
-    <!-- Left / Main: Cinematic Preview Stage & Unified Audio Transport -->
-    <app-preview-stage class="flex-1 min-w-0"></app-preview-stage>
+  <div #workspace class="flex flex-1 min-h-0 flex-col">
+    <div class="flex-1 min-h-0 flex overflow-hidden">
+      <app-preview-stage class="flex-1 min-w-0"></app-preview-stage>
 
-    <!-- Right: Focused Dubbing Script & Voice Studio -->
-    <app-dubbing-inspector></app-dubbing-inspector>
+      @if (!store.rightPanelCollapsed()) {
+        <app-panel-resizer
+          orientation="vertical"
+          edge="start"
+          controls="dubbing-inspector"
+          [ariaLabel]="'layout.resizer.dubbingInspectorWidth' | translate"
+          [titleText]="'layout.resizer.hint' | translate"
+          [valueNow]="panelLayout.sizes().dubbingInspectorWidth"
+          [valueMin]="panelLayout.bounds().dubbingInspectorWidth.min"
+          [valueMax]="panelLayout.bounds().dubbingInspectorWidth.max"
+          (sizeChange)="panelLayout.setSize('dubbingInspectorWidth', $event)"
+          (resetDefault)="panelLayout.resetPanel('dubbingInspectorWidth')"
+        ></app-panel-resizer>
+      }
+      <app-dubbing-inspector
+        id="dubbing-inspector"
+        class="block shrink-0"
+        [style.width.px]="store.rightPanelCollapsed() ? null : panelLayout.sizes().dubbingInspectorWidth"
+      ></app-dubbing-inspector>
+    </div>
+
+    <app-panel-resizer
+      orientation="horizontal"
+      edge="start"
+      controls="dubbing-timeline"
+      [ariaLabel]="'layout.resizer.dubbingTimelineHeight' | translate"
+      [titleText]="'layout.resizer.hint' | translate"
+      [valueNow]="panelLayout.sizes().dubbingTimelineHeight"
+      [valueMin]="panelLayout.bounds().dubbingTimelineHeight.min"
+      [valueMax]="panelLayout.bounds().dubbingTimelineHeight.max"
+      (sizeChange)="panelLayout.setSize('dubbingTimelineHeight', $event)"
+      (resetDefault)="panelLayout.resetPanel('dubbingTimelineHeight')"
+    ></app-panel-resizer>
+    <app-studio-timeline
+      id="dubbing-timeline"
+      class="block shrink-0"
+      [style.height.px]="panelLayout.sizes().dubbingTimelineHeight"
+    ></app-studio-timeline>
   </div>
-
-  <!-- Bottom: Multi-Track Interactive Timeline -->
-  <app-studio-timeline></app-studio-timeline>
 
   <!-- Import Media Modal (URL / Local) -->
   <app-import-modal></app-import-modal>

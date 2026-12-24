@@ -1,4 +1,13 @@
 {
+  "layout": {
+    "resizer": {
+      "hint": "Boyutu değiştirmek için sürükleyin veya ok tuşlarını kullanın. Sıfırlamak için çift tıklayın veya Enter tuşuna basın.",
+      "dubbingInspectorWidth": "Dublaj denetçisi genişliği",
+      "dubbingTimelineHeight": "Dublaj zaman çizelgesi yüksekliği",
+      "mangaSidebarWidth": "Manga sayfa paneli genişliği",
+      "mangaInspectorWidth": "Manga denetçisi genişliği"
+    }
+  },
   "settings": {
     "backToStudio": "Stüdyoya Dön",
     "studioSettings": "Stüdyo Ayarları",

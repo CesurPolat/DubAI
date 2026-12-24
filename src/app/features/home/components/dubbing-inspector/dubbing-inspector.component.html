@@ -1,7 +1,7 @@
-<aside class="h-full bg-[#0d1322] border-l border-white/[0.07] flex flex-col transition-all duration-200"
-       [class.w-[390px]]="!store.rightPanelCollapsed()"
-       [class.xl:w-[440px]]="!store.rightPanelCollapsed()"
-       [class.w-11]="store.rightPanelCollapsed()">
+<aside class="h-full bg-[#0d1322] flex flex-col"
+       [class.w-11]="store.rightPanelCollapsed()"
+       [class.border-l]="store.rightPanelCollapsed()"
+       [class.border-white/[0.07]]="store.rightPanelCollapsed()">
 
   @if (store.rightPanelCollapsed()) {
     <div class="flex flex-col items-center py-2 gap-3 select-none">

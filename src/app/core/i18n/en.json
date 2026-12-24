@@ -1,4 +1,13 @@
 {
+  "layout": {
+    "resizer": {
+      "hint": "Drag or use the arrow keys to resize. Double-click or press Enter to reset.",
+      "dubbingInspectorWidth": "Dubbing inspector width",
+      "dubbingTimelineHeight": "Dubbing timeline height",
+      "mangaSidebarWidth": "Manga pages sidebar width",
+      "mangaInspectorWidth": "Manga inspector width"
+    }
+  },
   "settings": {
     "backToStudio": "Back to Studio",
     "studioSettings": "Studio Settings",

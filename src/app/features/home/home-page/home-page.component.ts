@@ -1,6 +1,8 @@
 import { TranslatePipe } from '@ngx-translate/core';
-import { Component, HostListener, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, HostListener, afterNextRender, inject, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { PanelLayoutService } from '../../../core/services/panel-layout.service';
+import { PanelResizerComponent } from '../../../shared/components/panel-resizer/panel-resizer.component';
 import { WorkspaceStoreService } from '../../../core/services/workspace-store.service';
 import { StudioTopbarComponent } from '../components/studio-topbar/studio-topbar.component';
 import { PreviewStageComponent } from '../components/preview-stage/preview-stage.component';
@@ -18,7 +20,8 @@ import { ImportModalComponent } from '../components/import-modal/import-modal.co
     PreviewStageComponent,
     DubbingInspectorComponent,
     StudioTimelineComponent,
-    ImportModalComponent
+    ImportModalComponent,
+    PanelResizerComponent
   ],
   templateUrl: './home-page.component.html',
   styleUrl: './home-page.component.css'
@@ -27,7 +30,24 @@ export class HomePageComponent {
   readonly store = inject(WorkspaceStoreService);
   readonly isDraggingFile = signal<boolean>(false);
 
+  readonly panelLayout = inject(PanelLayoutService);
+  private readonly workspace = viewChild.required<ElementRef<HTMLElement>>('workspace');
   private dragCounter = 0;
+
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+    afterNextRender(() => {
+      const workspace = this.workspace().nativeElement;
+      const clampLayout = () => {
+        this.panelLayout.clampToViewport(workspace.clientWidth, workspace.clientHeight);
+      };
+
+      clampLayout();
+      const observer = new ResizeObserver(clampLayout);
+      observer.observe(workspace);
+      destroyRef.onDestroy(() => observer.disconnect());
+    });
+  }
 
   @HostListener('window:dragenter', ['$event'])
   onWindowDragEnter(event: DragEvent): void {
