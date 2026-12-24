@@ -1,15 +1,16 @@
 import { I18nService } from '../../../core/services/i18n.service';
 import { TranslatePipe } from '@ngx-translate/core';
 import { CommonModule } from '@angular/common';
-import { Component, computed, effect, inject, input, model, output, signal } from '@angular/core';
+import { Component, computed, inject, input, model, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ASR_VERIFICATION_MODES, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS, STT_ENGINES, STT_MODELS, detectStudioPreset } from '../../../../../shared/studio-presets';
+import { ASR_VERIFICATION_MODES, DEFAULT_STT_SETTINGS, detectStudioPreset } from '../../../../../shared/studio-presets';
 import {
   PartialStudioSettings,
   StudioSettings,
   StudioSettingsSection
 } from '../../../core/models/workspace.models';
 import { ElectronBridgeService } from '../../../core/services/electron-bridge.service';
+import { STUDIO_TAB_LABELS, type StudioSearchTab } from '../settings-search.utils';
 
 const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   uvr: {
@@ -65,18 +66,10 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   }
 };
 
-interface StudioTabItem {
-  id: StudioSettingsSection;
-  label: string;
-}
-
-const STUDIO_TABS: readonly StudioTabItem[] = [
-  { id: 'uvr', label: 'studioSettings.tabs.uvr' },
-  { id: 'rag', label: 'studioSettings.tabs.rag' },
-  { id: 'speaker', label: 'studioSettings.tabs.speaker' },
-  { id: 'translation', label: 'studioSettings.tabs.translation' },
-  { id: 'dubbing', label: 'studioSettings.tabs.dubbing' }
-];
+const STUDIO_TABS = (Object.keys(STUDIO_TAB_LABELS) as StudioSearchTab[]).map((id) => ({
+  id,
+  label: STUDIO_TAB_LABELS[id]
+}));
 
 const ADVANCED_KEYS: Record<StudioSettingsSection, readonly string[]> = {
   uvr: ['snapLeadPaddingMs', 'snapTailPaddingMs', 'snapMinSafeDurationSec', 'snapMinCharsPerSec'],
@@ -105,6 +98,7 @@ export class StudioSettingsPanelComponent {
   private bridge = inject(ElectronBridgeService);
 
   readonly openGeneral = output<void>();
+  readonly openAiModels = output<void>();
   readonly feedback = output<string>();
   readonly errorFeedback = output<string>();
 
@@ -117,19 +111,19 @@ export class StudioSettingsPanelComponent {
   readonly uvrModels = input<readonly { id: string; label: string; badge?: string }[]>([]);
   readonly uvrModelChange = output<string>();
 
-  readonly activeTab = signal<StudioSettingsSection>('uvr');
+  readonly activeTab = signal<StudioSearchTab>('uvr');
   readonly asrVerificationModes = ASR_VERIFICATION_MODES;
-  readonly sttEngines = STT_ENGINES;
-  readonly sttModels = STT_MODELS;
-  readonly openRouterSttModels = signal<readonly string[]>(FALLBACK_OPENROUTER_STT_MODELS);
   readonly advancedOpen = signal<boolean>(false);
   readonly isApplyingPreset = input(false);
   readonly isSaving = signal(false);
   readonly savedSettings = model<StudioSettings | null>(null);
   readonly settings = computed(() => this.savedSettings() ?? DEFAULT_STUDIO_SETTINGS);
-  private readonly showOpenRouterSttModels = computed(
-    () => this.activeTab() === 'dubbing' && this.settings().dubbing.sttEngine === 'openrouter'
-  );
+  readonly sttSummaryModel = computed(() => {
+    const { sttEngine, sttModel, openrouterSttModel } = this.settings().dubbing;
+    if (sttEngine === 'faster-whisper') return sttModel;
+    if (sttEngine === 'openrouter') return openrouterSttModel;
+    return 'whisper-1';
+  });
   readonly activePresetLabel = computed(() => {
     const settings = this.savedSettings();
     if (!settings) return null;
@@ -169,27 +163,9 @@ export class StudioSettingsPanelComponent {
     return ADVANCED_KEYS[sec].filter((k) => valuesDiffer(curSec[k], defSec[k])).length;
   });
 
-  constructor() {
-    effect((onCleanup) => {
-      if (!this.showOpenRouterSttModels()) return;
-      let active = true;
-      onCleanup(() => { active = false; });
-      void this.bridge.getOpenRouterSttModels().then((models) => {
-        if (active) this.openRouterSttModels.set(models);
-      });
-    });
-  }
-
-  async saveOpenRouterSttModel(event: Event): Promise<void> {
-    const input = event.target as HTMLInputElement;
-    const value = input.value.trim() || DEFAULT_STT_SETTINGS.openrouterSttModel;
-    await this.updateField('dubbing', 'openrouterSttModel', value, 'studioSettings.openRouterSttModel');
-    input.value = this.settings().dubbing.openrouterSttModel;
-  }
-
-  selectTab(tabId: StudioSettingsSection): void {
+  selectTab(tabId: StudioSearchTab, advanced = false): void {
     this.activeTab.set(tabId);
-    this.advancedOpen.set(false);
+    this.advancedOpen.set(advanced);
   }
 
   toggleAdvanced(): void {

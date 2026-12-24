@@ -9,6 +9,35 @@
     }
   },
   "settings": {
+    "search": {
+      "label": "Search settings",
+      "clear": "Clear search",
+      "noResults": "No matching settings."
+    },
+    "stt": {
+      "localBadge": "$0 · GPU/CPU",
+      "openRouterBadge": "Multi-model",
+      "openAiBadge": "OpenAI API",
+      "offlineModels": "Offline suggestions",
+      "searchLabel": "Search STT models",
+      "searchPlaceholder": "Search STT models… e.g. whisper, transcribe, scribe, voxtral",
+      "filterLabel": "Filter STT models",
+      "noMatchingModels": "No matching STT models.",
+      "customModelLabel": "Custom STT model ID",
+      "customModelPlaceholder": "Custom model ID, e.g. openai/whisper-1",
+      "pricingHint": "OpenRouter price in USD per billing unit",
+      "title": "Speech-to-Text (STT) Engine & Model",
+      "description": "Used to create subtitles from audio and verify dubbed speech.",
+      "openAiModels": "STT Engine & Model → AI & Models"
+    },
+    "dependencies": {
+      "ffmpeg": "FFmpeg",
+      "fasterWhisper": "Faster Whisper (Local STT)",
+      "clearVoice": "ClearerVoice (MossFormer2 Overlap)",
+      "install": "Install",
+      "installed": "{{name}} installed successfully.",
+      "installFailed": "Could not install {{name}}. Check that Python and pip are available, then try again."
+    },
     "backToStudio": "Back to Studio",
     "studioSettings": "Studio Settings",
     "workingDirectoryAiProvidersOpenaiOpenrouterAnd": "Working directory, AI providers (OpenAI / OpenRouter), and system dependencies",
@@ -31,6 +60,8 @@
     "translationProvider": "Translation Provider",
     "multipleModels": "Multiple models",
     "dubbingTtsProvider": "Dubbing (TTS) Provider",
+    "apiKeysTitle": "API Keys",
+    "apiKeysDesc": "Manage OpenRouter and OpenAI provider keys in one place.",
     "openrouterApiKeyModel": "OpenRouter API Key & Model",
     "usedWhenOpenrouterIsSelectedAsThe": "Used when OpenRouter is selected as the translation provider.",
     "saved": "Saved ({{token}})",
@@ -158,6 +189,7 @@
       "stableRef": "Stable · Ref",
       "cleanest": "⭐ Cleanest",
       "fast": "⚡ Fast",
+      "karaoke": "🎤 Clean BG",
       "translation": "Translation",
       "step3Translate": "Step 3: Translate",
       "useTheDefault": "Use the default",
@@ -170,9 +202,9 @@
       "openaiTextEmbedding3Small": "openai/text-embedding-3-small"
     },
     "modelNames": {
-      "UVR-MDX-NET-Inst_HQ_3_onnx": "MDX-Net Inst HQ 3 (Fast & Balanced)",
-      "UVR_MDXNET_KARA_2_onnx": "MDX-Net Karaoke 2 (Clean Background)",
-      "model_bs_roformer_ep_317_sdr_12_9755_ckpt": "BS-Roformer (Studio Quality)",
+      "UVR-MDX-NET-Inst_HQ_3_onnx": "MDX-Net Inst HQ 3",
+      "UVR_MDXNET_KARA_2_onnx": "MDX-Net Karaoke 2",
+      "model_bs_roformer_ep_317_sdr_12_9755_ckpt": "BS-Roformer",
       "openai_gpt-4o-mini": "OpenAI GPT-4o Mini (Fast & Economical)",
       "fish-audio_s3-pro_free": "Fish Audio S3 Pro (Free)",
       "fish-audio_drama-3": "Fish Audio Drama 3 (Dubbing)",
@@ -289,7 +321,7 @@
     "sttEngines": {
       "faster-whisper": "Faster Whisper (Local)",
       "openrouter": "OpenRouter",
-      "openai-whisper": "OpenAI Whisper (API)"
+      "openai-whisper": "OpenAI Whisper"
     },
     "sttModel": "STT Model",
     "openRouterSttModel": "OpenRouter STT Model",

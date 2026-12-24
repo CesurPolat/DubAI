@@ -65,7 +65,7 @@
           <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.vocalSeparation' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             @if (uvrModels().length) {
-              <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+              <div data-setting-id="uvr-model" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
                 <div>
                   <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.mainUvrModel' | translate }}</div>
                   <div class="mt-0.5 text-[11px] text-slate-400">{{ 'studioSettings.chooseTheModelUsedForTheFirst' | translate }}</div>
@@ -91,7 +91,7 @@
               </div>
             }
 
-            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="uvr-scope" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.uvrSeparationScope' | translate }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.selectiveModeSeparatesOnlySpeechIntervalsTo' | translate }}</div>
@@ -116,7 +116,7 @@
             </div>
 
             <div>
-              <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div data-setting-id="karaoke" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
                 <div>
                   <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.secondPassKaraoke' | translate }}</div>
                   <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.movesResidualBackgroundSoundsFromTheVocal' | translate }}</div>
@@ -175,7 +175,7 @@
         <section class="space-y-1.5">
           <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.srtAlignment' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
-            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="vocal-snap" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.automaticVocalSrtAlignment' | translate }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.adjustsSubtitleTimingsToMatchTheSeparated' | translate }}</div>
@@ -201,7 +201,7 @@
           <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.translationContext' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             <!-- contextMode -->
-            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="rag-mode" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.contextMode' | translate }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.howSeriesMemoryWikiLightNovelRag' | translate }}</div>
@@ -226,7 +226,7 @@
             </div>
 
             <!-- episodeTokenBudget -->
-            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="rag-budget" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.episodeContextBudgetTokens' | translate }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.maximumLnWikiContextTokensAddedPer' | translate }}</div>
@@ -263,9 +263,9 @@
             </div>
 
             <!-- enablePromptCache -->
-            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="rag-cache" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
-                <div class="text-xs font-medium text-slate-100">Prompt Cache (cache_control)</div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.promptCache' | translate }} (cache_control)</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.reducesInputCostsByCachingSystemInstructions' | translate }}</div>
               </div>
               <button
@@ -288,7 +288,7 @@
         <section class="space-y-1.5">
           <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.speakerDiarization' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
-            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="cam-mode" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.camMode' | translate }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.controlsHowVoiceSimilarityIsUsedFor' | translate }}</div>
@@ -359,7 +359,7 @@
         <section class="space-y-1.5">
           <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.memoryOverlap' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
-            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="voiceprint" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.voiceprintScope' | translate }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.matchesVoiceprintsWithinTheProjectOrAcross' | translate }}</div>
@@ -386,7 +386,7 @@
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="overlap-separation" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-100">
                   {{ 'studioSettings.overlappingSpeakerSeparation' | translate }}
@@ -412,7 +412,7 @@
               </div>
             </div>
 
-            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="overlap-ducking" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.overlapDucking' | translate }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.lowersShortOrBackgroundLinesWhenSpeakers' | translate }}</div>
@@ -491,7 +491,7 @@
           <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.timingBatching' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
             <!-- charsPerSecTarget -->
-            <div class="p-3 space-y-2">
+            <div data-setting-id="translation-speed" class="p-3 space-y-2">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.targetSpeakingRate' | translate }}</div>
                 <div class="text-[11px] text-slate-400">{{ 'studioSettings.charactersPerSecond822' | translate }}</div>
@@ -512,7 +512,7 @@
             </div>
 
             <!-- translateBatchSize -->
-            <div class="p-3 space-y-2">
+            <div data-setting-id="translation-batch" class="p-3 space-y-2">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.translationBatchSize' | translate }}</div>
                 <div class="text-[11px] text-slate-400">{{ 'studioSettings.linesPerRequest15120' | translate }}</div>
@@ -533,7 +533,7 @@
             </div>
 
             <!-- analyzeBatchSize -->
-            <div class="p-3 space-y-2">
+            <div data-setting-id="analysis-batch" class="p-3 space-y-2">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.analysisBatchSize' | translate }}</div>
                 <div class="text-[11px] text-slate-400">{{ 'studioSettings.linesPerRequest1060' | translate }}</div>
@@ -562,7 +562,7 @@
         <section class="space-y-1.5">
           <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.voiceCloningReference' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
-            <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+            <div data-setting-id="reference-mode" class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.ttsReferenceMode' | translate }}</div>
                 <div class="text-[11px] text-slate-400">
@@ -616,7 +616,7 @@
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+            <div data-setting-id="reference-count" class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.referenceClipCount' | translate }}</div>
                 <div class="text-[11px] text-slate-400">{{ 'studioSettings.setsTheNumberOfClipsSentPer' | translate }}</div>
@@ -660,7 +660,7 @@
         <section class="space-y-1.5">
           <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.qualitySpeed' | translate }}</h3>
           <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
-            <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="voice-consistency" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.voiceConsistencyCheckCam' | translate }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.regeneratesTheClipOnceWithAFixed' | translate }}</div>
@@ -680,7 +680,7 @@
               </button>
             </div>
 
-            <label class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+            <label data-setting-id="asr-verification" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <span class="text-xs font-medium text-slate-100">{{ 'studioSettings.asrVerification' | translate }}</span>
               <select
                 [ngModel]="settings().dubbing.asrVerification"
@@ -693,57 +693,18 @@
                 }
               </select>
             </label>
-            <label class="flex items-center justify-between gap-3 px-3.5 py-2.5">
-              <span class="text-xs font-medium text-slate-100">{{ 'studioSettings.sttEngine' | translate }}</span>
-              <select
-                [ngModel]="settings().dubbing.sttEngine"
-                (ngModelChange)="updateField('dubbing', 'sttEngine', $event, 'studioSettings.sttEngine')"
-                [disabled]="isSaving()"
-                class="rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
-              >
-                @for (engine of sttEngines; track engine) {
-                  <option [value]="engine">{{ ('studioSettings.sttEngines.' + engine) | translate }}</option>
-                }
-              </select>
-            </label>
-            @if (settings().dubbing.sttEngine === 'faster-whisper') {
-              <label class="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                <span class="text-xs font-medium text-slate-100">{{ 'studioSettings.sttModel' | translate }}</span>
-                <select
-                  [ngModel]="settings().dubbing.sttModel"
-                  (ngModelChange)="updateField('dubbing', 'sttModel', $event, 'studioSettings.sttModel')"
-                  [disabled]="isSaving()"
-                  class="rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
-                >
-                  @for (model of sttModels; track model) {
-                    <option [value]="model">{{ model }}</option>
-                  }
-                </select>
-              </label>
-            }
-            @if (settings().dubbing.sttEngine === 'openrouter') {
-              <label class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-                <span>
-                  <span class="block text-xs font-medium text-slate-100">{{ 'studioSettings.openRouterSttModel' | translate }}</span>
-                  <span class="block text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.openRouterSttModelHint' | translate }}</span>
-                </span>
-                <input
-                  type="text"
-                  list="studio-openrouter-stt-models"
-                  [value]="settings().dubbing.openrouterSttModel"
-                  (change)="saveOpenRouterSttModel($event)"
-                  [disabled]="isSaving()"
-                  class="w-72 max-w-full rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
-                />
-                <datalist id="studio-openrouter-stt-models">
-                  @for (model of openRouterSttModels(); track model) {
-                    <option [value]="model"></option>
-                  }
-                </datalist>
-              </label>
-            }
+            <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+              <div class="min-w-0">
+                <p class="text-xs font-medium text-slate-100">{{ ('studioSettings.sttEngines.' + settings().dubbing.sttEngine) | translate }}</p>
+                <p class="break-all text-[11px] text-slate-400">{{ sttSummaryModel() }}</p>
+              </div>
+              <button type="button" (click)="openAiModels.emit()"
+                      class="rounded-lg border border-sky-400/25 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20 cursor-pointer">
+                {{ 'settings.stt.openAiModels' | translate }}
+              </button>
+            </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div data-setting-id="tts-speed" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.maximumTtsSpeed' | translate }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.upperLimitForSpeedingUpSpeechThat' | translate }}</div>
@@ -872,7 +833,7 @@
                 </div>
               </div>
 
-              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+              <div data-setting-id="snap-duration" class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                 <div>
                   <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.minimumSafeDuration' | translate }}</div>
                   <div class="text-[11px] text-slate-400">{{ 'studioSettings.020150S' | translate }}</div>
@@ -917,7 +878,7 @@
           <!-- Advanced: RAG -->
           @if (activeTab() === 'rag') {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+              <div data-setting-id="rag-cluster-gap" class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
                 <div>
                   <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.maximumClusterChunkGap' | translate }}</div>
                   <div class="text-[11px] text-slate-400">{{ 'studioSettings.340Chunks' | translate }}</div>
@@ -962,7 +923,7 @@
           <!-- Advanced: Speaker -->
           @if (activeTab() === 'speaker') {
             <div class="space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+              <div data-setting-id="speaker-threshold" class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
                 <div>
                   <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.similarityDistanceThreshold' | translate }}</div>
                   <div class="text-[11px] text-slate-400">{{ 'studioSettings.vectorClusteringThreshold025075' | translate }}</div>
@@ -1000,7 +961,7 @@
           <!-- Advanced: Translation -->
           @if (activeTab() === 'translation') {
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+              <div data-setting-id="translation-temperature" class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
                 <div>
                   <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.translationTemperature' | translate }}</div>
                   <div class="text-[11px] text-slate-400">0.00–1.00</div>
@@ -1114,7 +1075,7 @@
                 </button>
               </div>
 
-              <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+              <div data-setting-id="llm-trace" class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
                 <div>
                   <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.llmTraceLoggingMode' | translate }}</div>
                   <div class="text-[11px] text-slate-400">{{ 'studioSettings.requestAndResponseDetailForDebuggingAnd' | translate }}</div>

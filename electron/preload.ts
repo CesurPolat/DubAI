@@ -1,3 +1,4 @@
+import type { OpenRouterSttModelInfo } from '../shared/studio-presets';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   AiProvider,
@@ -91,8 +92,10 @@ export interface IAPIs {
   SetUvrModel: (model: string) => Promise<boolean>;
   SetUseGpu: (enabled: boolean) => Promise<boolean>;
   InstallUvrCli: (gpu?: boolean) => Promise<{ ok: boolean; message: string }>;
+  InstallFasterWhisper: () => Promise<{ ok: boolean; message: string }>;
+  InstallClearVoice: () => Promise<{ ok: boolean; message: string }>;
   GetOpenRouterTtsModels: (forceRefresh?: boolean) => Promise<OpenRouterTtsModelInfo[]>;
-  GetOpenRouterSttModels: (forceRefresh?: boolean) => Promise<string[]>;
+  GetOpenRouterSttModels: (forceRefresh?: boolean) => Promise<OpenRouterSttModelInfo[]>;
   GetOpenRouterLlmModels: (forceRefresh?: boolean) => Promise<OpenRouterLlmModelInfo[]>;
   GetSystemStatus: (forceRefresh?: boolean) => Promise<SystemStatusSummary>;
   SetupChecker: () => Promise<SetupStatus>;
@@ -229,6 +232,8 @@ const APIs: IAPIs = {
   SetUvrModel: (model: string) => ipcRenderer.invoke('setUvrModel', model),
   SetUseGpu: (enabled: boolean) => ipcRenderer.invoke('setUseGpu', enabled),
   InstallUvrCli: (gpu?: boolean) => ipcRenderer.invoke('installUvrCli', gpu),
+  InstallFasterWhisper: () => ipcRenderer.invoke('installFasterWhisper'),
+  InstallClearVoice: () => ipcRenderer.invoke('installClearVoice'),
   GetOpenRouterTtsModels: (forceRefresh?: boolean) =>
     ipcRenderer.invoke('getOpenRouterTtsModels', forceRefresh),
   GetOpenRouterSttModels: (forceRefresh?: boolean) =>

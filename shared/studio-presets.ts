@@ -11,13 +11,21 @@ export const DEFAULT_STT_SETTINGS = {
   openrouterSttModel: 'openai/gpt-4o-mini-transcribe'
 } as const;
 
-export const FALLBACK_OPENROUTER_STT_MODELS = [
-  DEFAULT_STT_SETTINGS.openrouterSttModel,
-  'openai/gpt-4o-transcribe',
-  'elevenlabs/scribe',
-  'mistralai/voxtral',
-  'openai/whisper-1'
-] as const;
+export interface OpenRouterSttModelInfo {
+  id: string;
+  name: string;
+  provider: string;
+  isFree: boolean;
+  pricingLabel?: string;
+}
+
+export const FALLBACK_OPENROUTER_STT_MODELS: readonly OpenRouterSttModelInfo[] = [
+  { id: DEFAULT_STT_SETTINGS.openrouterSttModel, name: 'GPT-4o Mini Transcribe', provider: 'openai', isFree: false },
+  { id: 'openai/gpt-4o-transcribe', name: 'GPT-4o Transcribe', provider: 'openai', isFree: false },
+  { id: 'elevenlabs/scribe', name: 'ElevenLabs Scribe', provider: 'elevenlabs', isFree: false },
+  { id: 'mistralai/voxtral', name: 'Mistral Voxtral', provider: 'mistralai', isFree: false },
+  { id: 'openai/whisper-1', name: 'OpenAI Whisper 1', provider: 'openai', isFree: false }
+];
 
 export type StudioPresetId = 'fast' | 'balanced' | 'studio';
 

@@ -1,7 +1,10 @@
 import trCatalog from '../../../core/i18n/tr.json';
 import { I18nService } from '../../../core/services/i18n.service';
 import { TranslatePipe } from '@ngx-translate/core';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  Component, DestroyRef, ElementRef, HostListener, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild,
+  type AfterRenderRef, type OnInit
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -10,13 +13,18 @@ import {
   matArrowBack,
   matCheckCircle,
   matError,
+  matExpandMore,
   matFolderOpen,
   matRefresh,
+  matSearch,
   matVisibility,
   matVisibilityOff
 } from '@ng-icons/material-icons/baseline';
 import { ElectronBridgeService } from '../../../core/services/electron-bridge.service';
 import {
+  FALLBACK_OPENROUTER_STT_MODELS,
+  STT_ENGINES,
+  STT_MODELS,
   STUDIO_PRESETS,
   STUDIO_PRESET_IDS,
   STUDIO_PRESET_META,
@@ -31,11 +39,21 @@ import {
   OPENROUTER_MODELS,
   OPENROUTER_TTS_MODELS,
   OpenRouterLlmModelInfo,
+  OpenRouterSttModelInfo,
   OpenRouterTtsModelInfo,
   StudioSettings,
   UVR_MODELS
 } from '../../../core/models/workspace.models';
 import { StudioSettingsPanelComponent } from '../studio-settings-panel/studio-settings-panel.component';
+import {
+  SETTINGS_SEARCH_ENTRIES,
+  SETTINGS_SECTION_LABELS,
+  STT_SETTINGS_TARGET,
+  STUDIO_TAB_LABELS,
+  filterSettingsSearchEntries,
+  type SettingsSearchTarget,
+  type SettingsSection
+} from '../settings-search.utils';
 
 const LLM_RECOMMENDATIONS = [
   { id: 'google/gemini-2.5-flash', label: 'settings.modelLabels.balanced' },
@@ -51,8 +69,24 @@ const TTS_RECOMMENDATIONS = [
 
 const UVR_RECOMMENDATION_BADGES: Partial<Record<string, string>> = {
   'model_bs_roformer_ep_317_sdr_12.9755.ckpt': 'settings.modelLabels.cleanest',
-  'UVR-MDX-NET-Inst_HQ_3.onnx': 'settings.modelLabels.fast'
+  'UVR-MDX-NET-Inst_HQ_3.onnx': 'settings.modelLabels.fast',
+  'UVR_MDXNET_KARA_2.onnx': 'settings.modelLabels.karaoke'
 };
+
+const PYTHON_DEPENDENCIES = [
+  { id: 'faster-whisper', title: 'settings.dependencies.fasterWhisper', status: 'fasterWhisperReady' },
+  { id: 'clearvoice', title: 'settings.dependencies.clearVoice', status: 'clearVoiceReady' }
+] as const;
+type PythonDependency = (typeof PYTHON_DEPENDENCIES)[number];
+type SttField = 'sttEngine' | 'sttModel' | 'openrouterSttModel';
+
+const STT_ENGINE_BADGES = {
+  'faster-whisper': 'settings.stt.localBadge',
+  openrouter: 'settings.stt.openRouterBadge',
+  'openai-whisper': 'settings.stt.openAiBadge'
+};
+const STT_PROVIDER_FILTERS = ['openai', 'elevenlabs', 'mistralai'] as const;
+type SttModelFilter = 'all' | 'free' | typeof STT_PROVIDER_FILTERS[number];
 
 function availableRecommendations(
   candidates: readonly { id: string; label: string }[],
@@ -72,8 +106,10 @@ function availableRecommendations(
       matArrowBack,
       matCheckCircle,
       matError,
+      matExpandMore,
       matFolderOpen,
       matRefresh,
+      matSearch,
       matVisibility,
       matVisibilityOff
     })
@@ -84,6 +120,12 @@ function availableRecommendations(
 export class SettingsPageComponent implements OnInit {
   readonly i18n = inject(I18nService);
   private bridge = inject(ElectronBridgeService);
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly studioPanel = viewChild.required(StudioSettingsPanelComponent);
+  private readonly searchInput = viewChild.required<ElementRef<HTMLInputElement>>('searchInput');
+  private pendingSearchJump?: AfterRenderRef;
+  private settingHighlight?: Animation;
 
   private localizedModelName(model: { id: string; label: string }): string {
     const key = 'settings.modelNames.' + model.id.replace(/[^\w-]/g, '_');
@@ -93,9 +135,64 @@ export class SettingsPageComponent implements OnInit {
 
   readonly config = signal<AppConfigSummary | null>(null);
   readonly isLoading = signal<boolean>(true);
-  readonly activeSection = signal<'general' | 'ai' | 'studio' | 'rules' | 'system'>('general');
+  readonly activeSection = signal<SettingsSection>('general');
+  readonly searchQuery = signal('');
+  readonly searchResults = computed(() => filterSettingsSearchEntries(SETTINGS_SEARCH_ENTRIES, this.searchQuery()));
+  readonly sectionLabels = SETTINGS_SECTION_LABELS;
+  readonly studioTabLabels = STUDIO_TAB_LABELS;
   readonly studioSettings = signal<StudioSettings | null>(null);
   readonly isApplyingPreset = signal(false);
+  readonly isSavingStt = signal(false);
+  readonly sttEngines = STT_ENGINES;
+  readonly sttModels = STT_MODELS;
+  readonly sttEngineBadges = STT_ENGINE_BADGES;
+  readonly sttSettingsBusy = computed(() => this.isSavingStt() || this.isApplyingPreset() || this.studioPanel().isSaving());
+  readonly openRouterSttModels = signal<readonly OpenRouterSttModelInfo[]>(FALLBACK_OPENROUTER_STT_MODELS);
+  readonly isLoadingSttModels = signal(false);
+  readonly sttPickerOpen = signal(false);
+  readonly apiKeysExpanded = signal(false);
+  private apiKeysInitialized = false;
+  readonly sttModelSearch = signal('');
+  readonly sttModelFilter = signal<SttModelFilter>('all');
+  readonly openRouterSttModelInput = signal('');
+  readonly usesFallbackSttCatalog = computed(() => {
+    const models = this.openRouterSttModels();
+    return models.length === FALLBACK_OPENROUTER_STT_MODELS.length
+      && models.every((model, index) => model.id === FALLBACK_OPENROUTER_STT_MODELS[index].id
+        && model.name === FALLBACK_OPENROUTER_STT_MODELS[index].name && !model.isFree && !model.pricingLabel);
+  });
+  readonly recommendedSttModels = computed(() => {
+    const models = this.openRouterSttModels();
+    return FALLBACK_OPENROUTER_STT_MODELS
+      .filter((candidate) => candidate.id !== 'openai/whisper-1')
+      .flatMap((candidate) => {
+        const match = models.find((model) => model.id === candidate.id)
+          ?? models.find((model) => model.id.startsWith(candidate.id + '-'));
+        return match ? [match] : [];
+      });
+  });
+  readonly sttProviderFilters = computed(() => STT_PROVIDER_FILTERS.filter(
+    (provider) => this.openRouterSttModels().some((model) => model.provider === provider)
+  ));
+  readonly freeSttModelCount = computed(() => this.openRouterSttModels().filter((model) => model.isFree).length);
+  readonly displaySttModels = computed(() => {
+    const filter = this.sttModelFilter();
+    const search = this.sttModelSearch().trim().toLowerCase();
+    return this.openRouterSttModels().filter((model) =>
+      (filter === 'all' || (filter === 'free' ? model.isFree : model.provider === filter))
+      && [model.id, model.name, model.provider].some((value) => value.toLowerCase().includes(search))
+    );
+  });
+  readonly activeOpenRouterSttModel = computed(() => {
+    const id = this.studioSettings()?.dubbing.openrouterSttModel;
+    if (!id) return null;
+    return this.openRouterSttModels().find((model) => model.id === id)
+      ?? FALLBACK_OPENROUTER_STT_MODELS.find((model) => model.id === id)
+      ?? { id, name: id, provider: id.includes('/') ? id.split('/')[0] : '', isFree: id.toLowerCase().endsWith(':free') };
+  });
+  private readonly showOpenRouterSttModels = computed(
+    () => this.activeSection() === 'ai' && this.studioSettings()?.dubbing.sttEngine === 'openrouter'
+  );
   readonly presetIds = STUDIO_PRESET_IDS;
   readonly presets = STUDIO_PRESET_META;
   readonly activePreset = computed(() => {
@@ -148,6 +245,10 @@ export class SettingsPageComponent implements OnInit {
   readonly isInstallingUvr = signal<boolean>(false);
   readonly uvrInstallStatus = signal<string>('');
   readonly uvrInstallError = signal<string>('');
+  readonly pythonDependencies = PYTHON_DEPENDENCIES;
+  readonly installingDependency = signal<PythonDependency['id'] | null>(null);
+  readonly pythonInstallFeedback = signal<{ id: PythonDependency['id']; ok: boolean; message: string } | null>(null);
+  readonly isInstallingPython = computed(() => this.isInstallingUvr() || this.installingDependency() !== null);
 
   readonly translationRules = signal<TranslationRule[]>([]);
   readonly expandedRuleId = signal<string | null>(null);
@@ -284,6 +385,123 @@ export class SettingsPageComponent implements OnInit {
   openRouterTtsVoiceInput = '';
   openRouterTtsInstructionsInput = '';
 
+  constructor() {
+    effect(() => {
+      if (this.showOpenRouterSttModels()) untracked(() => void this.loadOpenRouterSttModels());
+    });
+
+    inject(DestroyRef).onDestroy(() => {
+      this.pendingSearchJump?.destroy();
+      this.settingHighlight?.cancel();
+    });
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  onSearchShortcut(event: KeyboardEvent): void {
+    if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== 'k') return;
+    event.preventDefault();
+    this.searchInput().nativeElement.focus();
+    this.searchInput().nativeElement.select();
+  }
+
+  clearSearch(): void {
+    this.searchQuery.set('');
+    this.searchInput().nativeElement.focus();
+  }
+
+  selectFirstSearchResult(event: Event): void {
+    const first = this.searchResults()[0];
+    if (!first || (event as KeyboardEvent).isComposing) return;
+    event.preventDefault();
+    this.jumpToSetting(first);
+  }
+
+  openSttSettings(): void {
+    this.jumpToSetting(STT_SETTINGS_TARGET);
+  }
+
+  jumpToSetting(target: SettingsSearchTarget): void {
+    this.searchQuery.set('');
+    this.activeSection.set(target.section);
+    if (target.id === 'openrouter-key' || target.id === 'openai-key') this.apiKeysExpanded.set(true);
+    if (target.section === 'studio') this.studioPanel().selectTab(target.tab, target.advanced);
+
+    this.pendingSearchJump?.destroy();
+    this.settingHighlight?.cancel();
+    this.pendingSearchJump = afterNextRender({ mixedReadWrite: () => {
+      const host = this.host.nativeElement;
+      const element = host.querySelector<HTMLElement>(`[data-setting-id="${target.id}"]`)
+        ?? (target.fallbackId ? host.querySelector<HTMLElement>(`[data-setting-id="${target.fallbackId}"]`) : null);
+      if (!element) return;
+
+      element.tabIndex = -1;
+      element.focus({ preventScroll: true });
+      const reduceMotion = host.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      element.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'instant' : 'smooth' });
+      this.settingHighlight = element.animate([
+        { boxShadow: '0 0 0 2px rgb(56 189 248 / 0.7)' },
+        { boxShadow: '0 0 0 2px rgb(56 189 248 / 0.7)', offset: 0.35 },
+        { boxShadow: '0 0 0 2px rgb(56 189 248 / 0)' }
+      ], { duration: 1500 });
+    } }, { injector: this.injector });
+  }
+
+  private async loadOpenRouterSttModels(forceRefresh = false): Promise<void> {
+    if (this.isLoadingSttModels()) return;
+    this.isLoadingSttModels.set(true);
+    try {
+      this.openRouterSttModels.set(await this.bridge.getOpenRouterSttModels(forceRefresh));
+      const filter = this.sttModelFilter();
+      if (filter === 'free' ? !this.freeSttModelCount() : filter !== 'all' && !this.sttProviderFilters().includes(filter)) {
+        this.sttModelFilter.set('all');
+      }
+    } finally {
+      this.isLoadingSttModels.set(false);
+    }
+  }
+
+  refreshOpenRouterSttModels(): Promise<void> {
+    return this.loadOpenRouterSttModels(true);
+  }
+
+  toggleSttPicker(): void {
+    const open = !this.sttPickerOpen();
+    this.sttPickerOpen.set(open);
+    if (open) {
+      this.sttModelSearch.set('');
+      this.sttModelFilter.set('all');
+      this.openRouterSttModelInput.set(this.activeOpenRouterSttModel()?.id ?? '');
+    }
+  }
+
+  async saveOpenRouterSttModel(id = this.openRouterSttModelInput()): Promise<void> {
+    const value = id.trim();
+    if (value && await this.saveSttSetting('openrouterSttModel', value)) {
+      this.sttPickerOpen.set(false);
+    }
+  }
+
+  async saveSttSetting<Field extends SttField>(field: Field, value: StudioSettings['dubbing'][Field]): Promise<boolean> {
+    const settings = this.studioSettings();
+    if (!settings || this.sttSettingsBusy()) return false;
+    if (settings.dubbing[field] === value) return true;
+
+    this.isSavingStt.set(true);
+    try {
+      const updated = await this.bridge.setStudioSettings({ dubbing: { [field]: value } });
+      this.studioSettings.set(updated);
+      if (field === 'sttEngine') this.sttPickerOpen.set(false);
+      this.showFeedback(this.i18n.instant('studioSettings.feedback.studioSettingSaved'));
+      return true;
+    } catch (error) {
+      console.error(error);
+      this.showError(this.i18n.instant('studioSettings.feedback.couldNotSaveTheStudioSetting'));
+      return false;
+    } finally {
+      this.isSavingStt.set(false);
+    }
+  }
+
   async ngOnInit(): Promise<void> {
     void this.loadStudioSettings();
     await this.loadConfig();
@@ -303,7 +521,7 @@ export class SettingsPageComponent implements OnInit {
   }
 
   async applyPreset(id: StudioPresetId, panelSaving: boolean): Promise<void> {
-    if (!this.studioSettings() || this.isApplyingPreset() || panelSaving) return;
+    if (!this.studioSettings() || this.isApplyingPreset() || this.isSavingStt() || panelSaving) return;
 
     this.isApplyingPreset.set(true);
     try {
@@ -416,6 +634,10 @@ export class SettingsPageComponent implements OnInit {
     try {
       const cfg = await this.bridge.getConfig();
       this.config.set(cfg);
+      if (!this.apiKeysInitialized) {
+        this.apiKeysInitialized = true;
+        this.apiKeysExpanded.set(!cfg.hasOpenRouterToken && !cfg.hasGptToken);
+      }
       this.openRouterModelInput = cfg.openRouterModel || 'openai/gpt-4o-mini';
       this.openRouterTtsModelInput = cfg.openRouterTtsModel || 'openai/gpt-4o-mini-tts-2025-12-15';
       this.openRouterTtsVoiceInput = cfg.openRouterTtsVoice || '';
@@ -639,7 +861,7 @@ export class SettingsPageComponent implements OnInit {
   }
 
   async installUvr(gpu = false): Promise<void> {
-    if (this.isInstallingUvr()) return;
+    if (this.isInstallingPython()) return;
     this.isInstallingUvr.set(true);
     this.uvrInstallError.set('');
     this.uvrInstallStatus.set(
@@ -671,6 +893,30 @@ export class SettingsPageComponent implements OnInit {
     } finally {
       this.isInstallingUvr.set(false);
     }
+  }
+
+  async installPythonDependency(dependency: PythonDependency): Promise<void> {
+    if (this.isInstallingPython() || this.isCheckingSystem()) return;
+
+    this.installingDependency.set(dependency.id);
+    this.pythonInstallFeedback.set(null);
+    let ok = false;
+    try {
+      const result = await (dependency.id === 'faster-whisper'
+        ? this.bridge.installFasterWhisper()
+        : this.bridge.installClearVoice());
+      if (!result.ok) console.error(result.message);
+      ok = result.ok;
+      await this.refreshSystemStatus(true);
+    } catch (error) {
+      console.error(error);
+    } finally {
+      this.installingDependency.set(null);
+    }
+
+    const name = this.i18n.instant(dependency.title);
+    const message = this.i18n.instant(ok ? 'settings.dependencies.installed' : 'settings.dependencies.installFailed', { name });
+    this.pythonInstallFeedback.set({ id: dependency.id, ok, message });
   }
 
   onStudioSettingsFeedback(msg: string): void {

@@ -75,6 +75,7 @@ import type {
   MediaProbeResult,
   OpenRouterLlmModelInfo,
   OpenRouterTaskModels,
+  OpenRouterSttModelInfo,
   OpenRouterTtsModelInfo,
   PipelineProgressEvent,
   SelectedMediaFile,
@@ -193,6 +194,16 @@ export class ElectronBridgeService {
     return window.API.InstallUvrCli(gpu);
   }
 
+  async installFasterWhisper(): Promise<{ ok: boolean; message: string }> {
+    this.requireElectron('Faster Whisper kurulumu');
+    return window.API.InstallFasterWhisper();
+  }
+
+  async installClearVoice(): Promise<{ ok: boolean; message: string }> {
+    this.requireElectron('ClearerVoice kurulumu');
+    return window.API.InstallClearVoice();
+  }
+
   async getOpenRouterTtsModels(forceRefresh = false): Promise<OpenRouterTtsModelInfo[]> {
     if (this.isElectron && typeof window.API.GetOpenRouterTtsModels === 'function') {
       return window.API.GetOpenRouterTtsModels(forceRefresh);
@@ -200,7 +211,7 @@ export class ElectronBridgeService {
     return [];
   }
 
-  async getOpenRouterSttModels(forceRefresh = false): Promise<string[]> {
+  async getOpenRouterSttModels(forceRefresh = false): Promise<OpenRouterSttModelInfo[]> {
     if (this.isElectron && typeof window.API.GetOpenRouterSttModels === 'function') {
       try {
         return await window.API.GetOpenRouterSttModels(forceRefresh);
@@ -226,6 +237,8 @@ export class ElectronBridgeService {
       ffmpegInstalled: false,
       uvrInstalled: false,
       uvrCudaReady: false,
+      fasterWhisperReady: false,
+      clearVoiceReady: false,
       gpuName: '',
       systemStatusChecked: true
     };
@@ -259,6 +272,8 @@ export class ElectronBridgeService {
       uvrModel: 'UVR-MDX-NET-Inst_HQ_3.onnx',
       uvrInstalled: false,
       uvrCudaReady: false,
+      fasterWhisperReady: false,
+      clearVoiceReady: false,
       useGpu: false,
       gpuName: '',
       ffmpegInstalled: false,

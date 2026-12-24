@@ -1,8 +1,8 @@
 import { ipcMain, dialog } from "electron";
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FALLBACK_OPENROUTER_STT_MODELS } from '../../shared/studio-presets';
+import { FALLBACK_OPENROUTER_STT_MODELS, type OpenRouterSttModelInfo } from '../../shared/studio-presets';
 import {
   AiProvider,
   ConfigService,
@@ -110,8 +110,33 @@ export async function fetchOpenRouterLlmCatalog(forceRefresh = false): Promise<O
 let cachedTtsModels: { fetchedAt: number; models: OpenRouterTtsModelInfo[] } | null = null;
 const TTS_CATALOG_TTL_MS = 10 * 60 * 1000;
 
-let cachedSttModels: { fetchedAt: number; models: string[] } | undefined;
+let cachedSttModels: { fetchedAt: number; models: OpenRouterSttModelInfo[] } | undefined;
 const STT_CATALOG_TTL_MS = 10 * 60 * 1000;
+
+interface OpenRouterSttCatalogEntry {
+  id: string;
+  name?: string;
+  pricing?: Record<string, string | number | null>;
+  pricing_label?: string;
+}
+
+async function fetchSttCatalog(endpoint: string): Promise<OpenRouterSttCatalogEntry[]> {
+  try {
+    const response = await fetch('https://openrouter.ai/api/v1/' + endpoint, {
+      headers: { 'HTTP-Referer': 'https://github.com/CesurPolat/DubAI', 'X-Title': 'DubAI' },
+      signal: AbortSignal.timeout(5_000)
+    });
+    if (!response.ok) return [];
+    const payload = await response.json() as { data?: OpenRouterSttCatalogEntry[] };
+    if (!Array.isArray(payload.data)) return [];
+    return payload.data.flatMap((model) => {
+      const id = typeof model?.id === 'string' ? model.id.trim() : '';
+      return id ? [{ ...model, id }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
 
 export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<OpenRouterTtsModelInfo[]> {
   if (!forceRefresh && cachedTtsModels && Date.now() - cachedTtsModels.fetchedAt < TTS_CATALOG_TTL_MS) {
@@ -205,11 +230,13 @@ export interface SystemStatusSummary {
   ffmpegInstalled: boolean;
   uvrInstalled: boolean;
   uvrCudaReady: boolean;
+  fasterWhisperReady: boolean;
+  clearVoiceReady: boolean;
   gpuName: string;
   systemStatusChecked: boolean;
 }
 
-export interface AppConfigSummary {
+export interface AppConfigSummary extends Omit<SystemStatusSummary, 'systemStatusChecked'> {
   uiLanguage: UiLanguage;
   videosDirectory: string;
   aiProvider: AiProvider;
@@ -224,11 +251,7 @@ export interface AppConfigSummary {
   openRouterTtsVoice: string;
   openRouterTtsInstructions: string;
   uvrModel: string;
-  uvrInstalled: boolean;
-  uvrCudaReady: boolean;
   useGpu: boolean;
-  gpuName: string;
-  ffmpegInstalled: boolean;
   systemStatusChecked?: boolean;
   studioSettings: StudioSettings;
 }
@@ -240,15 +263,14 @@ export interface SelectedMediaFile {
   ext: string;
 }
 
+const PYTHON_RUNNERS = process.platform === 'win32' ? ['py', 'python'] : ['python3', 'python'];
+type PythonDependency = 'faster_whisper' | 'clearvoice';
+type InstallResult = { ok: boolean; message: string };
+
 export class SetupService {
-  private systemStatusCache: {
-    ffmpegInstalled: boolean;
-    uvrInstalled: boolean;
-    uvrCudaReady: boolean;
-    gpuName: string;
-    checkedAt: number;
-  } | null = null;
+  private systemStatusCache: SystemStatusSummary | null = null;
   private systemStatusPromise: Promise<SystemStatusSummary> | null = null;
+  private pythonInstallInProgress = false;
 
   constructor() {
     this.initListeners();
@@ -273,6 +295,8 @@ export class SetupService {
     ipcMain.handle('setUvrModel', (event, model: string) => this.setUvrModel(model));
     ipcMain.handle('setUseGpu', (event, enabled: boolean) => this.setUseGpu(enabled));
     ipcMain.handle('installUvrCli', async (_event, gpu?: boolean) => this.installUvrCli(gpu));
+    ipcMain.handle('installFasterWhisper', () => this.installFasterWhisper());
+    ipcMain.handle('installClearVoice', () => this.installClearVoice());
     ipcMain.handle('getOpenRouterTtsModels', async (_e, forceRefresh?: boolean) =>
       this.getOpenRouterTtsModels(Boolean(forceRefresh))
     );
@@ -422,13 +446,68 @@ export class SetupService {
   }
 
   private async resolvePythonRunner(): Promise<string> {
-    const tryCmd = (cmd: string) =>
-      new Promise<boolean>((resolve) => {
-        exec(cmd, (err) => resolve(!err));
-      });
-    if (await tryCmd('py -m pip --version')) return 'py';
-    if (await tryCmd('python -m pip --version')) return 'python';
+    for (const runner of PYTHON_RUNNERS) {
+      if ((await this.runPython(runner, ['-m', 'pip', '--version'], 10_000)).ok) return runner;
+    }
     return '';
+  }
+
+  private runPython(runner: string, args: string[], timeout?: number): Promise<InstallResult> {
+    return new Promise((resolve) => {
+      execFile(runner, args, { windowsHide: true, timeout, env: { ...process.env, PIP_NO_INPUT: '1' } },
+        (error, stdout, stderr) => resolve({
+          ok: !error,
+          message: (error ? stderr.trim() || error.message : stdout.trim()).slice(-500)
+        })
+      );
+    });
+  }
+
+  private probePythonImport(runner: string, module: PythonDependency): Promise<InstallResult> {
+    return this.runPython(runner, ['-c', `import ${module}`], 15_000);
+  }
+
+  private async checkPythonDependency(module: PythonDependency): Promise<boolean> {
+    for (const runner of PYTHON_RUNNERS) {
+      if ((await this.probePythonImport(runner, module)).ok) return true;
+    }
+    return false;
+  }
+
+  private async runPythonInstall(install: () => Promise<InstallResult>): Promise<InstallResult> {
+    if (this.pythonInstallInProgress) {
+      return { ok: false, message: 'Another Python dependency installation is in progress.' };
+    }
+    this.pythonInstallInProgress = true;
+    try {
+      return await install();
+    } finally {
+      // Let any existing probe finish before invalidating its cached result.
+      await this.systemStatusPromise?.catch(() => undefined);
+      this.systemStatusCache = null;
+      this.pythonInstallInProgress = false;
+    }
+  }
+
+  private installPythonDependency(pkg: 'faster-whisper' | 'clearvoice', module: PythonDependency): Promise<InstallResult> {
+    return this.runPythonInstall(async () => {
+      const runner = await this.resolvePythonRunner();
+      if (!runner) return { ok: false, message: 'Python and pip are required.' };
+
+      const installed = await this.runPython(runner, ['-m', 'pip', 'install', '--upgrade', pkg]);
+      if (!installed.ok) return installed;
+
+      const imported = await this.probePythonImport(runner, module);
+      return imported.ok ? { ok: true, message: `${pkg} installed successfully.` } : imported;
+    });
+  }
+
+  installFasterWhisper(): Promise<InstallResult> {
+    return this.installPythonDependency('faster-whisper', 'faster_whisper');
+  }
+
+  installClearVoice(): Promise<InstallResult> {
+    return this.installPythonDependency('clearvoice', 'clearvoice');
   }
 
   private execAsync(cmd: string): Promise<{ ok: boolean; stdout: string; stderr: string }> {
@@ -452,7 +531,11 @@ export class SetupService {
     return probe.ok && probe.stdout.includes('CUDA_OK');
   }
 
-  async installUvrCli(gpu = false): Promise<{ ok: boolean; message: string }> {
+  installUvrCli(gpu = false): Promise<InstallResult> {
+    return this.runPythonInstall(() => this.installUvrPackages(gpu));
+  }
+
+  private async installUvrPackages(gpu: boolean): Promise<InstallResult> {
     const py = await this.resolvePythonRunner();
     if (!py) {
       return {
@@ -463,7 +546,6 @@ export class SetupService {
 
     if (!gpu) {
       const res = await this.execAsync(`${py} -m pip install --upgrade "audio-separator[cpu]" audioread`);
-      this.systemStatusCache = null;
       if (res.ok) {
         return { ok: true, message: 'UVR CLI (CPU) başarıyla kuruldu.' };
       }
@@ -517,7 +599,6 @@ export class SetupService {
 
     // 4) Gerçekten CUDA aktif mi doğrula
     const cudaReady = await this.checkUvrCudaReady();
-    this.systemStatusCache = null;
     if (cudaReady) {
       ConfigService.set('useGpu', true);
       return {
@@ -537,25 +618,43 @@ export class SetupService {
     return fetchOpenRouterTtsCatalog(forceRefresh);
   }
 
-  async getOpenRouterSttModels(forceRefresh = false): Promise<string[]> {
+  async getOpenRouterSttModels(forceRefresh = false): Promise<OpenRouterSttModelInfo[]> {
     if (!forceRefresh && cachedSttModels && Date.now() - cachedSttModels.fetchedAt < STT_CATALOG_TTL_MS) {
       return cachedSttModels.models;
     }
 
-    try {
-      const response = await fetch('https://openrouter.ai/api/v1/audio/transcriptions/models', {
-        headers: { 'HTTP-Referer': 'https://github.com/CesurPolat/DubAI', 'X-Title': 'DubAI' },
-        signal: AbortSignal.timeout(5_000)
+    const [catalog, pricedCatalog] = await Promise.all([
+      fetchSttCatalog('audio/transcriptions/models'),
+      fetchSttCatalog('models?output_modalities=transcription')
+    ]);
+    const models = new Map<string, OpenRouterSttModelInfo>();
+    // Prefer names and pricing from the dedicated catalog, filling in metadata from the filtered catalog.
+    const listedModels = new Map(pricedCatalog.map((model) => [model.id, model]));
+    for (const model of [...catalog, ...pricedCatalog]) {
+      const id = model.id;
+      if (models.has(id)) continue;
+      const listed = listedModels.get(id);
+      const rawPricing = model.pricing ?? listed?.pricing;
+      const prices = Object.values(rawPricing ?? {})
+        .filter((value) => typeof value === 'number' || (typeof value === 'string' && value.trim()))
+        .map(Number)
+        .filter((price) => Number.isFinite(price) && price >= 0);
+      const isFree = id.toLowerCase().endsWith(':free') || (prices.length > 0 && prices.every((price) => price === 0));
+      const pricingLabel = model.pricing_label?.trim() || listed?.pricing_label?.trim()
+        || [...new Set(prices.filter((price) => price > 0))]
+          .map((price) => '$' + price.toLocaleString('en-US', { maximumSignificantDigits: 4 }))
+          .join(' / ');
+      models.set(id, {
+        id,
+        name: model.name?.trim() || listed?.name?.trim() || id,
+        provider: id.includes('/') ? id.split('/')[0] : 'other',
+        isFree,
+        ...(pricingLabel && !isFree ? { pricingLabel } : {})
       });
-      if (!response.ok) throw new Error(`OpenRouter STT catalog HTTP ${response.status}`);
-      const payload = await response.json() as { data?: Array<{ id?: string }> };
-      const models = [...new Set(payload.data?.map((model) => model?.id?.trim()).filter((id): id is string => Boolean(id)))];
-      if (models.length) {
-        cachedSttModels = { fetchedAt: Date.now(), models };
-        return models;
-      }
-    } catch {
-      // Keep the last successful catalog available when the network is down.
+    }
+
+    if (models.size) {
+      cachedSttModels = { fetchedAt: Date.now(), models: [...models.values()] };
     }
     return cachedSttModels?.models ?? [...FALLBACK_OPENROUTER_STT_MODELS];
   }
@@ -566,13 +665,7 @@ export class SetupService {
 
   async getSystemStatus(forceRefresh = false): Promise<SystemStatusSummary> {
     if (!forceRefresh && this.systemStatusCache) {
-      return {
-        ffmpegInstalled: this.systemStatusCache.ffmpegInstalled,
-        uvrInstalled: this.systemStatusCache.uvrInstalled,
-        uvrCudaReady: this.systemStatusCache.uvrCudaReady,
-        gpuName: this.systemStatusCache.gpuName,
-        systemStatusChecked: true
-      };
+      return this.systemStatusCache;
     }
 
     if (this.systemStatusPromise) {
@@ -581,26 +674,24 @@ export class SetupService {
 
     this.systemStatusPromise = (async () => {
       try {
-        const [ffmpegInstalled, uvrInstalled, uvrCudaReady, gpuName] = await Promise.all([
+        const [ffmpegInstalled, uvrInstalled, uvrCudaReady, gpuName, fasterWhisperReady, clearVoiceReady] = await Promise.all([
           this.checkFFmpeg(),
           this.checkUvrInstalled(),
           this.checkUvrCudaReady(),
-          this.detectNvidiaGpu()
+          this.detectNvidiaGpu(),
+          this.checkPythonDependency('faster_whisper'),
+          this.checkPythonDependency('clearvoice')
         ]);
         this.systemStatusCache = {
           ffmpegInstalled,
           uvrInstalled,
           uvrCudaReady,
           gpuName,
-          checkedAt: Date.now()
-        };
-        return {
-          ffmpegInstalled,
-          uvrInstalled,
-          uvrCudaReady,
-          gpuName,
+          fasterWhisperReady,
+          clearVoiceReady,
           systemStatusChecked: true
         };
+        return this.systemStatusCache;
       } finally {
         this.systemStatusPromise = null;
       }
@@ -655,6 +746,8 @@ export class SetupService {
       uvrModel,
       uvrInstalled,
       uvrCudaReady,
+      fasterWhisperReady: cached?.fasterWhisperReady ?? false,
+      clearVoiceReady: cached?.clearVoiceReady ?? false,
       useGpu,
       gpuName,
       ffmpegInstalled,

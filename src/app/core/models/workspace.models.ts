@@ -188,6 +188,8 @@ export interface PipelineJobState {
 
 export type AiProvider = 'openai' | 'openrouter';
 
+export type { OpenRouterSttModelInfo } from '../../../../shared/studio-presets';
+
 export interface OpenRouterTtsModelInfo {
   id: string;
   name: string;
@@ -211,11 +213,13 @@ export interface SystemStatusSummary {
   ffmpegInstalled: boolean;
   uvrInstalled: boolean;
   uvrCudaReady: boolean;
+  fasterWhisperReady: boolean;
+  clearVoiceReady: boolean;
   gpuName: string;
   systemStatusChecked: boolean;
 }
 
-export interface AppConfigSummary {
+export interface AppConfigSummary extends Omit<SystemStatusSummary, 'systemStatusChecked'> {
   uiLanguage: UiLanguage;
   videosDirectory: string;
   aiProvider: AiProvider;
@@ -230,19 +234,15 @@ export interface AppConfigSummary {
   openRouterTtsVoice: string;
   openRouterTtsInstructions: string;
   uvrModel: string;
-  uvrInstalled: boolean;
-  uvrCudaReady: boolean;
   useGpu: boolean;
-  gpuName: string;
-  ffmpegInstalled: boolean;
   systemStatusChecked?: boolean;
   studioSettings?: StudioSettings;
 }
 
 export const UVR_MODELS = [
-  { id: 'UVR-MDX-NET-Inst_HQ_3.onnx', label: 'MDX-Net Inst HQ 3 (Hızlı & Dengeli)' },
-  { id: 'UVR_MDXNET_KARA_2.onnx', label: 'MDX-Net Karaoke 2 (Temiz Arka Plan)' },
-  { id: 'model_bs_roformer_ep_317_sdr_12.9755.ckpt', label: 'BS-Roformer (Stüdyo Kalitesi)' }
+  { id: 'UVR-MDX-NET-Inst_HQ_3.onnx', label: 'MDX-Net Inst HQ 3' },
+  { id: 'UVR_MDXNET_KARA_2.onnx', label: 'MDX-Net Karaoke 2' },
+  { id: 'model_bs_roformer_ep_317_sdr_12.9755.ckpt', label: 'BS-Roformer' }
 ];
 
 export const OPENROUTER_MODELS = [

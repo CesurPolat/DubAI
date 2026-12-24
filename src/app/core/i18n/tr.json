@@ -9,6 +9,35 @@
     }
   },
   "settings": {
+    "search": {
+      "label": "Ayarlarda ara",
+      "clear": "Aramayı temizle",
+      "noResults": "Eşleşen ayar bulunamadı."
+    },
+    "stt": {
+      "localBadge": "$0 · GPU/CPU",
+      "openRouterBadge": "Çoklu model",
+      "openAiBadge": "OpenAI API",
+      "offlineModels": "Çevrimdışı öneriler",
+      "searchLabel": "STT modellerini ara",
+      "searchPlaceholder": "STT modellerini ara… ör. whisper, transcribe, scribe, voxtral",
+      "filterLabel": "STT modellerini filtrele",
+      "noMatchingModels": "Eşleşen STT modeli bulunamadı.",
+      "customModelLabel": "Özel STT model kimliği",
+      "customModelPlaceholder": "Özel model kimliği, ör. openai/whisper-1",
+      "pricingHint": "Faturalandırma birimi başına USD cinsinden OpenRouter fiyatı",
+      "title": "Konuşmayı Metne Dönüştürme (STT) Motoru ve Modeli",
+      "description": "Sesten altyazı oluşturmak ve dublajı doğrulamak için kullanılır.",
+      "openAiModels": "STT Motoru & Modeli → AI & Modeller"
+    },
+    "dependencies": {
+      "ffmpeg": "FFmpeg",
+      "fasterWhisper": "Faster Whisper (Yerel STT)",
+      "clearVoice": "ClearerVoice (MossFormer2 Çakışma Ayrımı)",
+      "install": "Kur",
+      "installed": "{{name}} kuruldu.",
+      "installFailed": "{{name}} kurulamadı. Python ve pip'in kullanılabilir olduğunu kontrol edip tekrar deneyin."
+    },
     "backToStudio": "Stüdyoya Dön",
     "studioSettings": "Stüdyo Ayarları",
     "workingDirectoryAiProvidersOpenaiOpenrouterAnd": "Çalışma dizini, AI sağlayıcıları (OpenAI / OpenRouter) ve sistem bağımlılıkları",
@@ -31,6 +60,8 @@
     "translationProvider": "Çeviri Sağlayıcısı",
     "multipleModels": "Çoklu model",
     "dubbingTtsProvider": "Dublaj (TTS) Sağlayıcısı",
+    "apiKeysTitle": "API Anahtarları",
+    "apiKeysDesc": "OpenRouter ve OpenAI sağlayıcı anahtarlarını tek yerden yönetin.",
     "openrouterApiKeyModel": "OpenRouter API Anahtarı & Model",
     "usedWhenOpenrouterIsSelectedAsThe": "Çeviri sağlayıcısı OpenRouter seçiliyken kullanılır.",
     "saved": "Kayıtlı ({{token}})",
@@ -158,6 +189,7 @@
       "stableRef": "Stabil · Ref",
       "cleanest": "⭐ En Temiz",
       "fast": "⚡ Hızlı",
+      "karaoke": "🎤 Arka Plan",
       "translation": "Çeviri",
       "step3Translate": "3 Çevir adımı",
       "useTheDefault": "Varsayılanı kullan",
@@ -170,9 +202,9 @@
       "openaiTextEmbedding3Small": "openai/text-embedding-3-small"
     },
     "modelNames": {
-      "UVR-MDX-NET-Inst_HQ_3_onnx": "MDX-Net Inst HQ 3 (Hızlı & Dengeli)",
-      "UVR_MDXNET_KARA_2_onnx": "MDX-Net Karaoke 2 (Temiz Arka Plan)",
-      "model_bs_roformer_ep_317_sdr_12_9755_ckpt": "BS-Roformer (Stüdyo Kalitesi)",
+      "UVR-MDX-NET-Inst_HQ_3_onnx": "MDX-Net Inst HQ 3",
+      "UVR_MDXNET_KARA_2_onnx": "MDX-Net Karaoke 2",
+      "model_bs_roformer_ep_317_sdr_12_9755_ckpt": "BS-Roformer",
       "openai_gpt-4o-mini": "OpenAI GPT-4o Mini (Hızlı & Ekonomik)",
       "fish-audio_s3-pro_free": "Fish Audio S3 Pro (Ücretsiz)",
       "fish-audio_drama-3": "Fish Audio Drama 3 (Dublaj)",
@@ -289,7 +321,7 @@
     "sttEngines": {
       "faster-whisper": "Faster Whisper (Yerel)",
       "openrouter": "OpenRouter",
-      "openai-whisper": "OpenAI Whisper (API)"
+      "openai-whisper": "OpenAI Whisper"
     },
     "sttModel": "STT Modeli",
     "openRouterSttModel": "OpenRouter STT Modeli",
