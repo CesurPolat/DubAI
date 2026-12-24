@@ -1,9 +1,9 @@
 import { I18nService } from '../../../core/services/i18n.service';
 import { TranslatePipe } from '@ngx-translate/core';
 import { CommonModule } from '@angular/common';
-import { Component, computed, inject, input, model, output, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, model, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { detectStudioPreset } from '../../../../../shared/studio-presets';
+import { ASR_VERIFICATION_MODES, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS, STT_ENGINES, STT_MODELS, detectStudioPreset } from '../../../../../shared/studio-presets';
 import {
   PartialStudioSettings,
   StudioSettings,
@@ -55,6 +55,7 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     sendInstructionsWithRef: true,
     autoForceInstructionsShortRef: true,
     voiceConsistencyCheck: true,
+    ...DEFAULT_STT_SETTINGS,
     sendRefTranscriptText: true,
     maxTtsSpeed: 1.42,
     adjacentFadeMs: 140,
@@ -117,11 +118,18 @@ export class StudioSettingsPanelComponent {
   readonly uvrModelChange = output<string>();
 
   readonly activeTab = signal<StudioSettingsSection>('uvr');
+  readonly asrVerificationModes = ASR_VERIFICATION_MODES;
+  readonly sttEngines = STT_ENGINES;
+  readonly sttModels = STT_MODELS;
+  readonly openRouterSttModels = signal<readonly string[]>(FALLBACK_OPENROUTER_STT_MODELS);
   readonly advancedOpen = signal<boolean>(false);
   readonly isApplyingPreset = input(false);
   readonly isSaving = signal(false);
   readonly savedSettings = model<StudioSettings | null>(null);
   readonly settings = computed(() => this.savedSettings() ?? DEFAULT_STUDIO_SETTINGS);
+  private readonly showOpenRouterSttModels = computed(
+    () => this.activeTab() === 'dubbing' && this.settings().dubbing.sttEngine === 'openrouter'
+  );
   readonly activePresetLabel = computed(() => {
     const settings = this.savedSettings();
     if (!settings) return null;
@@ -160,6 +168,24 @@ export class StudioSettingsPanelComponent {
     const defSec = DEFAULT_STUDIO_SETTINGS[sec] as unknown as Record<string, unknown>;
     return ADVANCED_KEYS[sec].filter((k) => valuesDiffer(curSec[k], defSec[k])).length;
   });
+
+  constructor() {
+    effect((onCleanup) => {
+      if (!this.showOpenRouterSttModels()) return;
+      let active = true;
+      onCleanup(() => { active = false; });
+      void this.bridge.getOpenRouterSttModels().then((models) => {
+        if (active) this.openRouterSttModels.set(models);
+      });
+    });
+  }
+
+  async saveOpenRouterSttModel(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const value = input.value.trim() || DEFAULT_STT_SETTINGS.openrouterSttModel;
+    await this.updateField('dubbing', 'openrouterSttModel', value, 'studioSettings.openRouterSttModel');
+    input.value = this.settings().dubbing.openrouterSttModel;
+  }
 
   selectTab(tabId: StudioSettingsSection): void {
     this.activeTab.set(tabId);

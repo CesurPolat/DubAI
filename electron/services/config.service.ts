@@ -1,4 +1,6 @@
 import Store from 'electron-store';
+import { ASR_VERIFICATION_MODES, DEFAULT_STT_SETTINGS, STT_ENGINES, STT_MODELS } from '../../shared/studio-presets';
+import type { AsrVerificationMode, SttEngine, SttModelSize } from '../modules/dubbing/stt.service';
 
 export { STUDIO_PRESETS, detectStudioPreset, type StudioPresetId } from '../../shared/studio-presets';
 
@@ -186,6 +188,10 @@ export interface StudioDubbingSettings {
     sendInstructionsWithRef: boolean;
     autoForceInstructionsShortRef: boolean;
     voiceConsistencyCheck: boolean;
+    asrVerification: AsrVerificationMode;
+    sttEngine: SttEngine;
+    sttModel: SttModelSize;
+    openrouterSttModel: string;
     sendRefTranscriptText: boolean;
     maxTtsSpeed: number;
     adjacentFadeMs: number;
@@ -256,6 +262,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         sendInstructionsWithRef: true,
         autoForceInstructionsShortRef: true,
         voiceConsistencyCheck: true,
+        ...DEFAULT_STT_SETTINGS,
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
         adjacentFadeMs: 140,
@@ -336,6 +343,11 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             sendInstructionsWithRef: coerceBoolean(dubbing.sendInstructionsWithRef, def.dubbing.sendInstructionsWithRef),
             autoForceInstructionsShortRef: coerceBoolean(dubbing.autoForceInstructionsShortRef, def.dubbing.autoForceInstructionsShortRef),
             voiceConsistencyCheck: coerceBoolean(dubbing.voiceConsistencyCheck, def.dubbing.voiceConsistencyCheck),
+            asrVerification: coerceEnum(dubbing.asrVerification, ASR_VERIFICATION_MODES, def.dubbing.asrVerification),
+            sttEngine: coerceEnum(dubbing.sttEngine, STT_ENGINES, def.dubbing.sttEngine),
+            sttModel: coerceEnum(dubbing.sttModel, STT_MODELS, def.dubbing.sttModel),
+            openrouterSttModel: (typeof dubbing.openrouterSttModel === 'string' && dubbing.openrouterSttModel.trim())
+                || def.dubbing.openrouterSttModel,
             sendRefTranscriptText: coerceBoolean(dubbing.sendRefTranscriptText, def.dubbing.sendRefTranscriptText),
             maxTtsSpeed: clampNumber(dubbing.maxTtsSpeed, def.dubbing.maxTtsSpeed, 1.0, 1.8),
             adjacentFadeMs: clampNumber(dubbing.adjacentFadeMs, def.dubbing.adjacentFadeMs, 0, 300, true),

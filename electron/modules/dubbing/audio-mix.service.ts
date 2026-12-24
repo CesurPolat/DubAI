@@ -8,6 +8,7 @@ import type { TtsOptions, TtsReferenceEntry, TtsSynthesisResult, TtsWordTiming }
 import { readTtsWordTimings, writeTtsWordTimings } from '../ai/tts-client.service';
 import type { DubbingContext } from './dubbing-context';
 import type { OverlapSeparationService } from './overlap-separation.service';
+import { SttService, shouldRunAsrCheckForClip, type AsrAnomalyReason, type AsrClipVerifier } from './stt.service';
 import { passesContinuityDriftGuard, type CleanDubReference, type TtsReferenceService } from './tts-reference.service';
 import {
   PersistentCamVoiceWorker,
@@ -68,6 +69,8 @@ interface DubMixTrace {
   retryCount?: number;
   acceptReason?: 'clean' | 'retry_clean' | 'fallback_anomalous';
   tailWordRetentionRatio?: number;
+  asrCoverage?: number;
+  asrReason?: AsrAnomalyReason;
 }
 
 interface DubMixGroup extends PlaybackWindow {
@@ -128,6 +131,12 @@ interface TtsClip extends TtsSynthesisResult {
   rawDurationSec: number;
   appliedTtsSpeed?: number;
   trace?: DubMixTrace;
+}
+
+interface ClipAsrCheck {
+  verifier: AsrClipVerifier;
+  mode: StudioSettings['dubbing']['asrVerification'];
+  estimateTempo: (clip: TtsClip) => number;
 }
 
 const cjkSpeechScript = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
@@ -623,7 +632,19 @@ export function estimateTtsSpeed(
 }
 
 export class AudioMixService {
-  constructor(private readonly ctx: DubbingContext, private readonly deps: AudioMixDeps) {}
+  constructor(
+    private readonly ctx: DubbingContext,
+    private readonly deps: AudioMixDeps,
+    private readonly sttService = new SttService()
+  ) {}
+
+  private createJobAsrVerifier(settings: StudioSettings['dubbing'], workDir: string, signal: AbortSignal, targetLang = 'tr') {
+    if (settings.asrVerification === 'off') return undefined;
+    return this.sttService.createClipVerifier({
+      engine: settings.sttEngine, model: settings.sttModel, openrouterSttModel: settings.openrouterSttModel,
+      targetLang, workDir, signal
+    });
+  }
 
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
     const timeline = [...req.segments].sort((a, b) => a.start - b.start || a.end - b.end);
@@ -750,6 +771,7 @@ export class AudioMixService {
     let cursor = 0;
     let workerFailed = false;
     const temporaryClips = new Set<string>();
+    const asrVerifier = this.createJobAsrVerifier(studio.dubbing, workDir, signal, req.targetLang);
 
     try {
       const worker = async () => {
@@ -802,9 +824,16 @@ export class AudioMixService {
           }
 
           const pctBefore = 6 + Math.round((completed / groups.length) * 72);
+          const asrCheck: ClipAsrCheck | undefined = asrVerifier && {
+            verifier: asrVerifier,
+            mode: studio.dubbing.asrVerification,
+            estimateTempo: (clip) => initialScheduler.schedule(
+              index, clip.filePath, clip.rawDurationSec, clip.wordTimings, clip.appliedTtsSpeed, undefined, true
+            ).fit.tempo
+          };
 
           let prepared = isCached
-            ? await this.readCachedTtsClip(outFile, cleanText, ttsSpeed, { refHash, refMode: studio.dubbing.ttsRefMode })
+            ? await this.readCachedTtsClip(outFile, cleanText, ttsSpeed, { refHash, refMode: studio.dubbing.ttsRefMode }, asrCheck)
             : undefined;
           isCached = prepared !== undefined;
           if (!prepared) {
@@ -812,7 +841,7 @@ export class AudioMixService {
               exactFile, temporaryClips, retryCount === 0,
               {
                 cleanText, signal, ttsSpeed, supportsSpeed: refCap.supportsSpeed, refs,
-                refHash, refMode: studio.dubbing.ttsRefMode, retryCount,
+                refHash, refMode: studio.dubbing.ttsRefMode, retryCount, asrCheck,
                 fixedRef: speakerRefMap.get(speakerKey)?.[0],
                 ...(camWorker ? { voiceConsistency: { speakerKey, worker: camWorker, tracker: voiceConsistencyTracker } } : {})
               },
@@ -993,6 +1022,7 @@ export class AudioMixService {
         fitBySegmentId
       };
     } finally {
+      await asrVerifier?.close();
       camWorker?.dispose();
       this.removeTemporaryClips(temporaryClips);
       this.ctx.endJob(controller);
@@ -1116,6 +1146,7 @@ export class AudioMixService {
       ? new PersistentCamVoiceWorker(this.ctx.getSpeakerModelsDir())
       : null;
     const voiceConsistencyTracker = new VoiceConsistencyTracker();
+    const asrVerifier = this.createJobAsrVerifier(studio.dubbing, workDir, signal, req.targetLang);
 
     try {
       const totalDuration = Math.max(
@@ -1162,6 +1193,28 @@ export class AudioMixService {
           : Math.max(slotDur, Math.min(slotDur + 1.5, totalDuration - seg.start + 1.0));
 
         const cleanText = stripInlineAudioTags(text).trim();
+        const isShortLine = isShortDubLine(text, seg.end - seg.start);
+        const fitTiming = ({ rawDurationSec, wordTimings, appliedTtsSpeed }: TtsClip) => {
+          const effectiveDur = wordTimings?.length || isShortLine ? rawDurationSec : Math.max(0.25, rawDurationSec - 0.08);
+          const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
+          const partialMaxTotal = maxTtsSpeed === 1.42 ? 1.38 : maxTtsSpeed;
+          const { appliedTtsSpeed: ttsFactor, maxAtempo: partialMaxTempo } =
+            computeRemainingTempoBudget(partialMaxTotal, appliedTtsSpeed);
+          let tempo = 1.0;
+          let maxDurationSec: number | undefined;
+          if (effectiveDur > hardSlotDur * 1.04) {
+            tempo = Math.min(partialMaxTempo, Math.max(1.02, effectiveDur / hardSlotDur));
+            if (effectiveDur / tempo > hardSlotDur + 0.05) {
+              maxDurationSec = Math.max(0.35, hardSlotDur);
+            }
+          }
+          return { effectiveDur, tempo, maxDurationSec, totalEffectiveTempo: Math.round(tempo * ttsFactor * 100) / 100 };
+        };
+        const asrCheck: ClipAsrCheck | undefined = asrVerifier && {
+          verifier: asrVerifier,
+          mode: studio.dubbing.asrVerification,
+          estimateTempo: (clip) => fitTiming(clip).totalEffectiveTempo
+        };
         const ttsSpeed = estimateTtsSpeed(
           cleanText,
           studio.translation.charsPerSecTarget,
@@ -1174,7 +1227,7 @@ export class AudioMixService {
         let outFile = exactFile;
         const shouldForceRegen = forceRegenerate && !overlapOnlyIds.has(seg.id);
         let prepared = !shouldForceRegen && fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0
-          ? await this.readCachedTtsClip(exactFile, cleanText, ttsSpeed, { refHash, refMode: studio.dubbing.ttsRefMode })
+          ? await this.readCachedTtsClip(exactFile, cleanText, ttsSpeed, { refHash, refMode: studio.dubbing.ttsRefMode }, asrCheck)
           : undefined;
 
         if (!prepared) {
@@ -1182,7 +1235,7 @@ export class AudioMixService {
             exactFile, temporaryClips, retryCount === 0,
             {
               cleanText, signal, ttsSpeed, supportsSpeed: refCap.supportsSpeed, refs,
-              refHash, refMode: studio.dubbing.ttsRefMode, retryCount,
+              refHash, refMode: studio.dubbing.ttsRefMode, retryCount, asrCheck,
               fixedRef: speakerRefMap.get(speakerKey)?.[0],
               ...(camWorker ? { voiceConsistency: { speakerKey, worker: camWorker, tracker: voiceConsistencyTracker } } : {})
             },
@@ -1216,23 +1269,9 @@ export class AudioMixService {
           }
         }
 
-        const { rawDurationSec, fallbackUsed, wordTimings, appliedTtsSpeed, trace } = prepared;
-        const isShortLine = isShortDubLine(text, seg.end - seg.start);
-        const effectiveDur = wordTimings?.length || isShortLine ? rawDurationSec : Math.max(0.25, rawDurationSec - 0.08);
-        const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
-        const partialMaxTotal = maxTtsSpeed === 1.42 ? 1.38 : maxTtsSpeed;
-        const { appliedTtsSpeed: ttsFactor, maxAtempo: partialMaxTempo } =
-          computeRemainingTempoBudget(partialMaxTotal, appliedTtsSpeed);
+        const { rawDurationSec, fallbackUsed, wordTimings, trace } = prepared;
+        const { effectiveDur, tempo, maxDurationSec, totalEffectiveTempo } = fitTiming(prepared);
         const adjacentFadeSec = studio.dubbing.adjacentFadeMs / 1000;
-        let tempo = 1.0;
-        let maxDurationSec: number | undefined;
-
-        if (effectiveDur > hardSlotDur * 1.04) {
-          tempo = Math.min(partialMaxTempo, Math.max(1.02, effectiveDur / hardSlotDur));
-          if (effectiveDur / tempo > hardSlotDur + 0.05) {
-            maxDurationSec = Math.max(0.35, hardSlotDur);
-          }
-        }
 
         const fittedDur = maxDurationSec ?? effectiveDur / tempo;
         const segVolume =
@@ -1244,7 +1283,6 @@ export class AudioMixService {
         const trimmedSec = maxDurationSec
           ? Math.max(0, Math.round((effectiveDur / tempo - maxDurationSec) * 100) / 100)
           : undefined;
-        const totalEffectiveTempo = Math.round(tempo * ttsFactor * 100) / 100;
         const fit = fitWordTimings(wordTimings, tempo, rawDurationSec, maxDurationSec, totalEffectiveTempo, trimmedSec);
 
         const muteStartSec = Math.max(0, seg.start - 0.03);
@@ -1343,6 +1381,7 @@ export class AudioMixService {
         fitBySegmentId
       };
     } finally {
+      await asrVerifier?.close();
       camWorker?.dispose();
       this.removeTemporaryClips(temporaryClips);
       this.ctx.endJob(controller);
@@ -1373,7 +1412,8 @@ export class AudioMixService {
   }
 
   private async readCachedTtsClip(
-    filePath: string, cleanText: string, appliedTtsSpeed: number | undefined, referenceTrace: DubMixTrace
+    filePath: string, cleanText: string, appliedTtsSpeed: number | undefined, referenceTrace: DubMixTrace,
+    asrCheck?: ClipAsrCheck
   ): Promise<TtsClip | undefined> {
     const wordTimings = readTtsWordTimings(filePath);
     if (detectTtsWordCoverageAnomaly({ cleanText, wordTimings })) return undefined;
@@ -1386,7 +1426,7 @@ export class AudioMixService {
     } catch {
       // Legacy cache entries may only have the audio and word timings.
     }
-    return {
+    const clip: TtsClip = {
       filePath,
       fallbackUsed: false,
       rawDurationSec,
@@ -1394,6 +1434,18 @@ export class AudioMixService {
       wordTimings,
       trace
     };
+    if (await this.verifyAsrClip(clip, cleanText, asrCheck)) return undefined;
+    return clip;
+  }
+
+  private async verifyAsrClip(clip: TtsClip, cleanText: string, check?: ClipAsrCheck): Promise<AsrAnomalyReason | undefined> {
+    if (!check || !shouldRunAsrCheckForClip({
+      cleanText, hasWordTimings: Boolean(clip.wordTimings?.length), tempo: check.estimateTempo(clip), mode: check.mode
+    })) return undefined;
+    const verdict = await check.verifier.verify(clip.filePath, cleanText);
+    if (!verdict) return undefined;
+    clip.trace = { ...clip.trace, asrCoverage: verdict.coverage, asrReason: verdict.reason };
+    return verdict.reason;
   }
 
   private getTtsCacheStamp(filePath: string): string {
@@ -1415,6 +1467,7 @@ export class AudioMixService {
       refHash: string;
       refMode: string;
       retryCount: number;
+      asrCheck?: ClipAsrCheck;
       voiceConsistency?: {
         speakerKey: string;
         worker: PersistentCamVoiceWorker;
@@ -1535,7 +1588,8 @@ export class AudioMixService {
           clip.trace = { ...clip.trace, camCosine: cosine };
         }
       }
-      if (!anomaly(clip, abruptTail, voiceDrift)) {
+      const asrReason = await this.verifyAsrClip(clip, cleanText, request.asrCheck);
+      if (!anomaly(clip, abruptTail, voiceDrift) && !asrReason) {
         if (!bestValid || clip.rawDurationSec < bestValid.clip.rawDurationSec) {
           bestValid = { clip, speed, sample };
         }
@@ -2133,7 +2187,7 @@ export class AudioMixService {
   ): {
     schedule: (
       index: number, filePath: string, rawDurationSec: number,
-      wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number, trace?: DubMixTrace
+      wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number, trace?: DubMixTrace, preview?: boolean
     ) => ScheduledClip;
     estimateHardSlot: (index: number) => number;
   } {
@@ -2229,7 +2283,7 @@ export class AudioMixService {
 
     const schedule = (
       i: number, filePath: string, rawDurationSec: number,
-      wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number, trace?: DubMixTrace
+      wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number, trace?: DubMixTrace, preview = false
     ): ScheduledClip => {
       const grp = groups[i];
       const overlappingBackground = isOverlappingBg[i];
@@ -2340,7 +2394,7 @@ export class AudioMixService {
       const totalEffectiveTempo = Math.round(tempo * ttsFactor * 100) / 100;
       const fit = fitWordTimings(wordTimings, tempo, rawDurationSec, maxDurationSec, totalEffectiveTempo, trimmedSec);
 
-      prevForegroundEndSec = startSec + finalDur;
+      if (!preview) prevForegroundEndSec = startSec + finalDur;
       return {
         segmentIds: grp.segmentIds,
         startMs: Math.max(0, Math.round(startSec * 1000)),

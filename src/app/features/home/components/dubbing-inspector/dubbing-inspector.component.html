@@ -222,10 +222,17 @@
           @if (store.activeProject().segments.length === 0) {
             <div class="p-6 text-center rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02]">
               <p class="text-xs text-slate-400">{{ 'inspector.noSubtitles' | translate }}</p>
-              <button
-                (click)="store.importExternalSrt()"
-                class="mt-3 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-xs text-sky-300 font-medium cursor-pointer"
-              >{{ 'inspector.uploadSrt' | translate }}</button>
+              <div class="mt-3 flex flex-wrap justify-center gap-2">
+                <button
+                  (click)="store.importExternalSrt()"
+                  class="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-xs text-sky-300 font-medium cursor-pointer"
+                >{{ 'inspector.uploadSrt' | translate }}</button>
+                <button
+                  (click)="store.transcribeActiveMedia()"
+                  [disabled]="!store.activeMedia()?.localFilePath || store.jobState().running"
+                  class="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-xs font-medium text-slate-200 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >{{ 'inspector.transcribeMedia' | translate }}</button>
+              </div>
             </div>
           } @else if (filteredSegments().length === 0) {
             <div class="p-6 text-center rounded-xl border border-white/[0.07] bg-white/[0.02]">
@@ -736,12 +743,17 @@
                   {{ 'inspector.noEmbeddedTracks' | translate }}
                 </p>
               }
-              <button
-                (click)="store.importExternalSrt()"
-                class="mt-2 w-full px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-xs font-medium text-slate-200 transition cursor-pointer"
-              >
-                {{ 'inspector.uploadSrtFile' | translate }}
-              </button>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <button
+                  (click)="store.importExternalSrt()"
+                  class="flex-1 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-xs font-medium text-slate-200 transition cursor-pointer"
+                >{{ 'inspector.uploadSrtFile' | translate }}</button>
+                <button
+                  (click)="store.transcribeActiveMedia()"
+                  [disabled]="!media.localFilePath || store.jobState().running"
+                  class="flex-1 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-xs text-sky-300 font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >{{ 'inspector.transcribeMedia' | translate }}</button>
+              </div>
             </div>
 
             <div>

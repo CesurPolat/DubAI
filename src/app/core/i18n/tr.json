@@ -279,6 +279,21 @@
     "automaticallySendsDeliveryInstructionsWithShortOr": "Kısa veya yedek referanslarda tonlama talimatını otomatik gönderir.",
     "qualitySpeed": "Kalite & Hız",
     "voiceConsistencyCheckCam": "Ses Tutarlılığı Kontrolü (CAM++)",
+    "asrVerification": "ASR Dublaj Doğrulama",
+    "asrModes": {
+      "off": "Kapalı",
+      "smart": "Akıllı",
+      "all": "Tüm Klipler"
+    },
+    "sttEngine": "STT Motoru",
+    "sttEngines": {
+      "faster-whisper": "Faster Whisper (Yerel)",
+      "openrouter": "OpenRouter",
+      "openai-whisper": "OpenAI Whisper (API)"
+    },
+    "sttModel": "STT Modeli",
+    "openRouterSttModel": "OpenRouter STT Modeli",
+    "openRouterSttModelHint": "Önerilen modellerden birini seçin veya özel bir model kimliği girin.",
     "regeneratesTheClipOnceWithAFixed": "Karakterin sesi değişirse klibi sabit referansla bir kez yeniden üretir.",
     "voiceConsistencyCheck": "Ses Tutarlılığı Kontrolü",
     "maximumTtsSpeed": "Maksimum TTS Hızı",
@@ -441,6 +456,7 @@
         "analyze": "Karakter & Ton Analizi",
         "tts": "TTS Dublaj",
         "calibrate": "Ses Kalibrasyonu",
+        "stt": "Konuşmayı Metne Dönüştürme",
         "manga-colorize": "Manga Renklendirme",
         "manga-vlm": "Manga VLM Analiz",
         "embedding": "LN RAG Embedding"
@@ -524,6 +540,13 @@
       "noSubtitles": "{{file}} yüklendi. Gömülü altyazı bulunamadı — harici .srt sürükleyip bırakabilirsiniz.",
       "mediaFailed": "Medya dosyası işlenemedi.",
       "extractTrack": "Altyazı kanalı çıkarılıyor...",
+      "sttNoSpeech": "Medyada konuşma algılanmadı.",
+      "sttLoaded": "Sesten {{count}} altyazı segmenti üretildi.",
+      "sttMissingFasterWhisper": "Faster Whisper kurulu değil. Yerel STT için pip install faster-whisper komutunu çalıştırın.",
+      "sttMissingPython": "Yerel STT için Python gerekir. Python’u yükledikten sonra pip install faster-whisper komutunu çalıştırın.",
+      "sttMissingOpenAiKey": "OpenAI Whisper için Ayarlar’da geçerli bir OpenAI API anahtarı kaydedin.",
+      "sttMissingOpenRouterKey": "OpenRouter STT için Ayarlar’da geçerli bir OpenRouter API anahtarı kaydedin.",
+      "sttFailed": "Bu sesten altyazı üretilemedi.",
       "trackLoaded": "Altyazı kanalı yüklendi ({{count}} segment).",
       "trackFailed": "Altyazı kanalı çıkarılamadı.",
       "srtLoaded": "Harici SRT yüklendi ({{count}} segment — doğrudan dublaj üretebilirsiniz).",
@@ -651,6 +674,7 @@
       "calibratedMode": "4-duygu CAM++ vektör ({{count}}/{{total}} profil)"
     },
     "progress": {
+      "stt": "Sesten altyazı üretiliyor...",
       "analyze": "Karakterler ve sesler analiz ediliyor…",
       "calibrate": "Sesler kalibre ediliyor…",
       "cancel": "İşlem iptal edildi.",
@@ -752,6 +776,7 @@
     "subtitleTrack": "Altyazı Kanalı",
     "noEmbeddedTracks": "Gömülü metin altyazı kanalı bulunamadı.",
     "uploadSrtFile": "Harici .SRT Dosyası Yükle",
+    "transcribeMedia": "Sesten SRT Üret (STT)",
     "sourcePath": "Kaynak Yol / URL",
     "noMedia": "Seçili medya bulunmuyor.",
     "traceViewer": "LLM & RAG İz İnceleyici",

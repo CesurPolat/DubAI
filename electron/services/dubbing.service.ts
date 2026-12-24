@@ -3,6 +3,7 @@ import { AudioMixService } from '../modules/dubbing/audio-mix.service';
 import { DiarizationService } from '../modules/dubbing/diarization.service';
 import { DubbingContext } from '../modules/dubbing/dubbing-context';
 import { OverlapSeparationService } from '../modules/dubbing/overlap-separation.service';
+import { SttService, type TranscribeMediaRequest, type TranscribeMediaResult } from '../modules/dubbing/stt.service';
 import type {
   AnalyzeCharactersRequest,
   EstimateStudioActionRequest,
@@ -28,6 +29,7 @@ import type {
 import { TranslationService } from '../modules/dubbing/translation.service';
 import { TtsReferenceService } from '../modules/dubbing/tts-reference.service';
 import { UvrVocalService } from '../modules/dubbing/uvr-vocal.service';
+import { ConfigService } from './config.service';
 import type { AnalyzedLineResult } from './gpt.service';
 import type { SeriesBrainService } from './series-brain.service';
 import type {
@@ -37,6 +39,7 @@ import type {
 } from './voice-calibration.service';
 
 export * from '../modules/dubbing/dubbing.types';
+export type { TranscribeMediaRequest, TranscribeMediaResult } from '../modules/dubbing/stt.service';
 
 export class DubbingService {
   private readonly ctx: DubbingContext;
@@ -44,6 +47,7 @@ export class DubbingService {
   private readonly diarization: DiarizationService;
   private readonly translation: TranslationService;
   private readonly audioMix: AudioMixService;
+  private readonly stt = new SttService();
 
   constructor(webContents: WebContents, seriesBrainService?: SeriesBrainService) {
     this.ctx = new DubbingContext(webContents, seriesBrainService);
@@ -66,7 +70,7 @@ export class DubbingService {
       prepareSpeakerReferenceClips: ttsReference.prepareSpeakerReferenceClips.bind(ttsReference),
       resolveSegmentReferences: ttsReference.resolveSegmentReferences.bind(ttsReference),
       inspectMedia: uvr.inspectMedia.bind(uvr)
-    });
+    }, this.stt);
     this.initListeners();
   }
 
@@ -169,6 +173,27 @@ export class DubbingService {
 
   importSrtFile(filePath?: string): Promise<SubtitleSegmentDTO[] | null> {
     return this.uvr.importSrtFile(filePath);
+  }
+
+  async transcribeMediaToSubtitles(req: TranscribeMediaRequest): Promise<TranscribeMediaResult> {
+    const controller = this.ctx.beginJob();
+    const { signal } = controller;
+    try {
+      const settings = ConfigService.getStudioSettings().dubbing;
+      const result = await this.stt.transcribeMediaToSubtitles({
+        ...req, engine: req.engine ?? settings.sttEngine, model: req.model ?? settings.sttModel, signal,
+        openrouterSttModel: settings.openrouterSttModel,
+        onProgress: (progress) => this.ctx.emitProgress('stt', 'Sesten altyazı üretiliyor...', Math.min(progress, 99))
+      });
+      await this.ctx.waitIfPaused(signal);
+      signal.throwIfAborted();
+      return result;
+    } catch (error) {
+      if (signal.aborted) throw new Error('STT_CANCELLED');
+      throw error;
+    } finally {
+      this.ctx.endJob(controller);
+    }
   }
 
   calibrateVoiceProfiles(force = false): Promise<VoiceCatalogStatus> {

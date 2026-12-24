@@ -106,6 +106,7 @@ export interface SynthesizeDubRequest {
   projectId: string;
   projectName?: string;
   sourceFilePath?: string;
+  targetLang?: string;
   segments: Array<{
     id: string;
     start: number;
@@ -137,6 +138,7 @@ export interface PartialDubRequest {
   projectId: string;
   projectName?: string;
   sourceFilePath?: string;
+  targetLang?: string;
   existingDubTrackPath?: string;
   targetSegmentIds: string[];
   forceRegenerate?: boolean;

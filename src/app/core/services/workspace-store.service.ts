@@ -5,6 +5,7 @@ import {
   AudioMixMode,
   InspectorTab,
   KEEP_ORIGINAL_MARKER,
+  LANGUAGE_OPTIONS,
   MediaAsset,
   PipelineJobState,
   StudioProject,
@@ -167,6 +168,7 @@ export class WorkspaceStoreService {
   private playTimer: ReturnType<typeof setInterval> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private hydrated = false;
+  private activeTranscription?: symbol;
 
   constructor() {
     this.bridge.onPipelineProgress((evt) => {
@@ -287,6 +289,7 @@ export class WorkspaceStoreService {
 
   async cancelActiveJob(): Promise<void> {
     if (!this.jobState().running) return;
+    this.activeTranscription = undefined;
     await this.bridge.cancelPipeline();
     this.jobState.set({ running: false, label: '', progress: 0, paused: false });
     this.statusMessage.set(this.i18n.instant('studio.feedback.cancelled'));
@@ -683,6 +686,57 @@ export class WorkspaceStoreService {
       const msg = err instanceof Error ? err.message : this.i18n.instant('studio.feedback.srtReadFailed');
       this.errorMessage.set(msg);
       this.statusMessage.set(msg);
+    }
+  }
+
+  async transcribeActiveMedia(): Promise<void> {
+    const media = this.activeMedia();
+    if (!media?.localFilePath || this.jobState().running) return;
+
+    const project = this.activeProject();
+    const transcription = Symbol();
+    this.activeTranscription = transcription;
+    this.errorMessage.set('');
+    this.statusMessage.set('');
+    this.jobState.set({ running: true, label: this.i18n.instant('studio.progress.stt'), progress: 5 });
+    try {
+      const { segments, detectedLanguage } = await this.bridge.transcribeMediaToSubtitles({
+        mediaPath: media.localFilePath, vocalPath: media.vocalPath, sourceLang: 'auto'
+      });
+      if (this.activeTranscription !== transcription || this.activeProjectId() !== project.id ||
+          this.activeMedia()?.id !== media.id || this.activeProject().segments !== project.segments) return;
+      if (!segments.length) {
+        this.statusMessage.set(this.i18n.instant('studio.feedback.sttNoSpeech'));
+        return;
+      }
+
+      this.replaceActiveSegments(segments.map((segment) => ({
+        ...segment, speaker: 'Konuşmacı 1', translatedText: '', voice: 'nova', status: 'draft'
+      })));
+      this.patchMediaAsset(media.id, { activeSubtitleTrackIndex: null, dubTrackPath: undefined, dubTrackUrl: undefined });
+      this.audioMixMode.set('original');
+      if (detectedLanguage && LANGUAGE_OPTIONS.some((option) => option.code === detectedLanguage)) {
+        this.updateActiveProjectMeta({ sourceLang: detectedLanguage });
+      }
+      this.inspectorTab.set('segments');
+      this.statusMessage.set(this.i18n.instant('studio.feedback.sttLoaded', { count: segments.length }));
+    } catch (error) {
+      if (this.activeTranscription !== transcription) return;
+      const detail = error instanceof Error ? error.message : '';
+      if (detail.includes('STT_CANCELLED')) return;
+      const key = detail.includes('FASTER_WHISPER_NOT_INSTALLED') ? 'sttMissingFasterWhisper'
+        : detail.includes('PYTHON_NOT_AVAILABLE') ? 'sttMissingPython'
+        : detail.includes('STT_OPENAI_KEY_REQUIRED') ? 'sttMissingOpenAiKey'
+        : detail.includes('STT_OPENROUTER_KEY_REQUIRED') ? 'sttMissingOpenRouterKey'
+        : 'sttFailed';
+      const message = this.i18n.instant('studio.feedback.' + key);
+      this.errorMessage.set(message);
+      this.statusMessage.set(message);
+    } finally {
+      if (this.activeTranscription === transcription) {
+        this.activeTranscription = undefined;
+        this.jobState.set({ running: false, label: '', progress: 0 });
+      }
     }
   }
 
@@ -1462,6 +1516,7 @@ export class WorkspaceStoreService {
         const res = await this.bridge.synthesizeDub({
           projectId: project.id,
           projectName: project.name,
+          targetLang: project.targetLang,
           sourceFilePath: media?.localFilePath,
           duration: this.duration(),
           segments: dubTargets
@@ -1563,6 +1618,7 @@ export class WorkspaceStoreService {
       const res = await this.bridge.synthesizePartialDub({
         projectId: project.id,
         projectName: project.name,
+        targetLang: project.targetLang,
         sourceFilePath: media?.localFilePath,
         existingDubTrackPath: media?.dubTrackPath,
         targetSegmentIds: validTargets.map((s) => s.id),

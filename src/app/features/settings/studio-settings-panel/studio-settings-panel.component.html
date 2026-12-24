@@ -680,6 +680,69 @@
               </button>
             </div>
 
+            <label class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <span class="text-xs font-medium text-slate-100">{{ 'studioSettings.asrVerification' | translate }}</span>
+              <select
+                [ngModel]="settings().dubbing.asrVerification"
+                (ngModelChange)="updateField('dubbing', 'asrVerification', $event, 'studioSettings.asrVerification')"
+                [disabled]="isSaving()"
+                class="rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
+              >
+                @for (mode of asrVerificationModes; track mode) {
+                  <option [value]="mode">{{ ('studioSettings.asrModes.' + mode) | translate }}</option>
+                }
+              </select>
+            </label>
+            <label class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <span class="text-xs font-medium text-slate-100">{{ 'studioSettings.sttEngine' | translate }}</span>
+              <select
+                [ngModel]="settings().dubbing.sttEngine"
+                (ngModelChange)="updateField('dubbing', 'sttEngine', $event, 'studioSettings.sttEngine')"
+                [disabled]="isSaving()"
+                class="rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
+              >
+                @for (engine of sttEngines; track engine) {
+                  <option [value]="engine">{{ ('studioSettings.sttEngines.' + engine) | translate }}</option>
+                }
+              </select>
+            </label>
+            @if (settings().dubbing.sttEngine === 'faster-whisper') {
+              <label class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                <span class="text-xs font-medium text-slate-100">{{ 'studioSettings.sttModel' | translate }}</span>
+                <select
+                  [ngModel]="settings().dubbing.sttModel"
+                  (ngModelChange)="updateField('dubbing', 'sttModel', $event, 'studioSettings.sttModel')"
+                  [disabled]="isSaving()"
+                  class="rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
+                >
+                  @for (model of sttModels; track model) {
+                    <option [value]="model">{{ model }}</option>
+                  }
+                </select>
+              </label>
+            }
+            @if (settings().dubbing.sttEngine === 'openrouter') {
+              <label class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                <span>
+                  <span class="block text-xs font-medium text-slate-100">{{ 'studioSettings.openRouterSttModel' | translate }}</span>
+                  <span class="block text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.openRouterSttModelHint' | translate }}</span>
+                </span>
+                <input
+                  type="text"
+                  list="studio-openrouter-stt-models"
+                  [value]="settings().dubbing.openrouterSttModel"
+                  (change)="saveOpenRouterSttModel($event)"
+                  [disabled]="isSaving()"
+                  class="w-72 max-w-full rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
+                />
+                <datalist id="studio-openrouter-stt-models">
+                  @for (model of openRouterSttModels(); track model) {
+                    <option [value]="model"></option>
+                  }
+                </datalist>
+              </label>
+            }
+
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
               <div>
                 <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.maximumTtsSpeed' | translate }}</div>

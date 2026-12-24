@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS } from '../../../../shared/studio-presets';
 import type {
   PartialStudioSettings,
   StudioSettings,
@@ -23,6 +24,8 @@ import type {
   SynthesizeDubRequest,
   SynthesizeDubResult,
   TranslatedSegmentDTO,
+  TranscribeMediaRequest,
+  TranscribeMediaResult,
   TranslateRequest,
   VoiceVectorMapResult,
   VoiceVectorRequest
@@ -195,6 +198,17 @@ export class ElectronBridgeService {
     return [];
   }
 
+  async getOpenRouterSttModels(forceRefresh = false): Promise<string[]> {
+    if (this.isElectron && typeof window.API.GetOpenRouterSttModels === 'function') {
+      try {
+        return await window.API.GetOpenRouterSttModels(forceRefresh);
+      } catch {
+        // The renderer can still offer model IDs if the IPC call fails.
+      }
+    }
+    return [...FALLBACK_OPENROUTER_STT_MODELS];
+  }
+
   async getOpenRouterLlmModels(forceRefresh = false): Promise<OpenRouterLlmModelInfo[]> {
     if (this.isElectron && typeof window.API.GetOpenRouterLlmModels === 'function') {
       return window.API.GetOpenRouterLlmModels(forceRefresh);
@@ -293,6 +307,11 @@ export class ElectronBridgeService {
   async importSrtFile(filePath?: string): Promise<SubtitleSegment[] | null> {
     this.requireElectron('SRT dosyası içe aktarma');
     return window.API.ImportSrtFile(filePath);
+  }
+
+  async transcribeMediaToSubtitles(req: TranscribeMediaRequest): Promise<TranscribeMediaResult> {
+    this.requireElectron('STT');
+    return window.API.TranscribeMedia(req);
   }
 
   async analyzeCharacters(req: AnalyzeCharactersRequest): Promise<AnalyzedLineResult[]> {
@@ -405,6 +424,7 @@ export class ElectronBridgeService {
         sendInstructionsWithRef: true,
         autoForceInstructionsShortRef: true,
         voiceConsistencyCheck: true,
+        ...DEFAULT_STT_SETTINGS,
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
         adjacentFadeMs: 140,

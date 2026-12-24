@@ -36,6 +36,8 @@ import {
   SynthesizeDubRequest,
   SynthesizeDubResult,
   TranslatedSegmentDTO,
+  TranscribeMediaRequest,
+  TranscribeMediaResult,
   TranslateRequest,
   VoiceVectorMapResult,
   VoiceVectorRequest
@@ -88,6 +90,7 @@ export interface IAPIs {
   SetUseGpu: (enabled: boolean) => Promise<boolean>;
   InstallUvrCli: (gpu?: boolean) => Promise<{ ok: boolean; message: string }>;
   GetOpenRouterTtsModels: (forceRefresh?: boolean) => Promise<OpenRouterTtsModelInfo[]>;
+  GetOpenRouterSttModels: (forceRefresh?: boolean) => Promise<string[]>;
   GetOpenRouterLlmModels: (forceRefresh?: boolean) => Promise<OpenRouterLlmModelInfo[]>;
   GetSystemStatus: (forceRefresh?: boolean) => Promise<SystemStatusSummary>;
   SetupChecker: () => Promise<SetupStatus>;
@@ -111,6 +114,7 @@ export interface IAPIs {
   PreparePreview: (filePath: string, projectId: string) => Promise<string>;
   ExtractSubtitleTrack: (filePath: string, streamIndex: number) => Promise<SubtitleSegmentDTO[]>;
   ImportSrtFile: (filePath?: string) => Promise<SubtitleSegmentDTO[] | null>;
+  TranscribeMedia: (req: TranscribeMediaRequest) => Promise<TranscribeMediaResult>;
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => Promise<AnalyzedLineResult[]>;
   TranslateSegments: (req: TranslateRequest) => Promise<TranslatedSegmentDTO[]>;
   SynthesizeDub: (req: SynthesizeDubRequest) => Promise<SynthesizeDubResult>;
@@ -224,6 +228,8 @@ const APIs: IAPIs = {
   InstallUvrCli: (gpu?: boolean) => ipcRenderer.invoke('installUvrCli', gpu),
   GetOpenRouterTtsModels: (forceRefresh?: boolean) =>
     ipcRenderer.invoke('getOpenRouterTtsModels', forceRefresh),
+  GetOpenRouterSttModels: (forceRefresh?: boolean) =>
+    ipcRenderer.invoke('setup:openrouter-stt-models', forceRefresh),
   GetOpenRouterLlmModels: (forceRefresh?: boolean) =>
     ipcRenderer.invoke('getOpenRouterLlmModels', forceRefresh),
   GetSystemStatus: (forceRefresh?: boolean) =>
@@ -251,6 +257,7 @@ const APIs: IAPIs = {
   ExtractSubtitleTrack: (filePath: string, streamIndex: number) =>
     ipcRenderer.invoke('extractSubtitleTrack', filePath, streamIndex),
   ImportSrtFile: (filePath?: string) => ipcRenderer.invoke('importSrtFile', filePath),
+  TranscribeMedia: (req) => ipcRenderer.invoke('dubbing:transcribe-media', req),
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => ipcRenderer.invoke('analyzeCharacters', req),
   TranslateSegments: (req: TranslateRequest) => ipcRenderer.invoke('translateSegments', req),
   SynthesizeDub: (req: SynthesizeDubRequest) => ipcRenderer.invoke('synthesizeDub', req),

@@ -2,6 +2,7 @@ import { ipcMain, dialog } from "electron";
 import { exec } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { FALLBACK_OPENROUTER_STT_MODELS } from '../../shared/studio-presets';
 import {
   AiProvider,
   ConfigService,
@@ -108,6 +109,9 @@ export async function fetchOpenRouterLlmCatalog(forceRefresh = false): Promise<O
 
 let cachedTtsModels: { fetchedAt: number; models: OpenRouterTtsModelInfo[] } | null = null;
 const TTS_CATALOG_TTL_MS = 10 * 60 * 1000;
+
+let cachedSttModels: { fetchedAt: number; models: string[] } | undefined;
+const STT_CATALOG_TTL_MS = 10 * 60 * 1000;
 
 export async function fetchOpenRouterTtsCatalog(forceRefresh = false): Promise<OpenRouterTtsModelInfo[]> {
   if (!forceRefresh && cachedTtsModels && Date.now() - cachedTtsModels.fetchedAt < TTS_CATALOG_TTL_MS) {
@@ -531,6 +535,29 @@ export class SetupService {
 
   async getOpenRouterTtsModels(forceRefresh = false): Promise<OpenRouterTtsModelInfo[]> {
     return fetchOpenRouterTtsCatalog(forceRefresh);
+  }
+
+  async getOpenRouterSttModels(forceRefresh = false): Promise<string[]> {
+    if (!forceRefresh && cachedSttModels && Date.now() - cachedSttModels.fetchedAt < STT_CATALOG_TTL_MS) {
+      return cachedSttModels.models;
+    }
+
+    try {
+      const response = await fetch('https://openrouter.ai/api/v1/audio/transcriptions/models', {
+        headers: { 'HTTP-Referer': 'https://github.com/CesurPolat/DubAI', 'X-Title': 'DubAI' },
+        signal: AbortSignal.timeout(5_000)
+      });
+      if (!response.ok) throw new Error(`OpenRouter STT catalog HTTP ${response.status}`);
+      const payload = await response.json() as { data?: Array<{ id?: string }> };
+      const models = [...new Set(payload.data?.map((model) => model?.id?.trim()).filter((id): id is string => Boolean(id)))];
+      if (models.length) {
+        cachedSttModels = { fetchedAt: Date.now(), models };
+        return models;
+      }
+    } catch {
+      // Keep the last successful catalog available when the network is down.
+    }
+    return cachedSttModels?.models ?? [...FALLBACK_OPENROUTER_STT_MODELS];
   }
 
   async getOpenRouterLlmModels(forceRefresh = false): Promise<OpenRouterLlmModelInfo[]> {

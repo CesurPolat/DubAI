@@ -1,5 +1,24 @@
 import type { PartialStudioSettings, StudioSettings, StudioSettingsSection } from '../electron/services/config.service';
 
+export const STT_ENGINES = ['faster-whisper', 'openrouter', 'openai-whisper'] as const;
+export const STT_MODELS = ['tiny', 'base', 'small', 'medium', 'large-v3-turbo'] as const;
+export const ASR_VERIFICATION_MODES = ['off', 'smart', 'all'] as const;
+
+export const DEFAULT_STT_SETTINGS = {
+  asrVerification: 'off',
+  sttEngine: 'faster-whisper',
+  sttModel: 'small',
+  openrouterSttModel: 'openai/gpt-4o-mini-transcribe'
+} as const;
+
+export const FALLBACK_OPENROUTER_STT_MODELS = [
+  DEFAULT_STT_SETTINGS.openrouterSttModel,
+  'openai/gpt-4o-transcribe',
+  'elevenlabs/scribe',
+  'mistralai/voxtral',
+  'openai/whisper-1'
+] as const;
+
 export type StudioPresetId = 'fast' | 'balanced' | 'studio';
 
 export const STUDIO_PRESET_IDS = ['fast', 'balanced', 'studio'] as const;

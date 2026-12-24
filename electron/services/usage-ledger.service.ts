@@ -10,6 +10,7 @@ export type UsageOperation =
   | 'translate'
   | 'analyze'
   | 'tts'
+  | 'stt'
   | 'calibrate'
   | 'manga-colorize'
   | 'manga-vlm'
@@ -116,6 +117,7 @@ const DEFAULT_UNIT_BY_OP: Record<UsageOperation, UsageUnitLabel> = {
   translate: 'replik',
   analyze: 'replik',
   tts: 'replik',
+  stt: 'istek',
   calibrate: 'ses',
   'manga-colorize': 'sayfa',
   'manga-vlm': 'sayfa',

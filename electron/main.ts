@@ -1,11 +1,11 @@
-import { app, BrowserWindow, protocol } from 'electron';
+import { app, BrowserWindow, ipcMain, protocol } from 'electron';
 import * as fs from 'fs';
 import * as path from 'node:path';
 import { Readable } from 'node:stream';
 
 import { SetupService } from './services/setup.service';
 import { WebInstallationService } from './services/webInstallation.service';
-import { DubbingService } from './services/dubbing.service';
+import { DubbingService, type TranscribeMediaRequest } from './services/dubbing.service';
 import { MangaService } from './services/manga.service';
 import { SeriesBrainService } from './services/series-brain.service';
 import { McpServerService } from './services/mcp-server.service';
@@ -118,12 +118,20 @@ function createWindow() {
     }
   });
 
-  new SetupService();
+  const setupService = new SetupService();
+  ipcMain.handle('setup:openrouter-stt-models', (_event, forceRefresh?: boolean) =>
+    setupService.getOpenRouterSttModels(Boolean(forceRefresh))
+  );
+  win.once('closed', () => ipcMain.removeHandler('setup:openrouter-stt-models'));
   usageLedger.attachWebContents(win.webContents);
   llmTraceService.attachWebContents(win.webContents);
   const webInstallationService = new WebInstallationService(win.webContents);
   const seriesBrainService = new SeriesBrainService(win.webContents);
   const dubbingService = new DubbingService(win.webContents, seriesBrainService);
+  ipcMain.handle('dubbing:transcribe-media', (_event, req: TranscribeMediaRequest) =>
+    dubbingService.transcribeMediaToSubtitles(req)
+  );
+  win.once('closed', () => ipcMain.removeHandler('dubbing:transcribe-media'));
   const mangaService = new MangaService(win.webContents, seriesBrainService);
   mcpServerService = new McpServerService(
     win.webContents,

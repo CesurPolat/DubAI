@@ -279,6 +279,21 @@
     "automaticallySendsDeliveryInstructionsWithShortOr": "Automatically sends delivery instructions with short or fallback references.",
     "qualitySpeed": "Quality & Speed",
     "voiceConsistencyCheckCam": "Voice Consistency Check (CAM++)",
+    "asrVerification": "ASR Dubbing Verification",
+    "asrModes": {
+      "off": "Off",
+      "smart": "Smart",
+      "all": "All Clips"
+    },
+    "sttEngine": "STT Engine",
+    "sttEngines": {
+      "faster-whisper": "Faster Whisper (Local)",
+      "openrouter": "OpenRouter",
+      "openai-whisper": "OpenAI Whisper (API)"
+    },
+    "sttModel": "STT Model",
+    "openRouterSttModel": "OpenRouter STT Model",
+    "openRouterSttModelHint": "Choose a suggested model or enter a custom model ID.",
     "regeneratesTheClipOnceWithAFixed": "Regenerates the clip once with a fixed reference if the character’s voice changes.",
     "voiceConsistencyCheck": "Voice Consistency Check",
     "maximumTtsSpeed": "Maximum TTS Speed",
@@ -441,6 +456,7 @@
         "analyze": "Character & Delivery Analysis",
         "tts": "TTS Dubbing",
         "calibrate": "Voice Calibration",
+        "stt": "Speech-to-Text",
         "manga-colorize": "Manga Colorization",
         "manga-vlm": "Manga VLM Analysis",
         "embedding": "LN RAG Embedding"
@@ -524,6 +540,13 @@
       "noSubtitles": "Loaded {{file}}. No embedded subtitles found. Drop an external SRT to add subtitles.",
       "mediaFailed": "Could not process the media file.",
       "extractTrack": "Extracting subtitle track…",
+      "sttNoSpeech": "No speech was detected in this media.",
+      "sttLoaded": "Generated {{count}} subtitle segments from audio.",
+      "sttMissingFasterWhisper": "Faster Whisper is missing. Run pip install faster-whisper to use local STT.",
+      "sttMissingPython": "Local STT needs Python. Install Python, then run pip install faster-whisper.",
+      "sttMissingOpenAiKey": "Save a valid OpenAI API key in Settings to use OpenAI Whisper.",
+      "sttMissingOpenRouterKey": "Save a valid OpenRouter API key in Settings to use OpenRouter STT.",
+      "sttFailed": "Subtitles could not be generated from this audio.",
       "trackLoaded": "Loaded subtitle track ({{count}} segments).",
       "trackFailed": "Could not extract the subtitle track.",
       "srtLoaded": "Loaded external SRT ({{count}} segments). You can now generate the dub.",
@@ -651,6 +674,7 @@
       "calibratedMode": "Four-emotion CAM++ vectors ({{count}}/{{total}} profiles)"
     },
     "progress": {
+      "stt": "Generating subtitles from audio…",
       "analyze": "Analyzing characters and voices…",
       "calibrate": "Calibrating voices…",
       "cancel": "Operation cancelled.",
@@ -752,6 +776,7 @@
     "subtitleTrack": "Subtitle Track",
     "noEmbeddedTracks": "No embedded text subtitle tracks found.",
     "uploadSrtFile": "Load External SRT File",
+    "transcribeMedia": "Generate SRT from Audio (STT)",
     "sourcePath": "Source Path / URL",
     "noMedia": "No media selected.",
     "traceViewer": "LLM & RAG Trace Viewer",
