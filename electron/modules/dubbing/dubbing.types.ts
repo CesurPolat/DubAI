@@ -4,6 +4,7 @@ import { promisify } from 'util';
 import { stripInlineAudioTags } from '../../../shared/inline-audio-tags';
 import type { StudioUvrSettings } from '../../services/config.service';
 import type { PricingSource } from '../../services/usage-ledger.service';
+import type { NonDialogueMetaFields } from './non-dialogue-meta';
 
 export {
   KEEP_ORIGINAL_MARKER,
@@ -63,7 +64,7 @@ export interface AnalyzeCharactersRequest {
   seriesId?: string;
   episodeKey?: string;
   volumeTag?: string;
-  segments: Array<{ id: string; text: string; originalText?: string; start: number; end: number; speaker?: string }>;
+  segments: Array<{ id: string; text: string; start: number; end: number } & NonDialogueMetaFields>;
 }
 
 export interface TranslateRequest {
@@ -109,6 +110,7 @@ export interface SynthesizeDubRequest {
     start: number;
     end: number;
     speaker?: string;
+    speakerReason?: string;
     originalText?: string;
     translatedText: string;
     voice: string;
@@ -277,7 +279,7 @@ export interface VoiceVectorRequest {
   seriesId?: string;
   episodeKey?: string;
   sourceFilePath: string;
-  segments: Array<{ id: string; start: number; end: number; speaker?: string }>;
+  segments: Array<{ id: string; start: number; end: number } & NonDialogueMetaFields>;
   distanceThreshold?: number;
   forceRefresh?: boolean;
 }

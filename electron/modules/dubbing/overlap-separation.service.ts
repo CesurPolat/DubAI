@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { DubbingContext } from './dubbing-context';
+import { isNonDialogueMetaLine, type NonDialogueMetaFields } from './non-dialogue-meta';
 import { OVERLAP_SEPARATE_PY } from './overlap-separate-script';
 
 interface TimedSegment {
@@ -34,7 +35,7 @@ export interface SeparatedSegmentClip {
 }
 
 export function findOverlappingSegmentGroups(
-  segments: ReadonlyArray<TimedSegment & { speaker?: string }>,
+  segments: ReadonlyArray<TimedSegment & NonDialogueMetaFields>,
   { minOverlapSec = 0.25, padSec = 0.15, maxDurationSec }: {
     minOverlapSec?: number;
     padSec?: number;
@@ -42,6 +43,7 @@ export function findOverlappingSegmentGroups(
   } = {}
 ): OverlapWindowGroup[] {
   const sorted = segments
+    .filter((segment) => !isNonDialogueMetaLine(segment))
     .filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && end > start)
     .sort((a, b) => a.start - b.start);
   const parents = sorted.map((_, i) => i);
@@ -179,7 +181,7 @@ function measureCachedStems(directory: string, segments: ReturnType<typeof segme
 interface SeparationRequest {
   projectId: string;
   audioPath: string;
-  segments: Array<TimedSegment & { speaker?: string }>;
+  segments: Array<TimedSegment & NonDialogueMetaFields>;
   signal?: AbortSignal;
   onProgress?: (label: string) => void;
 }

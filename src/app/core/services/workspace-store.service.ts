@@ -889,7 +889,10 @@ export class WorkspaceStoreService {
         sourceFilePath: media.localFilePath,
         segments: project.segments.map((s) => ({
           id: s.id, start: s.start, end: s.end,
-          speaker: s.status === 'draft' && s.speaker === 'Konuşmacı 1' ? undefined : s.speaker
+          speaker: s.status === 'draft' && s.speaker === 'Konuşmacı 1' ? undefined : s.speaker,
+          speakerReason: s.speakerReason,
+          originalText: s.originalText,
+          translatedText: s.translatedText
         })),
         distanceThreshold: this.voiceVectorThreshold(),
         forceRefresh
@@ -1332,8 +1335,10 @@ export class WorkspaceStoreService {
           start: s.start,
           end: s.end,
           speaker: s.status === 'draft' && s.speaker === 'Konuşmacı 1' ? undefined : s.speaker,
+          speakerReason: s.speakerReason,
           text: s.originalText.trim() || s.translatedText.trim(),
-          originalText: s.originalText.trim()
+          originalText: s.originalText.trim(),
+          translatedText: s.translatedText
         }))
         .filter((s) => s.text.length > 0);
 
@@ -1426,6 +1431,7 @@ export class WorkspaceStoreService {
           start: s.start,
           end: s.end,
           speaker: s.speaker || '',
+          speakerReason: s.speakerReason,
           originalText: s.originalText,
           translatedText: (s.translatedText || s.originalText).trim(),
           voice: s.voice,
@@ -1564,6 +1570,7 @@ export class WorkspaceStoreService {
             start: s.start,
             end: s.end,
             speaker: s.speaker,
+            speakerReason: s.speakerReason,
             originalText: s.originalText,
             translatedText: s.translatedText,
             voice: s.voice,
