@@ -97,6 +97,7 @@ export interface DubFitInfo {
   status: 'fit' | 'sped' | 'clipped';
   tempo: number;
   trimmedSec?: number;
+  tailWordRetentionRatio?: number;
   snappedStartDelta?: number;
   snappedEndDelta?: number;
 }
@@ -111,6 +112,8 @@ export interface SynthesizeDubRequest {
     end: number;
     speaker?: string;
     speakerReason?: string;
+    voiceCluster?: string;
+    clusterId?: string;
     originalText?: string;
     translatedText: string;
     voice: string;

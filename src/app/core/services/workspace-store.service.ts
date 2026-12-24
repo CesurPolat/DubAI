@@ -1425,12 +1425,16 @@ export class WorkspaceStoreService {
     }
 
     if (mode === 'dub') {
+      const clusterById = new Map(this.activeVoiceVectorMap()?.points.map(({ segmentId, clusterId }) =>
+        [segmentId, clusterId] as const
+      ));
       const dubTargets = project.segments
         .map((s) => ({
           id: s.id,
           start: s.start,
           end: s.end,
           speaker: s.speaker || '',
+          clusterId: clusterById.get(s.id),
           speakerReason: s.speakerReason,
           originalText: s.originalText,
           translatedText: (s.translatedText || s.originalText).trim(),

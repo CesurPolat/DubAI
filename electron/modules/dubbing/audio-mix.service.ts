@@ -61,9 +61,19 @@ interface PlaybackWindow {
   playEnd: number;
 }
 
+interface DubMixTrace {
+  refHash?: string;
+  refMode?: string;
+  camCosine?: number;
+  retryCount?: number;
+  acceptReason?: 'clean' | 'retry_clean' | 'fallback_anomalous';
+  tailWordRetentionRatio?: number;
+}
+
 interface DubMixGroup extends PlaybackWindow {
   groupId: string;
   segmentIds: string[];
+  trace?: DubMixTrace;
 }
 
 interface ScheduleGroup {
@@ -72,6 +82,7 @@ interface ScheduleGroup {
   start: number;
   end: number;
   speaker: string;
+  clusterId?: string;
   speakingStyle: string;
   explicitVolume?: number;
   text: string;
@@ -105,14 +116,83 @@ interface ScheduledClip extends MixClip {
   tempo: number;
   maxDurationSec?: number;
   effectiveDurationSec?: number;
+  rawDurationSec?: number;
+  isShortLine?: boolean;
   volume: number;
   fit: DubFitInfo;
+  trace?: DubMixTrace;
 }
 
 interface TtsClip extends TtsSynthesisResult {
   filePath: string;
   rawDurationSec: number;
   appliedTtsSpeed?: number;
+  trace?: DubMixTrace;
+}
+
+const cjkSpeechScript = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
+const genericSpeakerRoles = new Set([
+  'speaker', 'spk', 'konusmaci', 'male', 'female', 'man', 'woman', 'boy', 'girl', 'child', 'adult',
+  'erkek', 'kadin', 'adam', 'cocuk', 'kiz', 'oglan', 'guard', 'soldier', 'villager', 'doctor',
+  'doktor', 'gorevli', 'attendant', 'nurse', 'hemsire', 'muhafiz', 'asker', 'koylu', 'student',
+  'ogrenci', 'extra', 'figuran', 'servant', 'hizmetci', 'maid', 'noble', 'soylu', 'anlatici',
+  'narrator', 'crowd', 'kalabalik'
+]);
+
+function isGenericSpeakerLabel(speaker: string): boolean {
+  const key = speaker.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i');
+  return /^(?:unknown|bilinmeyen)(?:[\s_-]+.*)?$/.test(key) ||
+    genericSpeakerRoles.has(key.replace(/[\s_-]*\d+$/, ''));
+}
+
+export function shouldTreatOverlapAsSameSpeaker(
+  a: Pick<ScheduleGroup, 'speaker' | 'clusterId' | 'start' | 'end'>,
+  b: Pick<ScheduleGroup, 'speaker' | 'clusterId' | 'start' | 'end'>,
+  overlapSec: number
+): boolean {
+  const label = a.speaker.trim().toLowerCase();
+  if (!label || label !== b.speaker.trim().toLowerCase()) return false;
+  if (!isGenericSpeakerLabel(label)) return true;
+  if (a.clusterId && b.clusterId && a.clusterId !== b.clusterId) return false;
+  return !(overlapSec >= 0.6 - 1e-9 && a.end - a.start >= 0.8 - 1e-9 && b.end - b.start >= 0.8 - 1e-9);
+}
+
+interface KeepOriginalRange {
+  segmentIds: string[];
+  clipStart: number;
+  clipEnd: number;
+  volume: number;
+}
+
+export function mergeKeepOriginalSegments(
+  segments: ReadonlyArray<Pick<SynthesizeDubRequest['segments'][number], 'id' | 'start' | 'end' | 'translatedText' | 'volume'>>,
+  vocalDur: number
+): KeepOriginalRange[] {
+  const clamp = (sec: number) => Math.max(0, vocalDur > 0 ? Math.min(vocalDur, sec) : sec);
+  const ranges: KeepOriginalRange[] = [];
+  for (const seg of segments) {
+    if (!isKeepOriginalText(seg.translatedText) || seg.end - seg.start < 0.08 - 1e-9) continue;
+    const clipStart = clamp(seg.start);
+    const clipEnd = clamp(seg.end);
+    if (!Number.isFinite(clipEnd - clipStart) || clipEnd <= clipStart) continue;
+    ranges.push({
+      segmentIds: [seg.id], clipStart, clipEnd,
+      volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1
+    });
+  }
+  ranges.sort((a, b) => a.clipStart - b.clipStart);
+  const merged: KeepOriginalRange[] = [];
+  for (const range of ranges) {
+    const previous = merged[merged.length - 1];
+    if (previous && range.clipStart <= previous.clipEnd + 0.06 + 1e-9) {
+      previous.segmentIds.push(...range.segmentIds);
+      previous.clipEnd = Math.max(previous.clipEnd, range.clipEnd);
+      previous.volume = Math.max(previous.volume, range.volume);
+    } else {
+      merged.push(range);
+    }
+  }
+  return merged;
 }
 
 export function detectShortWordTtsAnomaly({ cleanText, rawDurationSec, wordTimings }: {
@@ -135,12 +215,27 @@ export function detectShortWordTtsAnomaly({ cleanText, rawDurationSec, wordTimin
 export function detectTtsWordCoverageAnomaly({ cleanText, wordTimings }: {
   cleanText: string;
   wordTimings?: TtsWordTiming[];
-}): 'low-word-coverage' | undefined {
+}): 'low-word-coverage' | 'foreign-language-leak' | undefined {
   if (!wordTimings?.length) return undefined;
+  if (!cjkSpeechScript.test(cleanText) && wordTimings.some(({ word }) => cjkSpeechScript.test(word))) {
+    return 'foreign-language-leak';
+  }
   const expected = tokenizeComparableWords(cleanText);
-  if (expected.length < 4) return undefined;
-
   const got = wordTimings.flatMap((w) => tokenizeComparableWords(w.word));
+  const matchesPrefix = (a: string, b: string) => a === b || (a.length >= 3 && b.startsWith(a.slice(0, 3)));
+  if (expected.length === 1 && expected[0].length >= 3 && got.length > 0) {
+    const token = expected[0];
+    for (let i = 0; i <= token.length - 3; i++) {
+      const substring = token.slice(i, i + 3);
+      if (got.some((word) => word.includes(substring))) return undefined;
+    }
+    return 'low-word-coverage';
+  }
+  if (expected.length >= 2 && expected.length <= 3 && got.length >= 2) {
+    return expected.some((token) => got.some((word) => matchesPrefix(token, word)))
+      ? undefined : 'low-word-coverage';
+  }
+  if (expected.length < 4) return undefined;
   if (got.length === 0) return 'low-word-coverage';
 
   const bag = new Map<string, number>();
@@ -231,11 +326,64 @@ export function getTtsTrimWindow(
   return { trimStart, trimEnd, wordTimings };
 }
 
-function fitWordTimings(words: TtsWordTiming[] | undefined, tempo: number, limit: number): TtsWordTiming[] | undefined {
-  const fitted = words?.map(({ word, start, end }) => ({
-    word, start: start / tempo, end: Math.min(limit, end / tempo)
-  })).filter(({ start, end }) => end > start);
-  return fitted?.length ? fitted : undefined;
+export function evaluateTailWordRetention(
+  words: readonly TtsWordTiming[] | undefined,
+  tempo: number,
+  limitSec: number
+): { retentionRatio: number; clippedWordCount: number; fittedWords?: TtsWordTiming[] } {
+  let retentionRatio = 1;
+  let clippedWordCount = 0;
+  const fittedWords: TtsWordTiming[] = [];
+  for (const { word, start, end } of words ?? []) {
+    const wStart = start / tempo;
+    const wEnd = end / tempo;
+    const wDur = wEnd - wStart;
+    if (wStart >= limitSec) {
+      retentionRatio = 0;
+      clippedWordCount++;
+      continue;
+    }
+    if (wEnd > limitSec) {
+      const kept = Math.max(0, limitSec - wStart);
+      const ratio = wDur > 0 ? kept / wDur : 1;
+      retentionRatio = Math.min(retentionRatio, ratio);
+      if (kept < 0.06 - 1e-9 || ratio < 0.65 - 1e-9) {
+        clippedWordCount++;
+        continue;
+      }
+    }
+    if (wDur > 0) fittedWords.push({ word, start: wStart, end: Math.min(limitSec, wEnd) });
+  }
+  return { retentionRatio, clippedWordCount, fittedWords: fittedWords.length ? fittedWords : undefined };
+}
+
+function fitWordTimings(
+  words: TtsWordTiming[] | undefined,
+  tempo: number,
+  rawDurationSec: number,
+  maxDurationSec: number | undefined,
+  totalTempo: number,
+  trimmedSec: number | undefined
+): DubFitInfo {
+  const { retentionRatio, clippedWordCount, fittedWords } =
+    evaluateTailWordRetention(words, tempo, Math.min(maxDurationSec ?? Infinity, rawDurationSec / tempo));
+  return {
+    status: maxDurationSec !== undefined || retentionRatio < 0.70 - 1e-9 || clippedWordCount > 0
+      ? 'clipped' : totalTempo > 1.25 ? 'sped' : 'fit',
+    tempo: totalTempo,
+    trimmedSec,
+    wordTimings: fittedWords,
+    tailWordRetentionRatio: words?.length ? retentionRatio : undefined
+  };
+}
+
+function withTailRetentionTrace(trace: DubMixTrace | undefined, fit: DubFitInfo): DubMixTrace | undefined {
+  const tailWordRetentionRatio = fit.tailWordRetentionRatio;
+  return tailWordRetentionRatio === undefined ? trace : { ...trace, tailWordRetentionRatio };
+}
+
+function isShortDubLine(text: string, duration: number): boolean {
+  return duration <= 1.5 || tokenizeComparableWords(text).length <= 3;
 }
 
 function normalizeComparableWord(raw: string): string {
@@ -351,7 +499,7 @@ export function planGroupedClipSplits(params: {
       .map(({ word, start, end }) => ({
         word,
         start: Math.max(0, start - sliceStart),
-        end: Math.max(0, Math.min(sliceEnd, end) - sliceStart)
+        end: Math.max(0, end - sliceStart)
       }))
       .filter(({ start, end }) => end > start);
 
@@ -418,7 +566,7 @@ export function planGroupedClipSplits(params: {
     const trimmedSec = maxDurationSec
       ? Math.max(0, Math.round((subRawDur / tempo - maxDurationSec) * 100) / 100)
       : undefined;
-    const fitStatus: DubFitInfo['status'] = maxDurationSec ? 'clipped' : totalEffectiveTempo > 1.25 ? 'sped' : 'fit';
+    const fit = fitWordTimings(slice.words, tempo, subRawDur, maxDurationSec, totalEffectiveTempo, trimmedSec);
 
     planned.push({
       segmentId: seg.id,
@@ -430,19 +578,16 @@ export function planGroupedClipSplits(params: {
       effectiveDurationSec: finalDur,
       fadeInSec: i === 0 ? 0.018 : 0.015,
       fadeOutSec: maxDurationSec || !isLast ? Math.min(adjacentFadeSec, 0.025) : 0.045,
-      fit: {
-        status: fitStatus,
-        tempo: totalEffectiveTempo,
-        trimmedSec,
-        wordTimings: fitWordTimings(slice.words, tempo, maxDurationSec ?? subRawDur / tempo)
-      }
+      fit
     });
     prevEndSec = startSec + finalDur;
   }
 
   // Guard: never accept a split that causes clipping when the unsplit group fit cleanly.
   const unsplitFitsCleanly = groupStartSec + rawDurationSec / softMaxTempo <= hardCeilingSec + 0.04;
-  if (unsplitFitsCleanly && planned.some((p) => p.maxDurationSec !== undefined)) {
+  const unsplitTail = evaluateTailWordRetention(wordTimings, softMaxTempo, hardCeilingSec - groupStartSec);
+  if (unsplitFitsCleanly && unsplitTail.clippedWordCount === 0 && unsplitTail.retentionRatio >= 0.70 &&
+      planned.some((p) => p.fit.status === 'clipped')) {
     return undefined;
   }
 
@@ -647,7 +792,6 @@ export class AudioMixService {
 
           let outFile = exactFile;
           let isCached = false;
-          let clipResult: TtsClip | undefined;
 
           if (fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0) {
             outFile = exactFile;
@@ -659,11 +803,16 @@ export class AudioMixService {
 
           const pctBefore = 6 + Math.round((completed / groups.length) * 72);
 
-          if (!isCached) {
-            const synthesize = (instructions: string, cacheResult: boolean) => this.synthesizeTtsClip(
-              exactFile, temporaryClips, cacheResult,
+          let prepared = isCached
+            ? await this.readCachedTtsClip(outFile, cleanText, ttsSpeed, { refHash, refMode: studio.dubbing.ttsRefMode })
+            : undefined;
+          isCached = prepared !== undefined;
+          if (!prepared) {
+            const synthesize = (instructions: string, retryCount = 0) => this.synthesizeTtsClip(
+              exactFile, temporaryClips, retryCount === 0,
               {
                 cleanText, signal, ttsSpeed, supportsSpeed: refCap.supportsSpeed, refs,
+                refHash, refMode: studio.dubbing.ttsRefMode, retryCount,
                 fixedRef: speakerRefMap.get(speakerKey)?.[0],
                 ...(camWorker ? { voiceConsistency: { speakerKey, worker: camWorker, tracker: voiceConsistencyTracker } } : {})
               },
@@ -674,12 +823,12 @@ export class AudioMixService {
             );
             let result: Awaited<ReturnType<AudioMixService['synthesizeTtsClip']>> | undefined;
             try {
-              result = await synthesize(style, true);
+              result = await synthesize(style);
             } catch (err) {
               if (this.ctx.isModerationError(err)) {
                 if (style) {
                   try {
-                    result = await synthesize('', false);
+                    result = await synthesize('', 1);
                   } catch (retryErr) {
                     if (!this.ctx.isModerationError(retryErr)) throw retryErr;
                   }
@@ -699,7 +848,7 @@ export class AudioMixService {
                 throw err;
               }
             }
-            clipResult = result;
+            prepared = result;
             outFile = result.filePath;
             if (outFile === exactFile) {
               textIndex[textKey] = path.basename(outFile);
@@ -713,11 +862,10 @@ export class AudioMixService {
             saveTextIndex();
           }
 
-          const prepared = clipResult ?? { ...(await this.readCachedTtsClip(outFile)), appliedTtsSpeed: ttsSpeed };
-          const { rawDurationSec, fallbackUsed, wordTimings, appliedTtsSpeed } = prepared;
+          const { rawDurationSec, fallbackUsed, wordTimings, appliedTtsSpeed, trace } = prepared;
           synthesizedGroups.push({ ...grp, ...prepared });
           if (continuitySchedule) {
-            const clip = continuitySchedule(index, outFile, rawDurationSec, wordTimings, appliedTtsSpeed);
+            const clip = continuitySchedule(index, outFile, rawDurationSec, wordTimings, appliedTtsSpeed, trace);
             continuityClips.push(clip);
             if (effectiveMaxRefs > 1 && rawDurationSec > 0) {
               await this.rememberCleanDubReference(
@@ -750,7 +898,7 @@ export class AudioMixService {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
       }
 
-      synthesizedGroups.sort((a, b) => a.start - b.start);
+      synthesizedGroups.sort((a, b) => a.start - b.start || a.end - b.end);
 
       // 3. Waveform-aware zero-overlap scheduling, natural tempo fitting & background speech ducking
       this.ctx.emitProgress('dub', 'Konuşmalar hizalanıyor ve arka plan konuşmaları dengeleniyor...', 81);
@@ -758,7 +906,9 @@ export class AudioMixService {
       if (!continuitySchedule) {
         const { schedule } = this.createClipScheduler(synthesizedGroups, origPeaks, totalDuration, speechThreshold, studio);
         for (const [index, group] of synthesizedGroups.entries()) {
-          rawScheduledClips.push(schedule(index, group.filePath, group.rawDurationSec, group.wordTimings, group.appliedTtsSpeed));
+          rawScheduledClips.push(
+            schedule(index, group.filePath, group.rawDurationSec, group.wordTimings, group.appliedTtsSpeed, group.trace)
+          );
         }
       }
       const groupByFirstId = new Map(synthesizedGroups.map((g) => [g.segmentIds[0], g]));
@@ -794,7 +944,8 @@ export class AudioMixService {
               fadeOutSec: part.fadeOutSec,
               volume: clip.volume,
               isBackground: clip.isBackground,
-              fit: part.fit
+              fit: part.fit,
+              trace: withTailRetentionTrace(grp?.trace, part.fit)
             });
           }
         } else {
@@ -817,83 +968,11 @@ export class AudioMixService {
       }
 
       // 3b. Restore original vocal audio for [ORİJİNAL] segments when UVR removed them from the instrumental track
-      if (cleanVocalPath) {
-        const keepOrigSegs = req.segments.filter(
-          (s) => isKeepOriginalText(s.translatedText) && s.end - s.start >= 0.08
-        );
-        const vocalDur = keepOrigSegs.length > 0 ? await this.ctx.probeAudioDuration(cleanVocalPath) : 0;
-        for (const seg of keepOrigSegs) {
-          if (signal.aborted) break;
-          const clipStart = Math.max(0, seg.start - 0.04);
-          if (vocalDur > 0 && clipStart >= vocalDur - 0.05) continue;
-          const rawClipDur = Math.max(0.12, seg.end - clipStart + 0.1);
-          const clipDur = vocalDur > 0 ? Math.min(rawClipDur, vocalDur - clipStart) : rawClipDur;
-          if (clipDur < 0.08) continue;
-          const keepHash = crypto
-            .createHash('md5')
-            .update(`origkeep|${cleanVocalPath}|${clipStart.toFixed(2)}|${clipDur.toFixed(2)}`)
-            .digest('hex')
-            .slice(0, 12);
-          const keepFile = path.join(workDir, `keep_orig_${keepHash}.mp3`);
-          const isValidKeepClip = async (p: string): Promise<boolean> => {
-            if (!fs.existsSync(p) || fs.statSync(p).size < 1024) return false;
-            const dur = await this.ctx.probeAudioDuration(p).catch(() => 0);
-            return Number.isFinite(dur) && dur >= 0.04;
-          };
-          if (!(await isValidKeepClip(keepFile))) {
-            try {
-              if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
-            } catch { /* ignore */ }
-            try {
-              await execFilePromise(
-                'ffmpeg',
-                [
-                  '-y',
-                  '-ss',
-                  clipStart.toFixed(3),
-                  '-i',
-                  cleanVocalPath,
-                  '-t',
-                  clipDur.toFixed(3),
-                  '-map',
-                  '0:a:0',
-                  '-vn',
-                  '-ar',
-                  '44100',
-                  '-ac',
-                  '2',
-                  '-c:a',
-                  'libmp3lame',
-                  '-b:a',
-                  '192k',
-                  keepFile
-                ],
-                { maxBuffer: 10 * 1024 * 1024 }
-              );
-            } catch {
-              try {
-                if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
-              } catch { /* ignore */ }
-              continue;
-            }
-          }
-          if (await isValidKeepClip(keepFile)) {
-            scheduledClips.push({
-              segmentIds: [seg.id],
-              startMs: Math.round(clipStart * 1000),
-              filePath: keepFile,
-              tempo: 1,
-              fadeInSec: 0.025,
-              fadeOutSec: 0.05,
-              volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0,
-              isBackground: false,
-              fit: { status: 'fit', tempo: 1 }
-            });
-          } else {
-            try {
-              if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
-            } catch { /* ignore */ }
-          }
+      if (cleanVocalPath && timeline.some((seg) => isKeepOriginalText(seg.translatedText))) {
+        const vocalDur = await this.ctx.probeAudioDuration(cleanVocalPath);
+        for (const range of mergeKeepOriginalSegments(timeline, vocalDur)) {
+          const clip = await this.prepareKeepOriginalClip(range, cleanVocalPath, workDir, signal);
+          if (clip) scheduledClips.push(clip);
         }
         scheduledClips.sort((a, b) => a.startMs - b.startMs);
       }
@@ -921,42 +1000,61 @@ export class AudioMixService {
   }
 
   async synthesizePartialDub(req: PartialDubRequest): Promise<PartialDubResult> {
-    const targetIdSet = new Set(req.targetSegmentIds || []);
+    const requestedIds = new Set(req.targetSegmentIds || []);
+    const targetIdSet = new Set(requestedIds);
     const workDir = this.ctx.getProjectSubDir(req.projectId, 'dubs');
     const existingTrack = req.existingDubTrackPath;
     const baseTrack = existingTrack && fs.existsSync(existingTrack) && fs.statSync(existingTrack).size > 1024
       ? existingTrack
       : undefined;
     const previousGroups = baseTrack ? this.readMixManifest(workDir, baseTrack) : [];
-    const replacedGroups = previousGroups.filter((group) => group.segmentIds.some((id) => targetIdSet.has(id)));
-    const recordedIds = new Set(replacedGroups.flatMap((group) => group.segmentIds));
-    for (const id of recordedIds) targetIdSet.add(id);
-
+    for (const group of previousGroups) {
+      if (group.segmentIds.some((id) => requestedIds.has(id))) {
+        for (const id of group.segmentIds) targetIdSet.add(id);
+      }
+    }
+    const uvrVocalPath = this.deps.findCachedUvrVocalPath(req.projectId);
+    const cleanVocalPath = uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
+    const hasKeepOriginal = req.segments.some((seg) => isKeepOriginalText(seg.translatedText));
+    const vocalDur = cleanVocalPath && hasKeepOriginal ? await this.ctx.probeAudioDuration(cleanVocalPath) : 0;
+    const keepOrigRanges = mergeKeepOriginalSegments(req.segments, vocalDur);
     const allSorted = req.segments
       .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
       .sort((a, b) => a.start - b.start || a.end - b.end);
 
-    // Pull in any simultaneously overlapping neighbors (e.g. #239 overlapping #240) so patchDubTrackWithClips
-    // re-mixes them from cache instead of muting them out when patching the target's time window.
-    const overlapOnlyIds = baseTrack
-      ? collectOverlappingPartialDubIds(allSorted, targetIdSet)
-      : new Set<string>();
-    for (const id of overlapOnlyIds) targetIdSet.add(id);
+    // A patch mutes a playback window. Restore every clip that shares it, including
+    // all members of both the previous manifest groups and the new original ranges.
+    const overlapOnlyIds = new Set<string>();
+    const originalIds = new Set(keepOrigRanges.flatMap((range) => range.segmentIds));
+    const patchableSegments = cleanVocalPath
+      ? [...allSorted, ...req.segments.filter(({ id }) => originalIds.has(id))]
+      : allSorted;
+    const linkedGroups = [...previousGroups, ...keepOrigRanges];
+    let previousSize: number;
+    do {
+      previousSize = targetIdSet.size;
+      for (const group of linkedGroups) {
+        if (!group.segmentIds.some((id) => targetIdSet.has(id))) continue;
+        for (const id of group.segmentIds) {
+          if (targetIdSet.has(id)) continue;
+          targetIdSet.add(id);
+          overlapOnlyIds.add(id);
+        }
+      }
+      if (baseTrack) {
+        for (const id of collectOverlappingPartialDubIds(patchableSegments, targetIdSet)) {
+          targetIdSet.add(id);
+          overlapOnlyIds.add(id);
+        }
+      }
+    } while (targetIdSet.size > previousSize);
     const expandedReplacedGroups = previousGroups.filter((group) =>
       group.segmentIds.some((id) => targetIdSet.has(id))
     );
     const expandedRecordedIds = new Set(expandedReplacedGroups.flatMap((group) => group.segmentIds));
-    for (const id of expandedRecordedIds) {
-      if (!targetIdSet.has(id)) {
-        targetIdSet.add(id);
-        overlapOnlyIds.add(id);
-      }
-    }
 
     const targets = allSorted.filter((s) => targetIdSet.has(s.id));
-    const keepOrigTargets = req.segments.filter(
-      (s) => targetIdSet.has(s.id) && isKeepOriginalText(s.translatedText) && s.end - s.start >= 0.08
-    );
+    const keepOrigTargets = keepOrigRanges.filter((range) => range.segmentIds.some((id) => targetIdSet.has(id)));
     if (targets.length === 0 && keepOrigTargets.length === 0) {
       throw new Error('Kısmi dublaj için çevrilmiş en az bir segment seçilmelidir.');
     }
@@ -971,9 +1069,6 @@ export class AudioMixService {
     const cacheDir = this.ctx.getSharedTtsCacheDir();
     const studio = ConfigService.getStudioSettings();
     const { isFreeModel, cacheSalt } = this.ctx.gptService.getActiveTtsSignature();
-    const uvrVocalPath = this.deps.findCachedUvrVocalPath(req.projectId);
-    const cleanVocalPath =
-      uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
     const refSourcePath =
       studio.dubbing.ttsRefSource === 'original'
         ? req.sourceFilePath
@@ -1012,19 +1107,9 @@ export class AudioMixService {
       textIndex = {};
     }
 
-    const scheduledClips: Array<{
-      segmentId: string;
-      startMs: number;
+    const scheduledClips: Array<ScheduledClip & {
       muteStartSec: number;
       muteEndSec: number;
-      filePath: string;
-      tempo: number;
-      maxDurationSec?: number;
-      fadeInSec?: number;
-      fadeOutSec?: number;
-      volume: number;
-      isBackground: boolean;
-      fit: DubFitInfo;
     }> = [];
 
     const camWorker = studio.dubbing.voiceConsistencyCheck
@@ -1087,15 +1172,17 @@ export class AudioMixService {
         const textKey = this.getTtsCacheKey(cacheSalt, studio.dubbing.ttsRefMode, refHash, voice, style, effectiveForceInst, studio.dubbing.maxTtsSpeed, text, ttsSpeed, refCap.supportsWordTimings);
         const exactFile = path.join(cacheDir, `clip_${textKey}.mp3`);
         let outFile = exactFile;
-        let clipResult: TtsClip | undefined;
         const shouldForceRegen = forceRegenerate && !overlapOnlyIds.has(seg.id);
-        const hasCached = !shouldForceRegen && fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0;
+        let prepared = !shouldForceRegen && fs.existsSync(exactFile) && fs.statSync(exactFile).size > 0
+          ? await this.readCachedTtsClip(exactFile, cleanText, ttsSpeed, { refHash, refMode: studio.dubbing.ttsRefMode })
+          : undefined;
 
-        if (!hasCached) {
-          const synthesize = (instructions: string, cacheResult: boolean) => this.synthesizeTtsClip(
-            exactFile, temporaryClips, cacheResult,
+        if (!prepared) {
+          const synthesize = (instructions: string, retryCount = 0) => this.synthesizeTtsClip(
+            exactFile, temporaryClips, retryCount === 0,
             {
               cleanText, signal, ttsSpeed, supportsSpeed: refCap.supportsSpeed, refs,
+              refHash, refMode: studio.dubbing.ttsRefMode, retryCount,
               fixedRef: speakerRefMap.get(speakerKey)?.[0],
               ...(camWorker ? { voiceConsistency: { speakerKey, worker: camWorker, tracker: voiceConsistencyTracker } } : {})
             },
@@ -1105,16 +1192,16 @@ export class AudioMixService {
             )
           );
           try {
-            clipResult = await synthesize(style, true);
+            prepared = await synthesize(style);
           } catch (err) {
             if (this.ctx.isModerationError(err) && style) {
-              clipResult = await synthesize('', false);
+              prepared = await synthesize('', 1);
             } else {
               throw err;
             }
           }
 
-          outFile = clipResult.filePath;
+          outFile = prepared.filePath;
           if (outFile === exactFile) {
             textIndex[textKey] = path.basename(outFile);
             try {
@@ -1129,9 +1216,9 @@ export class AudioMixService {
           }
         }
 
-        const { rawDurationSec, fallbackUsed, wordTimings, appliedTtsSpeed } =
-          clipResult ?? { ...(await this.readCachedTtsClip(outFile)), appliedTtsSpeed: ttsSpeed };
-        const effectiveDur = wordTimings?.length ? rawDurationSec : Math.max(0.25, rawDurationSec - 0.08);
+        const { rawDurationSec, fallbackUsed, wordTimings, appliedTtsSpeed, trace } = prepared;
+        const isShortLine = isShortDubLine(text, seg.end - seg.start);
+        const effectiveDur = wordTimings?.length || isShortLine ? rawDurationSec : Math.max(0.25, rawDurationSec - 0.08);
         const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
         const partialMaxTotal = maxTtsSpeed === 1.42 ? 1.38 : maxTtsSpeed;
         const { appliedTtsSpeed: ttsFactor, maxAtempo: partialMaxTempo } =
@@ -1158,11 +1245,7 @@ export class AudioMixService {
           ? Math.max(0, Math.round((effectiveDur / tempo - maxDurationSec) * 100) / 100)
           : undefined;
         const totalEffectiveTempo = Math.round(tempo * ttsFactor * 100) / 100;
-        const fitStatus: DubFitInfo['status'] = maxDurationSec
-          ? 'clipped'
-          : totalEffectiveTempo > 1.25
-            ? 'sped'
-            : 'fit';
+        const fit = fitWordTimings(wordTimings, tempo, rawDurationSec, maxDurationSec, totalEffectiveTempo, trimmedSec);
 
         const muteStartSec = Math.max(0, seg.start - 0.03);
         const muteEndSec = Math.max(
@@ -1174,105 +1257,36 @@ export class AudioMixService {
         );
 
         scheduledClips.push({
-          segmentId: seg.id,
+          segmentIds: [seg.id],
           startMs: Math.max(0, Math.round(seg.start * 1000)),
           muteStartSec,
           muteEndSec,
           filePath: outFile,
           tempo,
           maxDurationSec,
+          rawDurationSec,
+          isShortLine,
           fadeInSec: 0.02,
           fadeOutSec,
           volume: segVolume,
           isBackground: segVolume <= 0.65,
-          fit: {
-            status: fitStatus, tempo: totalEffectiveTempo, trimmedSec,
-            wordTimings: fitWordTimings(wordTimings, tempo, maxDurationSec ?? rawDurationSec / tempo)
-          }
+          fit,
+          trace: withTailRetentionTrace(trace, fit)
         });
         if (studio.dubbing.ttsRefMode === 'continuity-3ref' && effectiveMaxRefs > 1) {
           await this.rememberCleanDubReference(
             lastCleanTrDubRef, speakerKey, outFile, text, fallbackUsed,
-            { tempo, maxDurationSec, effectiveDurationSec: fittedDur }, workDir, temporaryClips, signal
+            { tempo, maxDurationSec, effectiveDurationSec: fittedDur, fit, rawDurationSec, isShortLine },
+            workDir, temporaryClips, signal
           );
         }
       }
 
-      if (cleanVocalPath && keepOrigTargets.length > 0) {
-        const vocalDur = await this.ctx.probeAudioDuration(cleanVocalPath);
-        const isValidKeepClip = async (p: string): Promise<boolean> => {
-          if (!fs.existsSync(p) || fs.statSync(p).size < 1024) return false;
-          const dur = await this.ctx.probeAudioDuration(p).catch(() => 0);
-          return Number.isFinite(dur) && dur >= 0.04;
-        };
-        for (const seg of keepOrigTargets) {
-          if (signal.aborted) break;
-          const clipStart = Math.max(0, seg.start - 0.04);
-          if (vocalDur > 0 && clipStart >= vocalDur - 0.05) continue;
-          const rawClipDur = Math.max(0.12, seg.end - clipStart + 0.1);
-          const clipDur = vocalDur > 0 ? Math.min(rawClipDur, vocalDur - clipStart) : rawClipDur;
-          if (clipDur < 0.08) continue;
-          const keepHash = crypto
-            .createHash('md5')
-            .update(`origkeep|${cleanVocalPath}|${clipStart.toFixed(2)}|${clipDur.toFixed(2)}`)
-            .digest('hex')
-            .slice(0, 12);
-          const keepFile = path.join(workDir, `keep_orig_${keepHash}.mp3`);
-          if (!(await isValidKeepClip(keepFile))) {
-            try {
-              if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
-            } catch { /* ignore */ }
-            try {
-              await execFilePromise(
-                'ffmpeg',
-                [
-                  '-y',
-                  '-ss',
-                  clipStart.toFixed(3),
-                  '-i',
-                  cleanVocalPath,
-                  '-t',
-                  clipDur.toFixed(3),
-                  '-map',
-                  '0:a:0',
-                  '-vn',
-                  '-ar',
-                  '44100',
-                  '-ac',
-                  '2',
-                  '-c:a',
-                  'libmp3lame',
-                  '-b:a',
-                  '192k',
-                  keepFile
-                ],
-                { maxBuffer: 10 * 1024 * 1024 }
-              );
-            } catch {
-              try {
-                if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
-              } catch { /* ignore */ }
-              continue;
-            }
-          }
-          if (await isValidKeepClip(keepFile)) {
-            scheduledClips.push({
-              segmentId: seg.id,
-              startMs: Math.round(clipStart * 1000),
-              muteStartSec: Math.max(0, seg.start - 0.03),
-              muteEndSec: seg.end + 0.06,
-              filePath: keepFile,
-              tempo: 1,
-              fadeInSec: 0.025,
-              fadeOutSec: 0.05,
-              volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1.0,
-              isBackground: false,
-              fit: { status: 'fit', tempo: 1 }
-            });
-          } else {
-            try {
-              if (fs.existsSync(keepFile)) fs.unlinkSync(keepFile);
-            } catch { /* ignore */ }
+      if (cleanVocalPath) {
+        for (const range of keepOrigTargets) {
+          const clip = await this.prepareKeepOriginalClip(range, cleanVocalPath, workDir, signal);
+          if (clip) {
+            scheduledClips.push({ ...clip, muteStartSec: range.clipStart, muteEndSec: range.clipEnd });
           }
         }
       }
@@ -1293,7 +1307,7 @@ export class AudioMixService {
             playStart: Math.max(0, seg.start),
             playEnd: seg.end
           })),
-          ...scheduledClips.filter((clip) => !expandedRecordedIds.has(clip.segmentId)).map((clip) => ({
+          ...scheduledClips.filter((clip) => clip.segmentIds.some((id) => !expandedRecordedIds.has(id))).map((clip) => ({
             playStart: clip.muteStartSec,
             playEnd: clip.muteEndSec
           }))
@@ -1313,18 +1327,18 @@ export class AudioMixService {
       }
       this.writeMixManifest(
         dubTrackPath,
-        preparedClips.map((clip) => ({ ...clip, segmentIds: [clip.segmentId] })),
+        preparedClips,
         previousGroups.filter((group) => !expandedReplacedGroups.includes(group))
       );
 
       this.ctx.emitProgress('dub', 'Kısmi dublaj tamamlandı.', 100);
       const fitBySegmentId: Record<string, DubFitInfo> = {};
       for (const c of scheduledClips) {
-        fitBySegmentId[c.segmentId] = c.fit;
+        for (const id of c.segmentIds) fitBySegmentId[id] = c.fit;
       }
       return {
         dubTrackPath,
-        synthesizedIds: scheduledClips.map((c) => c.segmentId),
+        synthesizedIds: scheduledClips.flatMap((c) => c.segmentIds),
         patchedExisting: Boolean(baseTrack),
         fitBySegmentId
       };
@@ -1358,13 +1372,33 @@ export class AudioMixService {
       .slice(0, 16);
   }
 
-  private async readCachedTtsClip(filePath: string): Promise<TtsClip> {
+  private async readCachedTtsClip(
+    filePath: string, cleanText: string, appliedTtsSpeed: number | undefined, referenceTrace: DubMixTrace
+  ): Promise<TtsClip | undefined> {
+    const wordTimings = readTtsWordTimings(filePath);
+    if (detectTtsWordCoverageAnomaly({ cleanText, wordTimings })) return undefined;
+    const rawDurationSec = await this.ctx.probeAudioDuration(filePath);
+    if (!Number.isFinite(rawDurationSec) || rawDurationSec < 0.15) return undefined;
+    let trace = referenceTrace;
+    try {
+      const cached = JSON.parse(fs.readFileSync(filePath + '.mix-trace.json', 'utf-8'));
+      if (cached.trace && cached.stamp === this.getTtsCacheStamp(filePath)) trace = cached.trace;
+    } catch {
+      // Legacy cache entries may only have the audio and word timings.
+    }
     return {
       filePath,
       fallbackUsed: false,
-      rawDurationSec: await this.ctx.probeAudioDuration(filePath),
-      wordTimings: readTtsWordTimings(filePath)
+      rawDurationSec,
+      appliedTtsSpeed,
+      wordTimings,
+      trace
     };
+  }
+
+  private getTtsCacheStamp(filePath: string): string {
+    const { ino, size, mtimeMs } = fs.statSync(filePath);
+    return JSON.stringify([ino, size, mtimeMs]);
   }
 
   private async synthesizeTtsClip(
@@ -1378,6 +1412,9 @@ export class AudioMixService {
       supportsSpeed: boolean;
       refs: TtsReferenceEntry[];
       fixedRef?: string;
+      refHash: string;
+      refMode: string;
+      retryCount: number;
       voiceConsistency?: {
         speakerKey: string;
         worker: PersistentCamVoiceWorker;
@@ -1435,8 +1472,10 @@ export class AudioMixService {
     // Allow 1 fallback retry when a clip exhibits abrupt Early-EOS truncation (e.g. ep10 #1),
     // CAM++ voice/gender drift (e.g. ep10 #177 Hitogami), or severe word-coverage drop (ep9 #274).
     const maxAttempts = isShort ? 3 : 2;
+    let retryCount = request.retryCount;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       signal.throwIfAborted();
+      if (attempt > 0) retryCount++;
       const filePath = stage();
       const useFixed = attempt > 0 && switchRef;
       const speed = attempt > 0 && isShort && supportsSpeed ? 1.05 : ttsSpeed;
@@ -1454,7 +1493,13 @@ export class AudioMixService {
         ...result, filePath,
         rawDurationSec: await this.ctx.probeAudioDuration(filePath),
         fallbackUsed: result.fallbackUsed || useFixed,
-        appliedTtsSpeed: supportsSpeed ? speed : undefined
+        appliedTtsSpeed: supportsSpeed ? speed : undefined,
+        trace: {
+          refHash: useFixed
+            ? crypto.createHash('sha256').update(path.basename(fixedRef!)).digest('hex')
+            : request.refHash,
+          refMode: result.fallbackUsed ? 'provider-fallback' : useFixed ? 'fixed' : refs.length ? request.refMode : 'none'
+        }
       };
       const tailDb = clip.rawDurationSec >= 0.4 ? await measureTailRmsDb(clip.filePath) : -100;
       const abruptTail = isAbruptTailRmsDb(tailDb);
@@ -1486,6 +1531,9 @@ export class AudioMixService {
         const verdict = voiceConsistency.tracker.evaluate(voiceConsistency.speakerKey, sample);
         voiceDrift = !verdict.consistent;
         cosine = verdict.cosine;
+        if (sample?.embedding.length && voiceConsistency.tracker.getAnchor(voiceConsistency.speakerKey)) {
+          clip.trace = { ...clip.trace, camCosine: cosine };
+        }
       }
       if (!anomaly(clip, abruptTail, voiceDrift)) {
         if (!bestValid || clip.rawDurationSec < bestValid.clip.rawDurationSec) {
@@ -1505,6 +1553,7 @@ export class AudioMixService {
 
     if (bestValid) {
       const { clip, speed, sample } = bestValid;
+      clip.trace = { ...clip.trace, retryCount, acceptReason: retryCount > 0 ? 'retry_clean' : 'clean' };
       if (voiceConsistency && sample) {
         voiceConsistency.tracker.recordCleanSample(voiceConsistency.speakerKey, sample);
       }
@@ -1516,12 +1565,24 @@ export class AudioMixService {
       } catch (error) {
         console.warn('[DubAI] Could not save TTS word timings:', error);
       }
+      try {
+        const stamp = this.getTtsCacheStamp(cacheFile);
+        fs.writeFileSync(cacheFile + '.mix-trace.json', JSON.stringify({ stamp, trace: clip.trace }), 'utf-8');
+      } catch (error) {
+        console.warn('[DubAI] Could not save TTS mix trace:', error);
+      }
       return { ...clip, filePath: cacheFile };
     }
     const shortestAnomalous = bestAnomalous?.clip;
 
     // Keep the dub playable when every usable attempt is still anomalous.
-    if (shortestAnomalous) return { ...shortestAnomalous, fallbackUsed: true };
+    if (shortestAnomalous) {
+      return {
+        ...shortestAnomalous,
+        fallbackUsed: true,
+        trace: { ...shortestAnomalous.trace, retryCount, acceptReason: 'fallback_anomalous' }
+      };
+    }
     throw new Error('TTS did not produce a playable audio clip.');
   }
 
@@ -1531,13 +1592,15 @@ export class AudioMixService {
     filePath: string,
     text: string,
     fallbackUsed: boolean,
-    clip: { tempo: number; maxDurationSec?: number; effectiveDurationSec?: number },
+    clip: Pick<ScheduledClip, 'tempo' | 'maxDurationSec' | 'effectiveDurationSec' | 'rawDurationSec' | 'isShortLine'> &
+      { fit?: DubFitInfo },
     workDir: string,
     temporaryClips: Set<string>,
     signal: AbortSignal
   ): Promise<void> {
     if (!passesContinuityDriftGuard(
-      fallbackUsed, clip.maxDurationSec !== undefined, clip.tempo, clip.effectiveDurationSec ?? 0
+      fallbackUsed, clip.maxDurationSec !== undefined || clip.fit?.status === 'clipped',
+      clip.tempo, clip.effectiveDurationSec ?? 0
     )) return;
 
     const [prepared] = await this.prepareMixClips(
@@ -1559,6 +1622,54 @@ export class AudioMixService {
     }
   }
 
+  private async prepareKeepOriginalClip(
+    { segmentIds, clipStart, clipEnd, volume }: KeepOriginalRange,
+    vocalPath: string,
+    workDir: string,
+    signal: AbortSignal
+  ): Promise<ScheduledClip | undefined> {
+    signal.throwIfAborted();
+    const duration = clipEnd - clipStart;
+    if (duration < 0.08 - 1e-9) return undefined;
+    const hash = crypto.createHash('md5')
+      .update(`origkeep|${vocalPath}|${clipStart.toFixed(3)}|${duration.toFixed(3)}`)
+      .digest('hex').slice(0, 12);
+    const filePath = path.join(workDir, `keep_orig_${hash}.mp3`);
+    const isValid = async (file: string) => {
+      const stat = await fs.promises.stat(file).catch(() => undefined);
+      return Boolean(stat && stat.size >= 1024 && await this.ctx.probeAudioDuration(file) >= 0.04);
+    };
+    if (!(await isValid(filePath))) {
+      const tempPath = path.join(workDir, `tmp_keep_orig_${crypto.randomUUID()}.mp3`);
+      try {
+        await execFilePromise('ffmpeg', [
+          '-y', '-ss', clipStart.toFixed(3), '-i', vocalPath, '-t', duration.toFixed(3),
+          '-map', '0:a:0', '-vn', '-ar', '44100', '-ac', '2', '-c:a', 'libmp3lame', '-b:a', '192k', tempPath
+        ], { signal, maxBuffer: 10 * 1024 * 1024 });
+        if (!(await isValid(tempPath))) return undefined;
+        await fs.promises.rename(tempPath, filePath);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return undefined;
+      } finally {
+        await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+      }
+    }
+    return {
+      segmentIds,
+      startMs: Math.round(clipStart * 1000),
+      filePath,
+      sourceStartSec: 0,
+      sourceEndSec: duration,
+      tempo: 1,
+      fadeInSec: 0.025,
+      fadeOutSec: 0.05,
+      volume,
+      isBackground: false,
+      fit: { status: 'fit', tempo: 1 }
+    };
+  }
+
   private readMixManifest(workDir: string, trackPath: string): DubMixGroup[] {
     try {
       const manifestPath = path.join(workDir, `${path.basename(trackPath)}.mix-manifest.json`);
@@ -1577,19 +1688,23 @@ export class AudioMixService {
 
   private writeMixManifest(
     trackPath: string,
-    clips: Array<{ segmentIds: string[]; startMs: number; durationSec: number }>,
+    clips: Array<{ segmentIds: string[]; startMs: number; durationSec: number; trace?: DubMixTrace }>,
     retainedGroups: DubMixGroup[] = []
   ): void {
     const groups: DubMixGroup[] = clips.map((clip) => ({
       groupId: clip.segmentIds[0],
       segmentIds: clip.segmentIds,
       playStart: clip.startMs / 1000,
-      playEnd: clip.startMs / 1000 + clip.durationSec
+      playEnd: clip.startMs / 1000 + clip.durationSec,
+      trace: clip.trace
     }));
     fs.writeFileSync(`${trackPath}.mix-manifest.json`, JSON.stringify([...retainedGroups, ...groups]), 'utf-8');
   }
 
-  private async prepareMixClips<T extends MixClip & { sourceStartSec?: number; sourceEndSec?: number; tempo: number; maxDurationSec?: number; fit?: DubFitInfo }>(
+  private async prepareMixClips<T extends MixClip & {
+    sourceStartSec?: number; sourceEndSec?: number; tempo: number; maxDurationSec?: number;
+    rawDurationSec?: number; isShortLine?: boolean; fit?: DubFitInfo;
+  }>(
     clips: T[],
     workDir: string,
     temporaryClips: Set<string>,
@@ -1604,16 +1719,15 @@ export class AudioMixService {
         clip.sourceEndSec !== undefined &&
         clip.sourceEndSec > clip.sourceStartSec;
       // Timed clips already have a measured trim window. Keep their time origin intact.
+      const trimSilence = !hasExplicitSlice && !clip.fit?.wordTimings?.length &&
+        clip.fit?.tailWordRetentionRatio === undefined;
+      const sourceDur = trimSilence
+        ? clip.rawDurationSec ?? await this.ctx.probeAudioDuration(clip.filePath)
+        : 0;
+      const softThresholds = clip.isShortLine || (sourceDur > 0 && sourceDur <= 1.8);
       const chain = hasExplicitSlice
         ? [`atrim=start=${clip.sourceStartSec!.toFixed(4)}:end=${clip.sourceEndSec!.toFixed(4)}`, 'asetpts=PTS-STARTPTS']
-        : clip.fit?.wordTimings?.length
-          ? []
-          : [
-              'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB',
-              'areverse',
-              'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB',
-              'areverse'
-            ];
+        : [];
       if (clip.tempo > 1.01) {
         chain.push(`atempo=${Math.min(2, clip.tempo).toFixed(3)}`);
       }
@@ -1621,10 +1735,22 @@ export class AudioMixService {
         chain.push(`atrim=duration=${clip.maxDurationSec.toFixed(3)}`);
       }
       chain.push('asetpts=N/SR/TB');
-      await this.ctx.runFfmpegSimple([
-        '-y', '-i', clip.filePath, '-vn', '-af', chain.join(','), '-c:a', 'pcm_f32le', filePath
-      ], signal);
-      const durationSec = await this.ctx.probeAudioDuration(filePath);
+      const render = async (filters: string[]) => {
+        await this.ctx.runFfmpegSimple([
+          '-y', '-i', clip.filePath, '-vn', '-af', filters.join(','), '-c:a', 'pcm_f32le', filePath
+        ], signal);
+        return this.ctx.probeAudioDuration(filePath);
+      };
+      const silenceFilters = trimSilence ? [
+        `silenceremove=start_periods=1:start_duration=0.02:start_threshold=${softThresholds ? -48 : -42}dB`,
+        'areverse',
+        `silenceremove=start_periods=1:start_duration=0.02:start_threshold=${softThresholds ? -50 : -46}dB`,
+        'areverse'
+      ] : [];
+      let durationSec = await render([...silenceFilters, ...chain]);
+      if (trimSilence && sourceDur >= 0.35 && durationSec < Math.max(0.14, sourceDur * 0.45)) {
+        durationSec = await render(chain);
+      }
       if (durationSec <= 0) {
         throw new Error('Miks için hazırlanan ses klibinin süresi ölçülemedi.');
       }
@@ -1848,30 +1974,16 @@ export class AudioMixService {
     totalDuration: number,
     threshold: number,
     timeline = segments
-  ): Array<{
-    segmentIds: string[];
+  ): Array<ScheduleGroup & {
     segments: GroupSegmentSpan[];
-    start: number;
-    end: number;
-    speaker: string;
     voice: string;
-    speakingStyle: string;
     forceInstructions?: boolean;
-    explicitVolume?: number;
-    text: string;
   }> {
-    const groups: Array<{
-      segmentIds: string[];
+    const groups: Array<ScheduleGroup & {
       segments: GroupSegmentSpan[];
-      start: number;
-      end: number;
-      speaker: string;
       speakerKey: string;
       voice: string;
-      speakingStyle: string;
       forceInstructions?: boolean;
-      explicitVolume?: number;
-      text: string;
     }> = [];
 
     // Preserve source adjacency even when snapping filters or reorders cues.
@@ -1887,13 +1999,15 @@ export class AudioMixService {
       const shortCue = seg.end - seg.start < 2;
 
       const speakerKey = (seg.speaker || '').trim().toLowerCase();
+      const clusterId = seg.voiceCluster || seg.clusterId;
       const style = (seg.speakingStyle || '').trim();
       const prev = groups[groups.length - 1];
 
       let canMerge = false;
       if (prev && adjacent) {
         const sameVoice = prev.voice === seg.voice;
-        const isGenericSpeaker = !speakerKey || /^(?:konuşmacı|speaker|spk)[ _-]*\d*$/i.test(speakerKey);
+        const isGenericSpeaker = !speakerKey || isGenericSpeakerLabel(speakerKey);
+        const clustersDisagree = prev.clusterId && clusterId && prev.clusterId !== clusterId;
         const sameIdentifiedSpeaker = !isGenericSpeaker && prev.speakerKey === speakerKey;
         const plainText = stripInlineAudioTags(text);
         const previousPlainText = stripInlineAudioTags(prev.text);
@@ -1910,7 +2024,7 @@ export class AudioMixService {
         // Path A (classic): mid-sentence continuation (<=0.65s, <=14s) or tight sentence follow-up (<=0.30s, <=14s)
         const baseMaxGap = prevEndsSentence ? 0.3 : 0.65;
         const classicSpeakerAllows =
-          sameIdentifiedSpeaker || (isGenericSpeaker && prev.speakerKey === speakerKey && !prevEndsSentence);
+          sameIdentifiedSpeaker || (isGenericSpeaker && !clustersDisagree && prev.speakerKey === speakerKey && !prevEndsSentence);
         const classicVolumeAllows = Math.abs(prevVol - curVol) <= 0.08;
         const classicCandidate =
           classicSpeakerAllows &&
@@ -1954,6 +2068,7 @@ export class AudioMixService {
       if (canMerge && prev) {
         prev.segmentIds.push(seg.id);
         prev.segments.push({ id: seg.id, start: seg.start, end: Math.max(seg.start + 0.25, seg.end), text });
+        prev.clusterId ??= clusterId;
         prev.end = Math.max(prev.end, seg.end);
         prev.text = `${prev.text} ${text}`.replace(/\s+/g, ' ').trim();
         if (!prev.speakingStyle && style) {
@@ -1973,6 +2088,7 @@ export class AudioMixService {
           end: segEnd,
           speaker: (seg.speaker || '').trim(),
           speakerKey,
+          clusterId,
           voice: seg.voice,
           speakingStyle: style,
           forceInstructions: seg.forceInstructions,
@@ -2015,7 +2131,10 @@ export class AudioMixService {
     threshold: number,
     studio: StudioSettings
   ): {
-    schedule: (index: number, filePath: string, rawDurationSec: number, wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number) => ScheduledClip;
+    schedule: (
+      index: number, filePath: string, rawDurationSec: number,
+      wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number, trace?: DubMixTrace
+    ) => ScheduledClip;
     estimateHardSlot: (index: number) => number;
   } {
     // 1. Count speaker prominence across the project so main characters are prioritized over one-off background voices
@@ -2030,6 +2149,7 @@ export class AudioMixService {
     // 2. Detect genuinely overlapping speech pairs and classify the secondary voice as background
     const isOverlappingBg = new Array<boolean>(groups.length).fill(false);
     const isCueBg = groups.map((g) => this.isLikelyBackgroundCue(g.speaker, g.speakingStyle, g.text));
+    const wordCounts = groups.map((g) => tokenizeComparableWords(g.text).length);
 
     for (let i = 0; i < groups.length; i++) {
       for (let j = i + 1; j < groups.length; j++) {
@@ -2038,9 +2158,7 @@ export class AudioMixService {
         if (b.start >= a.end - 0.1) break; // sorted by start
 
         const overlapSec = Math.min(a.end, b.end) - Math.max(a.start, b.start);
-        const sameSpeaker =
-          a.speaker.trim().toLowerCase() !== '' &&
-          a.speaker.trim().toLowerCase() === b.speaker.trim().toLowerCase();
+        const sameSpeaker = shouldTreatOverlapAsSameSpeaker(a, b, overlapSec);
 
         if (overlapSec >= 0.35 && !sameSpeaker) {
           // Decide which of the two overlapping lines is the background speech
@@ -2067,9 +2185,31 @@ export class AudioMixService {
       }
     }
 
+    // A near-simultaneous cue must not leave a substantial line with only the 300ms slot floor.
+    const foregroundIndices: number[] = [];
+    for (const [i, next] of groups.entries()) {
+      if (isOverlappingBg[i]) continue;
+      while (foregroundIndices.length > 0) {
+        const prevIndex = foregroundIndices[foregroundIndices.length - 1];
+        const grp = groups[prevIndex];
+        const duration = grp.end - grp.start;
+        const lead = next.start - grp.start;
+        if (next.start >= grp.end - 0.5 || lead >= Math.min(1, duration * 0.45) ||
+            (wordCounts[prevIndex] < 4 && duration < 1.5)) break;
+
+        if (next.end - next.start <= duration) {
+          isOverlappingBg[i] = true;
+          break;
+        }
+        isOverlappingBg[prevIndex] = true;
+        foregroundIndices.pop();
+      }
+      if (!isOverlappingBg[i]) foregroundIndices.push(i);
+    }
+
     const maxTtsSpeed = studio.dubbing.maxTtsSpeed;
     const adjacentFadeSec = studio.dubbing.adjacentFadeMs / 1000;
-    const bgDefaultVol = studio.speaker.autoDuckOverlap ? 0.42 : 1.0;
+    const bgDefaultVol = studio.speaker.autoDuckOverlap ? 0.32 : 1.0;
 
     let prevForegroundEndSec = 0;
 
@@ -2087,20 +2227,24 @@ export class AudioMixService {
       return Math.max(0.3, (next ? next.start - 0.07 : totalDuration + 2) - group.start);
     };
 
-    const schedule = (i: number, filePath: string, rawDurationSec: number, wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number): ScheduledClip => {
+    const schedule = (
+      i: number, filePath: string, rawDurationSec: number,
+      wordTimings?: TtsWordTiming[], appliedTtsSpeed?: number, trace?: DubMixTrace
+    ): ScheduledClip => {
       const grp = groups[i];
       const overlappingBackground = isOverlappingBg[i];
       const cueBackground = isCueBg[i];
+      const isShortLine = grp.end - grp.start <= 1.5 || wordCounts[i] <= 3;
       const { appliedTtsSpeed: ttsFactor, maxAtempo, softMaxAtempo } =
         computeRemainingTempoBudget(maxTtsSpeed, appliedTtsSpeed);
 
       const effectiveTtsDur =
         rawDurationSec > 0
-          ? (wordTimings?.length ? rawDurationSec : Math.max(0.2, rawDurationSec - 0.06))
+          ? (wordTimings?.length || isShortLine ? rawDurationSec : Math.max(0.2, rawDurationSec - 0.06))
           : Math.max(0.3, grp.end - grp.start);
 
       if (overlappingBackground) {
-        // Overlapping background speech: play at its true simultaneous timestamp with ducked volume (0.42)
+        // Overlapping background speech: play at its true simultaneous timestamp with ducked volume
         // and cinema background EQ so it never drowns out the foreground speaker or shifts main dialogue
         const slotDur = bgSlotDuration(grp);
         const bgMaxAtempo = Math.min(computeRemainingTempoBudget(1.35, appliedTtsSpeed).maxAtempo, maxAtempo);
@@ -2118,6 +2262,7 @@ export class AudioMixService {
           ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
           : undefined;
         const bgTotalTempo = Math.round(tempo * ttsFactor * 100) / 100;
+        const fit = fitWordTimings(wordTimings, tempo, rawDurationSec, maxDurationSec, bgTotalTempo, bgTrimmed);
         return {
           segmentIds: grp.segmentIds,
           startMs: Math.max(0, Math.round(grp.start * 1000)),
@@ -2125,16 +2270,14 @@ export class AudioMixService {
           tempo,
           maxDurationSec,
           effectiveDurationSec: bgFinalDur,
+          rawDurationSec,
+          isShortLine,
           fadeInSec: 0.025,
           fadeOutSec: maxDurationSec ? adjacentFadeSec : 0.06,
           volume: bgVol,
           isBackground: true,
-          fit: {
-            status: maxDurationSec ? 'clipped' : bgTotalTempo > 1.25 ? 'sped' : 'fit',
-            tempo: bgTotalTempo,
-            trimmedSec: bgTrimmed,
-            wordTimings: fitWordTimings(wordTimings, tempo, maxDurationSec ?? rawDurationSec / tempo)
-          }
+          fit,
+          trace: withTailRetentionTrace(trace, fit)
         };
       }
 
@@ -2157,7 +2300,10 @@ export class AudioMixService {
         Math.min(hardCeilingSec, grp.end + 1.4),
         threshold
       );
-      const preferredEndSec = Math.max(grp.end, silenceEndSec);
+      let preferredEndSec = Math.max(grp.end, silenceEndSec);
+      if (isShortLine) {
+        preferredEndSec = Math.max(preferredEndSec, Math.min(hardCeilingSec, grp.end + 0.30));
+      }
       const hardSlotDur = Math.max(0.3, hardCeilingSec - startSec);
       const preferredSlotDur = Math.min(hardSlotDur, Math.max(0.3, preferredEndSec - startSec));
 
@@ -2192,11 +2338,7 @@ export class AudioMixService {
         ? Math.max(0, Math.round((effectiveTtsDur / tempo - maxDurationSec) * 100) / 100)
         : undefined;
       const totalEffectiveTempo = Math.round(tempo * ttsFactor * 100) / 100;
-      const fitStatus: DubFitInfo['status'] = maxDurationSec
-        ? 'clipped'
-        : totalEffectiveTempo > 1.25
-          ? 'sped'
-          : 'fit';
+      const fit = fitWordTimings(wordTimings, tempo, rawDurationSec, maxDurationSec, totalEffectiveTempo, trimmedSec);
 
       prevForegroundEndSec = startSec + finalDur;
       return {
@@ -2207,16 +2349,14 @@ export class AudioMixService {
         tempo,
         maxDurationSec,
         effectiveDurationSec: finalDur,
+        rawDurationSec,
+        isShortLine,
         fadeInSec,
         fadeOutSec,
         volume: finalVol,
         isBackground: cueBackground || finalVol <= 0.65,
-        fit: {
-          status: fitStatus,
-          tempo: totalEffectiveTempo,
-          trimmedSec,
-          wordTimings: fitWordTimings(wordTimings, tempo, maxDurationSec ?? rawDurationSec / tempo)
-        }
+        fit,
+        trace: withTailRetentionTrace(trace, fit)
       };
     };
     return { schedule, estimateHardSlot };
