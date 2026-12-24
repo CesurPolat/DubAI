@@ -6,6 +6,7 @@ import { ConfigService, type StudioSettings } from '../../services/config.servic
 import type { DubbingContext } from './dubbing-context';
 import type { SeparatedSegmentClip } from './overlap-separation.service';
 import { execFilePromise, isKeepOriginalText, type SynthesizeDubRequest } from './dubbing.types';
+import { isHighIntensityEmotion, resolveVoiceIdentityKey } from './scene-emotion.service';
 
 const REF_LOUDNESS_FILTER = 'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11';
 const MIN_PEAK_DB = -16;
@@ -28,6 +29,16 @@ interface SegmentReferenceRequest {
   maxRefs: number;
   settings: StudioSettings['dubbing'];
   forceInstructions?: boolean;
+  speakingStyle?: string;
+  text?: string;
+}
+
+export function shouldPinIdentityReference(
+  speakingStyle: string | undefined,
+  text: string | undefined,
+  settings: Pick<StudioSettings['dubbing'], 'ttsRefMode'>
+): boolean {
+  return settings.ttsRefMode === 'per-line' && isHighIntensityEmotion(speakingStyle, text);
 }
 
 function extractOpeningToken(text?: string): string {
@@ -91,6 +102,11 @@ export class TtsReferenceService {
     let usedOwnLineRef = false;
     const firstSegId = request.group.segmentIds[0];
     const firstSeg = firstSegId ? request.timeline.find((s) => s.id === firstSegId) : undefined;
+    const pinIdentity = identity.length > 0 && shouldPinIdentityReference(
+      request.speakingStyle ?? firstSeg?.speakingStyle,
+      request.text ?? firstSeg?.translatedText,
+      settings
+    );
     const skipOwnLineForEcho = Boolean(
       firstSeg && hasSharedOpeningToken(firstSeg.originalText, firstSeg.translatedText)
     );
@@ -98,10 +114,12 @@ export class TtsReferenceService {
       if (settings.ttsRefMode === 'fixed') {
         selected.push(...identity);
       } else if (settings.ttsRefMode === 'per-line' || maxRefs === 1) {
-        const own = skipOwnLineForEcho ? null : await this.prepareSegmentReference(request, 2_000_000);
+        if (pinIdentity) selected.push(identity[0]);
+        const own = skipOwnLineForEcho || selected.length >= maxRefs
+          ? undefined : await this.prepareSegmentReference(request, 2_000_000);
         usedOwnLineRef = Boolean(own);
         if (own) selected.push(own);
-        else selected.push(...identity.slice(0, 1));
+        else if (!pinIdentity) selected.push(...identity.slice(0, 1));
       } else {
         selected.push(...identity.slice(0, 1));
         if (previousDub && fs.existsSync(previousDub.path)) selected.push(previousDub);
@@ -123,8 +141,8 @@ export class TtsReferenceService {
       !usedOwnLineRef && selected.length > 0;
     const autoForceInstructions =
       request.forceInstructions !== false &&
-      Boolean(settings.autoForceInstructionsShortRef) &&
-      ((shortestRefSec !== null && shortestRefSec < 2) || fellBackFromPerLine);
+      ((pinIdentity && maxRefs === 1) || (settings.autoForceInstructionsShortRef &&
+        ((shortestRefSec !== null && shortestRefSec < 2) || fellBackFromPerLine)));
     const signatures = selected.map((ref) => typeof ref === 'string'
       ? [path.basename(ref)]
       : [ref.hash, settings.sendRefTranscriptText ? ref.text : '']);
@@ -203,6 +221,8 @@ export class TtsReferenceService {
     const memberIds = new Set(group.segmentIds);
     const members = timeline.filter((seg) => memberIds.has(seg.id)).sort((a, b) => a.start - b.start);
     if (members.length === 0) return undefined;
+    const identities = new Set(members.map((seg) => resolveVoiceIdentityKey(seg.speaker?.trim() || 'konuşmacı 1', seg)));
+    if (identities.size > 1) return undefined;
 
     // Stay within the original subtitle bounds even if alignment extended the group.
     const firstStart = members[0].start;
@@ -266,7 +286,7 @@ export class TtsReferenceService {
   public async prepareSpeakerReferenceClips(
     projectId: string,
     sourceFilePath: string | undefined,
-    segments: Array<{ id?: string; start: number; end: number; speaker?: string; originalText?: string; translatedText: string }>,
+    segments: ReadonlyArray<Omit<SynthesizeDubRequest['segments'][number], 'id' | 'voice'> & { id?: string }>,
     maxRefsPerSpeaker: number,
     separatedSegmentClips?: ReadonlyMap<string, SeparatedSegmentClip>
   ): Promise<Map<string, string[]>> {
@@ -280,7 +300,7 @@ export class TtsReferenceService {
     const MIN_SHORT_REF_US = 800_000;
     const refsDir = this.ctx.getProjectSubDir(projectId, 'refs');
     const bySpeaker = new Map<string, Array<{
-      inputPath: string; startUs: number; durationUs: number; timelineStartUs: number; score: number;
+      inputPath: string; startUs: number; durationUs: number; timelineStartUs: number; score: number; highEmotion: boolean;
     }>>();
     const timeline = segments
       .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start)
@@ -308,11 +328,12 @@ export class TtsReferenceService {
       }
       if (!inputPath || durationUs < MIN_SHORT_REF_US || isKeepOriginalText(seg.translatedText)) continue;
 
-      const key = (seg.speaker || 'konuşmacı 1').trim().toLowerCase();
+      const key = resolveVoiceIdentityKey(seg.speaker?.trim() || 'konuşmacı 1', seg);
       const arr = bySpeaker.get(key) || [];
       const idealDist = Math.abs(durationUs / 1_000_000 - 5.5);
       const textLen = (seg.originalText || seg.translatedText || '').trim().length;
-      arr.push({ inputPath, startUs, durationUs, timelineStartUs, score: 10 - idealDist + Math.min(textLen / 40, 2) });
+      const highEmotion = isHighIntensityEmotion(seg.speakingStyle, seg.translatedText);
+      arr.push({ inputPath, startUs, durationUs, timelineStartUs, score: 10 - idealDist + Math.min(textLen / 40, 2), highEmotion });
       bySpeaker.set(key, arr);
     }
 
@@ -322,8 +343,10 @@ export class TtsReferenceService {
     const sourceSignatures = new Map<string, string>();
 
     for (const [speakerKey, segs] of bySpeaker.entries()) {
-      const preferred = segs.filter((s) => s.durationUs >= MIN_REF_US).sort((a, b) => b.score - a.score);
-      const shorter = segs.filter((s) => s.durationUs < MIN_REF_US).sort((a, b) => b.durationUs - a.durationUs);
+      const preferred = segs.filter((s) => s.durationUs >= MIN_REF_US)
+        .sort((a, b) => Number(a.highEmotion) - Number(b.highEmotion) || b.score - a.score);
+      const shorter = segs.filter((s) => s.durationUs < MIN_REF_US)
+        .sort((a, b) => Number(a.highEmotion) - Number(b.highEmotion) || b.durationUs - a.durationUs);
 
       const speakerHash = crypto.createHash('md5').update(speakerKey).digest('hex').slice(0, 10);
       const clipPaths: string[] = [];

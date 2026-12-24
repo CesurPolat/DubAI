@@ -101,6 +101,8 @@ export interface PipelineProgressEvent {
 }
 
 export interface DubFitInfo {
+  needsReview?: boolean;
+  reviewReason?: string;
   /** Seconds from the start of the fitted audio clip. */
   wordTimings?: Array<{ word: string; start: number; end: number }>;
   status: 'fit' | 'sped' | 'clipped';

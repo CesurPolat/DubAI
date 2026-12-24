@@ -19,6 +19,8 @@ import {
 import { Content } from './DTOs/content';
 import {
   AnalyzeCharactersRequest,
+  EstimatePartialRebuildRequest,
+  SmartPartialRebuildEstimate,
   EstimateStudioActionRequest,
   ExportSrtRequest,
   ExportVideoRequest,
@@ -119,6 +121,7 @@ export interface IAPIs {
   TranslateSegments: (req: TranslateRequest) => Promise<TranslatedSegmentDTO[]>;
   SynthesizeDub: (req: SynthesizeDubRequest) => Promise<SynthesizeDubResult>;
   SynthesizePartialDub: (req: PartialDubRequest) => Promise<PartialDubResult>;
+  EstimatePartialRebuild?: (req: EstimatePartialRebuildRequest) => Promise<SmartPartialRebuildEstimate>;
   SeparateVocals: (req: SeparateVocalsRequest) => Promise<SeparateVocalsResult>;
   SnapSegmentsToVocal: (req: SnapSegmentsToVocalRequest) => Promise<SnapSegmentsToVocalResult>;
   ExportDubbedVideo: (req: ExportVideoRequest) => Promise<string | null>;
@@ -263,6 +266,8 @@ const APIs: IAPIs = {
   SynthesizeDub: (req: SynthesizeDubRequest) => ipcRenderer.invoke('synthesizeDub', req),
   SynthesizePartialDub: (req: PartialDubRequest) =>
     ipcRenderer.invoke('synthesizePartialDub', req),
+  EstimatePartialRebuild: (req: EstimatePartialRebuildRequest) =>
+    ipcRenderer.invoke('dubbing:estimate-partial-rebuild', req),
   SeparateVocals: (req: SeparateVocalsRequest) => ipcRenderer.invoke('separateVocals', req),
   SnapSegmentsToVocal: (req: SnapSegmentsToVocalRequest) =>
     ipcRenderer.invoke('snapSegmentsToVocal', req),

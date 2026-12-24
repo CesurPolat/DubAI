@@ -10,6 +10,8 @@ import type {
 import type { Content } from '../../../../electron/DTOs/content';
 import type {
   AnalyzeCharactersRequest,
+  EstimatePartialRebuildRequest,
+  SmartPartialRebuildEstimate,
   EstimateStudioActionRequest,
   ExportSrtRequest,
   ExportVideoRequest,
@@ -327,6 +329,11 @@ export class ElectronBridgeService {
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
     this.requireElectron('AI Dublaj sentezi');
     return window.API.SynthesizeDub(req);
+  }
+
+  async estimatePartialRebuild(req: EstimatePartialRebuildRequest): Promise<SmartPartialRebuildEstimate | null> {
+    if (!this.isElectron || !window.API.EstimatePartialRebuild) return null;
+    return window.API.EstimatePartialRebuild(req);
   }
 
   async synthesizePartialDub(req: PartialDubRequest): Promise<PartialDubResult> {

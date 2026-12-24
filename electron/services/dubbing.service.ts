@@ -6,6 +6,8 @@ import { OverlapSeparationService } from '../modules/dubbing/overlap-separation.
 import { SttService, type TranscribeMediaRequest, type TranscribeMediaResult } from '../modules/dubbing/stt.service';
 import type {
   AnalyzeCharactersRequest,
+  EstimatePartialRebuildRequest,
+  SmartPartialRebuildEstimate,
   EstimateStudioActionRequest,
   ExportSrtRequest,
   ExportVideoRequest,
@@ -88,6 +90,9 @@ export class DubbingService {
     );
     ipcMain.handle('translateSegments', (_e, req: TranslateRequest) => this.translateSegments(req));
     ipcMain.handle('synthesizeDub', (_e, req: SynthesizeDubRequest) => this.synthesizeDub(req));
+    ipcMain.handle('dubbing:estimate-partial-rebuild', (_e, req: EstimatePartialRebuildRequest) =>
+      this.estimatePartialRebuild(req)
+    );
     ipcMain.handle('synthesizePartialDub', (_e, req: PartialDubRequest) =>
       this.synthesizePartialDub(req)
     );
@@ -228,6 +233,10 @@ export class DubbingService {
 
   synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
     return this.audioMix.synthesizeDub(req);
+  }
+
+  estimatePartialRebuild(req: EstimatePartialRebuildRequest): Promise<SmartPartialRebuildEstimate> {
+    return this.audioMix.estimatePartialRebuild(req);
   }
 
   synthesizePartialDub(req: PartialDubRequest): Promise<PartialDubResult> {

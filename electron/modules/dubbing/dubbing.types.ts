@@ -98,11 +98,14 @@ export interface DubFitInfo {
   tempo: number;
   trimmedSec?: number;
   tailWordRetentionRatio?: number;
+  needsReview?: boolean;
+  reviewReason?: string;
   snappedStartDelta?: number;
   snappedEndDelta?: number;
 }
 
 export interface SynthesizeDubRequest {
+  existingDubTrackPath?: string;
   projectId: string;
   projectName?: string;
   sourceFilePath?: string;
@@ -113,6 +116,7 @@ export interface SynthesizeDubRequest {
     end: number;
     speaker?: string;
     speakerReason?: string;
+    isInnerMonologue?: boolean;
     voiceCluster?: string;
     clusterId?: string;
     originalText?: string;
@@ -140,10 +144,25 @@ export interface PartialDubRequest {
   sourceFilePath?: string;
   targetLang?: string;
   existingDubTrackPath?: string;
-  targetSegmentIds: string[];
+  targetSegmentIds?: string[];
+  includeReviewFlagged?: boolean;
   forceRegenerate?: boolean;
   segments: SynthesizeDubRequest['segments'];
   duration: number;
+}
+
+export interface EstimatePartialRebuildRequest extends PartialDubRequest {
+  avgSecPerGroup?: number;
+  usdPer1kChars?: number;
+}
+
+export interface SmartPartialRebuildEstimate {
+  totalAffectedGroups: number;
+  cachedGroups: number;
+  groupsToSynthesize: number;
+  estimatedChars: number;
+  estimatedDurationSec: number;
+  estimatedCostUsd: number;
 }
 
 export interface PartialDubResult {

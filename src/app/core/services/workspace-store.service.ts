@@ -1514,6 +1514,7 @@ export class WorkspaceStoreService {
       try {
         const media = this.activeMedia();
         const res = await this.bridge.synthesizeDub({
+          existingDubTrackPath: media?.dubTrackPath,
           projectId: project.id,
           projectName: project.name,
           targetLang: project.targetLang,
