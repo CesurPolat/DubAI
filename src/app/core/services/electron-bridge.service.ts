@@ -17,8 +17,12 @@ import type {
   ExportVideoRequest,
   PartialDubRequest,
   PartialDubResult,
+  PipelineCheckpoint,
+  PipelineFeedbackInput,
   SeparateVocalsRequest,
   SeparateVocalsResult,
+  SeriesNoteDecision,
+  StartUnifiedPipelineRequest,
   ShortenClippedRequest,
   SnapSegmentsToVocalRequest,
   SnapSegmentsToVocalResult,
@@ -590,6 +594,38 @@ export class ElectronBridgeService {
   async autoMatchClusterVoices(clusters: ClusterMatchInput[]): Promise<ClusterMatchResult> {
     this.requireElectron('Otomatik ses eşleştirme');
     return window.API.AutoMatchClusterVoices(clusters);
+  }
+
+  get supportsUnifiedPipeline(): boolean {
+    return this.isElectron && typeof window.API.PipelineStart === 'function';
+  }
+
+  startUnifiedPipeline(request: StartUnifiedPipelineRequest): Promise<PipelineCheckpoint> {
+    return window.API.PipelineStart(request);
+  }
+
+  pauseUnifiedPipeline(projectId: string): Promise<PipelineCheckpoint> {
+    return window.API.PipelinePause(projectId);
+  }
+
+  resumeUnifiedPipeline(projectId: string): Promise<PipelineCheckpoint> {
+    return window.API.PipelineResume(projectId);
+  }
+
+  getUnifiedPipelineState(projectId: string): Promise<PipelineCheckpoint | null> {
+    return this.supportsUnifiedPipeline ? window.API.PipelineState(projectId) : Promise.resolve(null);
+  }
+
+  submitPipelineFeedback(projectId: string, feedback: PipelineFeedbackInput): Promise<PipelineCheckpoint> {
+    return window.API.PipelineFeedback(projectId, feedback);
+  }
+
+  resolveSeriesNoteFeedback(projectId: string, feedbackId: string, decision: SeriesNoteDecision): Promise<PipelineCheckpoint> {
+    return window.API.PipelineResolveSeriesNote(projectId, feedbackId, decision);
+  }
+
+  onPipelineUpdated(cb: (event: PipelineCheckpoint) => void): () => void {
+    return this.supportsUnifiedPipeline ? window.API.OnPipelineUpdated(cb) : () => {};
   }
 
   onPipelineProgress(cb: (event: PipelineProgressEvent) => void): () => void {

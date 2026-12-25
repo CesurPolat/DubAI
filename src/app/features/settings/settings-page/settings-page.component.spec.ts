@@ -17,6 +17,8 @@ describe('SettingsPageComponent search', () => {
     spyOn(bridge, 'getConfig').and.resolveTo({ ...config, hasOpenRouterToken: true });
     const fixture = TestBed.createComponent(SettingsPageComponent);
     const settings = fixture.componentInstance;
+    // Search focus does not depend on when the settings-saved toast disappears.
+    spyOn(settings as unknown as { showFeedback(message: string): void }, 'showFeedback').and.stub();
     const zone = TestBed.inject(NgZone);
     const host = fixture.nativeElement as HTMLElement;
     fixture.detectChanges();
@@ -34,6 +36,18 @@ describe('SettingsPageComponent search', () => {
 
         const sttEngineCards = host.querySelectorAll<HTMLButtonElement>('[data-setting-id="stt-engine"] button');
         sttEngineCards[1].click();
+        await fixture.whenStable();
+      }
+      if (target.id === 'emotion-engine') {
+        zone.run(() => settings.jumpToSetting(target));
+        fixture.detectChanges();
+        await fixture.whenStable();
+        const analysisMode = host.querySelector('[data-setting-id="emotion-analysis-mode"]');
+        expect(document.activeElement).toBe(analysisMode);
+
+        const smartMode = analysisMode?.querySelectorAll<HTMLButtonElement>('button')[1];
+        expect(smartMode).toBeDefined();
+        smartMode?.click();
         await fixture.whenStable();
       }
       zone.run(() => settings.jumpToSetting(target));

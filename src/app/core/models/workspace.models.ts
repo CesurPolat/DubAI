@@ -179,6 +179,7 @@ export interface StudioProject {
   mediaAssets: MediaAsset[];
   activeMediaId: string | null;
   segments: SubtitleSegment[];
+  appliedPipelineOutput?: { runId: string; revision: number };
 }
 
 export interface PipelineJobState {

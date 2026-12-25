@@ -310,6 +310,25 @@ test('missing-ID retries preserve order and later batches receive the preceding 
   assert.equal(f.translationCalls.length, 0);
 });
 
+test('Combined resumes from persisted batches with no repeated model calls and keeps the neighbor context', async () => {
+  const input = Array.from({ length: 31 }, (_, i) => segment(String(i + 1)));
+  const savedBatches: import('../modules/dubbing/combined-pipeline.service').CombinedBatchProgress[] = [];
+  const original = fixture({ analyze: (items) => items.map(({ id }) => makeLine(id)) });
+  await assert.rejects(original.pipeline.runCombinedAnalyzeAndTranslate(request(input), {
+    onBatchDone: (batch) => {
+      savedBatches.push(batch);
+      throw new Error('paused at batch boundary');
+    }
+  }), /paused at batch boundary/);
+
+  const resumed = fixture({ analyze: (items) => items.map(({ id }) => makeLine(id)) });
+  const result = await resumed.pipeline.runCombinedAnalyzeAndTranslate(request(input), { completedBatches: savedBatches });
+  assert.deepEqual(resumed.combinedCalls[0].items.map(({ id }) => id), ['29', '30', '31']);
+  assert.deepEqual(resumed.combinedCalls[0].context.previousLines?.map(({ id }) => id), ['23', '24', '25', '26', '27', '28']);
+  assert.equal(resumed.combinedCalls.length, 1);
+  assert.deepEqual(result.lines.map(({ id }) => id), input.map(({ id }) => id));
+});
+
 test('aborting while the caller inspects a batch stops the pipeline and releases the job', async () => {
   const controller = new AbortController();
   const f = fixture({ analyze: (items) => items.map(({ id }) => makeLine(id)) });

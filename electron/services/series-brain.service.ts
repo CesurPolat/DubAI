@@ -4,6 +4,7 @@ import { LnRagService } from '../modules/series-brain/ln-rag.service';
 import { SeriesRegistry } from '../modules/series-brain/series-registry';
 import { SeriesPromptContextService } from '../modules/series-brain/series-prompt-context.service';
 import { SeriesWikiService } from '../modules/series-brain/wiki.service';
+import { SERIES_NOTES_MAX_CHARS } from '../modules/series-brain/series-brain.types';
 import type { LlmTraceRagInfo } from './llm-trace.service';
 import type {
   SeriesProfile,
@@ -99,6 +100,18 @@ export class SeriesBrainService {
 
   saveSeries(series: SeriesProfile): SeriesProfile {
     return this.registry.saveSeries(series);
+  }
+
+  appendSeriesNote(seriesId: string, note: string): void {
+    const series = this.getSeries(seriesId);
+    if (!series) throw new Error('PIPELINE_SERIES_REQUIRED');
+    const clean = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().replace(/^[-*•]\s+/, '');
+    const key = (value: string) => clean(value).toLowerCase().replace(/i\u0307/g, 'i');
+    const line = clean(note);
+    if (!line || series.notes?.split(/\r?\n/).some((existing) => key(existing) === key(line))) return;
+    const notes = [series.notes, line].filter(Boolean).join('\n');
+    if (notes.length > SERIES_NOTES_MAX_CHARS) throw new Error('PIPELINE_SERIES_NOTES_FULL');
+    this.saveSeries({ ...series, notes });
   }
 
   deleteSeries(seriesId: string): boolean {

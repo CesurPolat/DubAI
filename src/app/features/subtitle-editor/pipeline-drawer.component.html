@@ -1,0 +1,230 @@
+@if (supported) {
+  <button type="button" class="pipeline-trigger" (click)="open()" aria-haspopup="dialog">
+    <span class="pipeline-dot" [class.running]="checkpoint()?.status === 'running'"></span>
+    {{ 'pipeline.title' | translate }}
+  </button>
+}
+
+<dialog #drawer class="pipeline-drawer" aria-labelledby="pipeline-title" (close)="onClose()">
+  <div class="drawer-layout">
+    <header class="drawer-header">
+      <div>
+        <h2 id="pipeline-title">{{ 'pipeline.title' | translate }}</h2>
+        <span class="status" aria-live="polite">
+          {{ ('pipeline.status.' + (checkpoint()?.status ?? 'idle')) | translate }}
+        </span>
+      </div>
+      <button type="button" class="secondary" (click)="close()">{{ 'pipeline.close' | translate }}</button>
+    </header>
+
+    <div class="drawer-body">
+      <section class="controls">
+        <label>
+          {{ 'pipeline.mode.label' | translate }}
+          <select [ngModel]="mode()" (ngModelChange)="selectMode($event)" [disabled]="!canStart() || busy()">
+            <option value="autopilot">{{ 'pipeline.mode.autopilot' | translate }}</option>
+            <option value="stepped">{{ 'pipeline.mode.stepped' | translate }}</option>
+          </select>
+        </label>
+        <div class="actions">
+          @if (canStart()) {
+            <button type="button" class="primary" (click)="start()" [disabled]="busy() || store.jobState().running || !hasLines()">
+              {{ 'pipeline.start' | translate }}
+            </button>
+          } @else if (checkpoint()?.status === 'running') {
+            <button type="button" class="secondary" (click)="pause()" [disabled]="busy() || checkpoint()?.pauseRequested">
+              {{ 'pipeline.pause' | translate }}
+            </button>
+          } @else if (canResume()) {
+            <button type="button" class="primary" (click)="resume()" [disabled]="busy() || store.jobState().running">
+              {{ 'pipeline.resume' | translate }}
+            </button>
+          }
+        </div>
+      </section>
+      @if (canStart() && !hasLines()) {
+        <p class="muted">{{ 'pipeline.noLines' | translate }}</p>
+      }
+      @if (checkpoint()?.pauseRequested) {
+        <p class="muted" role="status">{{ 'pipeline.pausing' | translate }}</p>
+      }
+      @if (error()) {
+        <p class="notice error" role="alert">{{ ('pipeline.error.' + error()) | translate }}</p>
+      }
+      @if (checkpoint()?.error; as stageError) {
+        <p class="notice error break-words" role="alert">{{ stageError }}</p>
+      }
+
+      <ol class="stage-list" [attr.aria-label]="'pipeline.stages' | translate">
+        @for (stage of stages; track stage; let index = $index) {
+          <li [class.done]="index < stageIndex()" [class.current]="index === stageIndex()"
+              [attr.aria-current]="index === stageIndex() ? 'step' : null">
+            {{ ('pipeline.stage.' + stage) | translate }}
+          </li>
+        }
+      </ol>
+
+      @if (checkpoint()?.episodeBrief; as brief) {
+        <details class="card" [open]="checkpoint()?.currentStage === 'recon'">
+          <summary>{{ 'pipeline.review.recon' | translate }}</summary>
+          @if (brief.episodeSummary) { <p>{{ brief.episodeSummary }}</p> }
+          @if (brief.characters.length) {
+            <h3>{{ 'pipeline.review.characters' | translate }}</h3>
+            <ul>
+              @for (character of brief.characters; track $index) {
+                <li>
+                  <strong>{{ character.canonicalName }}</strong>
+                  <span class="muted"> · {{ ('pipeline.voice.' + character.voiceAgeMode) | translate }}</span>
+                  @if (character.speakingNotes) { <p>{{ character.speakingNotes }}</p> }
+                  @if (character.addressRules) { <p>{{ character.addressRules }}</p> }
+                </li>
+              }
+            </ul>
+          }
+          @if (brief.scenes.length) {
+            <h3>{{ 'pipeline.review.scenes' | translate }}</h3>
+            <ul>
+              @for (scene of brief.scenes; track $index) {
+                <li><span class="muted">{{ formatTime(scene.startSec) }} – {{ formatTime(scene.endSec) }}</span> · {{ scene.title }}
+                  @if (scene.presentCharacters.length) { <p>{{ scene.presentCharacters.join(', ') }}</p> }
+                </li>
+              }
+            </ul>
+          }
+          @if (brief.glossary.length) {
+            <h3>{{ 'pipeline.review.glossary' | translate }}</h3>
+            <ul>
+              @for (term of brief.glossary; track $index) {
+                <li>{{ term.source }} → <strong>{{ term.target }}</strong>
+                  @if (term.note) { <p class="muted">{{ term.note }}</p> }
+                </li>
+              }
+            </ul>
+          }
+        </details>
+      }
+
+      @if (checkpoint()?.combinedProgress; as progress) {
+        <p class="muted">{{ 'pipeline.review.batches' | translate : progress }}</p>
+      }
+      @if (checkpoint()?.combinedSummary; as combined) {
+        <section class="card">
+          <h3>{{ 'pipeline.review.combined' | translate }}</h3>
+          <dl class="metrics">
+            <div><dt>{{ 'pipeline.review.lines' | translate }}</dt><dd>{{ combined.totalSegments }}</dd></div>
+            <div><dt>{{ 'pipeline.review.speakerChanges' | translate }}</dt><dd>{{ combined.speakerChangedCount }}</dd></div>
+            <div><dt>{{ 'pipeline.review.delta' | translate }}</dt><dd>{{ combined.deltaRetranslatedCount }}</dd></div>
+          </dl>
+        </section>
+      }
+
+      @if (checkpoint()?.output?.dub; as dub) {
+        @if (dub.dubTrackPath && !checkpoint()?.judgeReport) {
+          <p class="notice">{{ 'pipeline.review.dubReady' | translate : { count: dub.synthesizedIds.length } }}</p>
+        }
+      }
+
+      @if (dubUrl(); as url) {
+        <audio #dubAudio controls preload="metadata" [src]="url"
+               [attr.aria-label]="'pipeline.review.audio' | translate"
+               (timeupdate)="stopAtClipEnd(dubAudio)"></audio>
+      }
+
+      @if (checkpoint()?.judgeReport; as report) {
+        <section class="card">
+          <h3>{{ 'pipeline.review.judge' | translate }}</h3>
+          <dl class="metrics">
+            <div><dt>{{ 'pipeline.review.tier1' | translate }}</dt><dd>{{ report.tier1Passed }}</dd></div>
+            <div><dt>{{ 'pipeline.review.tier2' | translate }}</dt><dd>{{ report.advice.length }}</dd></div>
+            <div><dt>{{ 'pipeline.review.repairs' | translate }}</dt><dd>{{ report.repairRounds }}</dd></div>
+          </dl>
+          <p class="muted">{{ 'pipeline.review.judgeSample' | translate : {
+            suspects: report.selectedSuspectCount, samples: report.spotCheckCount, deferred: report.deferredSuspects.length
+          } }}</p>
+          @if (report.repairFailure) { <p class="notice error">{{ report.repairFailure }}</p> }
+          @if (report.selected.length) {
+            <ul>
+              @for (clip of report.selected; track clip.groupId; let index = $index) {
+                <li>
+                  <strong>{{ lineLabel(clip.segmentIds) }}</strong>
+                  <span class="muted"> · {{ clip.start | number : '1.1-1' }}–{{ clip.end | number : '1.1-1' }} s</span>
+                  <button type="button" class="secondary clip-play" (click)="playClip(clip.start, clip.end)">
+                    {{ 'pipeline.review.listen' | translate }}
+                  </button>
+                  @if (clip.reasons.length) {
+                    <p class="muted">
+                      @for (reason of clip.reasons; track reason; let last = $last) {
+                        {{ ('pipeline.reason.' + reason) | translate }}@if (!last) { · }
+                      }
+                    </p>
+                  }
+                  @if (report.advice[index]; as advice) {
+                    <p class="verdict">{{ ('pipeline.verdict.' + advice.verdict) | translate }} · {{ advice.confidence | percent }}</p>
+                    <p>{{ advice.reason }}</p>
+                    @if (advice.suggestedText) { <p>{{ advice.suggestedText }}</p> }
+                    @if (advice.suggestedTextBySegmentId; as suggestions) {
+                      @for (id of advice.segmentIds; track id) {
+                        @if (suggestions[id]; as suggestion) { <p>{{ lineLabel([id]) }} · {{ suggestion }}</p> }
+                      }
+                    }
+                    @if (advice.suggestedStyle) { <p>{{ advice.suggestedStyle }}</p> }
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </section>
+      }
+
+      @if (canResume()) {
+        <section class="card feedback">
+          <label>
+            {{ 'pipeline.feedback.label' | translate }}
+            <textarea [ngModel]="feedback()" (ngModelChange)="feedback.set($event)" rows="3" maxlength="1000"
+                      [placeholder]="'pipeline.feedback.placeholder' | translate"></textarea>
+          </label>
+          <div class="actions">
+            <button type="button" class="secondary" [disabled]="busy() || !feedback().trim()"
+                    (click)="submitFeedback(false)">{{ 'pipeline.feedback.add' | translate }}</button>
+            <button type="button" class="primary" [disabled]="busy() || store.jobState().running || !feedback().trim()"
+                    (click)="submitFeedback(true)">{{ 'pipeline.feedback.apply' | translate }}</button>
+          </div>
+        </section>
+      }
+
+      @for (entry of pendingNotes(); track entry.id) {
+        <section class="card proposal">
+          <h3>{{ 'pipeline.notes.title' | translate }}</h3>
+          <p>{{ entry.suggestedNote }}</p>
+          @if (!canApproveNotes()) {
+            <p class="muted">{{ 'pipeline.notes.requiresSeries' | translate }}</p>
+          }
+          <div class="actions">
+            <button type="button" class="primary" [disabled]="busy() || !canApproveNotes()"
+                    (click)="resolveNote(entry.id, 'approve')">{{ 'pipeline.notes.approve' | translate }}</button>
+            <button type="button" class="secondary" [disabled]="busy()"
+                    (click)="resolveNote(entry.id, 'dismiss')">{{ 'pipeline.notes.dismiss' | translate }}</button>
+          </div>
+        </section>
+      }
+
+      @if (checkpoint()?.feedbackHistory?.length) {
+        <details class="card">
+          <summary>{{ 'pipeline.feedback.history' | translate }}</summary>
+          <ul>
+            @for (entry of checkpoint()?.feedbackHistory; track entry.id) {
+              <li>
+                <span class="muted">{{ ('pipeline.stage.' + entry.stage) | translate }}
+                  @if (entry.seriesNoteDecision) {
+                    · {{ ('pipeline.notes.' + entry.seriesNoteDecision) | translate }}
+                  }
+                </span>
+                <p>{{ entry.text }}</p>
+              </li>
+            }
+          </ul>
+        </details>
+      }
+    </div>
+  </div>
+</dialog>

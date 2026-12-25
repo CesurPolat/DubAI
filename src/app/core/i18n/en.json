@@ -1,4 +1,103 @@
 {
+  "pipeline": {
+    "title": "Unified Pipeline v2",
+    "close": "Close",
+    "start": "Start",
+    "pause": "Pause",
+    "resume": "Resume",
+    "noLines": "Load or add subtitles to start.",
+    "pausing": "Pausing at the next safe checkpoint.",
+    "stages": "Pipeline stages",
+    "mode": {
+      "label": "Mode",
+      "autopilot": "Autopilot",
+      "stepped": "Stepped"
+    },
+    "status": {
+      "idle": "Ready",
+      "running": "Running",
+      "paused": "Paused",
+      "waiting_review": "Ready for review",
+      "completed": "Completed",
+      "error": "Needs attention"
+    },
+    "stage": {
+      "recon": "Recon",
+      "combined": "Analysis + Translation",
+      "dub": "Dubbing",
+      "judge": "Audio Judge",
+      "completed": "Completed"
+    },
+    "review": {
+      "recon": "Episode brief",
+      "characters": "Characters",
+      "scenes": "Scenes",
+      "glossary": "Glossary",
+      "combined": "Analysis + translation summary",
+      "lines": "Lines",
+      "speakerChanges": "Speaker changes",
+      "delta": "Retranslated",
+      "batches": "Batches saved · {{completedBatches}} / {{totalBatches}}",
+      "dubReady": "Dub ready · {{count}} recorded lines",
+      "judge": "Audio judge report",
+      "tier1": "Tier 1 passes",
+      "tier2": "Tier 2 reviews",
+      "repairs": "Repair rounds",
+      "judgeSample": "{{suspects}} flagged · {{samples}} spot checks · {{deferred}} deferred",
+      "listen": "Listen",
+      "audio": "Dub preview"
+    },
+    "voice": {
+      "single": "Single voice",
+      "dual": "Dual voices"
+    },
+    "feedback": {
+      "label": "Episode feedback",
+      "placeholder": "Describe a correction to a line, a voice, or a translation.",
+      "add": "Add feedback",
+      "apply": "Apply & resume",
+      "history": "Feedback history"
+    },
+    "notes": {
+      "title": "Suggested series note",
+      "requiresSeries": "A linked series is required to approve this note.",
+      "approve": "Add to series",
+      "dismiss": "This episode only",
+      "pending": "Awaiting series approval",
+      "approved": "Added to series",
+      "dismissed": "Episode only"
+    },
+    "verdict": {
+      "accept": "Accept",
+      "shorten_retry": "Shorten and retry",
+      "change_ref_retry": "Change reference and retry",
+      "adjust_style": "Adjust delivery",
+      "keep_original": "Keep original",
+      "needs_human": "Needs human review"
+    },
+    "reason": {
+      "foreign-language-leak": "Foreign-language leakage",
+      "low-asr-coverage": "Low speech recognition coverage",
+      "low-tail-word-retention": "Missing words at the end",
+      "clipped": "Clipped",
+      "voice-identity-drift": "Voice identity drift",
+      "needs-review": "Flagged for review",
+      "fallback_anomalous": "Anomalous fallback",
+      "user-feedback": "Requested in feedback"
+    },
+    "error": {
+      "PIPELINE_INVALID_INPUT": "Provide subtitles and a valid project to start.",
+      "PIPELINE_BUSY": "Wait for the current Studio job to finish.",
+      "PIPELINE_ALREADY_STARTED": "Resume the existing pipeline for this project.",
+      "PIPELINE_INVALID_FEEDBACK": "Enter a note for the stage currently under review.",
+      "PIPELINE_SERIES_REQUIRED": "Link a series to this project to approve the note.",
+      "PIPELINE_SERIES_NOTES_FULL": "The series notes have reached their character limit.",
+      "PIPELINE_NOT_STARTED": "Start the pipeline for this project.",
+      "PIPELINE_INVALID_CHECKPOINT": "The saved checkpoint could not be read.",
+      "PIPELINE_WORKSPACE_SAVE_FAILED": "The workspace could not be saved.",
+      "PIPELINE_REQUEST_FAILED": "The pipeline request failed. Try again."
+    }
+  },
   "layout": {
     "resizer": {
       "hint": "Drag or use the arrow keys to resize. Double-click or press Enter to reset.",

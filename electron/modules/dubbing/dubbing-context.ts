@@ -425,6 +425,10 @@ export class DubbingContext {
     });
   }
 
+  hasActiveJob(): boolean {
+    return this.activeAbortController !== null;
+  }
+
   beginJob(): AbortController {
     if (this.activeAbortController) {
       this.activeAbortController.abort();

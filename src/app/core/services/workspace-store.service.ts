@@ -20,6 +20,7 @@ import {
 import { ElectronBridgeService } from './electron-bridge.service';
 import { Content } from '../../../../electron/DTOs/content';
 import type { AnalyzedLineResult } from '../../../../electron/services/gpt.service';
+import type { PipelineCheckpoint } from '../../../../electron/services/dubbing.service';
 import { stripInlineAudioTags } from '../../../../shared/inline-audio-tags';
 import type {
   ClusterMatchInput,
@@ -78,6 +79,11 @@ export class WorkspaceStoreService {
     label: '',
     progress: 0
   });
+  private readonly unifiedPipelineStates = signal<Record<string, PipelineCheckpoint>>({});
+  readonly unifiedPipeline = computed(() => this.unifiedPipelineStates()[this.activeProjectId()] ?? null);
+  readonly runningUnifiedPipeline = computed(() =>
+    Object.values(this.unifiedPipelineStates()).find(({ status }) => status === 'running') ?? null
+  );
 
   // Toast / Status & Error message
   readonly statusMessage = signal<string>('');
@@ -172,8 +178,10 @@ export class WorkspaceStoreService {
   private activeTranscription?: symbol;
 
   constructor() {
+    this.bridge.onPipelineUpdated((state) => this.zone.run(() => this.acceptPipelineCheckpoint(state)));
     this.bridge.onPipelineProgress((evt) => {
       this.zone.run(() => {
+        if (this.runningUnifiedPipeline()) return;
         this.jobState.set({
           running: evt.progress < 100 || Boolean(evt.paused),
           label: this.pipelineProgressLabel(evt.stage, evt.label, evt.paused),
@@ -217,6 +225,60 @@ export class WorkspaceStoreService {
         }).catch((error) => this.reportError(error, 'Çalışma alanı kaydedilemedi.'));
       }, 600);
     });
+  }
+
+  async flushPipelineWorkspace(): Promise<void> {
+    const saved = await this.bridge.saveWorkspaceState(JSON.stringify({
+      activeProjectId: this.activeProjectId(), projects: this.projects()
+    }));
+    if (!saved) throw new Error('PIPELINE_WORKSPACE_SAVE_FAILED');
+  }
+
+  acceptPipelineCheckpoint(state: PipelineCheckpoint): void {
+    const previous = this.unifiedPipelineStates()[state.projectId];
+    if (previous && previous.updatedAt >= state.updatedAt) return;
+    this.unifiedPipelineStates.update((states) => ({ ...states, [state.projectId]: state }));
+    if (state.status === 'running') {
+      this.jobState.set({
+        running: true, label: this.i18n.instant(`pipeline.stage.${state.currentStage}`),
+        progress: state.combinedProgress
+          ? Math.round(100 * state.combinedProgress.completedBatches / state.combinedProgress.totalBatches)
+          : 0
+      });
+    } else if (previous?.status === 'running') {
+      this.jobState.set({ running: false, label: '', progress: 0 });
+    }
+
+    const { output, projectId, runId } = state;
+    if (!output) return;
+    const lines = new Map(output.lines.map((line) => [line.id, line]));
+    const dubbed = new Set(output.dub?.synthesizedIds);
+    const project = this.projects().find(({ id }) => id === projectId);
+    const applied = project?.appliedPipelineOutput;
+    if (!project || (output.mediaId && !project.mediaAssets.some(({ id }) => id === output.mediaId)) ||
+        (applied?.runId === runId && applied.revision >= output.revision)) return;
+    const segmentIds = new Set(project.segments.map(({ id }) => id));
+    if (output.lines.some(({ id }) => !segmentIds.has(id))) return;
+
+    const track = output.dub?.dubTrackPath;
+    this.projects.update((projects) => projects.map((item) => item.id !== projectId ? item : {
+      ...item,
+      appliedPipelineOutput: { runId, revision: output.revision },
+      mediaAssets: track ? item.mediaAssets.map((media) => media.id !== output.mediaId ? media : {
+        ...media, dubTrackPath: track, dubTrackUrl: this.bridge.getMediaUrl(track)
+      }) : item.mediaAssets,
+      segments: item.segments.map((segment) => {
+        const line = lines.get(segment.id);
+        if (!line) return segment;
+        const hasDub = dubbed.has(segment.id);
+        return {
+          ...segment, ...line, status: hasDub ? 'dubbed' : 'translated',
+          dubFit: hasDub ? output.dub?.fitBySegmentId?.[segment.id] : undefined
+        };
+      })
+    }));
+    if (track && this.activeProjectId() === projectId && this.activeMedia()?.id === output.mediaId &&
+        this.audioMixMode() === 'original') this.audioMixMode.set('mix');
   }
 
   private async hydrateSavedWorkspace(): Promise<void> {
@@ -440,6 +502,7 @@ export class WorkspaceStoreService {
   }
 
   deleteProject(projectId: string): void {
+    if (this.runningUnifiedPipeline()?.projectId === projectId) return;
     const existing = this.projects();
     const target = existing.find((p) => p.id === projectId);
     if (!target) return;

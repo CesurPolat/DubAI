@@ -13,6 +13,7 @@ import {
   matTranslate
 } from '@ng-icons/material-icons/baseline';
 import { WorkspaceStoreService } from '../../../core/services/workspace-store.service';
+import { PipelineDrawerComponent } from '../pipeline-drawer.component';
 import {
   AI_VOICES,
   SegmentStatus,
@@ -22,7 +23,7 @@ import {
 @Component({
   selector: 'app-subtitle-editor-page',
   standalone: true,
-  imports: [TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon],
+  imports: [TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon, PipelineDrawerComponent],
   providers: [
     provideIcons({
       matAdd,

@@ -18,7 +18,7 @@ const VERDICTS = [
   'accept', 'shorten_retry', 'change_ref_retry', 'adjust_style', 'keep_original', 'needs_human'
 ] as const;
 const TRIAGE_REASONS = [
-  'foreign-language-leak', 'low-asr-coverage', 'low-tail-word-retention',
+  'user-feedback', 'foreign-language-leak', 'low-asr-coverage', 'low-tail-word-retention',
   'clipped', 'voice-identity-drift', 'needs-review', 'fallback_anomalous'
 ] as const;
 
@@ -55,6 +55,7 @@ interface AudioJudgeBudget {
   maxSuspectClips?: number;
   randomSpotCheckCount?: number;
   sampleSeed?: string;
+  feedbackSegmentIds?: readonly string[];
 }
 
 type JudgeSegment = PartialDubRequest['segments'][number] & { dubFit?: DubFitInfo };
@@ -70,6 +71,7 @@ export interface AudioJudgeRequest extends AudioJudgeBudget {
   segments: JudgeSegment[];
   fitBySegmentId?: Record<string, DubFitInfo>;
   autoRepair: boolean;
+  userFeedbackNotes?: readonly string[];
 }
 
 export interface AudioJudgeRunOptions {
@@ -130,10 +132,12 @@ export function selectClipsForAudioJudge(
   const suspect: Array<{ clip: AudioJudgeCandidate; priority: number }> = [];
   const clean: Array<{ clip: AudioJudgeCandidate; rank: number }> = [];
   let alreadyAccepted = 0;
+  const feedbackIds = new Set(options.feedbackSegmentIds);
   const belowThreshold = (ratio?: number) => ratio !== undefined && ratio < 0.75;
 
   for (const group of groups) {
-    if (group.judgeAccepted) {
+    const requested = group.segmentIds.some((id) => feedbackIds.has(id));
+    if (group.judgeAccepted && !requested) {
       alreadyAccepted++;
       continue;
     }
@@ -142,6 +146,7 @@ export function selectClipsForAudioJudge(
     const hasReviewReason = (reason: string) =>
       group.reviewReason === reason || fits.some((fit) => fit.reviewReason === reason);
     const flags = [
+      requested,
       trace?.asrReason === 'foreign-language-leak' || hasReviewReason('foreign-language-leak'),
       belowThreshold(trace?.asrCoverage),
       belowThreshold(trace?.tailWordRetentionRatio) || fits.some((fit) => belowThreshold(fit.tailWordRetentionRatio)),
@@ -215,6 +220,7 @@ export async function judgeClipWithAudioLlm(options: {
   dubAudio?: ClipAudio;
   sourceAudio?: ClipAudio;
   lines?: readonly ClipLine[];
+  userFeedbackNotes?: readonly string[];
   targetLang?: string;
   projectId?: string;
   projectName?: string;
@@ -239,7 +245,8 @@ export async function judgeClipWithAudioLlm(options: {
       `Allowed verdicts: ${VERDICTS.join(', ')}.`,
       'For shorten_retry give a shorter translation in suggestedText for one line, or suggestedTextBySegmentId keyed by line ID for multiple lines. Preserve meaning.',
       'For adjust_style supply a short TTS delivery cue in suggestedStyle. keep_original requires human approval.',
-      JSON.stringify({ localFlags: clip.reasons, lines: options.lines ?? [] })
+      'Take the episode feedback into account when it applies to these lines.',
+      JSON.stringify({ localFlags: clip.reasons, lines: options.lines ?? [], userFeedbackNotes: options.userFeedbackNotes ?? [] })
     ].join('\n');
     const audioContent = (audio: ClipAudio) => ({
       type: 'input_audio',
@@ -401,6 +408,7 @@ export async function runTwoTierAudioJudge(
   const triage = selectClipsForAudioJudge(groups, fitBySegmentId, {
     maxSuspectClips: request.maxSuspectClips,
     randomSpotCheckCount: request.randomSpotCheckCount,
+    feedbackSegmentIds: request.feedbackSegmentIds,
     sampleSeed: request.sampleSeed ?? request.projectId
   });
   const linesFor = (clip: AudioJudgeCandidate) => clip.segmentIds.flatMap((id) => segmentsById.get(id) ?? []);
@@ -423,7 +431,8 @@ export async function runTwoTierAudioJudge(
       clip, dubAudio: wavAudio(dubPcm.get(clip.groupId)), sourceAudio: wavAudio(sourcePcm.get(clip.groupId)),
       lines: linesFor(clip).map(({ id, translatedText, originalText, speaker, speakingStyle }) =>
         ({ id, translatedText, originalText, speaker, speakingStyle })),
-      signal, targetLang: request.targetLang, projectId: request.projectId, projectName: request.projectName
+      signal, targetLang: request.targetLang, projectId: request.projectId, projectName: request.projectName,
+      userFeedbackNotes: request.userFeedbackNotes
     });
     advice.push(item);
     await notifyClipJudged(item, options);

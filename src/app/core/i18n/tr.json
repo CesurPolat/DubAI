@@ -1,4 +1,103 @@
 {
+  "pipeline": {
+    "title": "Bütünleşik Pipeline v2",
+    "close": "Kapat",
+    "start": "Başlat",
+    "pause": "Duraklat",
+    "resume": "Devam Et",
+    "noLines": "Başlamak için altyazı yükle veya satır ekle.",
+    "pausing": "Bir sonraki güvenli kayıt noktasında duraklatılacak.",
+    "stages": "Pipeline aşamaları",
+    "mode": {
+      "label": "Mod",
+      "autopilot": "Oto-Pilot",
+      "stepped": "Duraklı"
+    },
+    "status": {
+      "idle": "Hazır",
+      "running": "Çalışıyor",
+      "paused": "Duraklatıldı",
+      "waiting_review": "İnceleme bekliyor",
+      "completed": "Tamamlandı",
+      "error": "Müdahale gerekiyor"
+    },
+    "stage": {
+      "recon": "Keşif",
+      "combined": "Analiz + Çeviri",
+      "dub": "Dublaj",
+      "judge": "Ses Hakemi",
+      "completed": "Tamamlandı"
+    },
+    "review": {
+      "recon": "Bölüm keşif özeti",
+      "characters": "Karakterler",
+      "scenes": "Sahneler",
+      "glossary": "Sözlük",
+      "combined": "Analiz + çeviri özeti",
+      "lines": "Satır",
+      "speakerChanges": "Konuşmacısı değişen",
+      "delta": "Çevirisi tazelenen",
+      "batches": "Kaydedilen batch · {{completedBatches}} / {{totalBatches}}",
+      "dubReady": "Dublaj hazır · {{count}} seslendirilen satır",
+      "judge": "Ses hakemi raporu",
+      "tier1": "1. katman onayı",
+      "tier2": "2. katman incelemesi",
+      "repairs": "Onarım turu",
+      "judgeSample": "{{suspects}} şüpheli · {{samples}} örnekleme · {{deferred}} ertelenen",
+      "listen": "Dinle",
+      "audio": "Dublaj önizlemesi"
+    },
+    "voice": {
+      "single": "Tek ses",
+      "dual": "Çift ses"
+    },
+    "feedback": {
+      "label": "Bölüm geri bildirimi",
+      "placeholder": "Bir satır, ses veya çeviri için düzeltmeyi yaz.",
+      "add": "Geri Bildirim Ekle",
+      "apply": "Uygula ve Devam Et",
+      "history": "Geri bildirim geçmişi"
+    },
+    "notes": {
+      "title": "Seri notu önerisi",
+      "requiresSeries": "Bu notu onaylamak için proje bir seriye bağlı olmalı.",
+      "approve": "Seriye Ekle",
+      "dismiss": "Yalnız Bu Bölüm",
+      "pending": "Seri onayı bekliyor",
+      "approved": "Seriye eklendi",
+      "dismissed": "Yalnız bu bölüm"
+    },
+    "verdict": {
+      "accept": "Kabul et",
+      "shorten_retry": "Kısalt ve yeniden dene",
+      "change_ref_retry": "Referansı değiştir ve yeniden dene",
+      "adjust_style": "Söyleyişi düzenle",
+      "keep_original": "Orijinali koru",
+      "needs_human": "İnsan incelemesi gerekiyor"
+    },
+    "reason": {
+      "foreign-language-leak": "Yabancı dil sızıntısı",
+      "low-asr-coverage": "Düşük konuşma tanıma kapsamı",
+      "low-tail-word-retention": "Sonda eksik sözcükler",
+      "clipped": "Kırpılmış",
+      "voice-identity-drift": "Ses kimliği sapması",
+      "needs-review": "İnceleme işareti",
+      "fallback_anomalous": "Olağandışı yedek ses",
+      "user-feedback": "Geri bildirimde istendi"
+    },
+    "error": {
+      "PIPELINE_INVALID_INPUT": "Başlamak için geçerli bir proje ve altyazı gerekli.",
+      "PIPELINE_BUSY": "Devam etmek için mevcut Stüdyo işleminin bitmesini bekle.",
+      "PIPELINE_ALREADY_STARTED": "Bu projede başlatılan pipeline’ı devam ettir.",
+      "PIPELINE_INVALID_FEEDBACK": "İncelenen aşama için bir not yaz.",
+      "PIPELINE_SERIES_REQUIRED": "Notu onaylamak için projeyi bir seriye bağla.",
+      "PIPELINE_SERIES_NOTES_FULL": "Seri notları karakter sınırına ulaştı.",
+      "PIPELINE_NOT_STARTED": "Bu proje için pipeline’ı başlat.",
+      "PIPELINE_INVALID_CHECKPOINT": "Kayıt noktası okunamadı.",
+      "PIPELINE_WORKSPACE_SAVE_FAILED": "Çalışma alanı kaydedilemedi.",
+      "PIPELINE_REQUEST_FAILED": "Pipeline işlemi başarısız oldu. Tekrar dene."
+    }
+  },
   "layout": {
     "resizer": {
       "hint": "Boyutu değiştirmek için sürükleyin veya ok tuşlarını kullanın. Sıfırlamak için çift tıklayın veya Enter tuşuna basın.",

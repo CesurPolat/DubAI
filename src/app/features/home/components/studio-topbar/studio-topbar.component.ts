@@ -31,6 +31,7 @@ import { SeriesBrainStoreService } from '../../../../core/services/series-brain-
 import { ElectronBridgeService } from '../../../../core/services/electron-bridge.service';
 import { LANGUAGE_OPTIONS } from '../../../../core/models/workspace.models';
 import { UsagePillComponent } from '../../../../shared/components/usage-pill/usage-pill.component';
+import { PipelineDrawerComponent } from '../../../subtitle-editor/pipeline-drawer.component';
 import type { McpServerStatus } from '../../../../../../electron/services/mcp-server.service';
 import type { StudioActionCostEstimate } from '../../../../../../electron/services/dubbing.service';
 import type {
@@ -41,7 +42,7 @@ import type {
 @Component({
   selector: 'app-studio-topbar',
   standalone: true,
-  imports: [TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon, UsagePillComponent],
+  imports: [TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon, UsagePillComponent, PipelineDrawerComponent],
   providers: [
     provideIcons({
       matAdd,

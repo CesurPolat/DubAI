@@ -5,7 +5,10 @@ import { Readable } from 'node:stream';
 
 import { SetupService } from './services/setup.service';
 import { WebInstallationService } from './services/webInstallation.service';
-import { DubbingService, type TranscribeMediaRequest } from './services/dubbing.service';
+import {
+  DubbingService, type PipelineFeedbackInput, type SeriesNoteDecision,
+  type StartUnifiedPipelineRequest, type TranscribeMediaRequest
+} from './services/dubbing.service';
 import { MangaService } from './services/manga.service';
 import { SeriesBrainService } from './services/series-brain.service';
 import { McpServerService } from './services/mcp-server.service';
@@ -158,6 +161,26 @@ function createWindow() {
     dubbingService.transcribeMediaToSubtitles(req)
   );
   win.once('closed', () => ipcMain.removeHandler('dubbing:transcribe-media'));
+  const pipeline = dubbingService.pipeline;
+  const pipelineHandlers = {
+    'dubbing:pipeline-start': (_event: Electron.IpcMainInvokeEvent, request: StartUnifiedPipelineRequest) =>
+      pipeline.startUnifiedPipeline(request),
+    'dubbing:pipeline-pause': (_event: Electron.IpcMainInvokeEvent, projectId: string) =>
+      pipeline.pausePipeline(projectId),
+    'dubbing:pipeline-resume': (_event: Electron.IpcMainInvokeEvent, projectId: string) =>
+      pipeline.resumePipeline(projectId),
+    'dubbing:pipeline-state': (_event: Electron.IpcMainInvokeEvent, projectId: string) =>
+      pipeline.getPipelineState(projectId),
+    'dubbing:pipeline-feedback': (_event: Electron.IpcMainInvokeEvent, projectId: string, feedback: PipelineFeedbackInput) =>
+      pipeline.submitPipelineFeedback(projectId, feedback),
+    'dubbing:pipeline-resolve-series-note': (
+      _event: Electron.IpcMainInvokeEvent, projectId: string, feedbackId: string, decision: SeriesNoteDecision
+    ) => pipeline.resolveSeriesNoteFeedback(projectId, feedbackId, decision)
+  };
+  for (const [channel, handler] of Object.entries(pipelineHandlers)) ipcMain.handle(channel, handler);
+  win.once('closed', () => {
+    for (const channel of Object.keys(pipelineHandlers)) ipcMain.removeHandler(channel);
+  });
   const mangaService = new MangaService(win.webContents, seriesBrainService);
   mcpServerService = new McpServerService(
     win.webContents,

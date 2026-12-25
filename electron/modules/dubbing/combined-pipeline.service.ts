@@ -43,6 +43,7 @@ type BatchFeedback = { userFeedbackNotes?: readonly string[] } | void;
 
 export interface CombinedPipelineOptions {
   signal?: AbortSignal;
+  completedBatches?: readonly CombinedBatchProgress[];
   onBatchDone?: (batch: CombinedBatchProgress) => BatchFeedback | Promise<BatchFeedback>;
 }
 
@@ -233,7 +234,15 @@ export class CombinedPipelineService {
       const enrichedById = new Map(enriched.map((item, index) => [item.id, { item, index }]));
       const lines: CombinedLineResult[] = [];
       const totalBatches = Math.ceil(enriched.length / COMBINED_BATCH_SIZE);
-      for (let index = 0; index < totalBatches; index++) {
+      const completedBatches = options.completedBatches ?? [];
+      if (completedBatches.length > totalBatches || completedBatches.some((batch, index) => {
+        const slice = enriched.slice(index * COMBINED_BATCH_SIZE, (index + 1) * COMBINED_BATCH_SIZE);
+        const ids = new Set(batch.lines.map(({ id }) => id));
+        return batch.batchIndex !== index || batch.totalBatches !== totalBatches ||
+          ids.size !== slice.length || slice.some(({ id }) => !ids.has(id));
+      })) throw new Error('PIPELINE_INVALID_CHECKPOINT');
+      for (const batch of completedBatches) lines.push(...batch.lines);
+      for (let index = completedBatches.length; index < totalBatches; index++) {
         await wait();
         const slice = enriched.slice(index * COMBINED_BATCH_SIZE, (index + 1) * COMBINED_BATCH_SIZE);
         const progress = 10 + Math.round(75 * index / totalBatches);

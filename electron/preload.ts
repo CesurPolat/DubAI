@@ -28,9 +28,13 @@ import {
   MediaProbeResult,
   PartialDubRequest,
   PartialDubResult,
+  PipelineCheckpoint,
+  PipelineFeedbackInput,
   PipelineProgressEvent,
   SeparateVocalsRequest,
   SeparateVocalsResult,
+  SeriesNoteDecision,
+  StartUnifiedPipelineRequest,
   ShortenClippedRequest,
   SnapSegmentsToVocalRequest,
   SnapSegmentsToVocalResult,
@@ -145,6 +149,13 @@ export interface IAPIs {
   EstimateStudioActionCost: (req: EstimateStudioActionRequest) => Promise<StudioActionCostEstimate>;
   ShortenClippedSegments: (req: ShortenClippedRequest) => Promise<TranslatedSegmentDTO[]>;
   OnPipelineProgress: (cb: (event: PipelineProgressEvent) => void) => () => void;
+  PipelineStart: (request: StartUnifiedPipelineRequest) => Promise<PipelineCheckpoint>;
+  PipelinePause: (projectId: string) => Promise<PipelineCheckpoint>;
+  PipelineResume: (projectId: string) => Promise<PipelineCheckpoint>;
+  PipelineState: (projectId: string) => Promise<PipelineCheckpoint | null>;
+  PipelineFeedback: (projectId: string, feedback: PipelineFeedbackInput) => Promise<PipelineCheckpoint>;
+  PipelineResolveSeriesNote: (projectId: string, feedbackId: string, decision: SeriesNoteDecision) => Promise<PipelineCheckpoint>;
+  OnPipelineUpdated: (cb: (event: PipelineCheckpoint) => void) => () => void;
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
   OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => () => void;
 
@@ -303,6 +314,18 @@ const APIs: IAPIs = {
     const listener = (_event: Electron.IpcRendererEvent, payload: PipelineProgressEvent) => cb(payload);
     ipcRenderer.on('pipeline:progress', listener);
     return () => ipcRenderer.removeListener('pipeline:progress', listener);
+  },
+  PipelineStart: (request) => ipcRenderer.invoke('dubbing:pipeline-start', request),
+  PipelinePause: (projectId) => ipcRenderer.invoke('dubbing:pipeline-pause', projectId),
+  PipelineResume: (projectId) => ipcRenderer.invoke('dubbing:pipeline-resume', projectId),
+  PipelineState: (projectId) => ipcRenderer.invoke('dubbing:pipeline-state', projectId),
+  PipelineFeedback: (projectId, feedback) => ipcRenderer.invoke('dubbing:pipeline-feedback', projectId, feedback),
+  PipelineResolveSeriesNote: (projectId, feedbackId, decision) =>
+    ipcRenderer.invoke('dubbing:pipeline-resolve-series-note', projectId, feedbackId, decision),
+  OnPipelineUpdated: (cb) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: PipelineCheckpoint) => cb(payload);
+    ipcRenderer.on('dubbing:pipeline-updated', listener);
+    return () => ipcRenderer.removeListener('dubbing:pipeline-updated', listener);
   },
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: TranslatedSegmentDTO[]) => cb(payload);

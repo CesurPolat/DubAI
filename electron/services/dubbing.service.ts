@@ -1,4 +1,6 @@
 import { ipcMain, type WebContents } from 'electron';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   runTwoTierAudioJudge,
   type AudioJudgeReport,
@@ -13,6 +15,7 @@ import {
   type CombinedPipelineOptions
 } from '../modules/dubbing/combined-pipeline.service';
 import type { EpisodeBrief } from '../modules/dubbing/episode-recon.service';
+import { PipelineOrchestratorService } from '../modules/dubbing/pipeline-orchestrator.service';
 import { DiarizationService } from '../modules/dubbing/diarization.service';
 import { DubbingContext } from '../modules/dubbing/dubbing-context';
 import { requireSourceMedia } from '../modules/dubbing/source-media';
@@ -64,9 +67,13 @@ export type {
 } from '../modules/dubbing/audio-judge.service';
 export type { CombinedEpisodeRequest, CombinedEpisodeResult, CombinedPipelineOptions };
 export type { EpisodeBrief };
+export type {
+  PipelineCheckpoint, PipelineFeedbackInput, PipelineMode, SeriesNoteDecision, StartUnifiedPipelineRequest
+} from '../modules/dubbing/pipeline-orchestrator.service';
 export type { TranscribeMediaRequest, TranscribeMediaResult } from '../modules/dubbing/stt.service';
 
 export class DubbingService {
+  readonly pipeline: PipelineOrchestratorService;
   private readonly ctx: DubbingContext;
   private readonly uvr: UvrVocalService;
   private readonly diarization: DiarizationService;
@@ -98,6 +105,26 @@ export class DubbingService {
       resolveSegmentReferences: ttsReference.resolveSegmentReferences.bind(ttsReference),
       inspectMedia: uvr.inspectMedia.bind(uvr)
     }, this.stt);
+    const projectDirectory = (projectId: string) =>
+      join(this.ctx.getProjectsRoot(), this.ctx.resolveProjectFolderName(projectId));
+    this.pipeline = new PipelineOrchestratorService({
+      projectDirectory,
+      runRecon: (request) => this.runEpisodeRecon(request),
+      runCombined: (request, options) => this.runCombinedAnalyzeAndTranslate(request, options),
+      runDub: (request) => this.synthesizeDub(request),
+      runJudge: (request) => this.runAudioJudge(request),
+      appendSeriesNote: (projectId, note) => {
+        const project = JSON.parse(readFileSync(join(projectDirectory(projectId), 'project.json'), 'utf8'));
+        if (!seriesBrainService || project.id !== projectId || typeof project.seriesId !== 'string' || !project.seriesId.trim()) {
+          throw new Error('PIPELINE_SERIES_REQUIRED');
+        }
+        seriesBrainService.appendSeriesNote(project.seriesId, note);
+      },
+      hasConflictingJob: () => this.ctx.hasActiveJob(),
+      onUpdated: (state) => {
+        if (!webContents.isDestroyed()) webContents.send('dubbing:pipeline-updated', state);
+      }
+    });
     this.initListeners();
   }
 
@@ -187,6 +214,7 @@ export class DubbingService {
   }
 
   deleteProjectFiles(projectId: string): boolean {
+    if (this.pipeline.getPipelineState(projectId)?.status === 'running') return false;
     return this.ctx.deleteProjectFiles(projectId);
   }
 
