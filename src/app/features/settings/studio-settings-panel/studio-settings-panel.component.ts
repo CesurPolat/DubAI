@@ -1,9 +1,8 @@
 import { I18nService } from '../../../core/services/i18n.service';
 import { TranslatePipe } from '@ngx-translate/core';
 import { CommonModule } from '@angular/common';
-import { Component, computed, inject, input, model, output, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import { ASR_VERIFICATION_MODES, DEFAULT_STT_SETTINGS, detectStudioPreset } from '../../../../../shared/studio-presets';
+import { Component, computed, forwardRef, inject, input, model, output, signal } from '@angular/core';
+import { DEFAULT_STT_SETTINGS, detectStudioPreset } from '../../../../../shared/studio-presets';
 import {
   PartialStudioSettings,
   StudioSettings,
@@ -11,6 +10,12 @@ import {
 } from '../../../core/models/workspace.models';
 import { ElectronBridgeService } from '../../../core/services/electron-bridge.service';
 import { STUDIO_TAB_LABELS, type StudioSearchTab } from '../settings-search.utils';
+import { STUDIO_TAB_CONTROLS } from './studio-tab-controls';
+import { StudioUvrTabComponent } from './studio-uvr-tab.component';
+import { StudioRagTabComponent } from './studio-rag-tab.component';
+import { StudioSpeakerTabComponent } from './studio-speaker-tab.component';
+import { StudioTranslationTabComponent } from './studio-translation-tab.component';
+import { StudioDubbingTabComponent } from './studio-dubbing-tab.component';
 
 const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   uvr: {
@@ -90,7 +95,11 @@ function valuesDiffer(a: unknown, b: unknown): boolean {
 @Component({
   selector: 'app-studio-settings-panel',
   standalone: true,
-  imports: [TranslatePipe, CommonModule, FormsModule],
+  imports: [
+    TranslatePipe, CommonModule,
+    StudioUvrTabComponent, StudioRagTabComponent, StudioSpeakerTabComponent, StudioTranslationTabComponent, StudioDubbingTabComponent
+  ],
+  providers: [{ provide: STUDIO_TAB_CONTROLS, useExisting: forwardRef(() => StudioSettingsPanelComponent) }],
   templateUrl: './studio-settings-panel.component.html'
 })
 export class StudioSettingsPanelComponent {
@@ -103,27 +112,16 @@ export class StudioSettingsPanelComponent {
   readonly errorFeedback = output<string>();
 
   readonly tabs = STUDIO_TABS;
-  readonly overlapSeparationOptions = [
-    { id: 'off', label: 'common.off' },
-    { id: 'mossformer2', label: 'studioSettings.options.mossformer2' }
-  ] as const;
   readonly uvrModel = input<string>();
   readonly uvrModels = input<readonly { id: string; label: string; badge?: string }[]>([]);
   readonly uvrModelChange = output<string>();
 
   readonly activeTab = signal<StudioSearchTab>('uvr');
-  readonly asrVerificationModes = ASR_VERIFICATION_MODES;
   readonly advancedOpen = signal<boolean>(false);
   readonly isApplyingPreset = input(false);
   readonly isSaving = signal(false);
   readonly savedSettings = model<StudioSettings | null>(null);
   readonly settings = computed(() => this.savedSettings() ?? DEFAULT_STUDIO_SETTINGS);
-  readonly sttSummaryModel = computed(() => {
-    const { sttEngine, sttModel, openrouterSttModel } = this.settings().dubbing;
-    if (sttEngine === 'faster-whisper') return sttModel;
-    if (sttEngine === 'openrouter') return openrouterSttModel;
-    return 'whisper-1';
-  });
   readonly activePresetLabel = computed(() => {
     const settings = this.savedSettings();
     if (!settings) return null;
@@ -268,7 +266,4 @@ export class StudioSettingsPanelComponent {
     }
   }
 
-  formatPercent(ratio: number): number {
-    return Math.round(ratio * 100);
-  }
 }

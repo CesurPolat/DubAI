@@ -68,7 +68,7 @@ export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
     diarization: { includeSpeakerReason: true },
     dubbing: {
       ttsRefMode: 'continuity-3ref', ttsRefClipCount: 3, voiceConsistencyCheck: true,
-      autoForceInstructionsShortRef: true, llmTraceMode: 'full'
+      asrVerification: 'smart', autoForceInstructionsShortRef: true, llmTraceMode: 'full'
     }
   }
 };

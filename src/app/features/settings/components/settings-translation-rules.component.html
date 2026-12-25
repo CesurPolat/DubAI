@@ -1,0 +1,136 @@
+<ng-template #content>
+  <section data-setting-id="translation-rules" class="rounded-2xl bg-[#0f1524] border border-violet-400/25 p-5 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <div class="flex items-center gap-2">
+          <h2 class="font-display font-semibold text-sm text-white">{{ 'settings.translationDubbingRules' | translate }}</h2>
+          <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-400/25">
+            {{ 'settings.active' | translate: { enabled: enabledRulesCount(), total: translationRules().length } }}
+          </span>
+        </div>
+        <p class="text-xs text-slate-400 mt-0.5">
+          {{ 'settings.enableDisableEditOrAddTheDubbing' | translate }}
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          (click)="addingRule.set(!addingRule())"
+          class="px-3 py-1.5 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/35 text-xs font-medium text-violet-200 transition cursor-pointer"
+        >
+          {{ (addingRule() ? 'settings.cancel' : 'settings.addRule2') | translate }}
+        </button>
+        <button
+          (click)="resetRulesToDefault()"
+          class="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs text-slate-300 transition cursor-pointer"
+          [title]="'settings.restoreBuiltInRulesToTheirDefaults' | translate"
+        >
+          {{ 'settings.resetToDefaults' | translate }}
+        </button>
+      </div>
+    </div>
+
+    @if (addingRule()) {
+      <div class="rounded-xl bg-black/35 border border-violet-400/30 p-3.5 space-y-2.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input
+            type="text"
+            [(ngModel)]="newRuleTitle"
+            [placeholder]="'settings.ruleTitleEGLeaveSpellNames' | translate"
+            class="bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+          />
+          <input
+            type="text"
+            [(ngModel)]="newRuleDescription"
+            [placeholder]="'settings.shortDescriptionOptional' | translate"
+            class="bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none"
+          />
+        </div>
+        <textarea
+          rows="3"
+          [(ngModel)]="newRulePrompt"
+          [placeholder]="'settings.instructionsSentToTheAiWriteIn' | translate"
+          class="w-full bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 outline-none resize-y"
+        ></textarea>
+        <div class="flex justify-end">
+          <button
+            (click)="addCustomRule()"
+            [disabled]="!newRuleTitle.trim() || !newRulePrompt.trim()"
+            class="px-3.5 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 disabled:opacity-45 text-slate-950 text-xs font-semibold transition cursor-pointer"
+          >
+            {{ 'settings.addRule' | translate }}
+          </button>
+        </div>
+      </div>
+    }
+
+    <div class="space-y-2">
+      @for (rule of translationRules(); track rule.id) {
+        <div
+          class="rounded-xl border p-3 transition"
+          [ngClass]="rule.enabled ? 'bg-black/30 border-white/[0.08]' : 'bg-black/15 border-white/[0.04] opacity-65'"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold text-slate-100">{{ ruleText(rule, 'title') }}</span>
+                @if (!rule.builtIn) {
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25">
+                    {{ 'common.custom' | translate }}
+                  </span>
+                }
+              </div>
+              @if (rule.description) {
+                <p class="text-[11px] text-slate-400 mt-0.5 leading-snug">{{ ruleText(rule, 'description') }}</p>
+              }
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                (click)="toggleRuleEditor(rule.id)"
+                class="px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-slate-300 transition cursor-pointer"
+              >
+                {{ (expandedRuleId() === rule.id ? 'settings.hide' : 'settings.edit') | translate }}
+              </button>
+              @if (!rule.builtIn) {
+                <button
+                  (click)="deleteCustomRule(rule.id)"
+                  class="px-2 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 text-[11px] text-rose-300 transition cursor-pointer"
+                >
+                  {{ 'settings.delete' | translate }}
+                </button>
+              }
+              <button
+                (click)="toggleTranslationRule(rule.id)"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer"
+                [ngClass]="rule.enabled
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+              >
+                {{ (rule.enabled ? 'common.on' : 'common.off') | translate }}
+              </button>
+            </div>
+          </div>
+
+          @if (expandedRuleId() === rule.id) {
+            <div class="mt-2.5 pt-2.5 border-t border-white/[0.06] space-y-2">
+              <textarea
+                #rulePromptInput
+                rows="3"
+                [value]="rule.promptText"
+                class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-2 text-[11px] text-slate-200 outline-none resize-y"
+              ></textarea>
+              <div class="flex justify-end">
+                <button
+                  (click)="saveRuleEdit(rule.id, rulePromptInput.value)"
+                  class="px-3 py-1 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/35 text-xs text-violet-200 font-medium transition cursor-pointer"
+                >
+                  {{ 'settings.saveText' | translate }}
+                </button>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  </section>
+</ng-template>

@@ -1,0 +1,98 @@
+@if (activePickerTargetLabel()) {
+  <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-violet-500/15 border border-violet-400/30 text-[11px]">
+    <span class="text-violet-200 font-medium">{{ 'settings.targetTask' | translate: { task: activePickerTargetLabel() } }}</span>
+    <button
+      (click)="closePicker.emit()"
+      class="text-[10px] text-violet-300 hover:text-white cursor-pointer"
+    >
+      {{ 'settings.close' | translate }}
+    </button>
+  </div>
+}
+<div class="flex flex-wrap items-center gap-1.5">
+  <input
+    type="text"
+    [ngModel]="llmModelSearch()"
+    (ngModelChange)="llmModelSearch.set($event)"
+    [placeholder]="'settings.searchLlmsEGGeminiClaudeGpt' | translate"
+    class="flex-1 min-w-[180px] bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
+  />
+  <div class="flex flex-wrap items-center gap-1">
+    @for (f of [
+      { id: 'all', label: 'common.all' },
+      { id: 'free', label: 'common.free' },
+      { id: 'google', label: 'Google' },
+      { id: 'openai', label: 'OpenAI' },
+      { id: 'anthropic', label: 'Anthropic' },
+      { id: 'deepseek', label: 'DeepSeek' }
+    ]; track f.id) {
+      <button
+        (click)="llmModelFilter.set($any(f.id))"
+        class="px-2 py-1 rounded-md text-[10px] border transition cursor-pointer"
+        [ngClass]="llmModelFilter() === f.id
+          ? 'bg-violet-500/25 border-violet-400/50 text-violet-200 font-medium'
+          : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+      >
+        {{ f.id === 'all' || f.id === 'free' ? (f.label | translate) : f.label }}
+      </button>
+    }
+  </div>
+</div>
+
+<div class="max-h-56 overflow-y-auto divide-y divide-white/[0.05] rounded-lg border border-white/[0.06] bg-black/25">
+  @for (m of visibleLlmModels(); track m.id) {
+    <button
+      (click)="selectModel.emit(m.id)"
+      class="w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition cursor-pointer"
+      [ngClass]="activePickerSelectedModelId() === m.id
+        ? 'bg-violet-500/15 text-violet-100'
+        : 'hover:bg-white/[0.05] text-slate-300'"
+    >
+      <div class="min-w-0 flex-1">
+        <div class="text-[11px] font-medium truncate">{{ m.name }}</div>
+        <div class="text-[10px] font-mono-code text-slate-500 truncate">{{ m.id }}</div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        @if (m.contextLength) {
+          <span class="px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-400 text-[9px] font-mono-code">
+            {{ formatContextLength(m.contextLength) }}
+          </span>
+        }
+        @if (m.isFree) {
+          <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
+            {{ 'common.free' | translate }}
+          </span>
+        } @else if (m.promptPricePerM !== null) {
+          <span class="px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-300 text-[9px] font-mono-code">
+            ${{ m.promptPricePerM }}/M
+          </span>
+        }
+      </div>
+    </button>
+  } @empty {
+    <div class="px-3 py-4 text-center text-[11px] text-slate-500">{{ 'settings.noMatchingTranslationModelFound' | translate }}</div>
+  }
+</div>
+
+@if (filteredLlmModels().length > 40) {
+  <div class="text-[10px] text-slate-500 text-right">
+    {{ 'settings.showingTheFirst40ResultsMoreModels' | translate: { count: filteredLlmModels().length - 40 } }}
+  </div>
+}
+
+<div class="flex items-center gap-2 pt-1 border-t border-white/[0.06]">
+  <input
+    type="text"
+    [(ngModel)]="openRouterModelInput"
+    (keydown.enter)="selectModel.emit(openRouterModelInput())"
+    [placeholder]="'settings.enterACustomModelIdEG' | translate"
+    class="flex-1 font-mono-code bg-black/40 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
+  />
+  <button
+    (click)="selectModel.emit(openRouterModelInput())"
+    [disabled]="!openRouterModelInput().trim()"
+    class="px-3 py-1.5 rounded-lg bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 disabled:opacity-45 text-violet-100 text-[11px] font-medium transition cursor-pointer"
+  >
+    {{ 'settings.apply' | translate }}
+  </button>
+</div>

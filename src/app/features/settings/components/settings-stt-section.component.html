@@ -1,0 +1,202 @@
+<ng-template #content>
+  <section data-setting-id="stt-settings" aria-labelledby="stt-settings-heading"
+           class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-4">
+    <div>
+      <div class="flex items-center gap-2">
+        <span class="rounded-md bg-sky-500/20 border border-sky-400/30 px-2 py-0.5 font-mono-code text-[10px] font-semibold text-sky-200">STT</span>
+        <h2 id="stt-settings-heading" class="font-display font-semibold text-sm text-white">{{ 'settings.stt.title' | translate }}</h2>
+      </div>
+      <p class="text-xs text-slate-400 mt-1">{{ 'settings.stt.description' | translate }}</p>
+    </div>
+    @if (studioSettings()?.dubbing; as dubbing) {
+      <div data-setting-id="stt-engine" role="group" [attr.aria-label]="'studioSettings.sttEngine' | translate"
+           class="grid gap-2 sm:grid-cols-3">
+        @for (engine of sttEngines; track engine) {
+          <button type="button" (click)="saveSttSetting('sttEngine', engine)"
+                  [disabled]="sttSettingsBusy()" [attr.aria-pressed]="dubbing.sttEngine === engine"
+                  class="cursor-pointer rounded-xl border p-2.5 text-left transition disabled:cursor-default disabled:opacity-55"
+                  [ngClass]="dubbing.sttEngine === engine
+                    ? (engine === 'openrouter' ? 'border-emerald-400/50 bg-emerald-500/12 text-white' : 'border-sky-400/50 bg-sky-500/12 text-white')
+                    : 'border-white/[0.08] bg-black/25 text-slate-300 hover:border-white/25 hover:bg-white/[0.04]'">
+            <span class="block text-xs font-semibold">{{ ('studioSettings.sttEngines.' + engine) | translate }}</span>
+            <span class="mt-1 inline-flex rounded-full border px-2 py-0.5 text-[10px]"
+                  [ngClass]="dubbing.sttEngine === engine
+                    ? (engine === 'openrouter' ? 'border-emerald-400/25 bg-emerald-500/15 text-emerald-200' : 'border-sky-400/25 bg-sky-500/15 text-sky-200')
+                    : 'border-white/10 bg-white/5 text-slate-400'">
+              {{ sttEngineBadges[engine] | translate }}
+            </span>
+          </button>
+        }
+      </div>
+
+      @if (dubbing.sttEngine === 'faster-whisper') {
+        <div data-setting-id="stt-model" role="group" [attr.aria-label]="'studioSettings.sttModel' | translate"
+             class="space-y-2 rounded-xl">
+          <span class="block text-[11px] font-medium text-slate-300">{{ 'studioSettings.sttModel' | translate }}</span>
+          <div class="flex flex-wrap gap-1.5">
+            @for (model of sttModels; track model) {
+              <button type="button" (click)="saveSttSetting('sttModel', model)"
+                      [disabled]="sttSettingsBusy()" [attr.aria-pressed]="dubbing.sttModel === model"
+                      class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition disabled:opacity-55"
+                      [ngClass]="dubbing.sttModel === model
+                        ? 'border-sky-400/50 bg-sky-500/15 text-sky-100'
+                        : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'">
+                <span class="font-mono-code">{{ model }}</span>
+                @if (model === 'small') {
+                  <span class="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] text-sky-200">{{ 'settings.recommended' | translate }}</span>
+                }
+              </button>
+            }
+          </div>
+        </div>
+      }
+
+      @if (dubbing.sttEngine === 'openrouter') {
+        <div data-setting-id="openrouter-stt" class="space-y-2.5 rounded-xl">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <h3 class="text-xs font-medium text-slate-200">{{ 'studioSettings.openRouterSttModel' | translate }}</h3>
+            @if (usesFallbackSttCatalog()) {
+              @if (!isLoadingSttModels()) {
+                <span class="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-slate-400">
+                  {{ 'settings.stt.offlineModels' | translate }}
+                </span>
+              }
+            } @else {
+              <span class="rounded-full border border-emerald-400/20 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-200">
+                {{ 'settings.liveModels' | translate: { count: openRouterSttModels().length } }}
+              </span>
+            }
+            <button type="button" (click)="refreshOpenRouterSttModels()" [disabled]="isLoadingSttModels()"
+                    class="ml-auto shrink-0 cursor-pointer text-[11px] text-emerald-400 hover:text-emerald-300 disabled:cursor-default disabled:opacity-55">
+              {{ (isLoadingSttModels() ? 'common.loading' : 'common.refresh') | translate }}
+            </button>
+          </div>
+
+          @if (recommendedSttModels().length) {
+            <div role="group" [attr.aria-label]="'settings.recommendedModels' | translate" class="flex flex-wrap gap-1.5">
+              @for (model of recommendedSttModels(); track model.id) {
+                <button type="button" (click)="saveOpenRouterSttModel(model.id)"
+                        [disabled]="sttSettingsBusy()" [attr.aria-pressed]="dubbing.openrouterSttModel === model.id"
+                        [title]="model.id"
+                        class="cursor-pointer rounded-full border px-2 py-0.5 text-[11px] transition disabled:opacity-55"
+                        [ngClass]="dubbing.openrouterSttModel === model.id
+                          ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'">
+                  {{ model.name }}
+                </button>
+              }
+            </div>
+          }
+
+          <button type="button" (click)="toggleSttPicker()" [attr.aria-expanded]="sttPickerOpen()"
+                  [attr.aria-controls]="sttPickerOpen() ? 'openrouter-stt-picker' : null"
+                  class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border bg-black/35 px-3.5 py-2.5 text-left transition"
+                  [ngClass]="sttPickerOpen()
+                    ? 'border-emerald-400/60 bg-emerald-500/[0.06]'
+                    : 'border-white/10 hover:border-white/25'">
+            <span class="min-w-0 flex-1">
+              <span class="flex flex-wrap items-center gap-1.5">
+                <span class="min-w-0 truncate text-xs font-semibold text-white">{{ activeOpenRouterSttModel()?.name }}</span>
+                @if (activeOpenRouterSttModel()?.provider; as provider) {
+                  <span class="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9px] font-medium text-slate-300">{{ provider }}</span>
+                }
+                @if (activeOpenRouterSttModel()?.isFree) {
+                  <span class="rounded border border-emerald-400/30 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                    {{ 'common.free' | translate }}
+                  </span>
+                }
+              </span>
+              <span class="mt-0.5 block truncate font-mono-code text-[10px] text-slate-400">{{ dubbing.openrouterSttModel }}</span>
+            </span>
+            <span class="shrink-0 rounded-lg border border-emerald-400/25 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+              {{ (sttPickerOpen() ? 'common.closePicker' : 'common.changePicker') | translate }}
+            </span>
+          </button>
+
+          @if (sttPickerOpen()) {
+            <div id="openrouter-stt-picker" class="space-y-2.5 rounded-xl border border-emerald-400/25 bg-black/50 p-3">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <input type="search" [ngModel]="sttModelSearch()" (ngModelChange)="sttModelSearch.set($event)"
+                       [attr.aria-label]="'settings.stt.searchLabel' | translate"
+                       [placeholder]="'settings.stt.searchPlaceholder' | translate"
+                       class="min-w-0 basis-56 grow rounded-lg border border-white/10 bg-black/40 px-3 py-1.5 text-[11px] text-white outline-none placeholder:text-slate-500 focus:border-emerald-400/60" />
+                <div role="group" [attr.aria-label]="'settings.stt.filterLabel' | translate" class="flex flex-wrap gap-1">
+                  <button type="button" (click)="sttModelFilter.set('all')" [attr.aria-pressed]="sttModelFilter() === 'all'"
+                          class="cursor-pointer rounded-md border px-2 py-1 text-[10px] transition"
+                          [ngClass]="sttModelFilter() === 'all'
+                            ? 'border-white/25 bg-white/[0.12] font-medium text-white'
+                            : 'border-white/[0.08] bg-black/30 text-slate-400 hover:text-slate-200'">
+                    {{ 'common.all' | translate }}
+                  </button>
+                  @if (freeSttModelCount()) {
+                    <button type="button" (click)="sttModelFilter.set('free')" [attr.aria-pressed]="sttModelFilter() === 'free'"
+                            class="cursor-pointer rounded-md border px-2 py-1 text-[10px] transition"
+                            [ngClass]="sttModelFilter() === 'free'
+                              ? 'border-emerald-400/50 bg-emerald-500/25 font-medium text-emerald-200'
+                              : 'border-white/[0.08] bg-black/30 text-slate-400 hover:text-slate-200'">
+                      {{ 'settings.free2' | translate: { count: freeSttModelCount() } }}
+                    </button>
+                  }
+                  @for (provider of sttProviderFilters(); track provider) {
+                    <button type="button" (click)="sttModelFilter.set(provider)" [attr.aria-pressed]="sttModelFilter() === provider"
+                            class="cursor-pointer rounded-md border px-2 py-1 text-[10px] transition"
+                            [ngClass]="sttModelFilter() === provider
+                              ? 'border-sky-400/50 bg-sky-500/20 font-medium text-sky-200'
+                              : 'border-white/[0.08] bg-black/30 text-slate-400 hover:text-slate-200'">
+                      {{ provider }}
+                    </button>
+                  }
+                </div>
+              </div>
+
+              <div class="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-white/[0.06] bg-black/25 p-1">
+                @for (model of displaySttModels(); track model.id) {
+                  <button type="button" (click)="saveOpenRouterSttModel(model.id)"
+                          [disabled]="sttSettingsBusy()" [attr.aria-pressed]="dubbing.openrouterSttModel === model.id"
+                          class="flex w-full cursor-pointer flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border px-2.5 py-2 text-left transition disabled:opacity-55"
+                          [ngClass]="dubbing.openrouterSttModel === model.id
+                            ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100 shadow-[inset_0_0_12px_rgba(52,211,153,0.08)]'
+                            : 'border-transparent text-slate-300 hover:border-white/[0.08] hover:bg-white/5'">
+                    <span class="min-w-0 basis-40 grow">
+                      <span class="block truncate text-[11px] font-medium">{{ model.name }}</span>
+                      <span class="block truncate font-mono-code text-[10px] text-slate-400">{{ model.id }}</span>
+                    </span>
+                    <span class="flex flex-wrap items-center gap-1.5">
+                      <span class="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9px] font-medium">{{ model.provider }}</span>
+                      @if (model.isFree) {
+                        <span class="rounded border border-emerald-400/30 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                          {{ 'common.free' | translate }}
+                        </span>
+                      } @else if (model.pricingLabel) {
+                        <span [title]="'settings.stt.pricingHint' | translate"
+                              class="rounded border border-sky-400/20 bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-medium text-sky-200">
+                          {{ model.pricingLabel }}
+                        </span>
+                      }
+                    </span>
+                  </button>
+                } @empty {
+                  <p class="px-3 py-4 text-center text-[11px] text-slate-400">{{ 'settings.stt.noMatchingModels' | translate }}</p>
+                }
+              </div>
+
+              <div class="flex items-center gap-2 border-t border-white/[0.06] pt-2">
+                <input type="text" [ngModel]="openRouterSttModelInput()" (ngModelChange)="openRouterSttModelInput.set($event)"
+                       (keydown.enter)="saveOpenRouterSttModel()" [disabled]="sttSettingsBusy()"
+                       [attr.aria-label]="'settings.stt.customModelLabel' | translate"
+                       [placeholder]="'settings.stt.customModelPlaceholder' | translate"
+                       class="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/40 px-3 py-1.5 font-mono-code text-[11px] text-white outline-none placeholder:text-slate-500 focus:border-emerald-400/60 disabled:opacity-55" />
+                <button type="button" (click)="saveOpenRouterSttModel()" [disabled]="sttSettingsBusy() || !openRouterSttModelInput().trim()"
+                        class="cursor-pointer rounded-lg border border-emerald-400/40 bg-emerald-500/25 px-3 py-1.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/35 disabled:opacity-45">
+                  {{ 'settings.apply' | translate }}
+                </button>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    } @else if (isLoading()) {
+      <p class="text-xs text-slate-400">{{ 'common.loading' | translate }}</p>
+    }
+  </section>
+</ng-template>

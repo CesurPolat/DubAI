@@ -1,0 +1,26 @@
+import { NgClass } from '@angular/common';
+import { Component, TemplateRef, ViewChild, inject } from '@angular/core';
+import { TranslatePipe } from '@ngx-translate/core';
+import { STUDIO_TAB_CONTROLS } from './studio-tab-controls';
+
+@Component({
+  selector: 'app-studio-speaker-tab',
+  standalone: true,
+  imports: [NgClass, TranslatePipe],
+  templateUrl: './studio-speaker-tab.component.html'
+})
+export class StudioSpeakerTabComponent {
+  @ViewChild('basic', { static: true }) readonly basic!: TemplateRef<unknown>;
+  @ViewChild('advanced', { static: true }) readonly advanced!: TemplateRef<unknown>;
+
+  protected readonly studio = inject(STUDIO_TAB_CONTROLS);
+
+  readonly overlapSeparationOptions = [
+    { id: 'off', label: 'common.off' },
+    { id: 'mossformer2', label: 'studioSettings.options.mossformer2' }
+  ] as const;
+
+  formatPercent(ratio: number): number {
+    return Math.round(ratio * 100);
+  }
+}

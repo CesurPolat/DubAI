@@ -1,0 +1,299 @@
+<ng-template #basic>
+  <div class="space-y-4">
+    <section class="space-y-1.5">
+      <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.voiceCloningReference' | translate }}</h3>
+      <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        <div data-setting-id="reference-mode" class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.ttsReferenceMode' | translate }}</div>
+            <div class="text-[11px] text-slate-400">
+              @switch (studio.settings().dubbing.ttsRefMode) {
+                @case ('per-line') { {{ 'studioSettings.usesTheLineSOwnVoiceFor' | translate }} }
+                @case ('continuity-3ref') { {{ 'studioSettings.originalVoiceIdentityPreviousCleanTurkishDub' | translate }} }
+                @default { {{ 'studioSettings.theSpeakerSCleanest13Original' | translate }} }
+              }
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (opt of [
+              { id: 'fixed', label: 'studioSettings.options.fixedPerSpeaker' },
+              { id: 'per-line', label: 'studioSettings.options.perLine2SFallback' },
+              { id: 'continuity-3ref', label: 'studioSettings.options.threeReferenceContinuity' }
+            ]; track opt.id) {
+              <button
+                (click)="studio.updateField('dubbing', 'ttsRefMode', $any(opt.id), 'studioSettings.ttsReferenceMode')"
+                [attr.aria-pressed]="studio.settings().dubbing.ttsRefMode === opt.id"
+                class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().dubbing.ttsRefMode === opt.id
+                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ opt.label | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.referenceAudioSource' | translate }}</div>
+            <div class="text-[11px] text-slate-400">{{ 'studioSettings.chooseTheTrackFromWhichReferenceClips' | translate }}</div>
+          </div>
+          <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (opt of [
+              { id: 'uvr-vocal', label: 'studioSettings.options.uvrVocals' },
+              { id: 'original', label: 'studioSettings.options.originalAudio' }
+            ]; track opt.id) {
+              <button
+                (click)="studio.updateField('dubbing', 'ttsRefSource', $any(opt.id), 'studioSettings.referenceAudioSource')"
+                class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().dubbing.ttsRefSource === opt.id
+                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ opt.label | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div data-setting-id="reference-count" class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.referenceClipCount' | translate }}</div>
+            <div class="text-[11px] text-slate-400">{{ 'studioSettings.setsTheNumberOfClipsSentPer' | translate }}</div>
+          </div>
+          <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (cnt of [1, 2, 3]; track cnt) {
+              <button
+                (click)="studio.updateField('dubbing', 'ttsRefClipCount', cnt, 'studioSettings.referenceClipCount')"
+                class="px-2.5 py-1 rounded-md font-mono-code text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().dubbing.ttsRefClipCount === cnt
+                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ cnt }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.deliveryInstructionsForShortReferences' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.automaticallySendsDeliveryInstructionsWithShortOr' | translate }}</div>
+          </div>
+          <button
+            type="button"
+            [attr.aria-label]="'studioSettings.deliveryInstructionsForShortReferences' | translate"
+            [attr.aria-pressed]="studio.settings().dubbing.autoForceInstructionsShortRef"
+            [disabled]="studio.isSaving()"
+            (click)="studio.updateField('dubbing', 'autoForceInstructionsShortRef', !studio.settings().dubbing.autoForceInstructionsShortRef, 'studioSettings.deliveryInstructionsForShortReferences')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+            [ngClass]="studio.settings().dubbing.autoForceInstructionsShortRef
+              ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+              : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+          >
+            {{ (studio.settings().dubbing.autoForceInstructionsShortRef ? 'common.on' : 'common.off') | translate }}
+          </button>
+        </div>
+      </div>
+    </section>
+    <section class="space-y-1.5">
+      <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.qualitySpeed' | translate }}</h3>
+      <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        <div data-setting-id="voice-consistency" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.voiceConsistencyCheckCam' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.regeneratesTheClipOnceWithAFixed' | translate }}</div>
+          </div>
+          <button
+            type="button"
+            [attr.aria-label]="'studioSettings.voiceConsistencyCheck' | translate"
+            [attr.aria-pressed]="studio.settings().dubbing.voiceConsistencyCheck"
+            [disabled]="studio.isSaving()"
+            (click)="studio.updateField('dubbing', 'voiceConsistencyCheck', !studio.settings().dubbing.voiceConsistencyCheck, 'studioSettings.voiceConsistencyCheck')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+            [ngClass]="studio.settings().dubbing.voiceConsistencyCheck
+              ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+              : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+          >
+            {{ (studio.settings().dubbing.voiceConsistencyCheck ? 'common.on' : 'common.off') | translate }}
+          </button>
+        </div>
+
+        <label data-setting-id="asr-verification" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <span class="text-xs font-medium text-slate-100">{{ 'studioSettings.asrVerification' | translate }}</span>
+          <select
+            [ngModel]="studio.settings().dubbing.asrVerification"
+            (ngModelChange)="studio.updateField('dubbing', 'asrVerification', $event, 'studioSettings.asrVerification')"
+            [disabled]="studio.isSaving()"
+            class="rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
+          >
+            @for (mode of asrVerificationModes; track mode) {
+              <option [value]="mode">{{ ('studioSettings.asrModes.' + mode) | translate }}</option>
+            }
+          </select>
+        </label>
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+          <div class="min-w-0">
+            <p class="text-xs font-medium text-slate-100">{{ ('studioSettings.sttEngines.' + studio.settings().dubbing.sttEngine) | translate }}</p>
+            <p class="break-all text-[11px] text-slate-400">{{ sttSummaryModel() }}</p>
+          </div>
+          <button type="button" (click)="studio.openAiModels.emit()"
+                  class="rounded-lg border border-sky-400/25 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20 cursor-pointer">
+            {{ 'settings.stt.openAiModels' | translate }}
+          </button>
+        </div>
+
+        <div data-setting-id="tts-speed" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.maximumTtsSpeed' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.upperLimitForSpeedingUpSpeechThat' | translate }}</div>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <input
+              type="range"
+              min="1"
+              max="1.8"
+              step="0.02"
+              [value]="studio.settings().dubbing.maxTtsSpeed"
+              (change)="studio.onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'studioSettings.maximumTtsSpeed')"
+              class="w-28 accent-emerald-400 cursor-pointer"
+            />
+            <div class="flex items-center gap-1">
+              <input
+                type="number"
+                min="1.00"
+                max="1.80"
+                step="0.02"
+                [value]="studio.settings().dubbing.maxTtsSpeed"
+                (change)="studio.onNumericChange('dubbing', 'maxTtsSpeed', $event, 1.0, 1.8, false, 1, 'studioSettings.maximumTtsSpeed')"
+                (keydown.enter)="studio.onEnterBlur($event)"
+                class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+              />
+              <span class="text-[11px] font-mono-code text-slate-400">x</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.referenceTranscript' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.sendsTheReferenceClipTranscriptToThe' | translate }}</div>
+          </div>
+          <button
+            (click)="studio.updateField('dubbing', 'sendRefTranscriptText', !studio.settings().dubbing.sendRefTranscriptText, 'studioSettings.referenceTranscript')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+            [ngClass]="studio.settings().dubbing.sendRefTranscriptText
+              ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+              : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+          >
+            {{ (studio.settings().dubbing.sendRefTranscriptText ? 'common.on' : 'common.off') | translate }}
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.sendSpeakingstyle' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.sendsToneAndEmotionInstructionsToThe' | translate }}</div>
+          </div>
+          <button
+            (click)="studio.updateField('dubbing', 'sendInstructionsWithRef', !studio.settings().dubbing.sendInstructionsWithRef, 'studioSettings.sendSpeakingstyle')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+            [ngClass]="studio.settings().dubbing.sendInstructionsWithRef
+              ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+              : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+          >
+            {{ (studio.settings().dubbing.sendInstructionsWithRef ? 'common.on' : 'common.off') | translate }}
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+</ng-template>
+
+<ng-template #advanced>
+  <div class="space-y-3">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.adjacentClipFade' | translate }}</div>
+          <div class="text-[11px] text-slate-400">0–300 ms</div>
+        </div>
+        <div class="flex items-center gap-1">
+          <input
+            type="number"
+            min="0"
+            max="300"
+            step="10"
+            [value]="studio.settings().dubbing.adjacentFadeMs"
+            (change)="studio.onNumericChange('dubbing', 'adjacentFadeMs', $event, 0, 300, true, 1, 'studioSettings.adjacentClipFade')"
+            (keydown.enter)="studio.onEnterBlur($event)"
+            class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+          />
+          <span class="text-[11px] font-mono-code text-slate-400">ms</span>
+        </div>
+      </div>
+
+      <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.minimumReferenceAudioLevel' | translate }}</div>
+          <div class="text-[11px] text-slate-400">{{ 'studioSettings.50To15Db' | translate }}</div>
+        </div>
+        <div class="flex items-center gap-1">
+          <input
+            type="number"
+            min="-50"
+            max="-15"
+            step="1"
+            [value]="studio.settings().dubbing.refMinVolumeDb"
+            (change)="studio.onNumericChange('dubbing', 'refMinVolumeDb', $event, -50, -15, true, 1, 'studioSettings.minimumReferenceAudioLevel')"
+            (keydown.enter)="studio.onEnterBlur($event)"
+            class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+          />
+          <span class="text-[11px] font-mono-code text-slate-400">dB</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.16LufsReferenceNormalization' | translate }}</div>
+        <div class="text-[11px] text-slate-400">{{ 'studioSettings.normalizesReferenceClipsToAStandardLoudness' | translate }}</div>
+      </div>
+      <button
+        (click)="studio.updateField('dubbing', 'normalizeRefLufs', !studio.settings().dubbing.normalizeRefLufs, 'studioSettings.16LufsReferenceNormalization')"
+        class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+        [ngClass]="studio.settings().dubbing.normalizeRefLufs
+          ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+          : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+      >
+        {{ (studio.settings().dubbing.normalizeRefLufs ? 'common.on' : 'common.off') | translate }}
+      </button>
+    </div>
+
+    <div data-setting-id="llm-trace" class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.llmTraceLoggingMode' | translate }}</div>
+        <div class="text-[11px] text-slate-400">{{ 'studioSettings.requestAndResponseDetailForDebuggingAnd' | translate }}</div>
+      </div>
+      <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+        @for (opt of [
+          { id: 'full', label: 'studioSettings.options.fullPayload' },
+          { id: 'summary', label: 'studioSettings.options.summary' },
+          { id: 'off', label: 'common.off' }
+        ]; track opt.id) {
+          <button
+            (click)="studio.updateField('dubbing', 'llmTraceMode', $any(opt.id), 'studioSettings.llmTraceLoggingMode')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+            [ngClass]="studio.settings().dubbing.llmTraceMode === opt.id
+              ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+              : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+          >
+            {{ opt.label | translate }}
+          </button>
+        }
+      </div>
+    </div>
+  </div>
+</ng-template>

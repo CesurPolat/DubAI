@@ -1,0 +1,126 @@
+<ng-template #basic>
+  <div class="space-y-4">
+    <section class="space-y-1.5">
+      <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.timingBatching' | translate }}</h3>
+      <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        <!-- charsPerSecTarget -->
+        <div data-setting-id="translation-speed" class="p-3 space-y-2">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.targetSpeakingRate' | translate }}</div>
+            <div class="text-[11px] text-slate-400">{{ 'studioSettings.charactersPerSecond822' | translate }}</div>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <input
+              type="number"
+              min="8"
+              max="22"
+              step="0.5"
+              [value]="studio.settings().translation.charsPerSecTarget"
+              (change)="studio.onNumericChange('translation', 'charsPerSecTarget', $event, 8, 22, false, 1, 'studioSettings.targetSpeakingRate')"
+              (keydown.enter)="studio.onEnterBlur($event)"
+              class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+            />
+            <span class="text-[11px] font-mono-code text-slate-400 shrink-0">{{ 'studioSettings.charsS' | translate }}</span>
+          </div>
+        </div>
+
+        <!-- translateBatchSize -->
+        <div data-setting-id="translation-batch" class="p-3 space-y-2">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.translationBatchSize' | translate }}</div>
+            <div class="text-[11px] text-slate-400">{{ 'studioSettings.linesPerRequest15120' | translate }}</div>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <input
+              type="number"
+              min="15"
+              max="120"
+              step="5"
+              [value]="studio.settings().translation.translateBatchSize"
+              (change)="studio.onNumericChange('translation', 'translateBatchSize', $event, 15, 120, true, 1, 'studioSettings.translationBatchSize')"
+              (keydown.enter)="studio.onEnterBlur($event)"
+              class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+            />
+            <span class="text-[11px] font-mono-code text-slate-400 shrink-0">{{ 'studioSettings.lines' | translate }}</span>
+          </div>
+        </div>
+
+        <!-- analyzeBatchSize -->
+        <div data-setting-id="analysis-batch" class="p-3 space-y-2">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.analysisBatchSize' | translate }}</div>
+            <div class="text-[11px] text-slate-400">{{ 'studioSettings.linesPerRequest1060' | translate }}</div>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <input
+              type="number"
+              min="10"
+              max="60"
+              step="5"
+              [value]="studio.settings().translation.analyzeBatchSize"
+              (change)="studio.onNumericChange('translation', 'analyzeBatchSize', $event, 10, 60, true, 1, 'studioSettings.analysisBatchSize')"
+              (keydown.enter)="studio.onEnterBlur($event)"
+              class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+            />
+            <span class="text-[11px] font-mono-code text-slate-400 shrink-0">{{ 'studioSettings.lines' | translate }}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</ng-template>
+
+<ng-template #advanced>
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+    <div data-setting-id="translation-temperature" class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.translationTemperature' | translate }}</div>
+        <div class="text-[11px] text-slate-400">0.00–1.00</div>
+      </div>
+      <input
+        type="number"
+        min="0"
+        max="1"
+        step="0.05"
+        [value]="studio.settings().translation.translateTemperature"
+        (change)="studio.onNumericChange('translation', 'translateTemperature', $event, 0, 1, false, 1, 'studioSettings.translationTemperature')"
+        (keydown.enter)="studio.onEnterBlur($event)"
+        class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+      />
+    </div>
+
+    <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.analysisTemperature' | translate }}</div>
+        <div class="text-[11px] text-slate-400">0.00–1.00</div>
+      </div>
+      <input
+        type="number"
+        min="0"
+        max="1"
+        step="0.05"
+        [value]="studio.settings().translation.analyzeTemperature"
+        (change)="studio.onNumericChange('translation', 'analyzeTemperature', $event, 0, 1, false, 1, 'studioSettings.analysisTemperature')"
+        (keydown.enter)="studio.onEnterBlur($event)"
+        class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+      />
+    </div>
+
+    <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 space-y-2">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.shorteningTemperature' | translate }}</div>
+        <div class="text-[11px] text-slate-400">0.00–1.00</div>
+      </div>
+      <input
+        type="number"
+        min="0"
+        max="1"
+        step="0.05"
+        [value]="studio.settings().translation.shortenTemperature"
+        (change)="studio.onNumericChange('translation', 'shortenTemperature', $event, 0, 1, false, 1, 'studioSettings.shorteningTemperature')"
+        (keydown.enter)="studio.onEnterBlur($event)"
+        class="w-full font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+      />
+    </div>
+  </div>
+</ng-template>

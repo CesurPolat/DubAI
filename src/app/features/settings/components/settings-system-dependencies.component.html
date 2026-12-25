@@ -1,0 +1,141 @@
+<ng-template #content>
+  <section data-setting-id="system-dependencies" class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="font-display font-semibold text-sm text-white">{{ 'settings.systemDependencies' | translate }}</h2>
+        <p class="text-xs text-slate-400 mt-0.5">{{ 'settings.statusOfLocalAudioAndVideoProcessing' | translate }}</p>
+      </div>
+      <button
+        (click)="refreshSystemStatus(true)"
+        [disabled]="isCheckingSystem() || isInstallingPython()"
+        class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-50 text-xs text-slate-300 transition cursor-pointer"
+      >
+        <ng-icon name="matRefresh" class="text-sm"></ng-icon>
+        <span>{{ (isCheckingSystem() ? 'common.checking' : 'common.refresh') | translate }}</span>
+      </button>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div data-setting-id="ffmpeg" class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-white">{{ 'settings.dependencies.ffmpeg' | translate }}</p>
+          <p class="text-[11px] text-slate-400">{{ 'settings.audioSeparationAndRendering' | translate }}</p>
+        </div>
+        @if (isCheckingSystem() && !config()?.systemStatusChecked) {
+          <span class="text-xs text-slate-400 font-medium">{{ 'common.checking' | translate }}</span>
+        } @else if (config()?.ffmpegInstalled) {
+          <span class="flex items-center gap-1 text-xs text-emerald-400 font-medium">
+            <ng-icon name="matCheckCircle" class="text-base"></ng-icon>
+            {{ 'settings.ready' | translate }}
+          </span>
+        } @else {
+          <span class="flex items-center gap-1 text-xs text-rose-400 font-medium">
+            <ng-icon name="matError" class="text-base"></ng-icon>
+            {{ 'settings.notFound' | translate }}
+          </span>
+        }
+      </div>
+
+      <div class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-white">yt-dlp</p>
+          <p class="text-[11px] text-slate-400">{{ 'settings.webMediaMetadataRetrieval' | translate }}</p>
+        </div>
+        <span class="font-mono-code text-[11px] text-sky-300 bg-sky-500/10 px-2 py-0.5 rounded">
+          {{ 'settings.execfileActive' | translate }}
+        </span>
+      </div>
+
+      <div data-setting-id="uvr-dependency" class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 sm:col-span-2 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-xs font-medium text-white">{{ 'settings.uvrAudioSeparator' | translate }} <span class="text-slate-400">(audio-separator)</span></p>
+          <div class="flex flex-wrap items-center gap-2">
+            @if (isCheckingSystem() && !config()?.systemStatusChecked) {
+              <span class="text-xs text-slate-400 font-medium">{{ 'common.checking' | translate }}</span>
+            } @else if (config()?.uvrInstalled && config()?.uvrCudaReady) {
+              <span class="flex items-center gap-1 text-xs text-emerald-400 font-medium">
+                <ng-icon name="matCheckCircle" class="text-base"></ng-icon>
+                {{ 'settings.cudaReady' | translate }}
+              </span>
+            } @else if (config()?.uvrInstalled) {
+              <span class="flex items-center gap-1 text-xs text-amber-300 font-medium">
+                <ng-icon name="matError" class="text-base"></ng-icon>
+                {{ 'settings.cpuOnlyCudaMissing' | translate }}
+              </span>
+            } @else {
+              <span class="text-xs font-medium text-slate-400">{{ 'settings.notInstalled' | translate }}</span>
+            }
+            <button
+              (click)="installUvr(true)"
+              [disabled]="isInstallingPython()"
+              class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 disabled:opacity-50 text-[11px] font-medium text-emerald-200 transition cursor-pointer"
+              [title]="'settings.installOrUpdatePytorchCudaAudioSeparator' | translate"
+            >
+              {{ (isInstallingUvr() ? 'settings.installing' : (config()?.uvrCudaReady ? 'settings.reinstallCuda' : 'settings.installGpuCuda')) | translate }}
+            </button>
+            @if (!config()?.uvrInstalled) {
+              <button
+                (click)="installUvr(false)"
+                [disabled]="isInstallingPython()"
+                class="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 disabled:opacity-50 text-[11px] font-medium text-cyan-200 transition cursor-pointer"
+              >
+                {{ 'settings.installCpuVersion' | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        @if (uvrInstallStatus()) {
+          <div class="rounded-lg bg-emerald-500/10 border border-emerald-400/25 px-3 py-2 text-[11px] text-emerald-200">
+            {{ uvrInstallStatus() }}
+          </div>
+        }
+        @if (uvrInstallError()) {
+          <div class="rounded-lg bg-rose-500/10 border border-rose-400/25 px-3 py-2 text-[11px] text-rose-200 break-words">
+            {{ uvrInstallError() }}
+          </div>
+        }
+
+        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[11px]">
+          <p class="min-w-0 break-words text-slate-400">{{ 'settings.activeModel' | translate }} <span class="text-slate-200">{{ activeUvrModelLabel() }}</span></p>
+          <button
+            type="button"
+            (click)="openUvrSettings.emit()"
+            class="shrink-0 cursor-pointer text-violet-300 hover:text-violet-200"
+          >
+            {{ 'settings.openUvrSettings' | translate }}
+          </button>
+        </div>
+      </div>
+      @for (dependency of pythonDependencies; track dependency.id) {
+        <div [attr.data-setting-id]="dependency.id" class="rounded-xl bg-black/30 border border-white/[0.06] p-3.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-xs font-medium text-white">{{ dependency.title | translate }}</p>
+            <div class="flex items-center gap-2">
+              @if (isCheckingSystem() && !config()?.systemStatusChecked) {
+                <span class="text-xs font-medium text-slate-400">{{ 'common.checking' | translate }}</span>
+              } @else if (config()?.[dependency.status]) {
+                <span class="rounded bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">{{ 'settings.ready' | translate }}</span>
+              } @else {
+                <span class="rounded bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">{{ 'settings.notFound' | translate }}</span>
+                <button type="button" (click)="installPythonDependency(dependency)"
+                        [disabled]="isInstallingPython() || isCheckingSystem()"
+                        class="rounded-lg border border-sky-400/25 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-45 cursor-pointer">
+                  {{ (installingDependency() === dependency.id ? 'settings.installing' : 'settings.dependencies.install') | translate }}
+                </button>
+              }
+            </div>
+          </div>
+          @if (pythonInstallFeedback(); as result) {
+            @if (result.id === dependency.id) {
+              <div role="status" class="rounded-lg border px-3 py-2 text-[11px]"
+                   [ngClass]="result.ok ? 'bg-emerald-500/10 border-emerald-400/25 text-emerald-200' : 'bg-rose-500/10 border-rose-400/25 text-rose-200'">
+                {{ result.message }}
+              </div>
+            }
+          }
+        </div>
+      }
+    </div>
+  </section>
+</ng-template>

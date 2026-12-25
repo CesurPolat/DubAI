@@ -1,0 +1,238 @@
+<ng-template #basic>
+  <div class="space-y-4">
+    <section class="space-y-1.5">
+      <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.speakerDiarization' | translate }}</h3>
+      <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        <div data-setting-id="cam-mode" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.camMode' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.controlsHowVoiceSimilarityIsUsedFor' | translate }}</div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (opt of [
+              { id: 'full', label: 'studioSettings.options.fullyEnabled' },
+              { id: 'hint-only', label: 'studioSettings.options.hintOnly' },
+              { id: 'off', label: 'common.off' }
+            ]; track opt.id) {
+              <button
+                (click)="studio.updateField('speaker', 'camMode', $any(opt.id), 'studioSettings.camMode')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().speaker.camMode === opt.id
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ opt.label | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.analysisAudioSource' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.chooseTheAudioTrackUsedForSpeaker' | translate }}</div>
+          </div>
+          <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (opt of [
+              { id: 'uvr-vocal', label: 'studioSettings.options.uvrVocals' },
+              { id: 'original', label: 'studioSettings.options.originalAudio' }
+            ]; track opt.id) {
+              <button
+                (click)="studio.updateField('speaker', 'audioSource', $any(opt.id), 'studioSettings.analysisAudioSource')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().speaker.audioSource === opt.id
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ opt.label | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.speakerRationale' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.recordsTheCluesUsedToIdentifyThe' | translate }}</div>
+          </div>
+          <button
+            type="button"
+            [attr.aria-label]="'studioSettings.speakerRationale' | translate"
+            [attr.aria-pressed]="studio.settings().diarization.includeSpeakerReason"
+            [disabled]="studio.isSaving()"
+            (click)="studio.updateField('diarization', 'includeSpeakerReason', !studio.settings().diarization.includeSpeakerReason, 'studioSettings.speakerRationale')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+            [ngClass]="studio.settings().diarization.includeSpeakerReason
+              ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+              : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+          >
+            {{ (studio.settings().diarization.includeSpeakerReason ? 'common.on' : 'common.off') | translate }}
+          </button>
+        </div>
+      </div>
+    </section>
+    <section class="space-y-1.5">
+      <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.memoryOverlap' | translate }}</h3>
+      <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        <div data-setting-id="voiceprint" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.voiceprintScope' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.matchesVoiceprintsWithinTheProjectOrAcross' | translate }}</div>
+          </div>
+          <div role="group" [attr.aria-label]="'studioSettings.voiceprintScope' | translate" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (opt of [
+              { id: 'project', label: 'studioSettings.options.withinProject' },
+              { id: 'series', label: 'studioSettings.options.seriesCastFiltered' },
+              { id: 'off', label: 'common.off' }
+            ]; track opt.id) {
+              <button
+                type="button"
+                [disabled]="studio.isSaving()"
+                [attr.aria-pressed]="studio.settings().speaker.voiceprintScope === opt.id"
+                (click)="studio.updateField('speaker', 'voiceprintScope', $any(opt.id), 'studioSettings.voiceprintScope')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().speaker.voiceprintScope === opt.id
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ opt.label | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div data-setting-id="overlap-separation" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-100">
+              {{ 'studioSettings.overlappingSpeakerSeparation' | translate }}
+              <span class="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-400">{{ 'studioSettings.experimental' | translate }}</span>
+            </div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.separatesTwoOverlappingVoicesWhenClearervoiceStudio' | translate }}</div>
+          </div>
+          <div role="group" [attr.aria-label]="'studioSettings.overlappingSpeakerSeparation' | translate" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (mode of overlapSeparationOptions; track mode.id) {
+              <button
+                type="button"
+                [disabled]="studio.isSaving()"
+                [attr.aria-pressed]="studio.settings().speaker.overlapSeparation === mode.id"
+                (click)="studio.updateField('speaker', 'overlapSeparation', mode.id, 'studioSettings.overlappingSpeakerSeparation')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().speaker.overlapSeparation === mode.id
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ mode.label | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div data-setting-id="overlap-ducking" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.overlapDucking' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.lowersShortOrBackgroundLinesWhenSpeakers' | translate }}</div>
+          </div>
+          <button
+            (click)="studio.updateField('speaker', 'autoDuckOverlap', !studio.settings().speaker.autoDuckOverlap, 'studioSettings.overlapDucking')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+            [ngClass]="studio.settings().speaker.autoDuckOverlap
+              ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+              : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+          >
+            {{ (studio.settings().speaker.autoDuckOverlap ? 'common.on' : 'common.off') | translate }}
+          </button>
+        </div>
+
+        @if (studio.settings().speaker.autoDuckOverlap) {
+          <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <span class="text-[11px] text-slate-300">{{ 'studioSettings.duckingLevel1590' | translate }}</span>
+            <div class="flex items-center gap-2.5">
+              <input
+                type="range"
+                min="15"
+                max="90"
+                step="5"
+                [value]="formatPercent(studio.settings().speaker.overlapDuckLevel)"
+                (change)="studio.onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'studioSettings.duckingLevel1590')"
+                class="w-28 accent-emerald-400 cursor-pointer"
+              />
+              <div class="flex items-center gap-1">
+                <input
+                  type="number"
+                  min="15"
+                  max="90"
+                  step="5"
+                  [value]="formatPercent(studio.settings().speaker.overlapDuckLevel)"
+                  (change)="studio.onNumericChange('speaker', 'overlapDuckLevel', $event, 15, 90, true, 100, 'studioSettings.duckingLevel1590')"
+                  (keydown.enter)="studio.onEnterBlur($event)"
+                  class="w-16 font-mono-code bg-black/45 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+                />
+                <span class="text-[11px] font-mono-code text-slate-400">%</span>
+              </div>
+            </div>
+          </div>
+        }
+
+        <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-100">
+              {{ 'studioSettings.splitDualVoiceCharacterChildAdult' | translate }}
+              <span class="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-400">{{ 'studioSettings.experimental' | translate }}</span>
+            </div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.treatsACharacterSDeepInnerVoice' | translate }}</div>
+          </div>
+          <button
+            type="button"
+            [attr.aria-label]="'studioSettings.splitDualVoiceCharacter' | translate"
+            [attr.aria-pressed]="studio.settings().diarization.autoSplitDualVoice"
+            [disabled]="studio.isSaving()"
+            (click)="studio.updateField('diarization', 'autoSplitDualVoice', !studio.settings().diarization.autoSplitDualVoice, 'studioSettings.splitDualVoiceCharacterChildAdult')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+            [ngClass]="studio.settings().diarization.autoSplitDualVoice
+              ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+              : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+          >
+            {{ (studio.settings().diarization.autoSplitDualVoice ? 'common.on' : 'common.off') | translate }}
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+</ng-template>
+
+<ng-template #advanced>
+  <div class="space-y-3">
+    <div data-setting-id="speaker-threshold" class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.similarityDistanceThreshold' | translate }}</div>
+        <div class="text-[11px] text-slate-400">{{ 'studioSettings.vectorClusteringThreshold025075' | translate }}</div>
+      </div>
+      <input
+        type="number"
+        min="0.25"
+        max="0.75"
+        step="0.02"
+        [value]="studio.settings().speaker.distanceThreshold"
+        (change)="studio.onNumericChange('speaker', 'distanceThreshold', $event, 0.25, 0.75, false, 1, 'studioSettings.similarityDistanceThreshold')"
+        (keydown.enter)="studio.onEnterBlur($event)"
+        class="w-24 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2.5 py-1 text-xs text-white text-right outline-none"
+      />
+    </div>
+
+    <div class="flex items-center justify-between gap-3 rounded-xl bg-black/35 border border-white/[0.08] px-3.5 py-2.5">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.collisionGuardForNamedCharacters' | translate }}</div>
+        <div class="text-[11px] text-slate-400">{{ 'studioSettings.preventsCharactersWithDifferentNamesFromMerging' | translate }}</div>
+      </div>
+      <button
+        (click)="studio.updateField('speaker', 'namedCollisionGuard', !studio.settings().speaker.namedCollisionGuard, 'studioSettings.collisionGuardForNamedCharacters')"
+        class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+        [ngClass]="studio.settings().speaker.namedCollisionGuard
+          ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+          : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+      >
+        {{ (studio.settings().speaker.namedCollisionGuard ? 'common.on' : 'common.off') | translate }}
+      </button>
+    </div>
+  </div>
+</ng-template>

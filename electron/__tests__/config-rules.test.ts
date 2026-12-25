@@ -16,6 +16,11 @@ test('detects the balanced studio preset from the default settings', () => {
 test('applies each studio preset without writing model selections or replacing unrelated settings', (t) => {
   let saved: StudioSettings = {
     ...DEFAULT_STUDIO_SETTINGS,
+    dubbing: {
+      ...DEFAULT_STUDIO_SETTINGS.dubbing,
+      sttEngine: 'openrouter',
+      openrouterSttModel: 'elevenlabs/scribe'
+    },
     translation: { ...DEFAULT_STUDIO_SETTINGS.translation, translateBatchSize: 25 },
     uvr: { ...DEFAULT_STUDIO_SETTINGS.uvr, karaokeModel: 'UVR_MDXNET_KARA_2.onnx' }
   };
@@ -28,9 +33,13 @@ test('applies each studio preset without writing model selections or replacing u
     saved = value;
   });
 
+  const expectedAsrVerification = { fast: 'off', studio: 'smart', balanced: 'smart' } as const;
   for (const id of ['fast', 'studio', 'balanced'] as const) {
     const applied = ConfigService.setStudioSettings(STUDIO_PRESETS[id]);
     assert.equal(detectStudioPreset(applied), id);
+    assert.equal(applied.dubbing.asrVerification, expectedAsrVerification[id]);
+    assert.equal(applied.dubbing.sttEngine, 'openrouter');
+    assert.equal(applied.dubbing.openrouterSttModel, 'elevenlabs/scribe');
     assert.equal(applied.translation.translateBatchSize, 25);
     assert.equal(applied.uvr.karaokeModel, id === 'fast'
       ? 'UVR_MDXNET_KARA_2.onnx'
@@ -50,6 +59,11 @@ test('detects custom settings when a field of any studio preset changes', (t) =>
       rag: { ...settings.rag, episodeTokenBudget: settings.rag.episodeTokenBudget + 1 }
     }), 'custom');
   }
+  const studio = ConfigService.setStudioSettings(STUDIO_PRESETS.studio);
+  assert.equal(detectStudioPreset({
+    ...studio,
+    dubbing: { ...studio.dubbing, asrVerification: 'off' }
+  }), 'custom');
 });
 
 test('migrates saved defaults and preserves edited and custom rules', (t) => {

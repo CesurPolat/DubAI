@@ -1,8 +1,7 @@
-import trCatalog from '../../../core/i18n/tr.json';
 import { I18nService } from '../../../core/services/i18n.service';
 import { TranslatePipe } from '@ngx-translate/core';
 import {
-  Component, DestroyRef, ElementRef, HostListener, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild,
+  Component, DestroyRef, ElementRef, HostListener, Injector, afterNextRender, computed, inject, signal, viewChild,
   type AfterRenderRef, type OnInit
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -15,23 +14,16 @@ import {
   matError,
   matExpandMore,
   matFolderOpen,
-  matRefresh,
-  matSearch,
-  matVisibility,
-  matVisibilityOff
+  matSearch
 } from '@ng-icons/material-icons/baseline';
 import { ElectronBridgeService } from '../../../core/services/electron-bridge.service';
 import {
-  FALLBACK_OPENROUTER_STT_MODELS,
-  STT_ENGINES,
-  STT_MODELS,
   STUDIO_PRESETS,
   STUDIO_PRESET_IDS,
   STUDIO_PRESET_META,
   detectStudioPreset,
   type StudioPresetId
 } from '../../../../../shared/studio-presets';
-import type { TranslationRule } from '../../../../../electron/services/config.service';
 import {
   AiProvider,
   AppConfigSummary,
@@ -39,11 +31,16 @@ import {
   OPENROUTER_MODELS,
   OPENROUTER_TTS_MODELS,
   OpenRouterLlmModelInfo,
-  OpenRouterSttModelInfo,
   OpenRouterTtsModelInfo,
   StudioSettings,
   UVR_MODELS
 } from '../../../core/models/workspace.models';
+import { SettingsApiKeyFieldsComponent } from '../components/settings-api-key-fields.component';
+import { SettingsLlmPickerComponent, formatContextLength } from '../components/settings-llm-picker.component';
+import { SettingsTtsPickerComponent } from '../components/settings-tts-picker.component';
+import { SettingsSttSectionComponent } from '../components/settings-stt-section.component';
+import { SettingsSystemDependenciesComponent } from '../components/settings-system-dependencies.component';
+import { SettingsTranslationRulesComponent } from '../components/settings-translation-rules.component';
 import { StudioSettingsPanelComponent } from '../studio-settings-panel/studio-settings-panel.component';
 import {
   SETTINGS_SEARCH_ENTRIES,
@@ -73,21 +70,6 @@ const UVR_RECOMMENDATION_BADGES: Partial<Record<string, string>> = {
   'UVR_MDXNET_KARA_2.onnx': 'settings.modelLabels.karaoke'
 };
 
-const PYTHON_DEPENDENCIES = [
-  { id: 'faster-whisper', title: 'settings.dependencies.fasterWhisper', status: 'fasterWhisperReady' },
-  { id: 'clearvoice', title: 'settings.dependencies.clearVoice', status: 'clearVoiceReady' }
-] as const;
-type PythonDependency = (typeof PYTHON_DEPENDENCIES)[number];
-type SttField = 'sttEngine' | 'sttModel' | 'openrouterSttModel';
-
-const STT_ENGINE_BADGES = {
-  'faster-whisper': 'settings.stt.localBadge',
-  openrouter: 'settings.stt.openRouterBadge',
-  'openai-whisper': 'settings.stt.openAiBadge'
-};
-const STT_PROVIDER_FILTERS = ['openai', 'elevenlabs', 'mistralai'] as const;
-type SttModelFilter = 'all' | 'free' | typeof STT_PROVIDER_FILTERS[number];
-
 function availableRecommendations(
   candidates: readonly { id: string; label: string }[],
   liveModels: readonly { id: string }[]
@@ -100,7 +82,11 @@ function availableRecommendations(
 @Component({
   selector: 'app-settings-page',
   standalone: true,
-  imports: [TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon, StudioSettingsPanelComponent],
+  imports: [
+    TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon, StudioSettingsPanelComponent,
+    SettingsApiKeyFieldsComponent, SettingsLlmPickerComponent, SettingsSttSectionComponent, SettingsTtsPickerComponent,
+    SettingsSystemDependenciesComponent, SettingsTranslationRulesComponent
+  ],
   providers: [
     provideIcons({
       matArrowBack,
@@ -108,10 +94,7 @@ function availableRecommendations(
       matError,
       matExpandMore,
       matFolderOpen,
-      matRefresh,
-      matSearch,
-      matVisibility,
-      matVisibilityOff
+      matSearch
     })
   ],
   templateUrl: './settings-page.component.html',
@@ -123,6 +106,9 @@ export class SettingsPageComponent implements OnInit {
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly studioPanel = viewChild.required(StudioSettingsPanelComponent);
+  private readonly sttSection = viewChild.required(SettingsSttSectionComponent);
+  private readonly translationRules = viewChild.required(SettingsTranslationRulesComponent);
+  private readonly systemDependencies = viewChild.required(SettingsSystemDependenciesComponent);
   private readonly searchInput = viewChild.required<ElementRef<HTMLInputElement>>('searchInput');
   private pendingSearchJump?: AfterRenderRef;
   private settingHighlight?: Animation;
@@ -142,66 +128,15 @@ export class SettingsPageComponent implements OnInit {
   readonly studioTabLabels = STUDIO_TAB_LABELS;
   readonly studioSettings = signal<StudioSettings | null>(null);
   readonly isApplyingPreset = signal(false);
-  readonly isSavingStt = signal(false);
-  readonly sttEngines = STT_ENGINES;
-  readonly sttModels = STT_MODELS;
-  readonly sttEngineBadges = STT_ENGINE_BADGES;
-  readonly sttSettingsBusy = computed(() => this.isSavingStt() || this.isApplyingPreset() || this.studioPanel().isSaving());
-  readonly openRouterSttModels = signal<readonly OpenRouterSttModelInfo[]>(FALLBACK_OPENROUTER_STT_MODELS);
-  readonly isLoadingSttModels = signal(false);
-  readonly sttPickerOpen = signal(false);
+  readonly studioSettingsBusy = computed(() => this.isApplyingPreset() || this.studioPanel().isSaving());
   readonly apiKeysExpanded = signal(false);
   private apiKeysInitialized = false;
-  readonly sttModelSearch = signal('');
-  readonly sttModelFilter = signal<SttModelFilter>('all');
-  readonly openRouterSttModelInput = signal('');
-  readonly usesFallbackSttCatalog = computed(() => {
-    const models = this.openRouterSttModels();
-    return models.length === FALLBACK_OPENROUTER_STT_MODELS.length
-      && models.every((model, index) => model.id === FALLBACK_OPENROUTER_STT_MODELS[index].id
-        && model.name === FALLBACK_OPENROUTER_STT_MODELS[index].name && !model.isFree && !model.pricingLabel);
-  });
-  readonly recommendedSttModels = computed(() => {
-    const models = this.openRouterSttModels();
-    return FALLBACK_OPENROUTER_STT_MODELS
-      .filter((candidate) => candidate.id !== 'openai/whisper-1')
-      .flatMap((candidate) => {
-        const match = models.find((model) => model.id === candidate.id)
-          ?? models.find((model) => model.id.startsWith(candidate.id + '-'));
-        return match ? [match] : [];
-      });
-  });
-  readonly sttProviderFilters = computed(() => STT_PROVIDER_FILTERS.filter(
-    (provider) => this.openRouterSttModels().some((model) => model.provider === provider)
-  ));
-  readonly freeSttModelCount = computed(() => this.openRouterSttModels().filter((model) => model.isFree).length);
-  readonly displaySttModels = computed(() => {
-    const filter = this.sttModelFilter();
-    const search = this.sttModelSearch().trim().toLowerCase();
-    return this.openRouterSttModels().filter((model) =>
-      (filter === 'all' || (filter === 'free' ? model.isFree : model.provider === filter))
-      && [model.id, model.name, model.provider].some((value) => value.toLowerCase().includes(search))
-    );
-  });
-  readonly activeOpenRouterSttModel = computed(() => {
-    const id = this.studioSettings()?.dubbing.openrouterSttModel;
-    if (!id) return null;
-    return this.openRouterSttModels().find((model) => model.id === id)
-      ?? FALLBACK_OPENROUTER_STT_MODELS.find((model) => model.id === id)
-      ?? { id, name: id, provider: id.includes('/') ? id.split('/')[0] : '', isFree: id.toLowerCase().endsWith(':free') };
-  });
-  private readonly showOpenRouterSttModels = computed(
-    () => this.activeSection() === 'ai' && this.studioSettings()?.dubbing.sttEngine === 'openrouter'
-  );
   readonly presetIds = STUDIO_PRESET_IDS;
   readonly presets = STUDIO_PRESET_META;
   readonly activePreset = computed(() => {
     const settings = this.studioSettings();
     return settings ? detectStudioPreset(settings) : null;
   });
-  readonly isCheckingSystem = signal<boolean>(false);
-  readonly showTokenInput = signal<boolean>(false);
-  readonly showOpenRouterTokenInput = signal<boolean>(false);
   readonly feedback = signal<string>('');
   readonly errorFeedback = signal<string>('');
   readonly openRouterModels = OPENROUTER_MODELS;
@@ -242,25 +177,6 @@ export class SettingsPageComponent implements OnInit {
   readonly ttsPickerOpen = signal<boolean>(false);
   readonly ttsModelFilter = signal<'all' | 'clone' | 'free'>('all');
   readonly ttsModelSearch = signal<string>('');
-  readonly isInstallingUvr = signal<boolean>(false);
-  readonly uvrInstallStatus = signal<string>('');
-  readonly uvrInstallError = signal<string>('');
-  readonly pythonDependencies = PYTHON_DEPENDENCIES;
-  readonly installingDependency = signal<PythonDependency['id'] | null>(null);
-  readonly pythonInstallFeedback = signal<{ id: PythonDependency['id']; ok: boolean; message: string } | null>(null);
-  readonly isInstallingPython = computed(() => this.isInstallingUvr() || this.installingDependency() !== null);
-
-  readonly translationRules = signal<TranslationRule[]>([]);
-  readonly expandedRuleId = signal<string | null>(null);
-  readonly addingRule = signal<boolean>(false);
-  newRuleTitle = '';
-  newRuleDescription = '';
-  newRulePrompt = '';
-
-  readonly enabledRulesCount = computed<number>(
-    () => this.translationRules().filter((r) => r.enabled).length
-  );
-
   readonly filteredLlmModels = computed<OpenRouterLlmModelInfo[]>(() => {
     const live = this.liveLlmModels();
     const base: OpenRouterLlmModelInfo[] =
@@ -284,10 +200,6 @@ export class SettingsPageComponent implements OnInit {
       return true;
     });
   });
-
-  readonly visibleLlmModels = computed<OpenRouterLlmModelInfo[]>(() =>
-    this.filteredLlmModels().slice(0, 40)
-  );
 
   readonly activeLiveLlmModel = computed<OpenRouterLlmModelInfo | null>(() => {
     const activeId = (this.config()?.openRouterModel || this.openRouterModelInput).trim();
@@ -378,18 +290,12 @@ export class SettingsPageComponent implements OnInit {
     return true;
   });
 
-  newToken = '';
-  newOpenRouterToken = '';
   openRouterModelInput = 'openai/gpt-4o-mini';
   openRouterTtsModelInput = 'openai/gpt-4o-mini-tts-2025-12-15';
   openRouterTtsVoiceInput = '';
   openRouterTtsInstructionsInput = '';
 
   constructor() {
-    effect(() => {
-      if (this.showOpenRouterSttModels()) untracked(() => void this.loadOpenRouterSttModels());
-    });
-
     inject(DestroyRef).onDestroy(() => {
       this.pendingSearchJump?.destroy();
       this.settingHighlight?.cancel();
@@ -414,6 +320,11 @@ export class SettingsPageComponent implements OnInit {
     if (!first || (event as KeyboardEvent).isComposing) return;
     event.preventDefault();
     this.jumpToSetting(first);
+  }
+
+  openUvrSettings(): void {
+    this.studioPanel().selectTab('uvr');
+    this.activeSection.set('studio');
   }
 
   openSttSettings(): void {
@@ -446,67 +357,11 @@ export class SettingsPageComponent implements OnInit {
     } }, { injector: this.injector });
   }
 
-  private async loadOpenRouterSttModels(forceRefresh = false): Promise<void> {
-    if (this.isLoadingSttModels()) return;
-    this.isLoadingSttModels.set(true);
-    try {
-      this.openRouterSttModels.set(await this.bridge.getOpenRouterSttModels(forceRefresh));
-      const filter = this.sttModelFilter();
-      if (filter === 'free' ? !this.freeSttModelCount() : filter !== 'all' && !this.sttProviderFilters().includes(filter)) {
-        this.sttModelFilter.set('all');
-      }
-    } finally {
-      this.isLoadingSttModels.set(false);
-    }
-  }
-
-  refreshOpenRouterSttModels(): Promise<void> {
-    return this.loadOpenRouterSttModels(true);
-  }
-
-  toggleSttPicker(): void {
-    const open = !this.sttPickerOpen();
-    this.sttPickerOpen.set(open);
-    if (open) {
-      this.sttModelSearch.set('');
-      this.sttModelFilter.set('all');
-      this.openRouterSttModelInput.set(this.activeOpenRouterSttModel()?.id ?? '');
-    }
-  }
-
-  async saveOpenRouterSttModel(id = this.openRouterSttModelInput()): Promise<void> {
-    const value = id.trim();
-    if (value && await this.saveSttSetting('openrouterSttModel', value)) {
-      this.sttPickerOpen.set(false);
-    }
-  }
-
-  async saveSttSetting<Field extends SttField>(field: Field, value: StudioSettings['dubbing'][Field]): Promise<boolean> {
-    const settings = this.studioSettings();
-    if (!settings || this.sttSettingsBusy()) return false;
-    if (settings.dubbing[field] === value) return true;
-
-    this.isSavingStt.set(true);
-    try {
-      const updated = await this.bridge.setStudioSettings({ dubbing: { [field]: value } });
-      this.studioSettings.set(updated);
-      if (field === 'sttEngine') this.sttPickerOpen.set(false);
-      this.showFeedback(this.i18n.instant('studioSettings.feedback.studioSettingSaved'));
-      return true;
-    } catch (error) {
-      console.error(error);
-      this.showError(this.i18n.instant('studioSettings.feedback.couldNotSaveTheStudioSetting'));
-      return false;
-    } finally {
-      this.isSavingStt.set(false);
-    }
-  }
-
   async ngOnInit(): Promise<void> {
     void this.loadStudioSettings();
     await this.loadConfig();
-    void this.loadTranslationRules();
-    void this.refreshSystemStatus(false);
+    void this.translationRules().loadTranslationRules();
+    void this.systemDependencies().refreshSystemStatus();
     void this.loadLiveLlmModels(false);
     void this.loadLiveTtsModels(false);
   }
@@ -521,7 +376,7 @@ export class SettingsPageComponent implements OnInit {
   }
 
   async applyPreset(id: StudioPresetId, panelSaving: boolean): Promise<void> {
-    if (!this.studioSettings() || this.isApplyingPreset() || this.isSavingStt() || panelSaving) return;
+    if (!this.studioSettings() || this.isApplyingPreset() || this.sttSection().isSavingStt() || panelSaving) return;
 
     this.isApplyingPreset.set(true);
     try {
@@ -536,98 +391,7 @@ export class SettingsPageComponent implements OnInit {
     }
   }
 
-  async refreshSystemStatus(forceRefresh = false): Promise<void> {
-    if (!forceRefresh && this.config()?.systemStatusChecked) return;
-    this.isCheckingSystem.set(true);
-    try {
-      const status = await this.bridge.getSystemStatus(forceRefresh);
-      this.config.update((prev) => (prev ? { ...prev, ...status } : prev));
-    } catch {
-      // Non-blocking
-    } finally {
-      this.isCheckingSystem.set(false);
-    }
-  }
-
-  async loadTranslationRules(): Promise<void> {
-    try {
-      const rules = await this.bridge.getTranslationRules();
-      this.translationRules.set(rules);
-    } catch {
-      // ignore
-    }
-  }
-
-  async toggleTranslationRule(ruleId: string): Promise<void> {
-    const next = this.translationRules().map((r) =>
-      r.id === ruleId ? { ...r, enabled: !r.enabled } : r
-    );
-    const saved = await this.bridge.saveTranslationRules(next);
-    this.translationRules.set(saved);
-    const toggled = saved.find((r) => r.id === ruleId);
-    if (toggled) {
-      const title = this.ruleText(toggled, 'title');
-      this.showFeedback(this.i18n.instant(toggled.enabled ? 'settings.feedback.ruleEnabled' : 'settings.feedback.ruleDisabled', { title }));
-    }
-  }
-
-  toggleRuleEditor(ruleId: string): void {
-    this.expandedRuleId.set(this.expandedRuleId() === ruleId ? null : ruleId);
-  }
-
-  async saveRuleEdit(ruleId: string, promptText: string): Promise<void> {
-    const trimmed = promptText.trim();
-    if (!trimmed) {
-      this.showError(this.i18n.instant('settings.feedback.ruleTextCannotBeEmpty'));
-      return;
-    }
-    const next = this.translationRules().map((r) =>
-      r.id === ruleId ? { ...r, promptText: trimmed } : r
-    );
-    const saved = await this.bridge.saveTranslationRules(next);
-    this.translationRules.set(saved);
-    this.expandedRuleId.set(null);
-    this.showFeedback(this.i18n.instant('settings.feedback.translationRuleUpdated'));
-  }
-
-  async addCustomRule(): Promise<void> {
-    const title = this.newRuleTitle.trim();
-    const promptText = this.newRulePrompt.trim();
-    if (!title || !promptText) {
-      this.showError(this.i18n.instant('settings.feedback.ruleTitleAndInstructionsAreRequired'));
-      return;
-    }
-    const newRule: TranslationRule = {
-      id: `custom-${Date.now()}`,
-      title,
-      description: this.newRuleDescription.trim(),
-      promptText,
-      enabled: true,
-      builtIn: false
-    };
-    const saved = await this.bridge.saveTranslationRules([...this.translationRules(), newRule]);
-    this.translationRules.set(saved);
-    this.newRuleTitle = '';
-    this.newRuleDescription = '';
-    this.newRulePrompt = '';
-    this.addingRule.set(false);
-    this.showFeedback(this.i18n.instant('settings.feedback.addedRule', { title }));
-  }
-
-  async deleteCustomRule(ruleId: string): Promise<void> {
-    const next = this.translationRules().filter((r) => r.id !== ruleId);
-    const saved = await this.bridge.saveTranslationRules(next);
-    this.translationRules.set(saved);
-    if (this.expandedRuleId() === ruleId) this.expandedRuleId.set(null);
-    this.showFeedback(this.i18n.instant('settings.feedback.customRuleDeleted'));
-  }
-
-  async resetRulesToDefault(): Promise<void> {
-    const defaults = await this.bridge.resetTranslationRules();
-    this.translationRules.set(defaults);
-    this.expandedRuleId.set(null);
-    this.showFeedback(this.i18n.instant('settings.feedback.translationRulesResetToDefaults'));
-  }
+  readonly reloadConfig = () => this.loadConfig();
 
   async loadConfig(): Promise<void> {
     this.isLoading.set(true);
@@ -687,12 +451,7 @@ export class SettingsPageComponent implements OnInit {
     if (next) this.activeLlmPickerTarget.set(null);
   }
 
-  formatContextLength(ctx: number): string {
-    if (!ctx || ctx <= 0) return '';
-    if (ctx >= 1_000_000) return `${(ctx / 1_000_000).toFixed(ctx % 1_000_000 === 0 ? 0 : 1)}M`;
-    if (ctx >= 1_000) return `${Math.round(ctx / 1_000)}K`;
-    return String(ctx);
-  }
+  readonly formatContextLength = formatContextLength;
 
   async loadLiveTtsModels(forceRefresh = false): Promise<void> {
     this.isLoadingVoices.set(true);
@@ -732,32 +491,6 @@ export class SettingsPageComponent implements OnInit {
         ? this.i18n.instant('settings.feedback.openrouterSelectedAsTheDubbingTtsProvider')
         : this.i18n.instant('settings.feedback.openaiSelectedAsTheDubbingTtsProvider')
     );
-  }
-
-  async saveToken(): Promise<void> {
-    const trimmed = this.newToken.trim();
-    if (!trimmed) return;
-    if (!/^[\x21-\x7E]+$/.test(trimmed)) {
-      this.showError(this.i18n.instant('settings.feedback.theOpenaiApiKeyContainsInvalidCharacters'));
-      return;
-    }
-    await this.bridge.setGptToken(trimmed);
-    this.newToken = '';
-    await this.loadConfig();
-    this.showFeedback(this.i18n.instant('settings.feedback.openaiApiKeySaved'));
-  }
-
-  async saveOpenRouterToken(): Promise<void> {
-    const trimmed = this.newOpenRouterToken.trim();
-    if (!trimmed) return;
-    if (!/^[\x21-\x7E]+$/.test(trimmed)) {
-      this.showError(this.i18n.instant('settings.feedback.theOpenrouterApiKeyContainsInvalidCharacters'));
-      return;
-    }
-    await this.bridge.setOpenRouterToken(trimmed);
-    this.newOpenRouterToken = '';
-    await this.loadConfig();
-    this.showFeedback(this.i18n.instant('settings.feedback.openrouterApiKeySaved'));
   }
 
   async saveOpenRouterModel(
@@ -860,82 +593,7 @@ export class SettingsPageComponent implements OnInit {
     );
   }
 
-  async installUvr(gpu = false): Promise<void> {
-    if (this.isInstallingPython()) return;
-    this.isInstallingUvr.set(true);
-    this.uvrInstallError.set('');
-    this.uvrInstallStatus.set(
-      gpu
-        ? this.i18n.instant('settings.feedback.downloadingPytorchCuda25GbAnd')
-        : this.i18n.instant('settings.feedback.installingUvrCpuPackages')
-    );
-    try {
-      const res = await this.bridge.installUvrCli(gpu);
-      await this.loadConfig();
-      await this.refreshSystemStatus(true);
-      if (res.ok) {
-        const message = this.i18n.instant(gpu ? 'settings.feedback.uvrGpuInstalled' : 'settings.feedback.uvrCpuInstalled');
-        this.uvrInstallStatus.set(message);
-        this.showFeedback(message);
-      } else {
-        this.uvrInstallStatus.set('');
-        console.error(res.message);
-        const message = this.i18n.instant('settings.feedback.uvrInstallationFailed');
-        this.uvrInstallError.set(message);
-        this.showError(message);
-      }
-    } catch (err) {
-      console.error(err);
-      const msg = this.i18n.instant('settings.feedback.uvrInstallationFailed');
-      this.uvrInstallStatus.set('');
-      this.uvrInstallError.set(msg);
-      this.showError(msg);
-    } finally {
-      this.isInstallingUvr.set(false);
-    }
-  }
-
-  async installPythonDependency(dependency: PythonDependency): Promise<void> {
-    if (this.isInstallingPython() || this.isCheckingSystem()) return;
-
-    this.installingDependency.set(dependency.id);
-    this.pythonInstallFeedback.set(null);
-    let ok = false;
-    try {
-      const result = await (dependency.id === 'faster-whisper'
-        ? this.bridge.installFasterWhisper()
-        : this.bridge.installClearVoice());
-      if (!result.ok) console.error(result.message);
-      ok = result.ok;
-      await this.refreshSystemStatus(true);
-    } catch (error) {
-      console.error(error);
-    } finally {
-      this.installingDependency.set(null);
-    }
-
-    const name = this.i18n.instant(dependency.title);
-    const message = this.i18n.instant(ok ? 'settings.dependencies.installed' : 'settings.dependencies.installFailed', { name });
-    this.pythonInstallFeedback.set({ id: dependency.id, ok, message });
-  }
-
-  onStudioSettingsFeedback(msg: string): void {
-    this.showFeedback(msg);
-  }
-
-  onStudioSettingsError(msg: string): void {
-    this.showError(msg);
-  }
-
-  ruleText(rule: TranslationRule, field: 'title' | 'description'): string {
-    const builtInRules: Partial<Record<string, { title: string; description: string }>> = trCatalog.settings.builtInRules;
-    const defaults = builtInRules[rule.id];
-    return rule.builtIn && defaults && rule[field] === defaults[field]
-      ? this.i18n.instant('settings.builtInRules.' + rule.id + '.' + field)
-      : rule[field];
-  }
-
-  private showFeedback(msg: string): void {
+  protected showFeedback(msg: string): void {
     this.errorFeedback.set('');
     this.feedback.set(msg);
     setTimeout(() => {
@@ -945,7 +603,7 @@ export class SettingsPageComponent implements OnInit {
     }, 3500);
   }
 
-  private showError(msg: string): void {
+  protected showError(msg: string): void {
     this.feedback.set('');
     this.errorFeedback.set(msg);
     setTimeout(() => {

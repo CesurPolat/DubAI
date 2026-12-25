@@ -1,0 +1,219 @@
+<ng-template #basic>
+  <div class="space-y-4">
+    <section class="space-y-1.5">
+      <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.vocalSeparation' | translate }}</h3>
+      <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        @if (studio.uvrModels().length) {
+          <div data-setting-id="uvr-model" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.mainUvrModel' | translate }}</div>
+              <div class="mt-0.5 text-[11px] text-slate-400">{{ 'studioSettings.chooseTheModelUsedForTheFirst' | translate }}</div>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              @for (m of studio.uvrModels(); track m.id) {
+                <button
+                  type="button"
+                  (click)="studio.uvrModelChange.emit(m.id)"
+                  [attr.aria-pressed]="studio.uvrModel() === m.id"
+                  class="px-2.5 py-1 rounded-lg text-[11px] border transition cursor-pointer"
+                  [ngClass]="studio.uvrModel() === m.id
+                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 font-medium'
+                    : 'bg-black/25 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                >
+                  {{ m.label }}
+                  @if (m.badge) {
+                    <span class="ml-1 whitespace-nowrap rounded bg-white/[0.06] px-1 text-[10px] text-slate-300">{{ m.badge }}</span>
+                  }
+                </button>
+              }
+            </div>
+          </div>
+        }
+
+        <div data-setting-id="uvr-scope" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.uvrSeparationScope' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.selectiveModeSeparatesOnlySpeechIntervalsTo' | translate }}</div>
+          </div>
+          <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (opt of [
+              { id: 'selective', label: 'studioSettings.options.selectivePreservesOpEd' },
+              { id: 'full', label: 'studioSettings.options.fullVideo' }
+            ]; track opt.id) {
+              <button
+                [attr.aria-pressed]="studio.settings().uvr.mode === opt.id"
+                (click)="studio.updateField('uvr', 'mode', $any(opt.id), 'studioSettings.uvrSeparationScope')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().uvr.mode === opt.id
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ opt.label | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div>
+          <div data-setting-id="karaoke" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.secondPassKaraoke' | translate }}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.movesResidualBackgroundSoundsFromTheVocal' | translate }}</div>
+            </div>
+            <button
+              type="button"
+              [attr.aria-label]="'studioSettings.secondPassBackgroundVocalRecovery' | translate"
+              [attr.aria-pressed]="studio.settings().uvr.karaokePass === 'on'"
+              [disabled]="studio.isSaving()"
+              (click)="studio.updateField('uvr', 'karaokePass', studio.settings().uvr.karaokePass === 'on' ? 'off' : 'on', 'studioSettings.secondPassBackgroundVocalRecovery')"
+              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+              [ngClass]="studio.settings().uvr.karaokePass === 'on'
+                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+            >
+              {{ (studio.settings().uvr.karaokePass === 'on' ? 'common.on' : 'common.off') | translate }}
+            </button>
+          </div>
+
+          <div
+            class="grid motion-safe:transition-[grid-template-rows] motion-safe:duration-200"
+            [class.grid-rows-[0fr]]="studio.settings().uvr.karaokePass === 'off'"
+            [class.grid-rows-[1fr]]="studio.settings().uvr.karaokePass === 'on'"
+            [attr.inert]="studio.settings().uvr.karaokePass === 'off' ? '' : null"
+          >
+            <div class="min-h-0 overflow-hidden">
+              <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-3.5 py-2.5">
+                <div>
+                  <div class="text-[11px] font-medium text-slate-200">{{ 'studioSettings.karaokeModel' | translate }}</div>
+                  <div class="text-[11px] text-slate-400">{{ 'studioSettings.chooseMelBandRoformerForQualityOr' | translate }}</div>
+                </div>
+                <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+                  @for (opt of [
+                    { id: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt', label: 'studioSettings.options.melBandRoFormer' },
+                    { id: 'UVR_MDXNET_KARA_2.onnx', label: 'studioSettings.options.mdxNetKaraoke' }
+                  ]; track opt.id) {
+                    <button
+                      type="button"
+                      [disabled]="studio.settings().uvr.karaokePass !== 'on' || studio.isSaving()"
+                      (click)="studio.updateField('uvr', 'karaokeModel', $any(opt.id), 'studioSettings.karaokeModel')"
+                      class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                      [ngClass]="studio.settings().uvr.karaokeModel === opt.id
+                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                    >
+                      {{ opt.label | translate }}
+                    </button>
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="space-y-1.5">
+      <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.srtAlignment' | translate }}</h3>
+      <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        <div data-setting-id="vocal-snap" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.automaticVocalSrtAlignment' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.adjustsSubtitleTimingsToMatchTheSeparated' | translate }}</div>
+          </div>
+          <button
+            (click)="studio.updateField('uvr', 'autoVocalSnap', !studio.settings().uvr.autoVocalSnap, 'studioSettings.automaticVocalSrtAlignment')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+            [ngClass]="studio.settings().uvr.autoVocalSnap
+              ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+              : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+          >
+            {{ (studio.settings().uvr.autoVocalSnap ? 'common.on' : 'common.off') | translate }}
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+</ng-template>
+
+<ng-template #advanced>
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.leadPadding' | translate }}</div>
+        <div class="text-[11px] text-slate-400">0–300 ms</div>
+      </div>
+      <div class="flex items-center gap-1">
+        <input
+          type="number"
+          min="0"
+          max="300"
+          step="10"
+          [value]="studio.settings().uvr.snapLeadPaddingMs"
+          (change)="studio.onNumericChange('uvr', 'snapLeadPaddingMs', $event, 0, 300, true, 1, 'studioSettings.leadPadding')"
+          (keydown.enter)="studio.onEnterBlur($event)"
+          class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+        />
+        <span class="text-[11px] font-mono-code text-slate-400">ms</span>
+      </div>
+    </div>
+
+    <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.tailPadding' | translate }}</div>
+        <div class="text-[11px] text-slate-400">0–400 ms</div>
+      </div>
+      <div class="flex items-center gap-1">
+        <input
+          type="number"
+          min="0"
+          max="400"
+          step="10"
+          [value]="studio.settings().uvr.snapTailPaddingMs"
+          (change)="studio.onNumericChange('uvr', 'snapTailPaddingMs', $event, 0, 400, true, 1, 'studioSettings.tailPadding')"
+          (keydown.enter)="studio.onEnterBlur($event)"
+          class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+        />
+        <span class="text-[11px] font-mono-code text-slate-400">ms</span>
+      </div>
+    </div>
+
+    <div data-setting-id="snap-duration" class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.minimumSafeDuration' | translate }}</div>
+        <div class="text-[11px] text-slate-400">{{ 'studioSettings.020150S' | translate }}</div>
+      </div>
+      <div class="flex items-center gap-1">
+        <input
+          type="number"
+          min="0.20"
+          max="1.50"
+          step="0.05"
+          [value]="studio.settings().uvr.snapMinSafeDurationSec"
+          (change)="studio.onNumericChange('uvr', 'snapMinSafeDurationSec', $event, 0.2, 1.5, false, 1, 'studioSettings.minimumSafeDuration')"
+          (keydown.enter)="studio.onEnterBlur($event)"
+          class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+        />
+        <span class="text-[11px] font-mono-code text-slate-400">{{ 'studioSettings.s' | translate }}</span>
+      </div>
+    </div>
+
+    <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.minimumCharacterRate' | translate }}</div>
+        <div class="text-[11px] text-slate-400">{{ 'studioSettings.1040CharsS' | translate }}</div>
+      </div>
+      <div class="flex items-center gap-1">
+        <input
+          type="number"
+          min="10"
+          max="40"
+          step="1"
+          [value]="studio.settings().uvr.snapMinCharsPerSec"
+          (change)="studio.onNumericChange('uvr', 'snapMinCharsPerSec', $event, 10, 40, true, 1, 'studioSettings.minimumCharacterRate')"
+          (keydown.enter)="studio.onEnterBlur($event)"
+          class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+        />
+        <span class="text-[11px] font-mono-code text-slate-400">{{ 'studioSettings.charsS' | translate }}</span>
+      </div>
+    </div>
+  </div>
+</ng-template>

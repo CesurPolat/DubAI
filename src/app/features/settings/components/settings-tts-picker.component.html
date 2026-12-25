@@ -1,0 +1,86 @@
+<div class="flex flex-wrap items-center gap-1.5">
+  <input
+    type="text"
+    [ngModel]="ttsModelSearch()"
+    (ngModelChange)="ttsModelSearch.set($event)"
+    [placeholder]="'settings.searchTtsModelsEGFishDrama' | translate"
+    class="flex-1 min-w-[180px] bg-black/40 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
+  />
+  <div class="flex items-center gap-1">
+    <button
+      (click)="ttsModelFilter.set('all')"
+      class="px-2 py-1 rounded-md text-[10px] border transition cursor-pointer"
+      [ngClass]="ttsModelFilter() === 'all'
+        ? 'bg-white/[0.12] border-white/25 text-white font-medium'
+        : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+    >
+      {{ 'common.all' | translate }}
+    </button>
+    <button
+      (click)="ttsModelFilter.set('clone')"
+      class="px-2 py-1 rounded-md text-[10px] border transition cursor-pointer"
+      [ngClass]="ttsModelFilter() === 'clone'
+        ? 'bg-violet-500/25 border-violet-400/50 text-violet-200 font-medium'
+        : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+    >
+      {{ 'settings.referenceAudio2' | translate: { count: cloneModelCount() } }}
+    </button>
+    <button
+      (click)="ttsModelFilter.set('free')"
+      class="px-2 py-1 rounded-md text-[10px] border transition cursor-pointer"
+      [ngClass]="ttsModelFilter() === 'free'
+        ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200 font-medium'
+        : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+    >
+      {{ 'settings.free2' | translate: { count: freeModelCount() } }}
+    </button>
+  </div>
+</div>
+
+<div class="max-h-56 overflow-y-auto divide-y divide-white/[0.05] rounded-lg border border-white/[0.06] bg-black/25">
+  @for (m of displayTtsModels(); track m.id) {
+    <button
+      (click)="selectModel.emit(m.id)"
+      class="w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition cursor-pointer"
+      [ngClass]="activeModelId() === m.id
+        ? 'bg-emerald-500/15 text-emerald-100'
+        : 'hover:bg-white/[0.05] text-slate-300'"
+    >
+      <div class="min-w-0 flex-1">
+        <div class="text-[11px] font-medium truncate">{{ m.name }}</div>
+        <div class="text-[10px] font-mono-code text-slate-500 truncate">{{ m.id }}</div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        @if (m.supportsAudioReference) {
+          <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-400/30 text-[9px] font-semibold">
+            {{ 'settings.referenceAudio' | translate: { multiplier: m.maxAudioReferences > 1 ? ' ×' + m.maxAudioReferences : '' } }}
+          </span>
+        }
+        @if (m.isFree) {
+          <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[9px] font-semibold">
+            {{ 'common.free' | translate }}
+          </span>
+        }
+      </div>
+    </button>
+  } @empty {
+    <div class="px-3 py-4 text-center text-[11px] text-slate-500">{{ 'settings.noMatchingTtsModelFound' | translate }}</div>
+  }
+</div>
+
+<div class="flex items-center gap-2 pt-1 border-t border-white/[0.06]">
+  <input
+    type="text"
+    [(ngModel)]="openRouterTtsModelInput"
+    (keydown.enter)="selectModel.emit(openRouterTtsModelInput())"
+    [placeholder]="'settings.enterACustomTtsModelIdE' | translate"
+    class="flex-1 font-mono-code bg-black/40 border border-white/[0.1] focus:border-emerald-400/60 rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-slate-500 outline-none"
+  />
+  <button
+    (click)="selectModel.emit(openRouterTtsModelInput())"
+    [disabled]="!openRouterTtsModelInput().trim()"
+    class="px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/40 disabled:opacity-45 text-emerald-100 text-[11px] font-medium transition cursor-pointer"
+  >
+    {{ 'settings.apply' | translate }}
+  </button>
+</div>

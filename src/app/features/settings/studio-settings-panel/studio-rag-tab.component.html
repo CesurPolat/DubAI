@@ -1,0 +1,131 @@
+<ng-template #basic>
+  <div class="space-y-4">
+    <section class="space-y-1.5">
+      <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.translationContext' | translate }}</h3>
+      <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        <!-- contextMode -->
+        <div data-setting-id="rag-mode" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.contextMode' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.howSeriesMemoryWikiLightNovelRag' | translate }}</div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (opt of [
+              { id: 'auto', label: 'studioSettings.options.automaticWikiRag' },
+              { id: 'classic', label: 'studioSettings.options.classicWindow' },
+              { id: 'off', label: 'common.off' }
+            ]; track opt.id) {
+              <button
+                (click)="studio.updateField('rag', 'contextMode', $any(opt.id), 'studioSettings.contextMode')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().rag.contextMode === opt.id
+                  ? 'bg-violet-500/20 text-violet-200 border border-violet-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ opt.label | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <!-- episodeTokenBudget -->
+        <div data-setting-id="rag-budget" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.episodeContextBudgetTokens' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.maximumLnWikiContextTokensAddedPer' | translate }}</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <div class="flex items-center gap-1">
+              @for (preset of [
+                { val: 10000, label: '10K' },
+                { val: 19000, label: '19K' },
+                { val: 30000, label: '30K' }
+              ]; track preset.val) {
+                <button
+                  (click)="studio.updateField('rag', 'episodeTokenBudget', preset.val, 'studioSettings.episodeContextBudgetTokens')"
+                  class="px-2 py-1 rounded-md font-mono-code text-[11px] border transition cursor-pointer"
+                  [ngClass]="studio.settings().rag.episodeTokenBudget === preset.val
+                    ? 'bg-violet-500/20 border-violet-400/40 text-violet-200 font-medium'
+                    : 'bg-black/30 border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                >
+                  {{ preset.label }}
+                </button>
+              }
+            </div>
+            <input
+              type="number"
+              min="4000"
+              max="40000"
+              step="1000"
+              [value]="studio.settings().rag.episodeTokenBudget"
+              (change)="studio.onNumericChange('rag', 'episodeTokenBudget', $event, 4000, 40000, true, 1, 'studioSettings.episodeContextBudgetTokens')"
+              (keydown.enter)="studio.onEnterBlur($event)"
+              class="w-24 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2.5 py-1 text-xs text-white text-right outline-none"
+            />
+          </div>
+        </div>
+
+        <!-- enablePromptCache -->
+        <div data-setting-id="rag-cache" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.promptCache' | translate }} (cache_control)</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.reducesInputCostsByCachingSystemInstructions' | translate }}</div>
+          </div>
+          <button
+            (click)="studio.updateField('rag', 'enablePromptCache', !studio.settings().rag.enablePromptCache, 'studioSettings.promptCache')"
+            class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
+            [ngClass]="studio.settings().rag.enablePromptCache
+              ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+              : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
+          >
+            {{ (studio.settings().rag.enablePromptCache ? 'common.on' : 'common.off') | translate }}
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+</ng-template>
+
+<ng-template #advanced>
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div data-setting-id="rag-cluster-gap" class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.maximumClusterChunkGap' | translate }}</div>
+        <div class="text-[11px] text-slate-400">{{ 'studioSettings.340Chunks' | translate }}</div>
+      </div>
+      <div class="flex items-center gap-1">
+        <input
+          type="number"
+          min="3"
+          max="40"
+          step="1"
+          [value]="studio.settings().rag.clusterMaxGapChunks"
+          (change)="studio.onNumericChange('rag', 'clusterMaxGapChunks', $event, 3, 40, true, 1, 'studioSettings.maximumClusterChunkGap')"
+          (keydown.enter)="studio.onEnterBlur($event)"
+          class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+        />
+        <span class="text-[11px] font-mono-code text-slate-400">{{ 'studioSettings.chunks' | translate }}</span>
+      </div>
+    </div>
+
+    <div class="rounded-xl bg-black/35 border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.minimumClusterProbeVotes' | translate }}</div>
+        <div class="text-[11px] text-slate-400">{{ 'studioSettings.15Votes' | translate }}</div>
+      </div>
+      <div class="flex items-center gap-1">
+        <input
+          type="number"
+          min="1"
+          max="5"
+          step="1"
+          [value]="studio.settings().rag.clusterMinProbeVotes"
+          (change)="studio.onNumericChange('rag', 'clusterMinProbeVotes', $event, 1, 5, true, 1, 'studioSettings.minimumClusterProbeVotes')"
+          (keydown.enter)="studio.onEnterBlur($event)"
+          class="w-20 font-mono-code bg-black/45 border border-white/[0.1] focus:border-violet-400/60 rounded-lg px-2 py-1 text-xs text-white text-right outline-none"
+        />
+        <span class="text-[11px] font-mono-code text-slate-400">{{ 'studioSettings.votes' | translate }}</span>
+      </div>
+    </div>
+  </div>
+</ng-template>
