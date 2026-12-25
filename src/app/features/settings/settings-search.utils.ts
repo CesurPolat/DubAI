@@ -73,6 +73,9 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'voiceprint', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.voiceprintScope', keywords: 'ses izi ses kimliği voice identity project series' },
   { id: 'overlap-separation', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.overlappingSpeakerSeparation', keywords: 'CAM++ MossFormer2 ClearerVoice clearvoice üst üste' },
   { id: 'overlap-ducking', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.overlapDucking', keywords: 'level attenuation çakışma bastırma seviye' },
+  { id: 'emotion-analysis-mode', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.audioEmotionAnalysis', descriptionKey: 'studioSettings.extractsAcousticProsodyAndOptionalEmotion', keywords: 'prosody emotion duygu prozodi akıllı off smart all' },
+  { id: 'emotion-engine', section: 'studio', tab: 'speaker', fallbackId: 'emotion-analysis-mode', titleKey: 'studioSettings.emotionEngine', descriptionKey: 'studioSettings.chooseMultimodalAudioLlmOrLocalSer', keywords: 'openrouter audio local ser emotion2vec funasr' },
+  { id: 'emotion-openrouter-model', section: 'studio', tab: 'speaker', fallbackId: 'emotion-analysis-mode', titleKey: 'studioSettings.openrouterEmotionModel', descriptionKey: 'studioSettings.multimodalModelWithInputAudioSupport', keywords: 'gemini flash input_audio multimodal model' },
   { id: 'speaker-threshold', section: 'studio', tab: 'speaker', advanced: true, titleKey: 'studioSettings.similarityDistanceThreshold', keywords: 'CAM++ distance ses benzerliği eşik' },
   { id: 'translation-speed', section: 'studio', tab: 'translation', titleKey: 'studioSettings.targetSpeakingRate', keywords: 'speed characters per second CPS hız süre karakter saniye' },
   { id: 'translation-batch', section: 'studio', tab: 'translation', titleKey: 'studioSettings.translationBatchSize', keywords: 'batch batching toplu çeviri' },
@@ -90,7 +93,8 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'ffmpeg', section: 'system', titleKey: 'settings.dependencies.ffmpeg', descriptionKey: 'settings.audioSeparationAndRendering', keywords: 'render codec video ses' },
   { id: 'uvr-dependency', section: 'system', titleKey: 'settings.uvrAudioSeparator', keywords: 'audio-separator python pip CUDA kurulum install' },
   { id: 'faster-whisper', section: 'system', titleKey: 'settings.dependencies.fasterWhisper', keywords: 'faster_whisper python pip transcription install kurulum' },
-  { id: 'clearvoice', section: 'system', titleKey: 'settings.dependencies.clearVoice', keywords: 'clearervoice MossFormer2 overlap separation python pip install kurulum' }
+  { id: 'clearvoice', section: 'system', titleKey: 'settings.dependencies.clearVoice', keywords: 'clearervoice MossFormer2 overlap separation python pip install kurulum' },
+  { id: 'local-ser', section: 'system', titleKey: 'settings.dependencies.localSer', keywords: 'funasr modelscope emotion2vec ser emotion duygu python pip install kurulum' }
 ];
 
 function catalogText(catalog: Record<string, unknown>, key: string): string {

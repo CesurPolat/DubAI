@@ -9,7 +9,8 @@ import type { AppConfigSummary } from '../../../core/models/workspace.models';
 
 const PYTHON_DEPENDENCIES = [
   { id: 'faster-whisper', title: 'settings.dependencies.fasterWhisper', status: 'fasterWhisperReady' },
-  { id: 'clearvoice', title: 'settings.dependencies.clearVoice', status: 'clearVoiceReady' }
+  { id: 'clearvoice', title: 'settings.dependencies.clearVoice', status: 'clearVoiceReady' },
+  { id: 'local-ser', title: 'settings.dependencies.localSer', status: 'serReady' }
 ] as const;
 type PythonDependency = (typeof PYTHON_DEPENDENCIES)[number];
 
@@ -98,9 +99,13 @@ export class SettingsSystemDependenciesComponent {
     this.pythonInstallFeedback.set(null);
     let ok = false;
     try {
-      const result = await (dependency.id === 'faster-whisper'
-        ? this.bridge.installFasterWhisper()
-        : this.bridge.installClearVoice());
+      const result = await (
+        dependency.id === 'faster-whisper'
+          ? this.bridge.installFasterWhisper()
+          : dependency.id === 'clearvoice'
+            ? this.bridge.installClearVoice()
+            : this.bridge.installLocalSer()
+      );
       if (!result.ok) console.error(result.message);
       ok = result.ok;
       await this.refreshSystemStatus(true);

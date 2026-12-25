@@ -12,6 +12,8 @@ export interface TranslationInputItem {
   spokenDurationSec?: number;
   speaker?: string;
   speakingStyle?: string;
+  prosodyHint?: string;
+  audioEmotion?: string;
   continuesNext?: boolean;
 }
 
@@ -76,6 +78,8 @@ export interface CharacterAnalysisItem {
   audioGenderHint?: 'female' | 'male' | 'uncertain';
   clusterId?: string;
   matchedSpeaker?: string;
+  prosodyHint?: string;
+  audioEmotion?: string;
 }
 
 export interface CharacterProfile {
@@ -90,6 +94,8 @@ export interface AnalyzedLineResult {
   voice: string;
   speakingStyle: string;
   speakerReason?: string;
+  prosodyHint?: string;
+  audioEmotion?: string;
   volume?: number;
   forceInstructions?: boolean;
 }

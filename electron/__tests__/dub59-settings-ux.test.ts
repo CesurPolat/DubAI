@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import { FALLBACK_OPENROUTER_STT_MODELS } from '../../shared/studio-presets';
 import { SetupService } from '../services/setup.service';
@@ -80,6 +82,32 @@ test('every indexed setting has a unique ID, two titles and a valid section or S
   assert.deepEqual([...sections].sort(), expectedSections);
   assert.deepEqual([...tabs].sort(), expectedTabs);
   assert.deepEqual([...advancedTabs].sort(), expectedTabs);
+
+  const settingsRoot = path.resolve(process.cwd(), 'src/app/features/settings');
+  const htmlFiles: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.html')) htmlFiles.push(full);
+    }
+  };
+  walk(settingsRoot);
+  const combinedHtml = htmlFiles.map((file) => fs.readFileSync(file, 'utf8')).join('\n');
+  const depsTs = fs.readFileSync(
+    path.join(settingsRoot, 'components/settings-system-dependencies.component.ts'),
+    'utf8'
+  );
+  const dynamicDepIds = new Set([...depsTs.matchAll(/id:\s*'([a-z0-9-]+)'/g)].map((m) => m[1]));
+
+  for (const entry of SETTINGS_SEARCH_ENTRIES) {
+    const hasStaticAnchor = combinedHtml.includes(`data-setting-id="${entry.id}"`);
+    const hasDynamicDepAnchor = entry.section === 'system' && dynamicDepIds.has(entry.id);
+    assert.ok(
+      hasStaticAnchor || hasDynamicDepAnchor,
+      `Missing data-setting-id anchor for setting "${entry.id}"`
+    );
+  }
 });
 
 test('OpenRouter STT catalogs enrich models and retain offline and cached choices', async (t) => {

@@ -197,6 +197,77 @@
         </div>
       </div>
     </section>
+
+    <section class="space-y-1.5">
+      <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.audioEmotionProsody' | translate }}</h3>
+      <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        <div data-setting-id="emotion-analysis-mode" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.audioEmotionAnalysis' | translate }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.extractsAcousticProsodyAndOptionalEmotion' | translate }}</div>
+          </div>
+          <div role="group" [attr.aria-label]="'studioSettings.audioEmotionAnalysis' | translate" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (opt of emotionAnalysisOptions; track opt.id) {
+              <button
+                type="button"
+                [disabled]="studio.isSaving()"
+                [attr.aria-pressed]="studio.settings().diarization.emotionAnalysisMode === opt.id"
+                (click)="studio.updateField('diarization', 'emotionAnalysisMode', opt.id, 'studioSettings.audioEmotionAnalysis')"
+                class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().diarization.emotionAnalysisMode === opt.id
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ opt.label | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
+        @if (studio.settings().diarization.emotionAnalysisMode !== 'off') {
+          <div data-setting-id="emotion-engine" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+            <div>
+              <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.emotionEngine' | translate }}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.chooseMultimodalAudioLlmOrLocalSer' | translate }}</div>
+            </div>
+            <div role="group" [attr.aria-label]="'studioSettings.emotionEngine' | translate" class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              @for (opt of emotionEngineOptions; track opt.id) {
+                <button
+                  type="button"
+                  [disabled]="studio.isSaving()"
+                  [attr.aria-pressed]="studio.settings().diarization.emotionEngine === opt.id"
+                  (click)="studio.updateField('diarization', 'emotionEngine', opt.id, 'studioSettings.emotionEngine')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                  [ngClass]="studio.settings().diarization.emotionEngine === opt.id
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                >
+                  {{ opt.label | translate }}
+                </button>
+              }
+            </div>
+          </div>
+
+          @if (studio.settings().diarization.emotionEngine === 'openrouter-audio') {
+            <div data-setting-id="emotion-openrouter-model" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+              <div>
+                <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.openrouterEmotionModel' | translate }}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.multimodalModelWithInputAudioSupport' | translate }}</div>
+              </div>
+              <input
+                type="text"
+                [value]="studio.settings().diarization.openrouterEmotionModel"
+                [disabled]="studio.isSaving()"
+                (change)="onEmotionModelChange($event)"
+                (keydown.enter)="studio.onEnterBlur($event)"
+                placeholder="google/gemini-2.5-flash"
+                class="w-64 font-mono-code bg-black/45 border border-white/[0.1] focus:border-sky-400/60 rounded-lg px-2.5 py-1 text-xs text-white outline-none"
+              />
+            </div>
+          }
+        }
+      </div>
+    </section>
   </div>
 </ng-template>
 

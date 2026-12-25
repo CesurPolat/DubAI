@@ -1,5 +1,15 @@
 import Store from 'electron-store';
-import { ASR_VERIFICATION_MODES, DEFAULT_STT_SETTINGS, STT_ENGINES, STT_MODELS } from '../../shared/studio-presets';
+import {
+    ASR_VERIFICATION_MODES,
+    DEFAULT_EMOTION_SETTINGS,
+    DEFAULT_STT_SETTINGS,
+    EMOTION_ANALYSIS_MODES,
+    EMOTION_ENGINES,
+    STT_ENGINES,
+    STT_MODELS,
+    type EmotionAnalysisMode,
+    type EmotionEngine
+} from '../../shared/studio-presets';
 import type { AsrVerificationMode, SttEngine, SttModelSize } from '../modules/dubbing/stt.service';
 
 export { STUDIO_PRESETS, detectStudioPreset, type StudioPresetId } from '../../shared/studio-presets';
@@ -200,14 +210,19 @@ export interface StudioDubbingSettings {
     llmTraceMode: 'full' | 'summary' | 'off';
 }
 
+export interface StudioDiarizationSettings {
+    includeSpeakerReason: boolean;
+    autoSplitDualVoice: boolean;
+    emotionAnalysisMode: EmotionAnalysisMode;
+    emotionEngine: EmotionEngine;
+    openrouterEmotionModel: string;
+}
+
 export interface StudioSettings {
     uvr: StudioUvrSettings;
     rag: StudioRagSettings;
     speaker: StudioSpeakerSettings;
-    diarization: {
-        includeSpeakerReason: boolean;
-        autoSplitDualVoice: boolean;
-    };
+    diarization: StudioDiarizationSettings;
     translation: StudioTranslationSettings;
     dubbing: StudioDubbingSettings;
 }
@@ -246,7 +261,11 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         overlapDuckLevel: 0.45,
         namedCollisionGuard: false
     },
-    diarization: { includeSpeakerReason: true, autoSplitDualVoice: false },
+    diarization: {
+        includeSpeakerReason: true,
+        autoSplitDualVoice: false,
+        ...DEFAULT_EMOTION_SETTINGS
+    },
     translation: {
         charsPerSecTarget: 13.5,
         translateBatchSize: 40,
@@ -326,7 +345,11 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
         },
         diarization: {
             includeSpeakerReason: coerceBoolean(diarization.includeSpeakerReason, def.diarization.includeSpeakerReason),
-            autoSplitDualVoice: coerceBoolean(diarization.autoSplitDualVoice, def.diarization.autoSplitDualVoice)
+            autoSplitDualVoice: coerceBoolean(diarization.autoSplitDualVoice, def.diarization.autoSplitDualVoice),
+            emotionAnalysisMode: coerceEnum(diarization.emotionAnalysisMode, EMOTION_ANALYSIS_MODES, def.diarization.emotionAnalysisMode),
+            emotionEngine: coerceEnum(diarization.emotionEngine, EMOTION_ENGINES, def.diarization.emotionEngine),
+            openrouterEmotionModel: (typeof diarization.openrouterEmotionModel === 'string' && diarization.openrouterEmotionModel.trim())
+                || def.diarization.openrouterEmotionModel
         },
         translation: {
             charsPerSecTarget: clampNumber(translation.charsPerSecTarget, def.translation.charsPerSecTarget, 8, 22),

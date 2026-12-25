@@ -34,6 +34,7 @@
       "ffmpeg": "FFmpeg",
       "fasterWhisper": "Faster Whisper (Local STT)",
       "clearVoice": "ClearerVoice (MossFormer2 Overlap)",
+      "localSer": "Local SER (emotion2vec+ / FunASR)",
       "install": "Install",
       "installed": "{{name}} installed successfully.",
       "installFailed": "Could not install {{name}}. Check that Python and pip are available, then try again."
@@ -289,6 +290,21 @@
     "splitDualVoiceCharacterChildAdult": "Split Dual-Voice Character (Child/Adult)",
     "treatsACharacterSDeepInnerVoice": "Treats a character’s deep inner voice and higher child voice separately.",
     "splitDualVoiceCharacter": "Split Dual-Voice Character",
+    "audioEmotionProsody": "Audio Emotion & Prosody",
+    "audioEmotionAnalysis": "Audio Emotion Analysis",
+    "extractsAcousticProsodyAndOptionalEmotion": "Always extracts zero-cost acoustic prosody and optionally classifies vocal emotion on dramatic lines.",
+    "emotionEngine": "Emotion Engine",
+    "chooseMultimodalAudioLlmOrLocalSer": "Choose OpenRouter multimodal audio LLM or local emotion2vec+ Python worker.",
+    "openrouterEmotionModel": "OpenRouter Audio Model",
+    "multimodalModelWithInputAudioSupport": "Multimodal model supporting input_audio (default: google/gemini-2.5-flash).",
+    "emotionModes": {
+      "smart": "Smart",
+      "all": "All"
+    },
+    "emotionEngines": {
+      "openrouterAudio": "OpenRouter Audio",
+      "localSer": "Local SER (emotion2vec+)"
+    },
     "timingBatching": "Timing & Batching",
     "targetSpeakingRate": "Target Speaking Rate",
     "charactersPerSecond822": "Characters per second (8–22)",

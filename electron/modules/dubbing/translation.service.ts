@@ -910,6 +910,8 @@ export class TranslationService {
                   spokenDurationSec,
                   speaker: s.speaker,
                   speakingStyle: s.speakingStyle,
+                  ...(s.prosodyHint ? { prosodyHint: s.prosodyHint } : {}),
+                  ...(s.audioEmotion ? { audioEmotion: s.audioEmotion } : {}),
                   continuesNext: s.continuesNext && slice[i + 1]?.index === s.index + 1
                 };
               }),
@@ -989,6 +991,8 @@ export class TranslationService {
           spokenDurationSec: durationSec,
           speaker: seg.speaker,
           speakingStyle: seg.speakingStyle,
+          ...(seg.prosodyHint ? { prosodyHint: seg.prosodyHint } : {}),
+          ...(seg.audioEmotion ? { audioEmotion: seg.audioEmotion } : {}),
           continuesNext: seg.continuesNext
         };
       });

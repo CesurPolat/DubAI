@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS } from '../../../../shared/studio-presets';
+import { DEFAULT_EMOTION_SETTINGS, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS } from '../../../../shared/studio-presets';
 import type {
   PartialStudioSettings,
   StudioSettings,
@@ -204,6 +204,11 @@ export class ElectronBridgeService {
     return window.API.InstallClearVoice();
   }
 
+  async installLocalSer(): Promise<{ ok: boolean; message: string }> {
+    this.requireElectron('Local SER (emotion2vec+) kurulumu');
+    return window.API.InstallLocalSer();
+  }
+
   async getOpenRouterTtsModels(forceRefresh = false): Promise<OpenRouterTtsModelInfo[]> {
     if (this.isElectron && typeof window.API.GetOpenRouterTtsModels === 'function') {
       return window.API.GetOpenRouterTtsModels(forceRefresh);
@@ -239,6 +244,7 @@ export class ElectronBridgeService {
       uvrCudaReady: false,
       fasterWhisperReady: false,
       clearVoiceReady: false,
+      serReady: false,
       gpuName: '',
       systemStatusChecked: true
     };
@@ -274,6 +280,7 @@ export class ElectronBridgeService {
       uvrCudaReady: false,
       fasterWhisperReady: false,
       clearVoiceReady: false,
+      serReady: false,
       useGpu: false,
       gpuName: '',
       ffmpegInstalled: false,
@@ -430,7 +437,11 @@ export class ElectronBridgeService {
         overlapDuckLevel: 0.45,
         namedCollisionGuard: false
       },
-      diarization: { includeSpeakerReason: true, autoSplitDualVoice: false },
+      diarization: {
+        includeSpeakerReason: true,
+        autoSplitDualVoice: false,
+        ...DEFAULT_EMOTION_SETTINGS
+      },
       translation: {
         charsPerSecTarget: 13.5,
         translateBatchSize: 40,

@@ -94,6 +94,7 @@ export interface IAPIs {
   InstallUvrCli: (gpu?: boolean) => Promise<{ ok: boolean; message: string }>;
   InstallFasterWhisper: () => Promise<{ ok: boolean; message: string }>;
   InstallClearVoice: () => Promise<{ ok: boolean; message: string }>;
+  InstallLocalSer: () => Promise<{ ok: boolean; message: string }>;
   GetOpenRouterTtsModels: (forceRefresh?: boolean) => Promise<OpenRouterTtsModelInfo[]>;
   GetOpenRouterSttModels: (forceRefresh?: boolean) => Promise<OpenRouterSttModelInfo[]>;
   GetOpenRouterLlmModels: (forceRefresh?: boolean) => Promise<OpenRouterLlmModelInfo[]>;
@@ -234,6 +235,7 @@ const APIs: IAPIs = {
   InstallUvrCli: (gpu?: boolean) => ipcRenderer.invoke('installUvrCli', gpu),
   InstallFasterWhisper: () => ipcRenderer.invoke('installFasterWhisper'),
   InstallClearVoice: () => ipcRenderer.invoke('installClearVoice'),
+  InstallLocalSer: () => ipcRenderer.invoke('installLocalSer'),
   GetOpenRouterTtsModels: (forceRefresh?: boolean) =>
     ipcRenderer.invoke('getOpenRouterTtsModels', forceRefresh),
   GetOpenRouterSttModels: (forceRefresh?: boolean) =>

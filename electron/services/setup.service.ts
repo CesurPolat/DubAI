@@ -232,6 +232,7 @@ export interface SystemStatusSummary {
   uvrCudaReady: boolean;
   fasterWhisperReady: boolean;
   clearVoiceReady: boolean;
+  serReady: boolean;
   gpuName: string;
   systemStatusChecked: boolean;
 }
@@ -264,7 +265,7 @@ export interface SelectedMediaFile {
 }
 
 const PYTHON_RUNNERS = process.platform === 'win32' ? ['py', 'python'] : ['python3', 'python'];
-type PythonDependency = 'faster_whisper' | 'clearvoice';
+type PythonDependency = 'faster_whisper' | 'clearvoice' | 'funasr';
 type InstallResult = { ok: boolean; message: string };
 
 export class SetupService {
@@ -297,6 +298,7 @@ export class SetupService {
     ipcMain.handle('installUvrCli', async (_event, gpu?: boolean) => this.installUvrCli(gpu));
     ipcMain.handle('installFasterWhisper', () => this.installFasterWhisper());
     ipcMain.handle('installClearVoice', () => this.installClearVoice());
+    ipcMain.handle('installLocalSer', () => this.installLocalSer());
     ipcMain.handle('getOpenRouterTtsModels', async (_e, forceRefresh?: boolean) =>
       this.getOpenRouterTtsModels(Boolean(forceRefresh))
     );
@@ -489,25 +491,32 @@ export class SetupService {
     }
   }
 
-  private installPythonDependency(pkg: 'faster-whisper' | 'clearvoice', module: PythonDependency): Promise<InstallResult> {
+  private installPythonDependency(
+    pkgs: ReadonlyArray<'faster-whisper' | 'clearvoice' | 'funasr' | 'modelscope'>,
+    module: PythonDependency
+  ): Promise<InstallResult> {
     return this.runPythonInstall(async () => {
       const runner = await this.resolvePythonRunner();
       if (!runner) return { ok: false, message: 'Python and pip are required.' };
 
-      const installed = await this.runPython(runner, ['-m', 'pip', 'install', '--upgrade', pkg]);
+      const installed = await this.runPython(runner, ['-m', 'pip', 'install', '--upgrade', ...pkgs]);
       if (!installed.ok) return installed;
 
       const imported = await this.probePythonImport(runner, module);
-      return imported.ok ? { ok: true, message: `${pkg} installed successfully.` } : imported;
+      return imported.ok ? { ok: true, message: `${pkgs.join(', ')} installed successfully.` } : imported;
     });
   }
 
   installFasterWhisper(): Promise<InstallResult> {
-    return this.installPythonDependency('faster-whisper', 'faster_whisper');
+    return this.installPythonDependency(['faster-whisper'], 'faster_whisper');
   }
 
   installClearVoice(): Promise<InstallResult> {
-    return this.installPythonDependency('clearvoice', 'clearvoice');
+    return this.installPythonDependency(['clearvoice'], 'clearvoice');
+  }
+
+  installLocalSer(): Promise<InstallResult> {
+    return this.installPythonDependency(['funasr', 'modelscope'], 'funasr');
   }
 
   private execAsync(cmd: string): Promise<{ ok: boolean; stdout: string; stderr: string }> {
@@ -674,13 +683,14 @@ export class SetupService {
 
     this.systemStatusPromise = (async () => {
       try {
-        const [ffmpegInstalled, uvrInstalled, uvrCudaReady, gpuName, fasterWhisperReady, clearVoiceReady] = await Promise.all([
+        const [ffmpegInstalled, uvrInstalled, uvrCudaReady, gpuName, fasterWhisperReady, clearVoiceReady, serReady] = await Promise.all([
           this.checkFFmpeg(),
           this.checkUvrInstalled(),
           this.checkUvrCudaReady(),
           this.detectNvidiaGpu(),
           this.checkPythonDependency('faster_whisper'),
-          this.checkPythonDependency('clearvoice')
+          this.checkPythonDependency('clearvoice'),
+          this.checkPythonDependency('funasr')
         ]);
         this.systemStatusCache = {
           ffmpegInstalled,
@@ -689,6 +699,7 @@ export class SetupService {
           gpuName,
           fasterWhisperReady,
           clearVoiceReady,
+          serReady,
           systemStatusChecked: true
         };
         return this.systemStatusCache;
@@ -748,6 +759,7 @@ export class SetupService {
       uvrCudaReady,
       fasterWhisperReady: cached?.fasterWhisperReady ?? false,
       clearVoiceReady: cached?.clearVoiceReady ?? false,
+      serReady: cached?.serReady ?? false,
       useGpu,
       gpuName,
       ffmpegInstalled,

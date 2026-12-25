@@ -78,7 +78,10 @@ function registerMediaProtocol(): void {
       const openStream = async (range?: { start: number; end: number }): Promise<ReadableStream> => {
         const file = await fs.promises.open(filePath, 'r');
         const stream = file.createReadStream(range);
-        stream.on('error', (error) => {
+        stream.on('error', (error: NodeJS.ErrnoException) => {
+          if (error?.code === 'ABORT_ERR' || error?.code === 'ERR_STREAM_PREMATURE_CLOSE' || error?.name === 'AbortError') {
+            return;
+          }
           console.error('[Main] Media stream failed', { filePath, range, error });
         });
         return Readable.toWeb(stream) as ReadableStream;

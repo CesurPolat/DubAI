@@ -332,6 +332,8 @@ export class LlmClientService {
         id: item.id,
         ...(item.speaker ? { speaker: item.speaker } : {}),
         ...(item.speakingStyle ? { delivery: item.speakingStyle } : {}),
+        ...(item.prosodyHint ? { prosodyHint: item.prosodyHint } : {}),
+        ...(item.audioEmotion ? { audioEmotion: item.audioEmotion } : {}),
         durationSec,
         ...(hasDurationBudget
           ? { maxChars: Math.max(8, Math.round(durationSec * translationSettings.charsPerSecTarget)) }
@@ -363,9 +365,11 @@ export class LlmClientService {
       userPayload['seriesContext'] = context.seriesContext;
     }
 
-    const hasSpeakerOrDelivery = items.some((i) => Boolean(i.speaker?.trim() || i.speakingStyle?.trim()));
+    const hasSpeakerOrDelivery = items.some((i) =>
+      Boolean(i.speaker?.trim() || i.speakingStyle?.trim() || i.prosodyHint?.trim() || i.audioEmotion?.trim())
+    );
     const characterDeliveryRule = hasSpeakerOrDelivery
-      ? ` CHARACTER VOICE & EMOTIONAL DELIVERY RULE: Each item may include "speaker" (confirmed character) and "delivery" (the exact vocal/emotional direction that will also drive TTS voice acting, e.g. "Whisper nervously", "Shout angrily", "Sarcastic inner monologue"). Match each character's distinct persona, age, social status, and sen/siz register using the Episode Blueprint/Wiki/LN context (e.g., distinguish mature/wry adult inner monologue vs polite/youthful child spoken lines; proud/blunt noble vs respectful servant). Reflect the "delivery" emotion directly in wording, cadence, and punctuation ("...", sharp short phrasing for anger/panic, softer phrasing for whispers) so the script and TTS delivery reinforce each other seamlessly.`
+      ? ` CHARACTER VOICE & EMOTIONAL DELIVERY RULE: Each item may include "speaker" (confirmed character), "delivery" (vocal/emotional direction), "prosodyHint" (real acoustic pitch/pace/energy cues like "soft breathy whisper, slow pace" or "sudden vocal burst"), and "audioEmotion" (detected vocal emotion). Match each character's distinct persona, age, social status, and sen/siz register using the Episode Blueprint/Wiki/LN context (e.g., distinguish mature/wry adult inner monologue vs polite/youthful child spoken lines; proud/blunt noble vs respectful servant). Reflect "delivery", "prosodyHint", and "audioEmotion" directly in wording, cadence, and punctuation ("..." pauses for slow/breathy hesitation, sharp short phrasing for bursts/anger/panic, softer phrasing for whispers) so the script and TTS delivery reinforce each other seamlessly.`
       : '';
 
     const seriesBrainRule = context?.seriesContext
@@ -894,6 +898,8 @@ export class LlmClientService {
         ...(i.pitchHz && i.pitchHz > 0 ? { pitchHz: Math.round(i.pitchHz) } : {}),
         ...(i.loudnessDb !== undefined ? { loudnessDb: i.loudnessDb } : {}),
         ...(i.energyHint ? { energyHint: i.energyHint } : {}),
+        ...(i.prosodyHint ? { prosodyHint: i.prosodyHint } : {}),
+        ...(i.audioEmotion ? { audioEmotion: i.audioEmotion } : {}),
         ...(skipSpeakingStyle && i.needsStyle ? { needsStyle: true } : {})
       }))
     };
@@ -917,8 +923,8 @@ export class LlmClientService {
       `CRITICAL SPEAKER & GENDER RULES: ` +
       acousticRules +
       seriesCastRule +
-      'Combine dialogue and LN/Wiki scene context with available "pitchHz", "loudnessDb" (RMS dBFS), and "energyHint" when inferring the speaker and delivery. ' +
-      '"quiet" may indicate whispering, soft speech or inner thought. "loud" may indicate shouting, urgency or anger. Energy is supporting evidence because recording levels and background sound vary. ' +
+      'Combine dialogue and LN/Wiki scene context with available "pitchHz", "loudnessDb" (RMS dBFS), "energyHint", "prosodyHint" (real vocal pitch/pace/energy contour), and "audioEmotion" (acoustic emotion classifier) when inferring the speaker and delivery. ' +
+      '"quiet" or breathy/whisper cues may indicate whispering, soft speech or inner thought. "loud", burst or shouting cues may indicate shouting, urgency or anger. Energy is supporting evidence because recording levels and background sound vary. ' +
       nonDialogueRule +
       `- FEMALE voices ONLY: "nova" (natural adult), "shimmer" (young/energetic), "alloy" (calm/neutral), "coral" (warm/friendly), "sage" (mature/wise), "marin" (clear/young), "ballad" (soft/emotional). ` +
       `- MALE voices ONLY: "echo" (warm adult), "onyx" (deep/authoritative), "fable" (young/boy/expressive), "ash" (raspy/strong), "verse" (dynamic/youthful), "cedar" (grounded/mature). ` +

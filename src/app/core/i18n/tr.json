@@ -34,6 +34,7 @@
       "ffmpeg": "FFmpeg",
       "fasterWhisper": "Faster Whisper (Yerel STT)",
       "clearVoice": "ClearerVoice (MossFormer2 Çakışma Ayrımı)",
+      "localSer": "Yerel SER (emotion2vec+ / FunASR)",
       "install": "Kur",
       "installed": "{{name}} kuruldu.",
       "installFailed": "{{name}} kurulamadı. Python ve pip'in kullanılabilir olduğunu kontrol edip tekrar deneyin."
@@ -289,6 +290,21 @@
     "splitDualVoiceCharacterChildAdult": "Çift Sesli Karakter Bölme (Child/Adult)",
     "treatsACharacterSDeepInnerVoice": "Aynı karakterin derin iç sesini ve tiz çocuk sesini ayrı değerlendirir.",
     "splitDualVoiceCharacter": "Çift Sesli Karakter Bölme",
+    "audioEmotionProsody": "Ses Duygu & Prozodisi",
+    "audioEmotionAnalysis": "Ses Duygu Analizi",
+    "extractsAcousticProsodyAndOptionalEmotion": "Ücretsiz akustik prozodiyi her zaman çıkarır ve isteğe bağlı olarak dramatik repliklerde ses duygusunu sınıflandırır.",
+    "emotionEngine": "Duygu Motoru",
+    "chooseMultimodalAudioLlmOrLocalSer": "OpenRouter çok modlu ses LLM'i veya yerel emotion2vec+ Python işçisini seçin.",
+    "openrouterEmotionModel": "OpenRouter Ses Modeli",
+    "multimodalModelWithInputAudioSupport": "input_audio destekleyen çok modlu model (varsayılan: google/gemini-2.5-flash).",
+    "emotionModes": {
+      "smart": "Akıllı",
+      "all": "Tümü"
+    },
+    "emotionEngines": {
+      "openrouterAudio": "OpenRouter Ses",
+      "localSer": "Yerel SER (emotion2vec+)"
+    },
     "timingBatching": "Süre & Toplu İşleme",
     "targetSpeakingRate": "Hedef Konuşma Hızı",
     "charactersPerSecond822": "Karakter / saniye (8–22)",

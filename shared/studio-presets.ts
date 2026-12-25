@@ -3,6 +3,17 @@ import type { PartialStudioSettings, StudioSettings, StudioSettingsSection } fro
 export const STT_ENGINES = ['faster-whisper', 'openrouter', 'openai-whisper'] as const;
 export const STT_MODELS = ['tiny', 'base', 'small', 'medium', 'large-v3-turbo'] as const;
 export const ASR_VERIFICATION_MODES = ['off', 'smart', 'all'] as const;
+export const EMOTION_ANALYSIS_MODES = ['off', 'smart', 'all'] as const;
+export const EMOTION_ENGINES = ['openrouter-audio', 'local-ser'] as const;
+
+export type EmotionAnalysisMode = typeof EMOTION_ANALYSIS_MODES[number];
+export type EmotionEngine = typeof EMOTION_ENGINES[number];
+
+export const DEFAULT_EMOTION_SETTINGS = {
+  emotionAnalysisMode: 'off' as EmotionAnalysisMode,
+  emotionEngine: 'openrouter-audio' as EmotionEngine,
+  openrouterEmotionModel: 'google/gemini-2.5-flash'
+} as const;
 
 export const DEFAULT_STT_SETTINGS = {
   asrVerification: 'off',

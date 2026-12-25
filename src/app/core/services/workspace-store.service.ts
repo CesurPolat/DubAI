@@ -337,6 +337,8 @@ export class WorkspaceStoreService {
               voice: info.voice,
               speakingStyle: info.speakingStyle,
               speakerReason: info.speakerReason,
+              ...(info.prosodyHint ? { prosodyHint: info.prosodyHint } : {}),
+              ...(info.audioEmotion ? { audioEmotion: info.audioEmotion } : {}),
               ...(typeof info.volume === 'number' ? { volume: info.volume } : {}),
               ...(info.forceInstructions === true && s.forceInstructions !== false
                 ? { forceInstructions: true }
@@ -1408,6 +1410,8 @@ export class WorkspaceStoreService {
           end: s.end,
           speaker: s.status === 'draft' && s.speaker === 'Konuşmacı 1' ? undefined : s.speaker,
           speakerReason: s.speakerReason,
+          prosodyHint: s.prosodyHint,
+          audioEmotion: s.audioEmotion,
           text: s.originalText.trim() || s.translatedText.trim(),
           originalText: s.originalText.trim(),
           translatedText: s.translatedText
@@ -1474,7 +1478,9 @@ export class WorkspaceStoreService {
             start: s.start,
             end: s.end,
             speaker: s.speaker || '',
-            speakingStyle: s.speakingStyle || ''
+            speakingStyle: s.speakingStyle || '',
+            prosodyHint: s.prosodyHint,
+            audioEmotion: s.audioEmotion
           })),
           sourceLang: project.sourceLang,
           targetLang: project.targetLang
@@ -1508,6 +1514,8 @@ export class WorkspaceStoreService {
           translatedText: (s.translatedText || s.originalText).trim(),
           voice: s.voice,
           speakingStyle: s.speakingStyle || '',
+          prosodyHint: s.prosodyHint,
+          audioEmotion: s.audioEmotion,
           forceInstructions: s.forceInstructions,
           volume: s.volume
         }));
@@ -1648,6 +1656,8 @@ export class WorkspaceStoreService {
             translatedText: s.translatedText,
             voice: s.voice,
             speakingStyle: s.speakingStyle,
+            prosodyHint: s.prosodyHint,
+            audioEmotion: s.audioEmotion,
             forceInstructions: s.forceInstructions,
             volume: s.volume
           }))

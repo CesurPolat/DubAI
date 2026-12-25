@@ -2,7 +2,7 @@ import { I18nService } from '../../../core/services/i18n.service';
 import { TranslatePipe } from '@ngx-translate/core';
 import { CommonModule } from '@angular/common';
 import { Component, computed, forwardRef, inject, input, model, output, signal } from '@angular/core';
-import { DEFAULT_STT_SETTINGS, detectStudioPreset } from '../../../../../shared/studio-presets';
+import { DEFAULT_EMOTION_SETTINGS, DEFAULT_STT_SETTINGS, detectStudioPreset } from '../../../../../shared/studio-presets';
 import {
   PartialStudioSettings,
   StudioSettings,
@@ -45,7 +45,11 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     overlapDuckLevel: 0.45,
     namedCollisionGuard: false
   },
-  diarization: { includeSpeakerReason: true, autoSplitDualVoice: false },
+  diarization: {
+    includeSpeakerReason: true,
+    autoSplitDualVoice: false,
+    ...DEFAULT_EMOTION_SETTINGS
+  },
   translation: {
     charsPerSecTarget: 13.5,
     translateBatchSize: 40,
@@ -140,7 +144,10 @@ export class StudioSettingsPanelComponent {
     }
     counts.diarization =
       Number(this.isFieldModified('diarization', 'includeSpeakerReason')) +
-      Number(this.isFieldModified('diarization', 'autoSplitDualVoice'));
+      Number(this.isFieldModified('diarization', 'autoSplitDualVoice')) +
+      Number(this.isFieldModified('diarization', 'emotionAnalysisMode')) +
+      Number(this.isFieldModified('diarization', 'emotionEngine')) +
+      Number(this.isFieldModified('diarization', 'openrouterEmotionModel'));
     counts.speaker += counts.diarization;
     return counts;
   });

@@ -53,6 +53,8 @@ export interface SubtitleSegmentDTO {
   translatedText: string;
   voice: string;
   speakingStyle?: string;
+  prosodyHint?: string;
+  audioEmotion?: string;
   forceInstructions?: boolean;
   status: 'draft' | 'translated' | 'dubbed';
 }
@@ -64,7 +66,14 @@ export interface AnalyzeCharactersRequest {
   seriesId?: string;
   episodeKey?: string;
   volumeTag?: string;
-  segments: Array<{ id: string; text: string; start: number; end: number } & NonDialogueMetaFields>;
+  segments: Array<{
+    id: string;
+    text: string;
+    start: number;
+    end: number;
+    prosodyHint?: string;
+    audioEmotion?: string;
+  } & NonDialogueMetaFields>;
 }
 
 export interface TranslateRequest {
@@ -81,6 +90,8 @@ export interface TranslateRequest {
     end: number;
     speaker?: string;
     speakingStyle?: string;
+    prosodyHint?: string;
+    audioEmotion?: string;
   }>;
   sourceLang: string;
   targetLang: string;
@@ -123,6 +134,8 @@ export interface SynthesizeDubRequest {
     translatedText: string;
     voice: string;
     speakingStyle?: string;
+    prosodyHint?: string;
+    audioEmotion?: string;
     forceInstructions?: boolean;
     volume?: number;
   }>;

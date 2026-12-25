@@ -22,6 +22,7 @@ import {
   type OverlapSeparationService,
   type SeparatedSegmentClip
 } from './overlap-separation.service';
+import { enrichSegmentsWithProsodyAndEmotion } from './prosody-emotion.service';
 import type {
   AnalyzeCharactersRequest,
   VoiceVectorCluster,
@@ -1266,6 +1267,7 @@ export class DiarizationService {
       let diarization: Awaited<ReturnType<DiarizationService['runSpeakerEmbeddingDiarization']>> = null;
       let fallbackPitchFrames: number[] = [];
       let energyFrames: EnergyFrame[] = [];
+      let diarizationAudioPath: string | undefined;
 
       if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
         const audioSource = studio.speaker.audioSource;
@@ -1273,7 +1275,7 @@ export class DiarizationService {
           audioSource === 'uvr-vocal' && req.projectId
             ? this.deps.findCachedUvrVocalPath(req.projectId)
             : null;
-        const diarizationAudioPath =
+        diarizationAudioPath =
           uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
         if (camMode !== 'off') {
           const separatedClips = studio.speaker.overlapSeparation === 'mossformer2' && req.projectId
@@ -1373,7 +1375,31 @@ export class DiarizationService {
           matchedSpeaker: undefined
         };
       });
-      const enriched = withEnergyHints(acousticSegments);
+      const energyEnriched = withEnergyHints(acousticSegments);
+      const prosodyEmotionById =
+        diarizationAudioPath && fs.existsSync(diarizationAudioPath) && !signal.aborted
+          ? await enrichSegmentsWithProsodyAndEmotion({
+              audioPath: diarizationAudioPath,
+              segments: energyEnriched,
+              settings: studio.diarization,
+              workDir: this.ctx.getSpeakerModelsDir(),
+              signal,
+              usageContext: { projectId: req.projectId, projectName: req.projectName },
+              onProgress: (done, total) => {
+                this.ctx.emitProgress('analyze', `Ses duygu & prozodisi analiz ediliyor (${done}/${total})...`, 8);
+              }
+            })
+          : new Map<string, { prosodyHint?: string; audioEmotion?: string }>();
+      const enriched = energyEnriched.map((seg) => {
+        const pe = prosodyEmotionById.get(seg.id);
+        const prosodyHint = pe?.prosodyHint ?? seg.prosodyHint;
+        const audioEmotion = pe?.audioEmotion ?? seg.audioEmotion;
+        return {
+          ...seg,
+          ...(prosodyHint ? { prosodyHint } : {}),
+          ...(audioEmotion ? { audioEmotion } : {})
+        };
+      });
       const enrichedById = new Map(enriched.map((e) => [e.id, e]));
 
       const seriesNotes =
@@ -1592,6 +1618,8 @@ export class DiarizationService {
           return {
             ...line,
             voice,
+            ...(segMeta?.prosodyHint ? { prosodyHint: segMeta.prosodyHint } : {}),
+            ...(segMeta?.audioEmotion ? { audioEmotion: segMeta.audioEmotion } : {}),
             ...(autoShortForce ? { forceInstructions: true } : {})
           };
         });

@@ -11,6 +11,7 @@ import { requireSourceMedia } from './source-media';
 import { writeTextAtomically } from '../atomic-file';
 import type { DubbingContext } from './dubbing-context';
 import type { OverlapSeparationService } from './overlap-separation.service';
+import { enrichSegmentsWithProsodyAndEmotion } from './prosody-emotion.service';
 import { deriveSceneEmotionFlow, resolveVoiceIdentityKey } from './scene-emotion.service';
 import { SttService, shouldRunAsrCheckForClip, type AsrAnomalyReason, type AsrClipVerifier } from './stt.service';
 import { passesContinuityDriftGuard, type CleanDubReference, type TtsReferenceService } from './tts-reference.service';
@@ -918,7 +919,6 @@ export class AudioMixService {
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {
     if (req.sourceFilePath !== undefined) requireSourceMedia(req.sourceFilePath);
     const timeline = [...req.segments].sort((a, b) => a.start - b.start || a.end - b.end);
-    const sceneEmotionMap = deriveSceneEmotionFlow(timeline.map((seg) => ({ ...seg, text: seg.translatedText })));
     const rawTargets = timeline.filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText));
     if (rawTargets.length === 0) {
       throw new Error('Dublaj üretmek için önce çevrilmiş altyazı segmentleri gerekir.');
@@ -941,13 +941,42 @@ export class AudioMixService {
       const checkpointPath = path.join(workDir, 'dub-checkpoint.json');
       const checkpoint = readDubCheckpoint(checkpointPath);
       const previousGroups = this.readPreviousDubManifest(workDir, req.existingDubTrackPath);
-      const rawById = new Map(rawTargets.map((segment) => [segment.id, segment]));
 
       const studio = ConfigService.getStudioSettings();
       const { isFreeModel, isOpenRouter, cacheSalt } = this.ctx.gptService.getActiveTtsSignature();
       const uvrVocalPath = this.deps.findCachedUvrVocalPath(req.projectId);
       const cleanVocalPath =
         uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
+      const prosodySourcePath = cleanVocalPath || (req.sourceFilePath && fs.existsSync(req.sourceFilePath) ? req.sourceFilePath : undefined);
+      const prosodyEmotionById = prosodySourcePath && !signal.aborted
+        ? await enrichSegmentsWithProsodyAndEmotion({
+            audioPath: prosodySourcePath,
+            segments: timeline.map((seg) => ({
+              id: seg.id,
+              start: seg.start,
+              end: seg.end,
+              text: seg.originalText || seg.translatedText,
+              speaker: seg.speaker,
+              prosodyHint: seg.prosodyHint,
+              audioEmotion: seg.audioEmotion
+            })),
+            settings: studio.diarization,
+            workDir: this.ctx.getSpeakerModelsDir?.(),
+            signal,
+            usageContext: { projectId: req.projectId, projectName: req.projectName }
+          })
+        : new Map<string, { prosodyHint?: string; audioEmotion?: string }>();
+      const enrichedTimeline = timeline.map((seg) => {
+        const pe = prosodyEmotionById.get(seg.id);
+        return {
+          ...seg,
+          ...(pe?.prosodyHint ? { prosodyHint: pe.prosodyHint } : {}),
+          ...(pe?.audioEmotion ? { audioEmotion: pe.audioEmotion } : {})
+        };
+      });
+      const sceneEmotionMap = deriveSceneEmotionFlow(enrichedTimeline.map((seg) => ({ ...seg, text: seg.translatedText })));
+      const enrichedRawTargets = enrichedTimeline.filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText));
+      const rawById = new Map(enrichedRawTargets.map((segment) => [segment.id, segment]));
       const refSourcePath =
         studio.dubbing.ttsRefSource === 'original'
           ? req.sourceFilePath
@@ -1006,8 +1035,8 @@ export class AudioMixService {
 
       // 1b. Pre-dub vocal waveform SRT snap: strip inflated SRT reading padding without breaking real overlaps
       const snapResult = this.deps.snapSegmentsToSpeechEnvelope
-        ? this.deps.snapSegmentsToSpeechEnvelope(rawTargets, origPeaks, totalDuration, speechThreshold)
-        : this.snapSegmentsToSpeechEnvelope(rawTargets, origPeaks, totalDuration, speechThreshold);
+        ? this.deps.snapSegmentsToSpeechEnvelope(enrichedRawTargets, origPeaks, totalDuration, speechThreshold)
+        : this.snapSegmentsToSpeechEnvelope(enrichedRawTargets, origPeaks, totalDuration, speechThreshold);
       const alignedTargets = snapResult.segments.sort((a, b) => a.start - b.start || a.end - b.end);
 
       // 2. Smart waveform-aware SRT merging: merge consecutive same-speaker lines ONLY when
@@ -1017,7 +1046,7 @@ export class AudioMixService {
         origPeaks,
         totalDuration,
         speechThreshold,
-        timeline,
+        enrichedTimeline,
         sceneEmotionMap
       );
 
@@ -1344,22 +1373,58 @@ export class AudioMixService {
   private async preparePartialDubPlan(req: PartialDubRequest, signal: AbortSignal, reportProgress = false) {
     if (req.sourceFilePath !== undefined) requireSourceMedia(req.sourceFilePath);
     const workDir = this.ctx.getProjectSubDir(req.projectId, 'dubs');
-    const sceneEmotionMap = deriveSceneEmotionFlow(req.segments.map((seg) => ({ ...seg, text: seg.translatedText })));
+    const studio = ConfigService.getStudioSettings();
+    const uvrVocalPath = this.deps.findCachedUvrVocalPath(req.projectId);
+    const cleanVocalPath = uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
+    const prosodySourcePath = cleanVocalPath || (req.sourceFilePath && fs.existsSync(req.sourceFilePath) ? req.sourceFilePath : undefined);
+    const targetWindowIds = req.targetSegmentIds?.length
+      ? new Set(req.targetSegmentIds)
+      : undefined;
+    const prosodyTargets = targetWindowIds
+      ? req.segments.filter((seg, idx) =>
+          targetWindowIds.has(seg.id) ||
+          req.segments.slice(Math.max(0, idx - 2), idx + 3).some((n) => targetWindowIds.has(n.id))
+        )
+      : req.segments;
+    const prosodyEmotionById = prosodySourcePath && !signal.aborted
+      ? await enrichSegmentsWithProsodyAndEmotion({
+          audioPath: prosodySourcePath,
+          segments: prosodyTargets.map((seg) => ({
+            id: seg.id,
+            start: seg.start,
+            end: seg.end,
+            text: seg.originalText || seg.translatedText,
+            speaker: seg.speaker,
+            prosodyHint: seg.prosodyHint,
+            audioEmotion: seg.audioEmotion
+          })),
+          settings: studio.diarization,
+          workDir: this.ctx.getSpeakerModelsDir?.(),
+          signal,
+          usageContext: { projectId: req.projectId, projectName: req.projectName }
+        })
+      : new Map<string, { prosodyHint?: string; audioEmotion?: string }>();
+    const enrichedSegments = req.segments.map((seg) => {
+      const pe = prosodyEmotionById.get(seg.id);
+      return {
+        ...seg,
+        ...(pe?.prosodyHint ? { prosodyHint: pe.prosodyHint } : {}),
+        ...(pe?.audioEmotion ? { audioEmotion: pe.audioEmotion } : {})
+      };
+    });
+    const sceneEmotionMap = deriveSceneEmotionFlow(enrichedSegments.map((seg) => ({ ...seg, text: seg.translatedText })));
     const styleFor = (seg: DubSegment) => sceneEmotionMap.get(seg.id)?.effectiveStyle ?? seg.speakingStyle?.trim() ?? '';
     const existingTrack = req.existingDubTrackPath;
     const baseTrack = existingTrack && isReusableDubFile(existingTrack) ? existingTrack : undefined;
     const previousGroups = baseTrack ? this.readMixManifest(workDir, baseTrack) : [];
-    const uvrVocalPath = this.deps.findCachedUvrVocalPath(req.projectId);
-    const cleanVocalPath = uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
-    const hasKeepOriginal = req.segments.some((seg) => isKeepOriginalText(seg.translatedText));
+    const hasKeepOriginal = enrichedSegments.some((seg) => isKeepOriginalText(seg.translatedText));
     const vocalDur = cleanVocalPath && hasKeepOriginal ? await this.ctx.probeAudioDuration(cleanVocalPath) : 0;
-    const keepOrigRanges = mergeKeepOriginalSegments(req.segments, vocalDur);
-    const allSorted = req.segments
+    const keepOrigRanges = mergeKeepOriginalSegments(enrichedSegments, vocalDur);
+    const allSorted = enrichedSegments
       .filter((s) => s.translatedText.trim().length > 0 && !isKeepOriginalText(s.translatedText))
       .sort((a, b) => a.start - b.start || a.end - b.end);
 
     const cacheDir = this.ctx.getSharedTtsCacheDir();
-    const studio = ConfigService.getStudioSettings();
     const { isFreeModel, cacheSalt } = this.ctx.gptService.getActiveTtsSignature();
     const refSourcePath =
       studio.dubbing.ttsRefSource === 'original'
@@ -1406,7 +1471,7 @@ export class AudioMixService {
         speakingStyle: styleFor(first), text: segments.map((seg) => seg.translatedText).join(' ')
       });
     };
-    const byId = new Map(req.segments.map((segment) => [segment.id, segment]));
+    const byId = new Map(enrichedSegments.map((segment) => [segment.id, segment]));
     const resolved = new Map<string, Awaited<ReturnType<typeof resolveReferences>>>();
     const resolveBaseline = async (segments: DubSegment[]) => {
       const key = JSON.stringify(segments.map((segment) => segment.id));
