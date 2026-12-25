@@ -33,7 +33,7 @@ export interface AudioEmotionResult {
   source: 'prosody' | 'openrouter-audio' | 'local-ser';
 }
 
-export const DEFAULT_OPENROUTER_EMOTION_MODEL = 'google/gemini-2.5-flash';
+export const DEFAULT_OPENROUTER_EMOTION_MODEL = 'google/gemini-3.8-flash';
 
 const SUPPORTED_SER_HINTS: Record<string, string> = {
   angry: 'with sharp anger',

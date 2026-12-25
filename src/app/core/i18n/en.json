@@ -5,6 +5,7 @@
     "start": "Start",
     "pause": "Pause",
     "resume": "Resume",
+    "reset": "Reset",
     "noLines": "Load or add subtitles to start.",
     "pausing": "Pausing at the next safe checkpoint.",
     "stages": "Pipeline stages",
@@ -22,14 +23,35 @@
       "error": "Needs attention"
     },
     "stage": {
+      "uvr": "UVR",
       "recon": "Recon",
       "combined": "Analysis + Translation",
       "dub": "Dubbing",
       "judge": "Audio Judge",
       "completed": "Completed"
     },
+    "tabs": {
+      "recon": "Recon",
+      "combined": "Cast & Script",
+      "dub": "Dub & Judge",
+      "log": "Live Log"
+    },
+    "filter": {
+      "all": "All",
+      "changed": "CAM++ Changed",
+      "original": "[ORIGINAL]",
+      "tight": "Tight (>17.5)",
+      "searchPlaceholder": "Search line #, speaker, or text..."
+    },
     "review": {
       "recon": "Episode brief",
+      "tools": "Tool calls",
+      "speakerDist": "Speaker breakdown",
+      "dubbed": "Dubbed",
+      "jump": "Go to line",
+      "emptyRecon": "Run Recon to inspect the episode summary, cast, scenes, and tool calls here.",
+      "emptyJudge": "Run Dub & Audio Judge to inspect the 2-tier quality report here.",
+      "emptyLog": "No activity logged yet.",
       "characters": "Characters",
       "scenes": "Scenes",
       "glossary": "Glossary",
@@ -395,7 +417,7 @@
     "emotionEngine": "Emotion Engine",
     "chooseMultimodalAudioLlmOrLocalSer": "Choose OpenRouter multimodal audio LLM or local emotion2vec+ Python worker.",
     "openrouterEmotionModel": "OpenRouter Audio Model",
-    "multimodalModelWithInputAudioSupport": "Multimodal model supporting input_audio (default: google/gemini-2.5-flash).",
+    "multimodalModelWithInputAudioSupport": "Multimodal model supporting input_audio (default: google/gemini-3.8-flash).",
     "emotionModes": {
       "smart": "Smart",
       "all": "All"

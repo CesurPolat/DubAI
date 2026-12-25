@@ -350,8 +350,9 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             autoSplitDualVoice: coerceBoolean(diarization.autoSplitDualVoice, def.diarization.autoSplitDualVoice),
             emotionAnalysisMode: coerceEnum(diarization.emotionAnalysisMode, EMOTION_ANALYSIS_MODES, def.diarization.emotionAnalysisMode),
             emotionEngine: coerceEnum(diarization.emotionEngine, EMOTION_ENGINES, def.diarization.emotionEngine),
-            openrouterEmotionModel: (typeof diarization.openrouterEmotionModel === 'string' && diarization.openrouterEmotionModel.trim())
-                || def.diarization.openrouterEmotionModel
+            openrouterEmotionModel: (typeof diarization.openrouterEmotionModel === 'string' && diarization.openrouterEmotionModel.trim() && !/^google\/gemini-2\.5-flash$/i.test(diarization.openrouterEmotionModel.trim()))
+                ? diarization.openrouterEmotionModel.trim()
+                : def.diarization.openrouterEmotionModel
         },
         translation: {
             charsPerSecTarget: clampNumber(translation.charsPerSecTarget, def.translation.charsPerSecTarget, 8, 22),

@@ -37,7 +37,7 @@ export class StudioSpeakerTabComponent {
 
   onEmotionModelChange(event: Event): void {
     const input = event.target as HTMLInputElement;
-    const value = input.value.trim() || 'google/gemini-2.5-flash';
+    const value = input.value.trim() || 'google/gemini-3.8-flash';
     input.value = value;
     void this.studio.updateField('diarization', 'openrouterEmotionModel', value, 'studioSettings.openrouterEmotionModel');
   }

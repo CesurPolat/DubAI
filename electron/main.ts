@@ -175,7 +175,9 @@ function createWindow() {
       pipeline.submitPipelineFeedback(projectId, feedback),
     'dubbing:pipeline-resolve-series-note': (
       _event: Electron.IpcMainInvokeEvent, projectId: string, feedbackId: string, decision: SeriesNoteDecision
-    ) => pipeline.resolveSeriesNoteFeedback(projectId, feedbackId, decision)
+    ) => pipeline.resolveSeriesNoteFeedback(projectId, feedbackId, decision),
+    'dubbing:pipeline-reset': (_event: Electron.IpcMainInvokeEvent, projectId: string) =>
+      pipeline.resetPipeline(projectId)
   };
   for (const [channel, handler] of Object.entries(pipelineHandlers)) ipcMain.handle(channel, handler);
   win.once('closed', () => {

@@ -1,4 +1,4 @@
-import { Component, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { DecimalPipe, PercentPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TranslatePipe } from '@ngx-translate/core';
@@ -9,6 +9,9 @@ import { ElectronBridgeService } from '../../core/services/electron-bridge.servi
 import { WorkspaceStoreService } from '../../core/services/workspace-store.service';
 import { formatSrtTimestamp } from '../../core/models/workspace.models';
 
+type DrawerTab = 'recon' | 'combined' | 'dub' | 'log';
+type LineFilter = 'all' | 'changed' | 'original' | 'tight';
+
 @Component({
   selector: 'app-pipeline-drawer',
   imports: [DecimalPipe, FormsModule, PercentPipe, TranslatePipe],
@@ -18,12 +21,17 @@ import { formatSrtTimestamp } from '../../core/models/workspace.models';
 export class PipelineDrawerComponent {
   readonly store = inject(WorkspaceStoreService);
   private readonly bridge = inject(ElectronBridgeService);
-  private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('drawer');
   private readonly dubAudio = viewChild<ElementRef<HTMLAudioElement>>('dubAudio');
   private clipEnd?: number;
   private readonly selectedMode = signal<PipelineMode>('stepped');
+  private lastAutoStage = '';
 
   readonly supported = this.bridge.supportsUnifiedPipeline;
+  readonly isOpen = signal(false);
+  readonly activeTab = signal<DrawerTab>('recon');
+  readonly lineFilter = signal<LineFilter>('all');
+  readonly selectedSpeaker = signal<string>('all');
+  readonly lineSearch = signal('');
   readonly checkpoint = this.store.unifiedPipeline;
   readonly mode = computed(() =>
     this.canStart() ? this.selectedMode() : this.checkpoint()?.mode ?? this.selectedMode()
@@ -31,12 +39,33 @@ export class PipelineDrawerComponent {
   readonly busy = signal(false);
   readonly feedback = signal('');
   readonly error = signal('');
-  readonly stages = ['recon', 'combined', 'dub', 'judge'] as const;
+  readonly stages = ['uvr', 'recon', 'combined', 'dub', 'judge'] as const;
   readonly formatTime = formatSrtTimestamp;
+
   readonly stageIndex = computed(() => {
-    const stage = this.checkpoint()?.currentStage;
-    return stage === 'completed' ? this.stages.length : stage ? this.stages.indexOf(stage) : -1;
+    const state = this.checkpoint();
+    if (!state) return -1;
+    if (state.uvrStatus === 'running') return 0;
+    const stage = state.currentStage;
+    if (stage === 'completed') return this.stages.length;
+    return this.stages.indexOf(stage);
   });
+
+  readonly liveProgress = computed(() => {
+    const state = this.checkpoint();
+    const job = this.store.jobState();
+    const sp = state?.stageProgress;
+    if (state?.status === 'running') {
+      const percent = job.running && job.progress > 0 ? job.progress : (sp?.percent ?? 0);
+      const detail = (job.running && job.label) ? job.label : (sp?.detail ?? '');
+      return { percent: Math.max(0, Math.min(100, Math.round(percent))), detail, active: true };
+    }
+    if (sp) {
+      return { percent: Math.max(0, Math.min(100, Math.round(sp.percent))), detail: sp.detail, active: false };
+    }
+    return null;
+  });
+
   readonly canStart = computed(() => !this.checkpoint() || this.checkpoint()?.status === 'completed');
   readonly hasLines = computed(() => this.store.activeProject().segments.some(
     ({ originalText, translatedText }) => Boolean(originalText.trim() || translatedText.trim())
@@ -45,33 +74,132 @@ export class PipelineDrawerComponent {
     const state = this.checkpoint();
     return !!state && ['paused', 'waiting_review', 'error'].includes(state.status);
   });
+  readonly canReset = computed(() => {
+    const state = this.checkpoint();
+    return !!state && state.status !== 'running';
+  });
   readonly pendingNotes = computed(() =>
     this.checkpoint()?.feedbackHistory.filter((entry) => entry.seriesNoteDecision === 'pending') ?? []
   );
   readonly canApproveNotes = computed(() => Boolean(this.store.activeProject().seriesId));
   readonly dubUrl = computed(() => {
-    const path = this.checkpoint()?.output?.dub?.dubTrackPath;
+    const path = this.checkpoint()?.output?.dub?.dubTrackPath ?? this.store.activeMedia()?.dubTrackPath;
     return path ? this.bridge.getMediaUrl(path) : '';
   });
   readonly lineNumbers = computed(() => new Map(
     this.store.activeProject().segments.map(({ id }, index) => [id, index + 1])
   ));
 
+  readonly speakerStats = computed(() => {
+    const counts = new Map<string, { speaker: string; voice: string; count: number }>();
+    for (const seg of this.store.activeProject().segments) {
+      const spk = (seg.speaker || '').trim();
+      if (!spk) continue;
+      const prev = counts.get(spk);
+      if (prev) prev.count++;
+      else counts.set(spk, { speaker: spk, voice: seg.voice || '', count: 1 });
+    }
+    return [...counts.values()].sort((a, b) => b.count - a.count);
+  });
+
+  readonly changedSpeakerIdSet = computed(() =>
+    new Set(this.checkpoint()?.combinedSummary?.speakerChangedIds ?? [])
+  );
+
+  readonly inspectedLines = computed(() => {
+    const segs = this.store.activeProject().segments;
+    const filter = this.lineFilter();
+    const spkFilter = this.selectedSpeaker();
+    const q = this.lineSearch().trim().toLocaleLowerCase('tr');
+    const changedIds = this.changedSpeakerIdSet();
+
+    const mapped = segs.map((seg, index) => {
+      const dur = Math.max(0.1, seg.end - seg.start);
+      const tr = (seg.translatedText || '').trim();
+      const isOriginal = /^\[ORİJİNAL\]$/i.test(tr) || /^\[ORIGINAL\]$/i.test(tr);
+      const cps = isOriginal ? 0 : tr.length / dur;
+      return {
+        id: seg.id,
+        num: index + 1,
+        start: seg.start,
+        end: seg.end,
+        dur,
+        cps,
+        speaker: seg.speaker || '—',
+        voice: seg.voice || '',
+        originalText: seg.originalText || '',
+        translatedText: tr,
+        speakerReason: seg.speakerReason || '',
+        speakingStyle: seg.speakingStyle || '',
+        isOriginal,
+        isChanged: changedIds.has(seg.id),
+        isTight: !isOriginal && cps > 17.5,
+        isClipped: seg.dubFit?.status === 'clipped'
+      };
+    });
+
+    return mapped.filter((item) => {
+      if (spkFilter !== 'all' && item.speaker !== spkFilter) return false;
+      if (filter === 'changed' && !item.isChanged) return false;
+      if (filter === 'original' && !item.isOriginal) return false;
+      if (filter === 'tight' && !item.isTight) return false;
+      if (q) {
+        const hay = `#${item.num} ${item.speaker} ${item.originalText} ${item.translatedText} ${item.speakerReason}`.toLocaleLowerCase('tr');
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  });
+
+  readonly dubStats = computed(() => {
+    const segs = this.store.activeProject().segments;
+    let dubbed = 0, original = 0, clipped = 0;
+    for (const seg of segs) {
+      if (/^\[ORİJİNAL\]$/i.test((seg.translatedText || '').trim())) original++;
+      if (seg.status === 'dubbed') dubbed++;
+      if (seg.dubFit?.status === 'clipped') clipped++;
+    }
+    return { total: segs.length, dubbed, original, clipped };
+  });
+
+  readonly reversedLog = computed(() =>
+    [...(this.checkpoint()?.activityLog ?? [])].reverse()
+  );
+
+  constructor() {
+    effect(() => {
+      const stage = this.checkpoint()?.currentStage;
+      if (!stage || stage === this.lastAutoStage) return;
+      this.lastAutoStage = stage;
+      if (stage === 'recon') this.activeTab.set('recon');
+      else if (stage === 'combined') this.activeTab.set('combined');
+      else if (stage === 'dub' || stage === 'judge' || stage === 'completed') this.activeTab.set('dub');
+    });
+  }
+
   open(): void {
     this.selectedMode.set(this.checkpoint()?.mode ?? 'stepped');
     this.feedback.set('');
-    this.dialog().nativeElement.showModal();
+    this.isOpen.set(true);
     const projectId = this.store.activeProjectId();
     void this.perform(() => this.bridge.getUnifiedPipelineState(projectId));
   }
 
   close(): void {
-    this.dialog().nativeElement.close();
-  }
-
-  onClose(): void {
+    this.isOpen.set(false);
     this.dubAudio()?.nativeElement.pause();
     this.clipEnd = undefined;
+  }
+
+  jumpToSegment(segmentId: string, _startSec?: number): void {
+    this.store.selectSegment(segmentId, true);
+  }
+
+  jumpToLineIds(ids: readonly string[]): void {
+    const firstId = ids[0];
+    if (!firstId) return;
+    const seg = this.store.activeProject().segments.find((s) => s.id === firstId);
+    this.jumpToSegment(firstId, seg?.start);
   }
 
   playClip(start: number, end: number): void {
@@ -125,6 +253,17 @@ export class PipelineDrawerComponent {
     void this.perform(() => this.bridge.resumeUnifiedPipeline(projectId));
   }
 
+  reset(): void {
+    const projectId = this.store.activeProjectId();
+    void this.perform(async () => {
+      await this.bridge.resetUnifiedPipeline(projectId);
+      this.store.clearUnifiedPipelineState(projectId);
+      this.feedback.set('');
+      this.activeTab.set('recon');
+      return null;
+    });
+  }
+
   submitFeedback(resume: boolean): void {
     const state = this.checkpoint();
     const text = this.feedback().trim();
@@ -149,6 +288,11 @@ export class PipelineDrawerComponent {
   lineLabel(ids: readonly string[]): string {
     const numbers = this.lineNumbers();
     return ids.map((id) => numbers.has(id) ? `#${numbers.get(id)}` : id).join(', ');
+  }
+
+  formatClock(ts: number): string {
+    const d = new Date(ts);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
   }
 
   private async perform(operation: () => Promise<PipelineCheckpoint | null>): Promise<void> {

@@ -100,12 +100,15 @@ test('DUB-68C stepped runs all four stages with durable review boundaries', asyn
   }
   const final = await waitForStatus(current, 'completed');
   assert.deepEqual(calls, ['recon', 'combined', 'dub', 'judge']);
-  assert.deepEqual(final.combinedSummary, { totalSegments: 2, speakerChangedCount: 1, deltaRetranslatedCount: 1 });
+  assert.deepEqual(final.combinedSummary, { totalSegments: 2, speakerChangedCount: 1, deltaRetranslatedCount: 1, speakerChangedIds: ['line-b'] });
+  assert.ok((final.activityLog?.length ?? 0) >= 4);
   assert.equal(final.output?.dub?.dubTrackPath, 'repaired.mp3');
   assert.equal(final.output?.lines[0].translatedText, 'Selam');
   assert.deepEqual(final.judgeReport, judgeReport);
   assert.equal(updates.filter(({ status }) => status === 'waiting_review').length, 4);
   assert.deepEqual(readdirSync(directory), ['pipeline-checkpoint.json']);
+  assert.equal(current.resetPipeline(projectId), true);
+  assert.equal(current.getPipelineState(projectId), null);
 });
 
 test('DUB-68C autopilot pauses at a stage boundary and resumes after reopening', async (t) => {

@@ -624,6 +624,10 @@ export class ElectronBridgeService {
     return window.API.PipelineResolveSeriesNote(projectId, feedbackId, decision);
   }
 
+  resetUnifiedPipeline(projectId: string): Promise<boolean> {
+    return typeof window.API.PipelineReset === 'function' ? window.API.PipelineReset(projectId) : Promise.resolve(false);
+  }
+
   onPipelineUpdated(cb: (event: PipelineCheckpoint) => void): () => void {
     return this.supportsUnifiedPipeline ? window.API.OnPipelineUpdated(cb) : () => {};
   }

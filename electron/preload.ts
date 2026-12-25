@@ -155,6 +155,7 @@ export interface IAPIs {
   PipelineState: (projectId: string) => Promise<PipelineCheckpoint | null>;
   PipelineFeedback: (projectId: string, feedback: PipelineFeedbackInput) => Promise<PipelineCheckpoint>;
   PipelineResolveSeriesNote: (projectId: string, feedbackId: string, decision: SeriesNoteDecision) => Promise<PipelineCheckpoint>;
+  PipelineReset: (projectId: string) => Promise<boolean>;
   OnPipelineUpdated: (cb: (event: PipelineCheckpoint) => void) => () => void;
   OnTranslationBatch: (cb: (batch: TranslatedSegmentDTO[]) => void) => () => void;
   OnAnalysisBatch: (cb: (batch: AnalyzedLineResult[]) => void) => () => void;
@@ -322,6 +323,7 @@ const APIs: IAPIs = {
   PipelineFeedback: (projectId, feedback) => ipcRenderer.invoke('dubbing:pipeline-feedback', projectId, feedback),
   PipelineResolveSeriesNote: (projectId, feedbackId, decision) =>
     ipcRenderer.invoke('dubbing:pipeline-resolve-series-note', projectId, feedbackId, decision),
+  PipelineReset: (projectId) => ipcRenderer.invoke('dubbing:pipeline-reset', projectId),
   OnPipelineUpdated: (cb) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: PipelineCheckpoint) => cb(payload);
     ipcRenderer.on('dubbing:pipeline-updated', listener);

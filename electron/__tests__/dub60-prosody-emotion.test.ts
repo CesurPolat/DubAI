@@ -317,7 +317,7 @@ test('DUB-60 ConfigService normalizes emotionAnalysisMode, emotionEngine, and op
 
   assert.equal(ConfigService.getStudioSettings().diarization.emotionAnalysisMode, 'off');
   assert.equal(ConfigService.getStudioSettings().diarization.emotionEngine, 'openrouter-audio');
-  assert.equal(ConfigService.getStudioSettings().diarization.openrouterEmotionModel, 'google/gemini-2.5-flash');
+  assert.equal(ConfigService.getStudioSettings().diarization.openrouterEmotionModel, 'google/gemini-3.8-flash');
 
   rawSettings = {
     diarization: {

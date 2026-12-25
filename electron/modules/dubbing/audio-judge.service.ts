@@ -233,8 +233,9 @@ export async function judgeClipWithAudioLlm(options: {
   try {
     const apiKey = validateAsciiKey(ConfigService.get('openRouterToken'), 'OpenRouter API anahtarı', 'sk-or-...');
     const studio = ConfigService.getStudioSettings();
-    const model = studio.dubbing.openRouterAudioModel?.trim() ||
+    const rawModel = studio.dubbing.openRouterAudioModel?.trim() ||
       studio.diarization.openrouterEmotionModel?.trim() || DEFAULT_OPENROUTER_EMOTION_MODEL;
+    const model = /^google\/gemini-2\.5-flash$/i.test(rawModel) ? DEFAULT_OPENROUTER_EMOTION_MODEL : rawModel;
     const timeout = AbortSignal.timeout(20_000);
     const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const prompt = [
@@ -267,7 +268,7 @@ export async function judgeClipWithAudioLlm(options: {
       signal: requestSignal
     });
     signal?.throwIfAborted();
-    if (!response.ok) return humanAdvice(clip, `OpenRouter ses hakemi HTTP ${response.status} hatası döndürdü.`);
+    if (!response.ok) return humanAdvice(clip, `OpenRouter ses hakemi HTTP ${response.status} hatası döndürdü (${model}).`);
     const payload = await response.json() as {
       choices?: Array<{ message?: { content?: string } }>;
       usage?: ChatCompletionUsagePayload;

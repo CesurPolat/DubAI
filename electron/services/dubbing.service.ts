@@ -111,18 +111,24 @@ export class DubbingService {
       projectDirectory,
       ensureUvr: async (request) => {
         const cachedVocal = this.uvr.findCachedUvrVocalPath(request.projectId);
-        if (cachedVocal) return { vocalPath: cachedVocal };
+        if (cachedVocal) return { vocalPath: cachedVocal, cached: true };
         if (!request.sourceFilePath) return null;
         const separated = await this.separateVocals({
           projectId: request.projectId,
           sourceFilePath: request.sourceFilePath
         });
-        return { instrumentalPath: separated.instrumentalPath, vocalPath: separated.vocalPath };
+        return { instrumentalPath: separated.instrumentalPath, vocalPath: separated.vocalPath, cached: false };
       },
       runRecon: (request) => this.runEpisodeRecon(request),
       runCombined: (request, options) => this.runCombinedAnalyzeAndTranslate(request, options),
       runDub: (request) => this.synthesizeDub(request),
-      runJudge: (request) => this.runAudioJudge(request),
+      runJudge: (request, onClipJudged) => {
+        let judged = 0;
+        const estimatedTotal = 28;
+        return this.runAudioJudge(request, onClipJudged
+          ? { onClipJudged: () => onClipJudged(++judged, Math.max(estimatedTotal, judged)) }
+          : undefined);
+      },
       appendSeriesNote: (projectId, note) => {
         const project = JSON.parse(readFileSync(join(projectDirectory(projectId), 'project.json'), 'utf8'));
         if (!seriesBrainService || project.id !== projectId || typeof project.seriesId !== 'string' || !project.seriesId.trim()) {

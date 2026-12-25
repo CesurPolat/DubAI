@@ -12,7 +12,7 @@ export type EmotionEngine = typeof EMOTION_ENGINES[number];
 export const DEFAULT_EMOTION_SETTINGS = {
   emotionAnalysisMode: 'off' as EmotionAnalysisMode,
   emotionEngine: 'openrouter-audio' as EmotionEngine,
-  openrouterEmotionModel: 'google/gemini-2.5-flash'
+  openrouterEmotionModel: 'google/gemini-3.8-flash'
 } as const;
 
 export const DEFAULT_STT_SETTINGS = {

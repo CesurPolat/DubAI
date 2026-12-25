@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CombinedLineResult } from '../ai/ai.types';
 import { writeTextAtomically } from '../atomic-file';
@@ -38,6 +38,21 @@ export interface StartUnifiedPipelineRequest extends Omit<CombinedEpisodeRequest
   existingDubTrackPath?: string;
 }
 
+export interface PipelineStageProgress {
+  percent: number;
+  detail: string;
+  current?: number;
+  total?: number;
+  subStage?: 'uvr' | 'recon' | 'cam' | 'combined' | 'delta' | 'dub' | 'judge';
+}
+
+export interface PipelineActivityEntry {
+  ts: number;
+  stage: PipelineStage | 'uvr';
+  message: string;
+  level?: 'info' | 'warn' | 'error';
+}
+
 export interface PipelineCheckpoint {
   projectId: string;
   runId: string;
@@ -45,8 +60,16 @@ export interface PipelineCheckpoint {
   currentStage: PipelineStage;
   status: PipelineStatus;
   pauseRequested: boolean;
+  uvrStatus?: 'pending' | 'running' | 'cached' | 'done' | 'skipped';
+  stageProgress?: PipelineStageProgress;
+  activityLog?: PipelineActivityEntry[];
   episodeBrief?: EpisodeBrief;
-  combinedSummary?: { totalSegments: number; speakerChangedCount: number; deltaRetranslatedCount: number };
+  combinedSummary?: {
+    totalSegments: number;
+    speakerChangedCount: number;
+    deltaRetranslatedCount: number;
+    speakerChangedIds?: string[];
+  };
   combinedProgress?: { completedBatches: number; totalBatches: number };
   judgeReport?: AudioJudgeReport;
   feedbackHistory: PipelineFeedbackEntry[];
@@ -70,11 +93,11 @@ interface StoredCheckpoint extends PipelineCheckpoint {
 
 interface PipelineDependencies {
   projectDirectory(projectId: string): string;
-  ensureUvr?(request: StartUnifiedPipelineRequest): Promise<{ instrumentalPath?: string; vocalPath?: string } | null>;
+  ensureUvr?(request: StartUnifiedPipelineRequest): Promise<{ instrumentalPath?: string; vocalPath?: string; cached?: boolean } | null>;
   runRecon(request: CombinedEpisodeRequest): Promise<EpisodeBrief>;
   runCombined(request: CombinedEpisodeRequest, options: CombinedPipelineOptions): Promise<CombinedEpisodeResult>;
   runDub(request: SynthesizeDubRequest): Promise<SynthesizeDubResult>;
-  runJudge(request: AudioJudgeRequest): Promise<AudioJudgeReport>;
+  runJudge(request: AudioJudgeRequest, onClipJudged?: (done: number, total: number) => void): Promise<AudioJudgeReport>;
   appendSeriesNote(projectId: string, note: string): void;
   onUpdated(state: PipelineCheckpoint): void;
   hasConflictingJob?: () => boolean;
@@ -113,8 +136,20 @@ export class PipelineOrchestratorService {
     return this.launch({
       request, projectId: request.projectId, runId: randomUUID(), mode: request.mode,
       currentStage: 'recon', status: 'idle', pauseRequested: false, stageComplete: false,
+      uvrStatus: request.vocalPath ? 'cached' : request.sourceFilePath ? 'pending' : 'skipped',
+      activityLog: [{ ts: Date.now(), stage: 'recon', message: `Pipeline başlatıldı (${request.mode === 'autopilot' ? 'Oto-Pilot' : 'Duraklı'} · ${request.segments.length} satır)` }],
       feedbackHistory: [], stageFeedbackCount: 0, combinedBatches: [], updatedAt: previous?.updatedAt ?? 0
     });
+  }
+
+  resetPipeline(projectId: string): boolean {
+    if (this.active?.projectId === projectId) throw new Error('PIPELINE_BUSY');
+    try {
+      rmSync(this.checkpointPath(projectId), { force: true });
+    } catch {
+      return false;
+    }
+    return true;
   }
 
   getPipelineState(projectId: string): PipelineCheckpoint | null {
@@ -273,6 +308,16 @@ export class PipelineOrchestratorService {
     }
   }
 
+  private appendLog(
+    state: StoredCheckpoint,
+    stage: PipelineStage | 'uvr',
+    message: string,
+    level: 'info' | 'warn' | 'error' = 'info'
+  ): PipelineActivityEntry[] {
+    const next = [...(state.activityLog ?? []), { ts: Date.now(), stage, message, level }];
+    return next.length > 40 ? next.slice(-40) : next;
+  }
+
   private async runStage(state: StoredCheckpoint, stage: PipelineWorkStage): Promise<Partial<StoredCheckpoint>> {
     const { request, episodeBrief, output } = state;
     const userFeedbackNotes = [...new Set(state.feedbackHistory.map(({ text }) => text))];
@@ -285,38 +330,67 @@ export class PipelineOrchestratorService {
     }));
     switch (stage) {
       case 'recon': {
-        let uvrResult: { instrumentalPath?: string; vocalPath?: string } | undefined = output?.uvr;
+        let uvrResult: { instrumentalPath?: string; vocalPath?: string; cached?: boolean } | undefined = output?.uvr;
+        let uvrStatus = state.uvrStatus ?? (request.vocalPath ? 'cached' : 'skipped');
         if (!request.vocalPath && request.sourceFilePath && this.deps.ensureUvr) {
+          this.save(state, {
+            uvrStatus: 'running',
+            stageProgress: { percent: 10, detail: 'UVR vokal ve arka plan ayrımı çalışıyor...', subStage: 'uvr' },
+            activityLog: this.appendLog(state, 'uvr', 'UVR vokal ayrımı başlatıldı')
+          });
           const separated = await this.deps.ensureUvr(request);
           if (separated) {
             uvrResult = separated;
+            uvrStatus = separated.cached ? 'cached' : 'done';
             if (separated.vocalPath) state.request.vocalPath = separated.vocalPath;
+            this.save(state, {
+              uvrStatus,
+              stageProgress: { percent: 100, detail: separated.cached ? 'Önbellekteki UVR vokali kullanıldı' : 'UVR ayrımı tamamlandı', subStage: 'uvr' },
+              activityLog: this.appendLog(state, 'uvr', separated.cached ? 'Önbellekteki UVR vokal dosyası bulundu' : 'UVR vokal ve arka plan ayrımı tamamlandı')
+            });
           }
         }
+        this.save(state, {
+          uvrStatus,
+          stageProgress: { percent: 25, detail: 'Bölüm keşfi (Wiki & LN taraması) çalışıyor...', subStage: 'recon' },
+          activityLog: this.appendLog(state, 'recon', 'Bölüm keşfi (Recon) başlatıldı')
+        });
         const brief = await this.deps.runRecon({ ...state.request, userFeedbackNotes: modelFeedback });
         return {
+          uvrStatus,
           episodeBrief: { ...brief, userFeedbackNotes },
+          stageProgress: { percent: 100, detail: `Keşif bitti · ${brief.characters.length} karakter, ${brief.scenes.length} sahne`, subStage: 'recon' },
+          activityLog: this.appendLog(state, 'recon', `Keşif tamamlandı: ${brief.characters.length} karakter, ${brief.scenes.length} sahne, ${brief.toolCallTrace.length} araç çağrısı`),
           ...(uvrResult ? {
             output: {
               revision: (output?.revision ?? 0) + 1,
               mediaId: request.mediaId,
               lines: output?.lines ?? [],
               dub: output?.dub,
-              uvr: uvrResult
+              uvr: { instrumentalPath: uvrResult.instrumentalPath, vocalPath: uvrResult.vocalPath }
             }
           } : {})
         };
       }
       case 'combined': {
+        this.save(state, {
+          stageProgress: { percent: 5, detail: 'Akustik analiz (CAM++) ve birleşik çeviri başlıyor...', subStage: 'combined' },
+          activityLog: this.appendLog(state, 'combined', `Analiz + Çeviri başlatıldı (${request.segments.length} satır)`)
+        });
         const result = await this.deps.runCombined({
           ...request, episodeBrief: episodeBrief && { ...episodeBrief, userFeedbackNotes: [] },
           userFeedbackNotes: modelFeedback
         }, {
           completedBatches: state.combinedBatches,
           onBatchDone: (batch) => {
+            const done = batch.batchIndex + 1;
+            const total = Math.max(1, batch.totalBatches);
+            const percent = Math.min(95, Math.round((done / total) * 90) + 5);
             this.save(state, {
               combinedBatches: [...state.combinedBatches, batch],
-              combinedProgress: { completedBatches: batch.batchIndex + 1, totalBatches: batch.totalBatches }
+              combinedProgress: { completedBatches: done, totalBatches: total },
+              stageProgress: { percent, current: done, total, detail: `Analiz + Çeviri batch ${done}/${total}`, subStage: 'combined' },
+              activityLog: this.appendLog(state, 'combined', `Batch ${done}/${total} tamamlandı (${batch.lines.length} satır)`)
             });
             if (state.pauseRequested) throw pauseAtBatchBoundary;
           }
@@ -326,27 +400,54 @@ export class PipelineOrchestratorService {
           combinedSummary: {
             totalSegments: result.lines.length,
             speakerChangedCount: result.speakerChangedIds.length,
-            deltaRetranslatedCount: result.speakerChangedIds.length
+            deltaRetranslatedCount: result.speakerChangedIds.length,
+            speakerChangedIds: result.speakerChangedIds
           },
           combinedBatches: [], combinedProgress: undefined,
+          stageProgress: { percent: 100, current: result.lines.length, total: result.lines.length, detail: `${result.lines.length} satır analiz ve çeviri tamamlandı`, subStage: 'combined' },
+          activityLog: this.appendLog(state, 'combined', `Analiz + Çeviri tamamlandı: ${result.lines.length} satır, ${result.speakerChangedIds.length} CAM++ düzeltmesi`),
           output: { revision: (output?.revision ?? 0) + 1, mediaId: request.mediaId, lines: result.lines, uvr: output?.uvr }
         };
       }
       case 'dub': {
+        this.save(state, {
+          stageProgress: { percent: 5, detail: 'TTS dublaj üretimi ve ses miksajı çalışıyor...', subStage: 'dub' },
+          activityLog: this.appendLog(state, 'dub', `Dublaj başlatıldı (${output?.lines.length ?? 0} satır)`)
+        });
         const dub = await this.deps.runDub(this.dubRequest(state));
-        return { output: { ...output!, revision: output!.revision + 1, dub } };
+        return {
+          stageProgress: { percent: 100, current: dub.synthesizedIds.length, total: output?.lines.length ?? dub.synthesizedIds.length, detail: `${dub.synthesizedIds.length} satır seslendirildi`, subStage: 'dub' },
+          activityLog: this.appendLog(state, 'dub', `Dublaj tamamlandı: ${dub.synthesizedIds.length} klip sentezlendi`),
+          output: { ...output!, revision: output!.revision + 1, dub }
+        };
       }
       case 'judge': {
         const { dub } = output!;
+        this.save(state, {
+          stageProgress: { percent: 10, detail: '1. Katman yerel tarama + 2. Katman Ses Hakemi çalışıyor...', subStage: 'judge' },
+          activityLog: this.appendLog(state, 'judge', '2 Katmanlı Ses Hakemi başlatıldı')
+        });
         const judgeReport = await this.deps.runJudge({
           ...this.dubRequest(state), dubTrackPath: state.judgeReport?.dubTrackPath ?? dub!.dubTrackPath,
           fitBySegmentId: state.judgeReport?.fitBySegmentId ?? dub!.fitBySegmentId,
           vocalPath: request.vocalPath, autoRepair: true, userFeedbackNotes: modelFeedback,
           feedbackSegmentIds: [...feedbackSegmentIds]
+        }, (done, total) => {
+          const safeTotal = Math.max(1, total);
+          this.save(state, {
+            stageProgress: {
+              percent: Math.min(95, Math.round((done / safeTotal) * 85) + 10),
+              current: done, total: safeTotal,
+              detail: `Ses Hakemi klip ${done}/${safeTotal} dinleniyor`,
+              subStage: 'judge'
+            }
+          });
         });
         const updates = new Map(judgeReport.appliedSegmentUpdates.map((update) => [update.id, update]));
         return {
           judgeReport,
+          stageProgress: { percent: 100, current: judgeReport.advice.length, total: judgeReport.selected.length, detail: `Ses Hakemi bitti · ${judgeReport.tier1Passed} temiz, ${judgeReport.advice.length} dinlendi`, subStage: 'judge' },
+          activityLog: this.appendLog(state, 'judge', `Ses Hakemi tamamlandı: ${judgeReport.tier1Passed} 1. katman onay, ${judgeReport.advice.length} 2. katman inceleme, ${judgeReport.repairRounds} onarım`),
           output: {
             ...output!, revision: output!.revision + 1,
             lines: output!.lines.map((line) => {

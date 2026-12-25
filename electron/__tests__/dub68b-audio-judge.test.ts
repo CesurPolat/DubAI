@@ -167,7 +167,7 @@ test('DUB-68B report-only mode returns advice and plans without applying repairs
   assert.ok(report.fitBySegmentId['accept'].needsReview);
   assert.equal(report.deferredSuspects[0].groupId, 'untouched');
   assert.equal(fs.readFileSync(manifestPath, 'utf8'), initialManifest);
-  assert.equal(requests[0].model, 'google/gemini-2.5-flash');
+  assert.equal(requests[0].model, 'google/gemini-3.8-flash');
   for (const part of requests[0].messages[0].content.slice(1)) {
     assert.equal(part.input_audio?.format, 'wav');
     assert.equal(Buffer.from(part.input_audio!.data, 'base64').toString('ascii', 0, 4), 'RIFF');

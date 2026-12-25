@@ -181,9 +181,9 @@ export class WorkspaceStoreService {
     this.bridge.onPipelineUpdated((state) => this.zone.run(() => this.acceptPipelineCheckpoint(state)));
     this.bridge.onPipelineProgress((evt) => {
       this.zone.run(() => {
-        if (this.runningUnifiedPipeline()) return;
+        const unifiedActive = Boolean(this.runningUnifiedPipeline());
         this.jobState.set({
-          running: evt.progress < 100 || Boolean(evt.paused),
+          running: unifiedActive || evt.progress < 100 || Boolean(evt.paused),
           label: this.pipelineProgressLabel(evt.stage, evt.label, evt.paused),
           progress: evt.progress,
           paused: Boolean(evt.paused)
@@ -234,16 +234,28 @@ export class WorkspaceStoreService {
     if (!saved) throw new Error('PIPELINE_WORKSPACE_SAVE_FAILED');
   }
 
+  clearUnifiedPipelineState(projectId: string): void {
+    this.unifiedPipelineStates.update((states) => {
+      const next = { ...states };
+      delete next[projectId];
+      return next;
+    });
+  }
+
   acceptPipelineCheckpoint(state: PipelineCheckpoint): void {
     const previous = this.unifiedPipelineStates()[state.projectId];
     if (previous && previous.updatedAt >= state.updatedAt) return;
     this.unifiedPipelineStates.update((states) => ({ ...states, [state.projectId]: state }));
     if (state.status === 'running') {
-      this.jobState.set({
-        running: true, label: this.i18n.instant(`pipeline.stage.${state.currentStage}`),
-        progress: state.combinedProgress
+      const prevJob = this.jobState();
+      const nextProgress = state.stageProgress?.percent
+        ?? (state.combinedProgress
           ? Math.round(100 * state.combinedProgress.completedBatches / state.combinedProgress.totalBatches)
-          : 0
+          : (prevJob.running ? prevJob.progress : 0));
+      this.jobState.set({
+        running: true,
+        label: state.stageProgress?.detail || this.i18n.instant(`pipeline.stage.${state.currentStage}`),
+        progress: nextProgress
       });
     } else if (previous?.status === 'running') {
       this.jobState.set({ running: false, label: '', progress: 0 });
