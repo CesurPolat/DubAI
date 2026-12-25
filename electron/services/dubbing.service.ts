@@ -109,6 +109,16 @@ export class DubbingService {
       join(this.ctx.getProjectsRoot(), this.ctx.resolveProjectFolderName(projectId));
     this.pipeline = new PipelineOrchestratorService({
       projectDirectory,
+      ensureUvr: async (request) => {
+        const cachedVocal = this.uvr.findCachedUvrVocalPath(request.projectId);
+        if (cachedVocal) return { vocalPath: cachedVocal };
+        if (!request.sourceFilePath) return null;
+        const separated = await this.separateVocals({
+          projectId: request.projectId,
+          sourceFilePath: request.sourceFilePath
+        });
+        return { instrumentalPath: separated.instrumentalPath, vocalPath: separated.vocalPath };
+      },
       runRecon: (request) => this.runEpisodeRecon(request),
       runCombined: (request, options) => this.runCombinedAnalyzeAndTranslate(request, options),
       runDub: (request) => this.synthesizeDub(request),

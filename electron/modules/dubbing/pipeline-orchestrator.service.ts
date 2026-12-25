@@ -57,6 +57,7 @@ export interface PipelineCheckpoint {
     mediaId?: string;
     lines: CombinedLineResult[];
     dub?: SynthesizeDubResult;
+    uvr?: { instrumentalPath?: string; vocalPath?: string };
   };
 }
 
@@ -69,6 +70,7 @@ interface StoredCheckpoint extends PipelineCheckpoint {
 
 interface PipelineDependencies {
   projectDirectory(projectId: string): string;
+  ensureUvr?(request: StartUnifiedPipelineRequest): Promise<{ instrumentalPath?: string; vocalPath?: string } | null>;
   runRecon(request: CombinedEpisodeRequest): Promise<EpisodeBrief>;
   runCombined(request: CombinedEpisodeRequest, options: CombinedPipelineOptions): Promise<CombinedEpisodeResult>;
   runDub(request: SynthesizeDubRequest): Promise<SynthesizeDubResult>;
@@ -283,8 +285,27 @@ export class PipelineOrchestratorService {
     }));
     switch (stage) {
       case 'recon': {
-        const brief = await this.deps.runRecon({ ...request, userFeedbackNotes: modelFeedback });
-        return { episodeBrief: { ...brief, userFeedbackNotes } };
+        let uvrResult: { instrumentalPath?: string; vocalPath?: string } | undefined = output?.uvr;
+        if (!request.vocalPath && request.sourceFilePath && this.deps.ensureUvr) {
+          const separated = await this.deps.ensureUvr(request);
+          if (separated) {
+            uvrResult = separated;
+            if (separated.vocalPath) state.request.vocalPath = separated.vocalPath;
+          }
+        }
+        const brief = await this.deps.runRecon({ ...state.request, userFeedbackNotes: modelFeedback });
+        return {
+          episodeBrief: { ...brief, userFeedbackNotes },
+          ...(uvrResult ? {
+            output: {
+              revision: (output?.revision ?? 0) + 1,
+              mediaId: request.mediaId,
+              lines: output?.lines ?? [],
+              dub: output?.dub,
+              uvr: uvrResult
+            }
+          } : {})
+        };
       }
       case 'combined': {
         const result = await this.deps.runCombined({
@@ -308,7 +329,7 @@ export class PipelineOrchestratorService {
             deltaRetranslatedCount: result.speakerChangedIds.length
           },
           combinedBatches: [], combinedProgress: undefined,
-          output: { revision: (output?.revision ?? 0) + 1, mediaId: request.mediaId, lines: result.lines }
+          output: { revision: (output?.revision ?? 0) + 1, mediaId: request.mediaId, lines: result.lines, uvr: output?.uvr }
         };
       }
       case 'dub': {

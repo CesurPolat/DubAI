@@ -261,13 +261,18 @@ export class WorkspaceStoreService {
     if (output.lines.some(({ id }) => !segmentIds.has(id))) return;
 
     const track = output.dub?.dubTrackPath;
+    const uvr = output.uvr;
+    const hasMediaUpdates = Boolean(track || uvr?.instrumentalPath || uvr?.vocalPath);
     this.projects.update((projects) => projects.map((item) => item.id !== projectId ? item : {
       ...item,
       appliedPipelineOutput: { runId, revision: output.revision },
-      mediaAssets: track ? item.mediaAssets.map((media) => media.id !== output.mediaId ? media : {
-        ...media, dubTrackPath: track, dubTrackUrl: this.bridge.getMediaUrl(track)
+      mediaAssets: hasMediaUpdates ? item.mediaAssets.map((media) => media.id !== output.mediaId ? media : {
+        ...media,
+        ...(track ? { dubTrackPath: track, dubTrackUrl: this.bridge.getMediaUrl(track) } : {}),
+        ...(uvr?.instrumentalPath ? { instrumentalPath: uvr.instrumentalPath, instrumentalUrl: this.bridge.getMediaUrl(uvr.instrumentalPath) } : {}),
+        ...(uvr?.vocalPath ? { vocalPath: uvr.vocalPath, vocalUrl: this.bridge.getMediaUrl(uvr.vocalPath) } : {})
       }) : item.mediaAssets,
-      segments: item.segments.map((segment) => {
+      segments: output.lines.length > 0 ? item.segments.map((segment) => {
         const line = lines.get(segment.id);
         if (!line) return segment;
         const hasDub = dubbed.has(segment.id);
@@ -275,7 +280,7 @@ export class WorkspaceStoreService {
           ...segment, ...line, status: hasDub ? 'dubbed' : 'translated',
           dubFit: hasDub ? output.dub?.fitBySegmentId?.[segment.id] : undefined
         };
-      })
+      }) : item.segments
     }));
     if (track && this.activeProjectId() === projectId && this.activeMedia()?.id === output.mediaId &&
         this.audioMixMode() === 'original') this.audioMixMode.set('mix');
