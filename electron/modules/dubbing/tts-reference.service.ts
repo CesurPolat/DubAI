@@ -24,6 +24,7 @@ interface SegmentReferenceRequest {
   timeline: SynthesizeDubRequest['segments'];
   group: { segmentIds: string[]; start: number; end: number };
   speakerKey: string;
+  isolateOwnLine?: boolean;
   fixedRefs: string[];
   previousDub?: CleanDubReference;
   maxRefs: number;
@@ -111,7 +112,11 @@ export class TtsReferenceService {
       firstSeg && hasSharedOpeningToken(firstSeg.originalText, firstSeg.translatedText)
     );
     if (maxRefs > 0) {
-      if (settings.ttsRefMode === 'fixed') {
+      if (request.isolateOwnLine) {
+        const own = await this.prepareSegmentReference(request, 800_000);
+        usedOwnLineRef = Boolean(own);
+        if (own) selected.push(own);
+      } else if (settings.ttsRefMode === 'fixed') {
         selected.push(...identity);
       } else if (settings.ttsRefMode === 'per-line' || maxRefs === 1) {
         if (pinIdentity) selected.push(identity[0]);
@@ -154,7 +159,8 @@ export class TtsReferenceService {
       .update(JSON.stringify([
         request.speakerKey, signatures, settings.ttsRefSource, settings.ttsRefClipCount,
         settings.normalizeRefLufs, settings.sendRefTranscriptText,
-        effectiveSendInstructions
+        effectiveSendInstructions,
+        ...(request.isolateOwnLine ? ['isolated-per-line'] : [])
       ]))
       .digest('hex');
     return { refs, refHash, shortestRefSec, fellBackFromPerLine, autoForceInstructions };

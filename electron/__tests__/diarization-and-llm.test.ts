@@ -161,6 +161,20 @@ test('omits disabled speaker reasons and supplies default style in regular mode'
   assert.equal(Object.hasOwn(lines[0], 'speakerReason'), false);
 });
 
+test('DUB-67 character-analysis prompt treats quiet radio dialogue as spoken delivery', async (t) => {
+  const fetchMock = mockAnalysisResponse(t, [{ id: 'radio', speaker: 'Unknown Male', speakingStyle: 'Speak urgently' }]);
+  const client = new LlmClientService(() => ({}));
+  await client.analyzeCharactersBatch([
+    { id: 'radio', text: 'Send backup!', start: 0, end: 1, energyHint: 'quiet' }
+  ], []);
+  const [, init] = fetchMock.mock.calls[0].arguments as Parameters<typeof fetch>;
+  const { messages } = JSON.parse(String(init?.body));
+  const prompt = messages.find(({ role }: { role: string }) => role === 'system').content;
+  assert.match(prompt, /energyHint of "quiet" means low measured dB only/);
+  assert.match(prompt, /"Whisper" or "Whisper softly" only when.*genuine close or secretive whisper/);
+  assert.match(prompt, /quiet radio announcements, crowd speech or normal dialogue.*"Speak calmly" or "Speak urgently"/);
+});
+
 test('DUB-44 parseWikiGenderFromWikitext handles inline single-line Wiki infoboxes (ep10 Nokopara/Vizquel)', () => {
   assert.equal(
     parseWikiGenderFromWikitext('{{Character Infobox |Race = Demon |Gender = Male |Birth = K3XX}}'),

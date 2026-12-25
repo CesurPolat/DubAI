@@ -924,7 +924,7 @@ export class LlmClientService {
       acousticRules +
       seriesCastRule +
       'Combine dialogue and LN/Wiki scene context with available "pitchHz", "loudnessDb" (RMS dBFS), "energyHint", "prosodyHint" (real vocal pitch/pace/energy contour), and "audioEmotion" (acoustic emotion classifier) when inferring the speaker and delivery. ' +
-      '"quiet" or breathy/whisper cues may indicate whispering, soft speech or inner thought. "loud", burst or shouting cues may indicate shouting, urgency or anger. Energy is supporting evidence because recording levels and background sound vary. ' +
+      'An energyHint of "quiet" means low measured dB only, as with distant speech, radio calls, background dialogue or a low speaking voice. "loud", burst or shouting cues may indicate shouting, urgency or anger. Energy is supporting evidence because recording levels and background sound vary. ' +
       nonDialogueRule +
       `- FEMALE voices ONLY: "nova" (natural adult), "shimmer" (young/energetic), "alloy" (calm/neutral), "coral" (warm/friendly), "sage" (mature/wise), "marin" (clear/young), "ballad" (soft/emotional). ` +
       `- MALE voices ONLY: "echo" (warm adult), "onyx" (deep/authoritative), "fable" (young/boy/expressive), "ash" (raspy/strong), "verse" (dynamic/youthful), "cedar" (grounded/mature). ` +
@@ -934,7 +934,8 @@ export class LlmClientService {
       (requestStyle
         ? (skipSpeakingStyle ? 'Include "speakingStyle" ONLY on lines marked "needsStyle": true. Omit it on other lines. ' : '') +
           'Write a vivid, scene-specific English "speakingStyle" (3–7 words) for the requested lines to guide dialogue adaptation and TTS. ' +
-          'Specify emotion, intensity and inner monologue vs spoken delivery, e.g. "Whisper nervously, hesitating", "Calm, sarcastic inner monologue", or "Shout indignantly with noble pride". ' +
+          'Use "Whisper" or "Whisper softly" only when the scene or acoustic cues establish a genuine close or secretive whisper. For quiet radio announcements, crowd speech or normal dialogue, use the appropriate spoken delivery such as "Speak calmly" or "Speak urgently". ' +
+          'Specify emotion, intensity and inner monologue vs spoken delivery, e.g. "Calm, sarcastic inner monologue" or "Shout indignantly with noble pride". ' +
           'Avoid generic "Speak naturally" when the scene or Light Novel provides clear subtext. '
         : 'Omit "speakingStyle" from all lines. ') +
       (includeSpeakerReason

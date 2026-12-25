@@ -156,10 +156,14 @@ for (const mode of ['full', 'partial'] as const) {
     };
     t.mock.method(ConfigService, 'getStudioSettings', () => studio);
     const clipsByPath = new Map<string, string>();
-    t.mock.method(PersistentCamVoiceWorker.prototype, 'embedFile', async (filePath: string) => ({
-      embedding: clipsByPath.get(filePath) === 'This is the child speaking.' ? [1, 0] : [0, 1],
-      pitchHz: 150
-    }));
+    const embeddingsRequested: string[] = [];
+    t.mock.method(PersistentCamVoiceWorker.prototype, 'embedFile', async (filePath: string) => {
+      const text = clipsByPath.get(filePath)!;
+      embeddingsRequested.push(text);
+      const embedding = text === 'This is the child speaking.' ? [1, 0]
+        : text === 'I am nearly certain.' ? [0.4, Math.sqrt(0.84)] : [0, 1];
+      return { embedding, pitchHz: 150 };
+    });
     const calls: Array<{ text: string; style: string }> = [];
     const ctx = {
       getProjectSubDir: () => dir,
@@ -170,7 +174,7 @@ for (const mode of ['full', 'partial'] as const) {
       waitIfPaused: async () => {},
       emitProgress: () => {},
       runWithRateLimitRetry: async (synthesize: () => Promise<unknown>) => synthesize(),
-      probeAudioDuration: async () => 1,
+      probeAudioDuration: async () => 1.8,
       gptService: {
         setActiveUsageContext: () => {},
         getActiveTtsSignature: () => ({ isFreeModel: false, isOpenRouter: true, cacheSalt: 'fixture' }),
@@ -183,7 +187,7 @@ for (const mode of ['full', 'partial'] as const) {
         }
       }
     } as unknown as DubbingContext;
-    const referenceRequests: Array<{ speakerKey: string; speakingStyle?: string }> = [];
+    const referenceRequests: Array<Parameters<TtsReferenceService['resolveSegmentReferences']>[0]> = [];
     const deps = {
       findCachedUvrVocalPath: () => null,
       resolveSegmentReferences: async (request: Parameters<TtsReferenceService['resolveSegmentReferences']>[0]) => {
@@ -195,24 +199,36 @@ for (const mode of ['full', 'partial'] as const) {
     service['prepareMixClips'] = async (clips) => clips.map((clip) => ({ ...clip, durationSec: 1 }));
     service['mixSegmentsIntoTrack'] = async (_clips, file) => fs.writeFileSync(file, Buffer.alloc(2048));
     const req: SynthesizeDubRequest = {
-      projectId: 'fixture', duration: 9,
+      projectId: 'fixture', duration: 21,
       segments: [
-        { id: 'child', start: 0, end: 1, speaker: 'Child Rudeus', voice: 'nova', translatedText: 'This is the child speaking.' },
+        { id: 'child', start: 0, end: 1.8, speaker: 'Child Rudeus', voice: 'nova', translatedText: 'This is the child speaking.' },
         {
-          id: 'adult', start: 3, end: 4, speaker: 'Child Rudeus', speakerReason: 'Adult inner monologue',
+          id: 'adult', start: 3, end: 4.8, speaker: 'Child Rudeus', speakerReason: 'Adult inner monologue',
           voice: 'nova', translatedText: 'What should I do now?'
         },
         {
-          id: 'drift', start: 6, end: 7, speaker: 'Child Rudeus', voice: 'nova',
-          translatedText: 'Get back here right now!', speakingStyle: 'Speak angrily, shouting'
-        }
+          id: 'drift', start: 6, end: 7.8, speaker: 'Child Rudeus', voice: 'nova',
+          translatedText: 'Come back here when you can.', speakingStyle: 'Speak calmly'
+        },
+        { id: 'angry', start: 9, end: 10.8, speaker: 'Child Rudeus', voice: 'nova',
+          translatedText: 'Get back here right now!', speakingStyle: 'Speak angrily, shouting' },
+        { id: 'short', start: 12, end: 13.2, speaker: 'Child Rudeus', voice: 'nova', translatedText: 'I will be back soon.' },
+        { id: 'generic', start: 15, end: 16.8, speaker: 'Unknown Male', voice: 'echo', translatedText: 'Please clear the area.' },
+        { id: 'moderate', start: 18, end: 19.8, speaker: 'Child Rudeus', voice: 'nova', translatedText: 'I am nearly certain.' }
       ]
     };
     const result = mode === 'full' ? await service.synthesizeDub(req)
-      : await service.synthesizePartialDub({ ...req, targetSegmentIds: ['child', 'adult', 'drift'] });
+      : await service.synthesizePartialDub({ ...req, targetSegmentIds: req.segments.map(({ id }) => id) });
     assert.deepEqual(calls.filter(({ text }) => text === req.segments[2].translatedText).map(({ style }) => style), [
-      'Speak angrily, shouting', 'Speak angrily, shouting'
+      'Speak calmly', 'Speak calmly'
     ]);
+    for (const id of ['angry', 'short', 'generic', 'moderate']) {
+      const seg = req.segments.find((line) => line.id === id)!;
+      assert.equal(calls.filter(({ text }) => text === seg.translatedText).length, 1, id);
+      assert.equal(result.fitBySegmentId?.[id].needsReview, undefined, id);
+      assert.equal(embeddingsRequested.includes(seg.translatedText), id === 'moderate', id);
+    }
+    assert.ok(referenceRequests.some(({ speakerKey, isolateOwnLine }) => speakerKey === 'unknown male' && isolateOwnLine));
     assert.ok(calls.some(({ style }) => style === 'Calm, reflective inner monologue'));
     assert.ok(referenceRequests.some(({ speakerKey, speakingStyle }) =>
       speakerKey === 'adult rudeus' && speakingStyle === 'Calm, reflective inner monologue'

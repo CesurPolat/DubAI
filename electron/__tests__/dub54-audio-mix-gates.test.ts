@@ -199,7 +199,7 @@ test('DUB-54 mix manifests round-trip trace and retain older entries without tra
   ]);
 });
 
-test('DUB-54 synthesis retries a language leak and preserves acceptance trace on cache reuse', async (t) => {
+test('DUB-54 synthesis retries low word coverage and preserves acceptance trace on cache reuse', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dub54-tts-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const svc = new AudioMixService({ probeAudioDuration: async () => 0.35 } as unknown as DubbingContext, {} as never);
@@ -210,7 +210,7 @@ test('DUB-54 synthesis retries a language leak and preserves acceptance trace on
     refs: ['reference.wav'], refHash: 'ref-123', refMode: 'fixed', retryCount: 0
   }, async (filePath) => {
     fs.writeFileSync(filePath, 'fixture');
-    return { fallbackUsed: false, wordTimings: timings(calls++ === 0 ? 'いい' : 'İyi') };
+    return { fallbackUsed: false, wordTimings: timings(calls++ === 0 ? 'Tamam' : 'İyi') };
   });
   const trace = { refHash: 'ref-123', refMode: 'fixed', retryCount: 2, acceptReason: 'retry_clean' };
   assert.equal(calls, 3);
