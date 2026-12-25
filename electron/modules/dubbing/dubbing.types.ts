@@ -110,6 +110,7 @@ export interface DubFitInfo {
   trimmedSec?: number;
   tailWordRetentionRatio?: number;
   needsReview?: boolean;
+  judgeAccepted?: boolean;
   reviewReason?: string;
   snappedStartDelta?: number;
   snappedEndDelta?: number;

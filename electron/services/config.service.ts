@@ -203,6 +203,7 @@ export interface StudioDubbingSettings {
     sttEngine: SttEngine;
     sttModel: SttModelSize;
     openrouterSttModel: string;
+    openRouterAudioModel?: string;
     sendRefTranscriptText: boolean;
     maxTtsSpeed: number;
     adjacentFadeMs: number;
@@ -372,6 +373,9 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             sttModel: coerceEnum(dubbing.sttModel, STT_MODELS, def.dubbing.sttModel),
             openrouterSttModel: (typeof dubbing.openrouterSttModel === 'string' && dubbing.openrouterSttModel.trim())
                 || def.dubbing.openrouterSttModel,
+            ...(typeof dubbing.openRouterAudioModel === 'string' && dubbing.openRouterAudioModel.trim()
+                ? { openRouterAudioModel: dubbing.openRouterAudioModel.trim() }
+                : {}),
             sendRefTranscriptText: coerceBoolean(dubbing.sendRefTranscriptText, def.dubbing.sendRefTranscriptText),
             maxTtsSpeed: clampNumber(dubbing.maxTtsSpeed, def.dubbing.maxTtsSpeed, 1.0, 1.8),
             adjacentFadeMs: clampNumber(dubbing.adjacentFadeMs, def.dubbing.adjacentFadeMs, 0, 300, true),

@@ -10,6 +10,7 @@ export type UsageOperation =
   | 'translate'
   | 'analyze'
   | 'combined'
+  | 'audio-judge'
   | 'tts'
   | 'stt'
   | 'calibrate'
@@ -118,6 +119,7 @@ const DEFAULT_UNIT_BY_OP: Record<UsageOperation, UsageUnitLabel> = {
   translate: 'replik',
   analyze: 'replik',
   combined: 'replik',
+  'audio-judge': 'ses',
   tts: 'replik',
   stt: 'istek',
   calibrate: 'ses',

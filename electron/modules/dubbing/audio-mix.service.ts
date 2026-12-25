@@ -87,12 +87,21 @@ export interface DubMixGroup extends PlaybackWindow {
   trace?: DubMixTrace;
   inputFingerprint?: string;
   needsReview?: boolean;
+  judgeAccepted?: boolean;
+  fitStatus?: DubFitInfo['status'];
   reviewReason?: string;
   sourceSegmentIds?: string[];
   lastGoodClip?: LastGoodDubClip;
 }
 
 type DubSegment = SynthesizeDubRequest['segments'][number];
+
+export interface PartialDubOptions {
+  signal?: AbortSignal;
+  explicitTargetsOnly?: boolean;
+  referenceFreeSegmentIds?: ReadonlySet<string>;
+  styleBySegmentId?: ReadonlyMap<string, string>;
+}
 
 export interface DubCheckpointEntry {
   inputFingerprint: string;
@@ -366,13 +375,15 @@ function auditReviewReason(trace?: DubMixTrace): string | undefined {
 }
 
 export function planSmartPartialRebuild({
-  previousGroups, currentSegments, currentFingerprintsByGroupId, explicitTargetIds, includeReviewFlagged = true
+  previousGroups, currentSegments, currentFingerprintsByGroupId, explicitTargetIds,
+  includeReviewFlagged = true, explicitTargetsOnly = false
 }: {
   previousGroups: ReadonlyArray<DubMixGroup>;
   currentSegments: ReadonlyArray<{ id: string; start: number; end: number }>;
   currentFingerprintsByGroupId: Readonly<Record<string, string | undefined>>;
   explicitTargetIds?: Iterable<string>;
   includeReviewFlagged?: boolean;
+  explicitTargetsOnly?: boolean;
 }): {
   affectedSegmentIds: string[];
   affectedGroupIds: string[];
@@ -388,17 +399,17 @@ export function planSmartPartialRebuild({
   for (const id of explicitTargetIds ?? []) {
     if (segmentIds.has(id) || previousIds.has(id)) add(id, 'explicit-target');
   }
-  for (const group of previousGroups) {
+  for (const group of explicitTargetsOnly ? [] : previousGroups) {
     const currentFingerprint = currentFingerprintsByGroupId[group.groupId];
     const changed = group.segmentIds.some((id) => !segmentIds.has(id)) ||
       (currentFingerprint !== undefined && group.inputFingerprint !== undefined &&
         group.inputFingerprint !== currentFingerprint);
-    const auditReason = includeReviewFlagged && (group.needsReview
+    const auditReason = includeReviewFlagged && !group.judgeAccepted && (group.needsReview
       ? group.reviewReason || 'needs-review' : auditReviewReason(group.trace));
     const reason = changed ? 'input-changed' : auditReason;
     if (reason) group.segmentIds.forEach((id) => add(id, reason));
   }
-  if (explicitTargetIds === undefined) {
+  if (explicitTargetIds === undefined && !explicitTargetsOnly) {
     for (const id of segmentIds) {
       if (!previousIds.has(id)) add(id, 'new-segment');
     }
@@ -483,6 +494,23 @@ export function readDubCheckpoint(checkpointPath: string): DubCheckpoint {
 
 function isSegmentIdArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((id) => typeof id === 'string');
+}
+
+export function readDubMixManifest(trackPath: string): DubMixGroup[] {
+  try {
+    const groups = JSON.parse(fs.readFileSync(`${trackPath}.mix-manifest.json`, 'utf8'));
+    if (!Array.isArray(groups)) return [];
+    return groups.filter((group): group is DubMixGroup =>
+      group && typeof group.groupId === 'string' && isSegmentIdArray(group.segmentIds) &&
+      group.segmentIds.length > 0 &&
+      (group.sourceSegmentIds === undefined || isSegmentIdArray(group.sourceSegmentIds)) &&
+      (group.lastGoodClip?.segmentIds === undefined || isSegmentIdArray(group.lastGoodClip.segmentIds)) &&
+      Number.isFinite(group.playStart) && group.playStart >= 0 &&
+      Number.isFinite(group.playEnd) && group.playEnd > group.playStart
+    );
+  } catch {
+    return [];
+  }
 }
 
 export function writeDubCheckpoint(checkpointPath: string, entries: DubCheckpoint): void {
@@ -1416,7 +1444,9 @@ export class AudioMixService {
     }
   }
 
-  private async preparePartialDubPlan(req: PartialDubRequest, signal: AbortSignal, reportProgress = false) {
+  private async preparePartialDubPlan(
+    req: PartialDubRequest, signal: AbortSignal, reportProgress = false, options: PartialDubOptions = {}
+  ) {
     if (req.sourceFilePath !== undefined) requireSourceMedia(req.sourceFilePath);
     const workDir = this.ctx.getProjectSubDir(req.projectId, 'dubs');
     const studio = ConfigService.getStudioSettings();
@@ -1459,10 +1489,16 @@ export class AudioMixService {
       };
     });
     const sceneEmotionMap = deriveSceneEmotionFlow(enrichedSegments.map((seg) => ({ ...seg, text: seg.translatedText })));
-    const styleFor = (seg: DubSegment) => sceneEmotionMap.get(seg.id)?.effectiveStyle ?? seg.speakingStyle?.trim() ?? '';
+    const styleFor = (seg: DubSegment) =>
+      options.styleBySegmentId?.get(seg.id) ?? sceneEmotionMap.get(seg.id)?.effectiveStyle ?? seg.speakingStyle?.trim() ?? '';
     const existingTrack = req.existingDubTrackPath;
     const baseTrack = existingTrack && isReusableDubFile(existingTrack) ? existingTrack : undefined;
-    const previousGroups = baseTrack ? this.readMixManifest(workDir, baseTrack) : [];
+    const previousGroups = baseTrack
+      ? options.explicitTargetsOnly ? readDubMixManifest(baseTrack) : this.readMixManifest(workDir, baseTrack)
+      : [];
+    if (options.explicitTargetsOnly && (!previousGroups.length || !req.targetSegmentIds?.length)) {
+      throw new Error('Hedefli onarım için mevcut dublaj kanalı, miks manifesti ve hedef segmentler gerekli.');
+    }
     const hasKeepOriginal = enrichedSegments.some((seg) => isKeepOriginalText(seg.translatedText));
     const vocalDur = cleanVocalPath && hasKeepOriginal ? await this.ctx.probeAudioDuration(cleanVocalPath) : 0;
     const keepOrigRanges = mergeKeepOriginalSegments(enrichedSegments, vocalDur);
@@ -1533,7 +1569,7 @@ export class AudioMixService {
       return result;
     };
     const currentFingerprintsByGroupId: Record<string, string> = Object.create(null);
-    for (const group of previousGroups) {
+    for (const group of options.explicitTargetsOnly ? [] : previousGroups) {
       if (!group.inputFingerprint) continue;
       const segments = (group.sourceSegmentIds ?? group.segmentIds)
         .flatMap((id) => byId.get(id) ?? []);
@@ -1548,7 +1584,8 @@ export class AudioMixService {
     const plan = planSmartPartialRebuild({
       previousGroups, currentSegments, currentFingerprintsByGroupId,
       explicitTargetIds: req.targetSegmentIds?.length ? req.targetSegmentIds : undefined,
-      includeReviewFlagged: req.includeReviewFlagged
+      includeReviewFlagged: req.includeReviewFlagged,
+      explicitTargetsOnly: options.explicitTargetsOnly
     });
     const affected = new Set(plan.affectedSegmentIds);
     const targets = allSorted.filter((segment) => affected.has(segment.id));
@@ -1559,12 +1596,15 @@ export class AudioMixService {
       const text = seg.translatedText.trim();
       const style = styleFor(seg);
       const voice = (seg.voice || 'nova').trim();
-      const isolateOwnLine = isGenericSpeakerLabel(seg.speaker ?? '');
-      const refMode = isolateOwnLine ? 'per-line' : studio.dubbing.ttsRefMode;
-      const baseline = await resolveBaseline([seg]);
+      const referenceFree = options.referenceFreeSegmentIds?.has(seg.id);
+      const isolateOwnLine = referenceFree || isGenericSpeakerLabel(seg.speaker ?? '');
+      const refMode = referenceFree ? 'none' : isolateOwnLine ? 'per-line' : studio.dubbing.ttsRefMode;
+      const baseline = referenceFree
+        ? { refs: [], refHash: 'audio-judge-reference-free', autoForceInstructions: false }
+        : await resolveBaseline([seg]);
       const { refs, refHash, autoForceInstructions } = previousDub && !isolateOwnLine
         ? await resolveReferences([seg], previousDub) : baseline;
-      const effectiveForceInst = seg.forceInstructions === true ||
+      const effectiveForceInst = options.styleBySegmentId?.has(seg.id) || seg.forceInstructions === true ||
         (seg.forceInstructions !== false && Boolean(autoForceInstructions));
       const allIdx = indexById.get(seg.id)!;
       const nextSeg = allSorted[allIdx + 1];
@@ -1582,7 +1622,7 @@ export class AudioMixService {
       const shouldForceRegen = (req.forceRegenerate !== false &&
         ['explicit-target', 'group-member'].includes(plan.reasonBySegmentId[seg.id])) ||
         (req.includeReviewFlagged !== false && previousGroups.some((group) =>
-          group.segmentIds.includes(seg.id) && (group.needsReview || auditReviewReason(group.trace))
+          group.segmentIds.includes(seg.id) && !group.judgeAccepted && (group.needsReview || auditReviewReason(group.trace))
         ));
       return {
         text, style, voice, refs, refHash, refMode, isolateOwnLine, effectiveForceInst, slotDur, hardSlotDur, nextSeg, cleanText,
@@ -1636,9 +1676,10 @@ export class AudioMixService {
     });
   }
 
-  async synthesizePartialDub(req: PartialDubRequest): Promise<PartialDubResult> {
+  async synthesizePartialDub(req: PartialDubRequest, options: PartialDubOptions = {}): Promise<PartialDubResult> {
+    options.signal?.throwIfAborted();
     const controller = this.ctx.beginJob();
-    const { signal } = controller;
+    const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
     this.ctx.gptService.setActiveUsageContext({
       projectId: req.projectId,
       projectName: req.projectName,
@@ -1652,7 +1693,7 @@ export class AudioMixService {
       const {
         workDir, baseTrack, previousGroups, plan, targets, keepOrigTargets, cleanVocalPath, studio,
         isFreeModel, refCap, effectiveMaxRefs, speakerRefMap, prepareTarget, checkpointPath, checkpoint
-      } = await this.preparePartialDubPlan(req, signal, true);
+      } = await this.preparePartialDubPlan(req, signal, true, options);
       const retainedGroups = new Set(plan.retainedGroups);
       const expandedReplacedGroups = previousGroups.filter((group) => !retainedGroups.has(group));
       const expandedRecordedIds = new Set(expandedReplacedGroups.flatMap((group) => group.segmentIds));
@@ -1752,7 +1793,8 @@ export class AudioMixService {
             prepared = await this.synthesizeWithModerationRetry(synthesize, style, signal);
           } catch (err) {
             signal.throwIfAborted();
-            if (this.ctx.isAbortError(err)) throw err;
+            // An explicit repair must not publish a mix whose old audio would disagree with its edits.
+            if (options.explicitTargetsOnly || this.ctx.isAbortError(err)) throw err;
             const prior = recoverPreviousDubClip(previousGroup?.lastGoodClip);
             if (prior && previousGroup) {
               const clip = prior.clip;
@@ -1930,7 +1972,7 @@ export class AudioMixService {
 
   private getTtsCacheKey(
     providerSignature: string,
-    refMode: StudioSettings['dubbing']['ttsRefMode'],
+    refMode: StudioSettings['dubbing']['ttsRefMode'] | 'none',
     refHash: string,
     voice: string,
     style: string,
@@ -2314,21 +2356,7 @@ export class AudioMixService {
   }
 
   private readMixManifest(workDir: string, trackPath: string): DubMixGroup[] {
-    try {
-      const manifestPath = path.join(workDir, `${path.basename(trackPath)}.mix-manifest.json`);
-      const groups = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
-      if (!Array.isArray(groups)) return [];
-      return groups.filter((group): group is DubMixGroup =>
-        group && typeof group.groupId === 'string' && isSegmentIdArray(group.segmentIds) &&
-        group.segmentIds.length > 0 &&
-        (group.sourceSegmentIds === undefined || isSegmentIdArray(group.sourceSegmentIds)) &&
-        (group.lastGoodClip?.segmentIds === undefined || isSegmentIdArray(group.lastGoodClip.segmentIds)) &&
-        Number.isFinite(group.playStart) && group.playStart >= 0 &&
-        Number.isFinite(group.playEnd) && group.playEnd > group.playStart
-      );
-    } catch {
-      return [];
-    }
+    return readDubMixManifest(path.join(workDir, path.basename(trackPath)));
   }
 
   private writeMixManifest(
@@ -2354,6 +2382,7 @@ export class AudioMixService {
       inputFingerprint: clip.inputFingerprint,
       sourceSegmentIds: clip.sourceSegmentIds,
       needsReview: clip.fit?.needsReview,
+      fitStatus: clip.fit?.status === 'clipped' ? 'clipped' : undefined,
       reviewReason: clip.fit?.reviewReason,
       lastGoodClip: clip.lastGoodClip
     }));

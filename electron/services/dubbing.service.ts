@@ -1,4 +1,10 @@
 import { ipcMain, type WebContents } from 'electron';
+import {
+  runTwoTierAudioJudge,
+  type AudioJudgeReport,
+  type AudioJudgeRequest,
+  type AudioJudgeRunOptions
+} from '../modules/dubbing/audio-judge.service';
 import { AudioMixService } from '../modules/dubbing/audio-mix.service';
 import {
   CombinedPipelineService,
@@ -49,6 +55,13 @@ import type {
 } from './voice-calibration.service';
 
 export * from '../modules/dubbing/dubbing.types';
+export type {
+  AudioJudgeAdvice,
+  AudioJudgeReport,
+  AudioJudgeRequest,
+  AudioJudgeRunOptions,
+  AudioJudgeVerdict
+} from '../modules/dubbing/audio-judge.service';
 export type { CombinedEpisodeRequest, CombinedEpisodeResult, CombinedPipelineOptions };
 export type { EpisodeBrief };
 export type { TranscribeMediaRequest, TranscribeMediaResult } from '../modules/dubbing/stt.service';
@@ -100,6 +113,13 @@ export class DubbingService {
     options?: CombinedPipelineOptions
   ): Promise<CombinedEpisodeResult> {
     return this.combinedPipeline.runCombinedAnalyzeAndTranslate(req, options);
+  }
+
+  runAudioJudge(req: AudioJudgeRequest, options?: AudioJudgeRunOptions): Promise<AudioJudgeReport> {
+    return runTwoTierAudioJudge({
+      ...req,
+      vocalPath: req.vocalPath ?? this.uvr.findCachedUvrVocalPath(req.projectId) ?? undefined
+    }, options, (request, repairOptions) => this.audioMix.synthesizePartialDub(request, repairOptions));
   }
 
   private initListeners(): void {
