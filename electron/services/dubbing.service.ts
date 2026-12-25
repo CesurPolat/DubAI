@@ -1,5 +1,12 @@
 import { ipcMain, type WebContents } from 'electron';
 import { AudioMixService } from '../modules/dubbing/audio-mix.service';
+import {
+  CombinedPipelineService,
+  type CombinedEpisodeRequest,
+  type CombinedEpisodeResult,
+  type CombinedPipelineOptions
+} from '../modules/dubbing/combined-pipeline.service';
+import type { EpisodeBrief } from '../modules/dubbing/episode-recon.service';
 import { DiarizationService } from '../modules/dubbing/diarization.service';
 import { DubbingContext } from '../modules/dubbing/dubbing-context';
 import { requireSourceMedia } from '../modules/dubbing/source-media';
@@ -42,12 +49,15 @@ import type {
 } from './voice-calibration.service';
 
 export * from '../modules/dubbing/dubbing.types';
+export type { CombinedEpisodeRequest, CombinedEpisodeResult, CombinedPipelineOptions };
+export type { EpisodeBrief };
 export type { TranscribeMediaRequest, TranscribeMediaResult } from '../modules/dubbing/stt.service';
 
 export class DubbingService {
   private readonly ctx: DubbingContext;
   private readonly uvr: UvrVocalService;
   private readonly diarization: DiarizationService;
+  private readonly combinedPipeline: CombinedPipelineService;
   private readonly translation: TranslationService;
   private readonly audioMix: AudioMixService;
   private readonly stt = new SttService();
@@ -64,6 +74,7 @@ export class DubbingService {
       findCachedUvrVocalPath: uvr.findCachedUvrVocalPath.bind(uvr)
     });
     this.translation = new TranslationService(this.ctx, uvr);
+    this.combinedPipeline = new CombinedPipelineService(this.ctx, this.diarization);
     this.audioMix = new AudioMixService(this.ctx, {
       overlapSeparation,
       findCachedUvrVocalPath: uvr.findCachedUvrVocalPath.bind(uvr),
@@ -75,6 +86,20 @@ export class DubbingService {
       inspectMedia: uvr.inspectMedia.bind(uvr)
     }, this.stt);
     this.initListeners();
+  }
+
+  runEpisodeRecon(
+    req: AnalyzeCharactersRequest & { userFeedbackNotes?: readonly string[] },
+    signal?: AbortSignal
+  ): Promise<EpisodeBrief> {
+    return this.combinedPipeline.runEpisodeRecon(req, signal);
+  }
+
+  runCombinedAnalyzeAndTranslate(
+    req: CombinedEpisodeRequest,
+    options?: CombinedPipelineOptions
+  ): Promise<CombinedEpisodeResult> {
+    return this.combinedPipeline.runCombinedAnalyzeAndTranslate(req, options);
   }
 
   private initListeners(): void {

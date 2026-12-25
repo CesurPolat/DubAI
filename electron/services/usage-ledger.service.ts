@@ -9,6 +9,7 @@ export type UsageArea = 'dubbing' | 'manga' | 'series-brain';
 export type UsageOperation =
   | 'translate'
   | 'analyze'
+  | 'combined'
   | 'tts'
   | 'stt'
   | 'calibrate'
@@ -116,6 +117,7 @@ export interface RecordUsageInput {
 const DEFAULT_UNIT_BY_OP: Record<UsageOperation, UsageUnitLabel> = {
   translate: 'replik',
   analyze: 'replik',
+  combined: 'replik',
   tts: 'replik',
   stt: 'istek',
   calibrate: 'ses',

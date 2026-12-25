@@ -1,8 +1,12 @@
+import type { EpisodeReconChatRequest, ReconAssistantMessage } from '../modules/dubbing/episode-recon.service';
 import type {
   AnalyzedLineResult,
   CharacterAnalysisContext,
   CharacterAnalysisItem,
   CharacterProfile,
+  CombinedBatchContext,
+  CombinedBatchItem,
+  CombinedLineResult,
   GptUsageContext,
   SeriesCastHint,
   ShortenInputItem,
@@ -32,6 +36,18 @@ export class GptService {
 
   getActiveTtsReferenceCapability(): ReturnType<TtsClientService['getActiveTtsReferenceCapability']> {
     return this.ttsClient.getActiveTtsReferenceCapability();
+  }
+
+  requestEpisodeReconChat(request: EpisodeReconChatRequest): Promise<ReconAssistantMessage> {
+    return this.llmClient.requestEpisodeReconChat(request);
+  }
+
+  analyzeAndTranslateCombinedBatch(
+    items: CombinedBatchItem[],
+    context: CombinedBatchContext,
+    signal?: AbortSignal
+  ): Promise<CombinedLineResult[]> {
+    return this.llmClient.analyzeAndTranslateCombinedBatch(items, context, signal);
   }
 
   translateBatch(

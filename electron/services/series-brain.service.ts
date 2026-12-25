@@ -142,10 +142,11 @@ export class SeriesBrainService {
     seriesId: string,
     query: string,
     topK = 4,
-    volumeTag?: string
+    volumeTag?: string,
+    signal?: AbortSignal
   ): Promise<SeriesRagHit[]> {
     if (!this.registry.getSeries(seriesId)) throw new Error('Seri profili bulunamadı veya okunamadı.');
-    return this.rag.queryRag(seriesId, query, topK, volumeTag, { requireHealthyIndex: true });
+    return this.rag.queryRag(seriesId, query, topK, volumeTag, { requireHealthyIndex: true, signal });
   }
 
   buildAnimeCastContext(seriesId: string): Array<{

@@ -1,0 +1,348 @@
+import { ConfigService } from '../../services/config.service';
+import { FEMALE_VOICE_SET } from '../../services/voice-catalog';
+import {
+  KEEP_ORIGINAL_MARKER,
+  isKeepOriginalText,
+  isNonVerbalVocalization,
+  type CombinedBatchItem,
+  type CombinedLineResult,
+  type TranslationContextWindow,
+  type TranslationInputItem
+} from '../ai/ai.types';
+import {
+  analyzeBatchWithMissingRetry,
+  buildEpisodeSeriesCast,
+  computeOverlapVolumes,
+  collectPureClusterWinners,
+  createCastNameResolver,
+  finalizeEpisodeSpeakers,
+  harmonizeClusterLines,
+  normalizeAnalyzedSpeakerLine,
+  type DiarizationService
+} from './diarization.service';
+import type { DubbingContext } from './dubbing-context';
+import type { AnalyzeCharactersRequest } from './dubbing.types';
+import { formatEpisodeBriefForPrompt, runEpisodeRecon, type EpisodeBrief } from './episode-recon.service';
+import { runPostTranslationQualityGate } from './translation.service';
+
+export interface CombinedEpisodeRequest extends AnalyzeCharactersRequest {
+  segments: Array<AnalyzeCharactersRequest['segments'][number] & Pick<CombinedBatchItem, 'spokenDurationSec' | 'continuesNext'>>;
+  sourceLang: string;
+  targetLang: string;
+  episodeBrief?: EpisodeBrief;
+  userFeedbackNotes?: readonly string[];
+}
+
+export interface CombinedBatchProgress {
+  batchIndex: number;
+  totalBatches: number;
+  lines: CombinedLineResult[];
+}
+
+type BatchFeedback = { userFeedbackNotes?: readonly string[] } | void;
+
+export interface CombinedPipelineOptions {
+  signal?: AbortSignal;
+  onBatchDone?: (batch: CombinedBatchProgress) => BatchFeedback | Promise<BatchFeedback>;
+}
+
+export interface CombinedEpisodeResult {
+  episodeBrief: EpisodeBrief;
+  lines: CombinedLineResult[];
+  speakerChangedIds: string[];
+}
+
+type DeltaItem = TranslationInputItem & { translatedText: string };
+type TranslateWithContext = (
+  items: TranslationInputItem[],
+  context: TranslationContextWindow,
+  signal: AbortSignal
+) => Promise<Record<string, string>>;
+
+const COMBINED_BATCH_SIZE = 28;
+const DELTA_BATCH_SIZE = 12;
+
+export async function retranslateSpeakerChangedSegments(
+  items: readonly DeltaItem[],
+  beforeSpeakers: ReadonlyMap<string, string>,
+  translate: TranslateWithContext,
+  signal: AbortSignal
+): Promise<Map<string, string>> {
+  const changed = items.flatMap(({ id, speaker }, index) =>
+    beforeSpeakers.has(id) && beforeSpeakers.get(id) !== speaker ? [index] : []);
+  const translations = new Map<string, string>();
+
+  for (let start = 0; start < changed.length; start += DELTA_BATCH_SIZE) {
+    let pending = changed.slice(start, start + DELTA_BATCH_SIZE);
+    for (let attempt = 0; attempt < 3 && pending.length; attempt++) {
+      signal.throwIfAborted();
+      const targets = new Set(pending);
+      const neighbors = (offset: number) => [...new Set(
+        pending.flatMap((index) => [index + offset, index + 2 * offset])
+      )].filter((index) => items[index] && !targets.has(index)).sort((a, b) => a - b);
+      const contextLine = (index: number) => {
+        const { id, speaker, speakingStyle, text } = items[index];
+        return { id, speaker, delivery: speakingStyle, original: text };
+      };
+
+      const context: TranslationContextWindow = {
+        previous: neighbors(-1).map((index) => ({
+          ...contextLine(index),
+          translated: translations.get(items[index].id) ?? items[index].translatedText
+        })),
+        next: neighbors(1).map(contextLine),
+        speakerRefresh: pending.map((index) => ({
+          id: items[index].id,
+          previousSpeaker: beforeSpeakers.get(items[index].id)!,
+          previousTranslation: items[index].translatedText
+        }))
+      };
+      const candidates = await translate(pending.map((index) => {
+        const { translatedText: _previousTranslation, ...item } = items[index];
+        return { ...item, continuesNext: item.continuesNext && targets.has(index + 1) };
+      }), context, signal);
+      signal.throwIfAborted();
+      pending = pending.filter((index) => {
+        const { id } = items[index];
+        const candidate = Object.hasOwn(candidates, id) && candidates[id];
+        if (typeof candidate !== 'string' || !candidate.trim()) return true;
+        translations.set(id, candidate.trim());
+        return false;
+      });
+    }
+    if (pending.length) {
+      throw new Error(`Konuşmacı değişikliği sonrası çeviri eksik: ${pending.map((index) => items[index].id).join(', ')}`);
+    }
+  }
+  return translations;
+}
+
+function waitForBatchFeedback(
+  callback: NonNullable<CombinedPipelineOptions['onBatchDone']>,
+  progress: CombinedBatchProgress,
+  signal: AbortSignal
+): Promise<BatchFeedback> {
+  signal.throwIfAborted();
+  return new Promise<BatchFeedback>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return callback(progress);
+    }).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+export class CombinedPipelineService {
+  constructor(
+    private readonly ctx: DubbingContext,
+    private readonly diarization: Pick<DiarizationService, 'prepareEpisodeAcoustics'>
+  ) {}
+
+  private cleanSegments(segments: CombinedEpisodeRequest['segments']): CombinedEpisodeRequest['segments'] {
+    return segments.map((segment) => {
+      const text = segment.originalText?.trim() || segment.text.trim();
+      return { ...segment, text: this.ctx.cleanSubtitleText(text) || text };
+    }).filter((segment) => segment.text.length > 0);
+  }
+
+  async runEpisodeRecon(
+    req: AnalyzeCharactersRequest & { userFeedbackNotes?: readonly string[] },
+    externalSignal?: AbortSignal
+  ): Promise<EpisodeBrief> {
+    externalSignal?.throwIfAborted();
+    const segments = this.cleanSegments(req.segments);
+    if (!segments.length) throw new Error('Bölüm keşfi için altyazı segmenti bulunamadı.');
+    const controller = this.ctx.beginJob();
+    const signal = externalSignal ? AbortSignal.any([controller.signal, externalSignal]) : controller.signal;
+    this.ctx.gptService.setActiveUsageContext({ projectId: req.projectId, projectName: req.projectName });
+    try {
+      return await this.reconEpisode({ ...req, segments }, signal);
+    } finally {
+      this.ctx.endJob(controller);
+    }
+  }
+
+  private async reconEpisode(
+    req: AnalyzeCharactersRequest & { userFeedbackNotes?: readonly string[] },
+    signal: AbortSignal
+  ): Promise<EpisodeBrief> {
+    const brain = this.ctx.seriesBrainService;
+    const { seriesId } = req;
+    this.ctx.emitProgress('combined', 'Bölüm keşfi hazırlanıyor...', 2);
+    return runEpisodeRecon({
+      segments: req.segments, episodeKey: req.episodeKey, volumeTag: req.volumeTag, signal,
+      seriesNotes: brain && seriesId ? brain.getSeries(seriesId)?.notes : undefined,
+      wikiCast: brain && seriesId ? brain.buildAnimeCastContext(seriesId) : undefined,
+      userFeedbackNotes: req.userFeedbackNotes
+    }, {
+      chat: (request) => this.ctx.runWithRateLimitRetry(
+        () => this.ctx.gptService.requestEpisodeReconChat(request), 'combined', 2, signal),
+      ...(brain && seriesId ? {
+        searchLn: (query, volumeTag, topK) => brain.queryRag(seriesId, query, topK, volumeTag, signal),
+        lookupWiki: (query, limit) => brain.searchWiki(seriesId, query, 'all', limit)
+          .filter((hit) => hit.type !== 'other')
+      } : {})
+    });
+  }
+
+  async runCombinedAnalyzeAndTranslate(
+    req: CombinedEpisodeRequest,
+    options: CombinedPipelineOptions = {}
+  ): Promise<CombinedEpisodeResult> {
+    options.signal?.throwIfAborted();
+    const segments = this.cleanSegments(req.segments);
+    if (!segments.length) throw new Error('İşlenecek altyazı segmenti bulunamadı.');
+    if (new Set(segments.map(({ id }) => id)).size !== segments.length) {
+      throw new Error('Altyazı segment kimlikleri benzersiz olmalıdır.');
+    }
+
+    const controller = this.ctx.beginJob();
+    const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+    const { sourceLang, targetLang, seriesId } = req;
+    this.ctx.gptService.setActiveUsageContext({ projectId: req.projectId, projectName: req.projectName });
+    const wait = async () => {
+      signal.throwIfAborted();
+      await this.ctx.waitIfPaused(signal);
+      signal.throwIfAborted();
+    };
+
+    try {
+      await wait();
+      const studio = ConfigService.getStudioSettings();
+      const keepOriginal = ConfigService.getTranslationRules().some(({ id, enabled }) => id === 'keep-nonverbal' && enabled);
+      const brain = this.ctx.seriesBrainService;
+      const seriesNotes = brain && seriesId ? brain.getSeries(seriesId)?.notes : undefined;
+      const wikiCast = brain && seriesId ? brain.buildAnimeCastContext(seriesId) : [];
+      const brief = req.episodeBrief ?? await this.reconEpisode({ ...req, segments }, signal);
+      const feedback = new Set([...(req.userFeedbackNotes ?? []), ...brief.userFeedbackNotes]);
+      const resolveWikiName = createCastNameResolver(wikiCast);
+      const episodeCharacters = brief.characters.map(({ canonicalName }) => ({
+        name: resolveWikiName(canonicalName), gender: 'unknown'
+      }));
+      const seriesCast = buildEpisodeSeriesCast(wikiCast, episodeCharacters, [], 18);
+      const cast = [...wikiCast, ...episodeCharacters];
+      const canonicalName = createCastNameResolver(cast);
+
+      await wait();
+      const { diarization, enriched } = await this.diarization.prepareEpisodeAcoustics(
+        req, segments, signal, studio,
+        { scope: studio.speaker.voiceprintScope, seriesCast: wikiCast, episodeCharacters },
+        'combined'
+      );
+      const enrichedById = new Map(enriched.map((item, index) => [item.id, { item, index }]));
+      const lines: CombinedLineResult[] = [];
+      const totalBatches = Math.ceil(enriched.length / COMBINED_BATCH_SIZE);
+      for (let index = 0; index < totalBatches; index++) {
+        await wait();
+        const slice = enriched.slice(index * COMBINED_BATCH_SIZE, (index + 1) * COMBINED_BATCH_SIZE);
+        const progress = 10 + Math.round(75 * index / totalBatches);
+        this.ctx.emitProgress('combined', `Bölüm analiz ediliyor ve çevriliyor (${index + 1}/${totalBatches})...`, progress);
+        const result = await analyzeBatchWithMissingRetry<typeof slice[number], CombinedLineResult>(
+          slice, async (pending, resolved) => {
+            await wait();
+            const firstPending = enrichedById.get(pending[0].id)!.index;
+            const previousLines = [...lines.slice(-6), ...resolved]
+              .filter(({ id }) => enrichedById.get(id)!.index < firstPending)
+              .slice(-6).map(({ id, speaker, voice, translatedText }) => ({
+                id, speaker, voice, translated: translatedText, original: enrichedById.get(id)!.item.text
+              }));
+            const batch = await this.ctx.runWithRateLimitRetry(
+              () => this.ctx.gptService.analyzeAndTranslateCombinedBatch(pending, {
+                episodeBrief: brief, userFeedbackNotes: [...feedback], seriesNotes, seriesCast,
+                sourceLang, targetLang, previousLines
+              }, signal), 'combined', progress, signal);
+            return { characters: [], lines: batch };
+          }
+        );
+        signal.throwIfAborted();
+        if (result.missingIds.length) throw new Error(`Birleşik analiz ve çeviri eksik: ${result.missingIds.join(', ')}`);
+        const batch = result.lines.map((line) => {
+          const { item } = enrichedById.get(line.id)!;
+          const normalized = normalizeAnalyzedSpeakerLine(line, item);
+          const knownMeta = /^(?:op|ed)$/i.test(item.speaker?.trim() ?? '') ? item.speaker!.trim().toUpperCase() : undefined;
+          const speaker = knownMeta ?? normalized.speaker;
+          const translatedText = isKeepOriginalText(normalized.translatedText) ||
+            (keepOriginal && (/^(?:op|ed)$/i.test(speaker) || isNonVerbalVocalization(item.text)))
+            ? KEEP_ORIGINAL_MARKER : normalized.translatedText;
+          return { ...normalized, speaker, translatedText, prosodyHint: item.prosodyHint, audioEmotion: item.audioEmotion };
+        });
+        lines.push(...batch);
+        if (options.onBatchDone) {
+          const batchFeedback = await waitForBatchFeedback(options.onBatchDone, {
+            batchIndex: index, totalBatches, lines: batch.map((line) => ({ ...line }))
+          }, signal);
+          for (const note of batchFeedback?.userFeedbackNotes ?? []) feedback.add(note);
+        }
+      }
+
+      await wait();
+      const beforeSpeakers = new Map(lines.map(({ id, speaker }) => [id, speaker]));
+      const speakerMeta = new Map(enriched.map((item) => {
+        const acoustic = diarization?.segments[item.id];
+        return [item.id, { ...item, matchedVoice: item.matchedSpeaker ? acoustic?.matchedVoice : undefined }] as const;
+      }));
+      let harmonized = lines;
+      if (diarization?.clusters.length && studio.speaker.camMode === 'full') {
+        const votes = new Map(enriched.map((item) => [item.id, {
+          ...item, clusterId: diarization.segments[item.id]?.clusterId
+        }] as const));
+        const winners = collectPureClusterWinners(lines, votes);
+        const identities = new Map([...winners].map(([clusterId, { winner }]) => [
+          clusterId, {
+            name: winner.name, voice: winner.voice,
+            gender: FEMALE_VOICE_SET.has(winner.voice.toLowerCase()) ? 'female' as const : 'male' as const
+          }
+        ]));
+        harmonized = harmonizeClusterLines(
+          lines, speakerMeta, identities,
+          new Map(diarization.clusters.map(({ clusterId, medianPitchHz }) => [clusterId, medianPitchHz])),
+          true, canonicalName
+        );
+      }
+      const finalized = finalizeEpisodeSpeakers(harmonized, cast, speakerMeta, true);
+      const episodeBrief: EpisodeBrief = { ...brief, userFeedbackNotes: [...feedback] };
+      const episodeBriefPrompt = formatEpisodeBriefForPrompt(episodeBrief);
+      const translate: TranslateWithContext = async (items, context, retrySignal) => {
+        await wait();
+        const progress = context.speakerRefresh ? 90 : 97;
+        this.ctx.emitProgress('combined', context.speakerRefresh
+          ? `Konuşmacısı değişen ${items.length} replik tazeleniyor...`
+          : `Çeviri kalite kontrolü (${items.length} replik)...`, progress);
+        return this.ctx.runWithRateLimitRetry(
+          () => this.ctx.gptService.translateBatch(items, sourceLang, targetLang, retrySignal, {
+            ...context, seriesNotes, episodeBriefPrompt
+          }), 'combined', progress, retrySignal);
+      };
+      const translated = finalized.map(({ id, speaker, speakingStyle, translatedText }) => {
+        const { item } = enrichedById.get(id)!;
+        const { text, start, end, prosodyHint, audioEmotion, spokenDurationSec, continuesNext } = item;
+        return { id, speaker, speakingStyle, translatedText, text, start, end,
+          prosodyHint, audioEmotion, spokenDurationSec, continuesNext };
+      });
+      const refreshed = await retranslateSpeakerChangedSegments(translated, beforeSpeakers, translate, signal);
+      const qualityItems = translated.map((item) => ({
+        ...item, sourceText: item.text,
+        translatedText: refreshed.get(item.id) ?? item.translatedText,
+        durationSec: item.spokenDurationSec && item.spokenDurationSec > 0 ? item.spokenDurationSec : item.end - item.start
+      }));
+      const improved = await runPostTranslationQualityGate(qualityItems, {
+        sameLanguage: sourceLang.trim().toLowerCase() === targetLang.trim().toLowerCase(),
+        keepUnintelligibleSpeech: keepOriginal, signal, translateBatch: translate
+      });
+      const finalTranslations = new Map(qualityItems.map(({ id, translatedText }) => [id, translatedText]));
+      for (const { id, translatedText } of improved) finalTranslations.set(id, translatedText);
+      const output = computeOverlapVolumes(
+        finalized.map((line) => ({ ...line, translatedText: finalTranslations.get(line.id)! })),
+        enriched, studio.speaker
+      );
+
+      signal.throwIfAborted();
+      this.ctx.emitProgress('combined', `${output.length} replik analiz edildi ve çevrildi.`, 100);
+      return { episodeBrief, lines: output, speakerChangedIds: [...refreshed.keys()] };
+    } finally {
+      this.ctx.endJob(controller);
+    }
+  }
+}
+

@@ -1,11 +1,12 @@
 import { ConfigService, type AiProvider } from '../../services/config.service';
-import { llmTraceService } from '../../services/llm-trace.service';
+import { llmTraceService, type LlmTraceEntry } from '../../services/llm-trace.service';
 import {
   normalizeSeriesNotes,
   type EpisodeSharedContext
 } from '../../services/series-brain.service';
 import { estimateLlmCostUsd, usageLedger } from '../../services/usage-ledger.service';
-import { ALL_VOICE_CATALOG, FEMALE_VOICE_SET, MALE_VOICE_SET, getVoiceEntry } from '../../services/voice-catalog';
+import { ALL_VOICE_CATALOG, OPENAI_VOICE_CATALOG, FEMALE_VOICE_SET, MALE_VOICE_SET, getVoiceEntry } from '../../services/voice-catalog';
+import { formatEpisodeBriefForPrompt, type EpisodeReconChatRequest, type ReconAssistantMessage } from '../dubbing/episode-recon.service';
 import {
   LANG_NAMES,
   RateLimitError,
@@ -14,6 +15,9 @@ import {
   type CharacterAnalysisItem,
   type CharacterProfile,
   type ChatCompletionUsagePayload,
+  type CombinedBatchContext,
+  type CombinedBatchItem,
+  type CombinedLineResult,
   type GptUsageContext,
   type SeriesCastHint,
   type ShortenInputItem,
@@ -120,11 +124,12 @@ export class LlmClientService {
   constructor(private readonly getUsageContext: () => GptUsageContext) {}
 
   private recordChatUsage(
-    op: 'translate' | 'analyze',
+    op: 'translate' | 'analyze' | 'combined',
     provider: AiProvider,
     model: string,
     units: number,
-    usage?: ChatCompletionUsagePayload
+    usage?: ChatCompletionUsagePayload,
+    usageContext = this.getUsageContext()
   ): {
     promptTokens: number;
     completionTokens: number;
@@ -148,8 +153,8 @@ export class LlmClientService {
     usageLedger.record({
       area: 'dubbing',
       op,
-      projectId: this.getUsageContext().projectId,
-      projectName: this.getUsageContext().projectName,
+      projectId: usageContext.projectId,
+      projectName: usageContext.projectName,
       provider,
       model,
       promptTokens,
@@ -305,6 +310,158 @@ export class LlmClientService {
     };
   }
 
+  requestEpisodeReconChat(request: EpisodeReconChatRequest): Promise<ReconAssistantMessage> {
+    return this.requestEpisodeChat('analyze', request, [], ConfigService.getStudioSettings().translation.analyzeTemperature);
+  }
+
+  private async requestEpisodeChat(
+    stage: 'analyze' | 'combined',
+    { messages, tools, tool_choice, signal }: EpisodeReconChatRequest,
+    segmentIds: string[],
+    temperature: number,
+    traceContext?: Pick<LlmTraceEntry, 'activeRules' | 'contextCounts'>
+  ): Promise<ReconAssistantMessage> {
+    const cfg = this.getTranslationConfig(stage === 'combined' ? 'translate' : 'analyze');
+    const startedAt = Date.now();
+    const { projectId, projectName } = this.getUsageContext();
+    const trace = {
+      ...traceContext,
+      projectId: projectId || '_global',
+      projectName,
+      stage,
+      provider: cfg.provider,
+      model: cfg.model,
+      segmentIds,
+      batchSize: segmentIds.length,
+      systemPrompt: messages.find((m) => m.role === 'system')?.content ?? undefined,
+      userPayload: messages.find((m) => m.role === 'user')?.content ?? undefined
+    };
+    const response = await fetch(cfg.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        'Content-Type': 'application/json',
+        ...cfg.extraHeaders
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        temperature,
+        messages,
+        ...(tools ? { tools, tool_choice } : {}),
+        ...(cfg.provider === 'openrouter' ? { usage: { include: true } }
+          : tools ? {} : { response_format: { type: 'json_object' } })
+      }),
+      signal
+    });
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => response.statusText);
+      const error = `${cfg.provider} (${response.status}): ${detail.slice(0, 500)}`;
+      llmTraceService.record({ ...trace, error, latencyMs: Date.now() - startedAt });
+      if (response.status === 429) throw new RateLimitError(error, parseRetryAfterMs(response, detail));
+      throw new Error(error);
+    }
+
+    const data = (await response.json()) as {
+      choices?: Array<{ message?: ReconAssistantMessage }>;
+      usage?: ChatCompletionUsagePayload;
+      error?: { message?: string };
+    };
+    const message = data.choices?.[0]?.message;
+    const error = data.error?.message || (!message ? 'LLM yanıtı boş döndü.' : undefined);
+    const metrics = this.recordChatUsage(stage, cfg.provider, cfg.model, segmentIds.length, data.usage, { projectId, projectName });
+    llmTraceService.record({
+      ...trace,
+      ...metrics,
+      ...(error ? { error } : {}),
+      rawResponse: message?.tool_calls?.length ? JSON.stringify(message.tool_calls) : message?.content ?? undefined,
+      latencyMs: Date.now() - startedAt
+    });
+    if (error || !message) throw new Error(error);
+    return { ...message, role: 'assistant', content: message.content ?? null };
+  }
+
+  async analyzeAndTranslateCombinedBatch(
+    items: CombinedBatchItem[],
+    context: CombinedBatchContext,
+    signal?: AbortSignal
+  ): Promise<CombinedLineResult[]> {
+    if (!items.length) return [];
+    const { sourceLang, targetLang, seriesCast, seriesNotes, episodeBrief } = context;
+    const settings = ConfigService.getStudioSettings().translation;
+    const activeRules = ConfigService.getTranslationRules().filter((rule) =>
+      rule.enabled && (targetLang === 'tr' || !['tr-natural-dub', 'honorifics-strip'].includes(rule.id)));
+    const hasDurationBudget = activeRules.some((rule) => rule.id === 'duration-budget');
+    const previousLines = context.previousLines?.slice(-6) ?? [];
+    const feedback = [...new Set([...(context.userFeedbackNotes ?? []), ...episodeBrief.userFeedbackNotes])];
+    const prompt = [
+      'You are a dubbing casting and dialogue director. Infer who is speaking and translate each subtitle in one pass.',
+      `Adapt ${LANG_NAMES[sourceLang] || sourceLang} into idiomatic spoken ${LANG_NAMES[targetLang] || targetLang}.`,
+      'Use the canonical Wiki name and keep the same voice across batches. Extras may have a consistent descriptive name. ' +
+        'Use Child/Adult prefixes only for an evidenced dual-voice character. Keep title cards and song lyrics under OP or ED.',
+      'Character presence, relationships and turn-taking outrank noisy voiceCluster or pitch clues. Never let a speaker address themself.',
+      'Give scene-specific English speakingStyle. Quiet means low measured volume. Use Whisper only with independent evidence of actual whispering.',
+      'Give a concise Turkish speakerReason grounded in the supplied evidence.',
+      'Fit speech to durationSec and maxChars when given. Use the episode glossary, appropriate register and address rules. Replace double hyphens with "...".',
+      'Previous lines are context only. Return one JSON row for each item ID, without translating context or inventing a new line.',
+      `Choose voices from: ${OPENAI_VOICE_CATALOG.map(({ id, gender, ageGroup }) => `${id} (${gender}, ${ageGroup})`).join(', ')}.`,
+      formatSeriesNotesBlock(seriesNotes),
+      activeRules.map((rule) => `[${rule.title}] ${rule.promptText}`).join('\n'),
+      formatEpisodeBriefForPrompt({ ...episodeBrief, userFeedbackNotes: feedback }),
+      'Return only JSON: {"lines":[{"id":"","speaker":"","voice":"","speakingStyle":"","speakerReason":"","translatedText":""}]}'
+    ].filter(Boolean).join('\n\n');
+
+    const payload = {
+      previousLines, seriesCast,
+      items: items.map((item) => {
+        const durationSec = Math.max(0.1, item.spokenDurationSec && item.spokenDurationSec > 0
+          ? item.spokenDurationSec : item.end - item.start);
+        return {
+          id: item.id, start: item.start, end: item.end, text: item.text,
+          voiceCluster: item.clusterId, pitchHz: item.pitchHz, energyHint: item.energyHint,
+          audioGenderHint: item.audioGenderHint, matchedVoiceprint: item.matchedSpeaker,
+          prosodyHint: item.prosodyHint, audioEmotion: item.audioEmotion, continuesNext: item.continuesNext,
+          durationSec: Math.round(durationSec * 100) / 100,
+          ...(hasDurationBudget ? { maxChars: Math.max(8, Math.round(durationSec * settings.charsPerSecTarget)) } : {})
+        };
+      })
+    };
+    const { content } = await this.requestEpisodeChat('combined', {
+      signal,
+      messages: [{ role: 'system', content: prompt }, { role: 'user', content: JSON.stringify(payload) }]
+    }, items.map(({ id }) => id), settings.translateTemperature, {
+      activeRules: activeRules.map(({ id, title }) => ({ id, title })),
+      contextCounts: { previous: previousLines.length, seriesCast: seriesCast?.length }
+    });
+    const json = content?.slice(content.indexOf('{'), content.lastIndexOf('}') + 1);
+    if (!json) return [];
+    let rows: Partial<CombinedLineResult>[] | undefined;
+    try {
+      rows = (JSON.parse(json.replace(/,\s*([}\]])/g, '$1')) as { lines?: Partial<CombinedLineResult>[] }).lines;
+    } catch {
+      // Missing and truncated output is retried by the pipeline.
+      return [];
+    }
+    if (!Array.isArray(rows)) return [];
+    const pending = new Set(items.map(({ id }) => id));
+    return rows.flatMap((row) => {
+      if (typeof row?.id !== 'string' || !pending.has(row.id) ||
+          typeof row.speaker !== 'string' || !row.speaker.trim() ||
+          typeof row.voice !== 'string' || typeof row.speakingStyle !== 'string' ||
+          typeof row.speakerReason !== 'string' ||
+          typeof row.translatedText !== 'string' || !row.translatedText.trim()) return [];
+      const voice = getVoiceEntry(row.voice);
+      if (!voice) return [];
+      pending.delete(row.id);
+      return [{
+        id: row.id, speaker: row.speaker.trim(), voice: voice.id,
+        speakingStyle: row.speakingStyle.trim() || 'Speak naturally',
+        speakerReason: row.speakerReason.trim().split(/\s+/).slice(0, 14).join(' '),
+        translatedText: row.translatedText.trim()
+      }];
+    });
+  }
+
   async translateBatch(
     items: TranslationInputItem[],
     sourceLang: string,
@@ -358,6 +515,9 @@ export class LlmClientService {
     if (context?.next && context.next.length > 0) {
       userPayload['nextContext'] = context.next;
     }
+    if (context?.speakerRefresh) {
+      userPayload['speakerRefresh'] = context.speakerRefresh;
+    }
     if (context?.qualityRetry) {
       userPayload['qualityRetry'] = context.qualityRetry;
     }
@@ -383,6 +543,10 @@ export class LlmClientService {
       (customRulesBlock ? `${customRulesBlock} ` : '') +
       characterDeliveryRule +
       seriesBrainRule +
+      (context?.episodeBriefPrompt ? '\n\nEPISODE BRIEF\n' + context.episodeBriefPrompt + '\n\n' : '') +
+      (context?.speakerRefresh
+        ? ' SPEAKER REFRESH: Each speakerRefresh entry names the previous speaker and translation. The speaker on each item is now confirmed. Re-read the source and nearby dialogue and adapt register, forms of address, persona and delivery for the confirmed speaker. Keep an earlier translation only if it already fits.'
+        : '') +
       (context?.qualityRetry
         ? " QUALITY RETRY: Each qualityRetry entry lists the current translation, flagged issues and neighboring IDs. Re-read each item’s own source before rewriting. For cps-overflow, fit the spoken time while preserving the meaning. Replace double hyphens with natural punctuation, translate copied source dialogue, and fix duplicated lines using the correct source and neighboring context. If the KEEP ORIGINAL rule is active, use its marker for copied, unintelligible fantasy phrases. Preserve ordinary names and short forms of address. Keep the original item IDs."
         : '') +

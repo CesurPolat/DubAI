@@ -1,3 +1,4 @@
+import type { EpisodeBrief } from '../dubbing/episode-recon.service';
 import type { LlmTraceRagInfo } from '../../services/llm-trace.service';
 import type {
   EpisodeSharedContext,
@@ -39,6 +40,8 @@ export function findTranslationBatchEnd(
 }
 
 export interface TranslationContextWindow {
+  episodeBriefPrompt?: string;
+  speakerRefresh?: Array<{ id: string; previousSpeaker: string; previousTranslation: string }>;
   previous?: Array<{ id?: string; speaker?: string; delivery?: string; original: string; translated: string }>;
   next?: Array<{ id?: string; speaker?: string; delivery?: string; original: string }>;
   qualityRetry?: Array<{
@@ -62,6 +65,26 @@ export interface SeriesCastHint {
   personality?: string;
   speechStyle?: string;
   preferredVoice?: string;
+}
+
+export interface CombinedBatchItem extends CharacterAnalysisItem {
+  spokenDurationSec?: number;
+  continuesNext?: boolean;
+}
+
+export interface CombinedBatchContext {
+  episodeBrief: EpisodeBrief;
+  userFeedbackNotes?: readonly string[];
+  previousLines?: ReadonlyArray<{ id: string; speaker: string; voice: string; original: string; translated: string }>;
+  seriesCast?: readonly SeriesCastHint[];
+  seriesNotes?: string;
+  sourceLang: string;
+  targetLang: string;
+}
+
+export interface CombinedLineResult extends AnalyzedLineResult {
+  speakerReason: string;
+  translatedText: string;
 }
 
 export type EnergyHint = 'quiet' | 'normal' | 'loud';

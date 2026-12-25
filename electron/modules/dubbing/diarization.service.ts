@@ -80,7 +80,7 @@ type LineClusterMeta = NonDialogueMetaFields & {
 
 const AGE_SPEAKER = /^(child|adult)\s+(.+)$/i;
 
-function createCastNameResolver(
+export function createCastNameResolver(
   cast: ReadonlyArray<{ name: string; aliases?: string[] }>
 ): (name: string) => string {
   const fullNames = new Map<string, string>();
@@ -135,11 +135,12 @@ interface SpeakerVoiceVote {
   matched: number;
 }
 
-export function finalizeEpisodeSpeakers(
-  lines: readonly AnalyzedLineResult[],
+export function finalizeEpisodeSpeakers<T extends AnalyzedLineResult>(
+  lines: readonly T[],
   cast: ReadonlyArray<{ name: string; aliases?: string[] }>,
-  segments: ReadonlyMap<string, SpeakerHygieneMeta>
-): AnalyzedLineResult[] {
+  segments: ReadonlyMap<string, SpeakerHygieneMeta>,
+  canonicalizeDualLabels = false
+): T[] {
   const canonicalName = createCastNameResolver(cast);
   const groups = new Map<string, SpeakerAgeGroup>();
   const entries = lines.map((line) => {
@@ -166,7 +167,10 @@ export function finalizeEpisodeSpeakers(
     } else if (pitch > 0 && Number.isFinite(pitch)) {
       group.untaggedPitches.push(pitch);
     }
-    if (age && !group.labels.has(age)) group.labels.set(age, label);
+    if (age && !group.labels.has(age)) {
+      const prefix = age === 'child' ? 'Child' : 'Adult';
+      group.labels.set(age, canonicalizeDualLabels ? `${prefix} ${base}` : label);
+    }
     return { line, meta, age, group };
   });
 
@@ -255,14 +259,14 @@ export function collectPureClusterWinners(
   return winners;
 }
 
-export function harmonizeClusterLines(
-  lines: readonly AnalyzedLineResult[],
+export function harmonizeClusterLines<T extends AnalyzedLineResult>(
+  lines: readonly T[],
   segments: ReadonlyMap<string, LineClusterMeta>,
   identities: ReadonlyMap<string, ClusterIdentity>,
   clusterMedianPitches: ReadonlyMap<string, number | null>,
   includeSpeakerReason: boolean,
   canonicalName: (name: string) => string = (name) => name
-): AnalyzedLineResult[] {
+): T[] {
   return lines.map((line) => {
     const segment = segments.get(line.id);
     const cid = segment?.clusterId;
@@ -302,18 +306,18 @@ export function harmonizeClusterLines(
   });
 }
 
-interface AnalyzedBatch {
+interface AnalyzedBatch<TLine extends AnalyzedLineResult = AnalyzedLineResult> {
   characters: CharacterProfile[];
-  lines: AnalyzedLineResult[];
+  lines: TLine[];
 }
 
-export async function analyzeBatchWithMissingRetry<T extends { id: string }>(
+export async function analyzeBatchWithMissingRetry<T extends { id: string }, TLine extends AnalyzedLineResult>(
   slice: readonly T[],
-  analyze: (items: T[], resolvedLines: AnalyzedLineResult[], attempt: number) => Promise<AnalyzedBatch>
-): Promise<AnalyzedBatch & { missingIds: string[] }> {
+  analyze: (items: T[], resolvedLines: TLine[], attempt: number) => Promise<AnalyzedBatch<TLine>>
+): Promise<AnalyzedBatch<TLine> & { missingIds: string[] }> {
   const segmentsById = new Map(slice.map((segment) => [segment.id, segment]));
   const charactersByName = new Map<string, CharacterProfile>();
-  const linesById = new Map<string, AnalyzedLineResult>();
+  const linesById = new Map<string, TLine>();
   const orderedLines = () => [...segmentsById.keys()].flatMap((id) => {
     const line = linesById.get(id);
     return line ? [line] : [];
@@ -1327,6 +1331,138 @@ export class DiarizationService {
     }
   }
 
+  async prepareEpisodeAcoustics<T extends AnalyzeCharactersRequest['segments'][number]>(
+    req: Pick<AnalyzeCharactersRequest, 'sourceFilePath' | 'seriesId' | 'projectId' | 'projectName'>,
+    valid: T[],
+    signal: AbortSignal,
+    studio: StudioSettings,
+    voiceprintOptions: EpisodeVoiceprintOptions,
+    stage: 'analyze' | 'combined' = 'analyze'
+  ) {
+    const camMode = studio.speaker.camMode;
+    // 1. Neural 512-dim CAM++ voice embedding diarization + F0 pitch (falls back to F0-only if Python unavailable)
+    let diarization: Awaited<ReturnType<DiarizationService['runSpeakerEmbeddingDiarization']>> = null;
+    let fallbackPitchFrames: number[] = [];
+    let energyFrames: EnergyFrame[] = [];
+    let diarizationAudioPath: string | undefined;
+
+    if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
+      const audioSource = studio.speaker.audioSource;
+      const uvrVocalPath =
+        audioSource === 'uvr-vocal' && req.projectId
+          ? this.deps.findCachedUvrVocalPath(req.projectId)
+          : null;
+      diarizationAudioPath =
+        uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
+      if (camMode !== 'off') {
+        const separatedClips = studio.speaker.overlapSeparation === 'mossformer2' && req.projectId
+          ? await this.deps.overlapSeparation.separateOverlappingSegments({
+              projectId: req.projectId, audioPath: diarizationAudioPath, segments: valid, signal,
+              onProgress: (label) => this.ctx.emitProgress(stage, label, 4)
+            })
+          : undefined;
+        this.ctx.emitProgress(
+          stage,
+          uvrVocalPath
+            ? 'UVR vokal kanalından CAM++ ses parmak izi ile konuşmacılar kümeleniyor...'
+            : 'Ses parmak izi (CAM++ Voice Embedding) ile konuşmacılar kümeleniyor...',
+          4
+        );
+        diarization = await this.runSpeakerEmbeddingDiarization(
+          diarizationAudioPath,
+          valid,
+          signal,
+          studio.speaker.distanceThreshold,
+          req.seriesId,
+          req.projectId,
+          voiceprintOptions,
+          separatedClips
+        );
+        if (diarization) {
+          const vecCachePath = this.getVoiceVectorCachePath(
+            req.sourceFilePath,
+            valid,
+            studio.speaker.distanceThreshold,
+            audioSource,
+            this.voiceVectorVoiceprintKey({ ...req, segments: valid }, voiceprintOptions, studio.speaker.overlapSeparation)
+          );
+          if (vecCachePath && canCacheVoiceVectors(valid, separatedClips)) {
+            try {
+              const vecMap = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
+              fs.writeFileSync(vecCachePath, JSON.stringify(vecMap), 'utf-8');
+            } catch {
+              // ignore cache write error
+            }
+          }
+        }
+      }
+      if (!signal.aborted) {
+        this.ctx.emitProgress(stage, 'Repliklerin ses seviyesi analiz ediliyor...', 6);
+        const frames = await this.extractAcousticFrames(diarizationAudioPath, camMode !== 'off' && !diarization, signal);
+        fallbackPitchFrames = frames.pitchFrames;
+        energyFrames = frames.energyFrames;
+      }
+      if (signal.aborted) throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+    }
+
+    const clusterSizeById = new Map((diarization?.clusters || []).map((c) => [c.clusterId, c.count]));
+    const acousticSegments = valid.map((seg) => {
+      const dSeg = diarization?.segments[seg.id];
+      const loudnessDb = this.estimateSegmentLoudness(energyFrames, seg.start, seg.end);
+      const durationSec = Math.max(0, seg.end - seg.start);
+      if (dSeg) {
+        const clusterSize = dSeg.clusterId ? (clusterSizeById.get(dSeg.clusterId) ?? 0) : 0;
+        return {
+          ...seg,
+          loudnessDb,
+          pitchHz: dSeg.pitchHz ?? undefined,
+          audioGenderHint: dSeg.genderHint,
+          clusterId: filterReliableClusterHint(dSeg.clusterId ?? undefined, clusterSize, durationSec),
+          matchedSpeaker:
+            dSeg.voiceprintEligible && isVoiceprintName(dSeg.matchedSpeaker)
+              ? dSeg.matchedSpeaker
+              : undefined
+        };
+      }
+      const pitch = this.estimateSegmentPitch(fallbackPitchFrames, seg.start, seg.end);
+      return {
+        ...seg,
+        loudnessDb,
+        pitchHz: pitch.pitchHz,
+        audioGenderHint: pitch.audioGenderHint,
+        clusterId: undefined,
+        matchedSpeaker: undefined
+      };
+    });
+    const energyEnriched = withEnergyHints(acousticSegments);
+    const prosodyEmotionById =
+      diarizationAudioPath && fs.existsSync(diarizationAudioPath) && !signal.aborted
+        ? await enrichSegmentsWithProsodyAndEmotion({
+            audioPath: diarizationAudioPath,
+            segments: energyEnriched,
+            settings: studio.diarization,
+            workDir: this.ctx.getSpeakerModelsDir(),
+            signal,
+            usageContext: { projectId: req.projectId, projectName: req.projectName },
+            onProgress: (done, total) => {
+              this.ctx.emitProgress(stage, `Ses duygu & prozodisi analiz ediliyor (${done}/${total})...`, 8);
+            }
+          })
+        : new Map<string, { prosodyHint?: string; audioEmotion?: string }>();
+    const enriched = energyEnriched.map((seg) => {
+      const pe = prosodyEmotionById.get(seg.id);
+      const prosodyHint = pe?.prosodyHint ?? seg.prosodyHint;
+      const audioEmotion = pe?.audioEmotion ?? seg.audioEmotion;
+      return {
+        ...seg,
+        ...(prosodyHint ? { prosodyHint } : {}),
+        ...(audioEmotion ? { audioEmotion } : {})
+      };
+    });
+    signal.throwIfAborted();
+    return { diarization, enriched };
+  }
+
   async analyzeCharacters(req: AnalyzeCharactersRequest): Promise<AnalyzedLineResult[]> {
     const valid = req.segments
       .map((s) => {
@@ -1418,70 +1554,9 @@ export class DiarizationService {
         })
       };
 
-      // 1. Neural 512-dim CAM++ voice embedding diarization + F0 pitch (falls back to F0-only if Python unavailable)
-      let diarization: Awaited<ReturnType<DiarizationService['runSpeakerEmbeddingDiarization']>> = null;
-      let fallbackPitchFrames: number[] = [];
-      let energyFrames: EnergyFrame[] = [];
-      let diarizationAudioPath: string | undefined;
-
-      if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
-        const audioSource = studio.speaker.audioSource;
-        const uvrVocalPath =
-          audioSource === 'uvr-vocal' && req.projectId
-            ? this.deps.findCachedUvrVocalPath(req.projectId)
-            : null;
-        diarizationAudioPath =
-          uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
-        if (camMode !== 'off') {
-          const separatedClips = studio.speaker.overlapSeparation === 'mossformer2' && req.projectId
-            ? await this.deps.overlapSeparation.separateOverlappingSegments({
-                projectId: req.projectId, audioPath: diarizationAudioPath, segments: valid, signal,
-                onProgress: (label) => this.ctx.emitProgress('analyze', label, 4)
-              })
-            : undefined;
-          this.ctx.emitProgress(
-            'analyze',
-            uvrVocalPath
-              ? 'UVR vokal kanalından CAM++ ses parmak izi ile konuşmacılar kümeleniyor...'
-              : 'Ses parmak izi (CAM++ Voice Embedding) ile konuşmacılar kümeleniyor...',
-            4
-          );
-          diarization = await this.runSpeakerEmbeddingDiarization(
-            diarizationAudioPath,
-            valid,
-            signal,
-            studio.speaker.distanceThreshold,
-            req.seriesId,
-            req.projectId,
-            voiceprintOptions,
-            separatedClips
-          );
-          if (diarization) {
-            const vecCachePath = this.getVoiceVectorCachePath(
-              req.sourceFilePath,
-              valid,
-              studio.speaker.distanceThreshold,
-              audioSource,
-              this.voiceVectorVoiceprintKey({ ...req, segments: valid }, voiceprintOptions, studio.speaker.overlapSeparation)
-            );
-            if (vecCachePath && canCacheVoiceVectors(valid, separatedClips)) {
-              try {
-                const vecMap = this.buildVoiceVectorMapFromDiarization(diarization, valid.length, false);
-                fs.writeFileSync(vecCachePath, JSON.stringify(vecMap), 'utf-8');
-              } catch {
-                // ignore cache write error
-              }
-            }
-          }
-        }
-        if (!signal.aborted) {
-          this.ctx.emitProgress('analyze', 'Repliklerin ses seviyesi analiz ediliyor...', 6);
-          const frames = await this.extractAcousticFrames(diarizationAudioPath, camMode !== 'off' && !diarization, signal);
-          fallbackPitchFrames = frames.pitchFrames;
-          energyFrames = frames.energyFrames;
-        }
-        if (signal.aborted) throw new Error('İşlem kullanıcı tarafından iptal edildi.');
-      }
+      const { diarization, enriched } = await this.prepareEpisodeAcoustics(
+        req, valid, signal, studio, voiceprintOptions
+      );
 
       // Seed knownCharacters with any clusters already recognized from saved cross-episode voiceprints
       if (diarization) {
@@ -1501,60 +1576,6 @@ export class DiarizationService {
         }
       }
 
-      const clusterSizeById = new Map((diarization?.clusters || []).map((c) => [c.clusterId, c.count]));
-      const acousticSegments = valid.map((seg) => {
-        const dSeg = diarization?.segments[seg.id];
-        const loudnessDb = this.estimateSegmentLoudness(energyFrames, seg.start, seg.end);
-        const durationSec = Math.max(0, seg.end - seg.start);
-        if (dSeg) {
-          const clusterSize = dSeg.clusterId ? (clusterSizeById.get(dSeg.clusterId) ?? 0) : 0;
-          return {
-            ...seg,
-            loudnessDb,
-            pitchHz: dSeg.pitchHz ?? undefined,
-            audioGenderHint: dSeg.genderHint,
-            clusterId: filterReliableClusterHint(dSeg.clusterId ?? undefined, clusterSize, durationSec),
-            matchedSpeaker:
-              dSeg.voiceprintEligible && isVoiceprintName(dSeg.matchedSpeaker)
-                ? dSeg.matchedSpeaker
-                : undefined
-          };
-        }
-        const pitch = this.estimateSegmentPitch(fallbackPitchFrames, seg.start, seg.end);
-        return {
-          ...seg,
-          loudnessDb,
-          pitchHz: pitch.pitchHz,
-          audioGenderHint: pitch.audioGenderHint,
-          clusterId: undefined,
-          matchedSpeaker: undefined
-        };
-      });
-      const energyEnriched = withEnergyHints(acousticSegments);
-      const prosodyEmotionById =
-        diarizationAudioPath && fs.existsSync(diarizationAudioPath) && !signal.aborted
-          ? await enrichSegmentsWithProsodyAndEmotion({
-              audioPath: diarizationAudioPath,
-              segments: energyEnriched,
-              settings: studio.diarization,
-              workDir: this.ctx.getSpeakerModelsDir(),
-              signal,
-              usageContext: { projectId: req.projectId, projectName: req.projectName },
-              onProgress: (done, total) => {
-                this.ctx.emitProgress('analyze', `Ses duygu & prozodisi analiz ediliyor (${done}/${total})...`, 8);
-              }
-            })
-          : new Map<string, { prosodyHint?: string; audioEmotion?: string }>();
-      const enriched = energyEnriched.map((seg) => {
-        const pe = prosodyEmotionById.get(seg.id);
-        const prosodyHint = pe?.prosodyHint ?? seg.prosodyHint;
-        const audioEmotion = pe?.audioEmotion ?? seg.audioEmotion;
-        return {
-          ...seg,
-          ...(prosodyHint ? { prosodyHint } : {}),
-          ...(audioEmotion ? { audioEmotion } : {})
-        };
-      });
       const enrichedById = new Map(enriched.map((e) => [e.id, e]));
       const speakerMeta = new Map(enriched.map((seg) => {
         const acoustic = diarization?.segments[seg.id];
@@ -2038,11 +2059,11 @@ export class DiarizationService {
   }
 }
 
-export function computeOverlapVolumes(
-  lines: ReadonlyArray<AnalyzedLineResult & NonDialogueMetaFields>,
+export function computeOverlapVolumes<T extends AnalyzedLineResult & NonDialogueMetaFields>(
+  lines: readonly T[],
   segments: ReadonlyArray<{ id: string; start: number; end: number } & NonDialogueMetaFields>,
   { autoDuckOverlap, overlapDuckLevel }: Pick<StudioSettings['speaker'], 'autoDuckOverlap' | 'overlapDuckLevel'>
-): AnalyzedLineResult[] {
+): T[] {
   if (!autoDuckOverlap) return lines.map((line) => ({ ...line, volume: 1.0 }));
 
   const segById = new Map(segments.map((segment) => [segment.id, segment]));
