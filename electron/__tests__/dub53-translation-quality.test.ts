@@ -132,7 +132,7 @@ test('rejects a candidate that would duplicate the following line', async () => 
     signal: new AbortController().signal,
     translateBatch: async () => ({ dash: 'Hemen döneceğim!' })
   });
-  assert.deepEqual(improved, []);
+  assert.deepEqual(improved, [{ id: 'dash', translatedText: 'Artık gidiyorum...' }]);
 });
 
 test('caps retry batches, warns on failure and continues with the next batch', async (t) => {
@@ -156,7 +156,9 @@ test('caps retry batches, warns on failure and continues with the next batch', a
   });
   assert.deepEqual(calls, [18, 3]);
   assert.equal(warn.mock.callCount(), 1);
-  assert.deepEqual(improved, [{ id: '18', translatedText: 'Yürümeye devam et.' }]);
+  assert.deepEqual(improved, lines.map(({ id }) => ({
+    id, translatedText: id === '18' ? 'Yürümeye devam et.' : 'Yürümeye devam et...'
+  })));
 });
 
 test('propagates cancellation during a retry without warning or sending another batch', async (t) => {

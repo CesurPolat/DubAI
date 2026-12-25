@@ -384,7 +384,7 @@ export class LlmClientService {
       characterDeliveryRule +
       seriesBrainRule +
       (context?.qualityRetry
-        ? " QUALITY RETRY: Each qualityRetry entry lists the current translation, flagged issues and neighboring IDs. Re-read each item’s own source before rewriting. For cps-overflow, fit the spoken time while preserving the meaning. Replace double hyphens with natural punctuation, translate copied source dialogue, and fix duplicated lines using the correct source and neighboring context. Keep the original item IDs."
+        ? " QUALITY RETRY: Each qualityRetry entry lists the current translation, flagged issues and neighboring IDs. Re-read each item’s own source before rewriting. For cps-overflow, fit the spoken time while preserving the meaning. Replace double hyphens with natural punctuation, translate copied source dialogue, and fix duplicated lines using the correct source and neighboring context. If the KEEP ORIGINAL rule is active, use its marker for copied, unintelligible fantasy phrases. Preserve ordinary names and short forms of address. Keep the original item IDs."
         : '') +
       ` Return ONLY raw valid JSON (no markdown fences, no commentary) in the exact format: {"translations":[{"id":"<id>","translatedText":"<text>"}]}.`;
     const userPayloadStr = JSON.stringify(userPayload);
@@ -876,12 +876,12 @@ export class LlmClientService {
           (hasRag
             ? `"ragPassages" contains matching Light Novel excerpts from the exact scene being analyzed — READ THEM CAREFULLY to identify who says each line, who is speaking in flashbacks/letters, and which lines are inner monologue vs spoken dialogue! `
             : '') +
-          `ALWAYS match speakers to their canonical name in "seriesCast" (or concise canonical first name consistent with "knownCharacters", e.g. "Paul", "Zenith", "Lilia", "Sylphie", "Roxy", "Ghislaine", "Adult Rudeus", "Child Rudeus") instead of generic labels like "Erkek 1" or "Kadın 1" whenever the character can be inferred from dialogue, names, relationships, or LN RAG! `
+          `Use the full canonical speaker name in "seriesCast" whenever the character can be inferred from dialogue, names, relationships, or LN RAG. Keep aliases and short names out of the speaker label when the canonical name is known. `
         : '';
     const nonDialogueRule =
       `- SONGS & META LINES RULE: Label opening/ending song lyrics and episode title cards as "OP" or "ED", and next-episode preview / omniscient narration lines as "Anlatıcı" (spell it accurately, never "Anatıcı") — never misattribute songs or title cards to a story character. ` +
-      `- DUAL-VOICE PROTAGONIST RULE: Even when "seriesCast" lists only a single canonical name (e.g. "Rudeus Greyrat"), if that character speaks in TWO distinct vocal registers — a high-pitched child spoken voice (>=180Hz) vs a deep adult inner-monologue/narration voice (<150Hz on a different voiceCluster) — ALWAYS split them cleanly as "Child <FirstName>" vs "Adult <FirstName>" (e.g. "Child Rudeus" vs "Adult Rudeus") instead of merging both under one name. ` +
-      `- ADDRESSING & MONOLOGUE CONTINUITY RULE: Characters do NOT address themselves by their own name or title (e.g., "Ruijerd! ..." is NOT spoken by Ruijerd; "Chief, please." is NOT spoken by the Chief). Keep split sentences and uninterrupted emotional monologues on the same speaker unless a clear turn-change occurs. `;
+      `- DUAL-VOICE CHARACTER RULE: Use "Child <Name>" and "Adult <Name>" only when both distinct voice ages occur in this episode, such as a child speaking and an adult inner voice, or a flashback with a distinct younger voice. A high-pitched child voice (>=180Hz) and a deep adult voice (<=150Hz) in distinct clusters can support this distinction. Use the full canonical Wiki name without an age prefix when the episode has only one voice age or the evidence is uncertain. For a confirmed split, use the same base name in both labels and retain the full name when a first name is ambiguous. ` +
+      `- ADDRESSING & MONOLOGUE CONTINUITY RULE: Characters do NOT address themselves by their own name or title. Keep split sentences and uninterrupted emotional monologues on the same speaker unless a clear turn-change occurs. `;
 
     const userAnalysisPayload: Record<string, unknown> = {
       knownCharacters,
@@ -911,7 +911,7 @@ export class LlmClientService {
         : camMode === 'hint-only'
           ? `- PRIORITY HIERARCHY (CRITICAL): Dialogue logic, who is being addressed, and the Light Novel / Episode scene context ALWAYS OUTRANK acoustic hints ("voiceCluster", "matchedVoiceprint", "pitchHz"). ` +
             `- NOISY ACOUSTIC HINTS: "voiceCluster" and "matchedVoiceprint" are OPTIONAL, NOISY audio hints that frequently misclassify short lines (<1.5s), shouting/emotional lines, group/chorus lines (like "Happy birthday!"), or lines with background music. ` +
-            `NEVER blindly copy "voiceCluster" or "matchedVoiceprint" when it contradicts the scene! (e.g. Nobody calls themselves "Young Master Rudeus" or wishes themselves "Happy birthday"; NEVER assign a character who is not physically present in this scene/episode just because "matchedVoiceprint" suggests them!) ` +
+            `NEVER blindly copy "voiceCluster" or "matchedVoiceprint" when it contradicts the scene. A voiceprint match alone cannot establish that a character is present in the scene. ` +
             `Use "voiceCluster" / "matchedVoiceprint" / "pitchHz" ONLY as secondary tie-breakers when dialogue and LN context alone leave two plausible speakers in the scene. `
           : `- PRIORITY HIERARCHY (CRITICAL): Dialogue logic, who is being addressed, and the Light Novel / Episode scene context ALWAYS OUTRANK acoustic hints when they clearly contradict (e.g. nobody addresses themselves as "Young Master" or wishes themselves "Happy birthday", and NEVER assign a character absent from the scene just because "matchedVoiceprint" matched them on a short/noisy clip). ` +
             `- VOICE CLUSTER HINT: Lines sharing the same "voiceCluster" (e.g. "SPK_1") usually belong to the same speaker on clean lines, and different clusters usually indicate different speakers — use them to keep consistent speaker names/voices when consistent with the scene, but override them whenever LN context or dialogue logic proves otherwise. ` +

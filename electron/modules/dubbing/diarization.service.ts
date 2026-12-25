@@ -78,20 +78,162 @@ type LineClusterMeta = NonDialogueMetaFields & {
   voiceprintEligible?: boolean;
 };
 
+const AGE_SPEAKER = /^(child|adult)\s+(.+)$/i;
+
+function createCastNameResolver(
+  cast: ReadonlyArray<{ name: string; aliases?: string[] }>
+): (name: string) => string {
+  const fullNames = new Map<string, string>();
+  const shortNames = new Map<string, Set<string>>();
+
+  for (const entry of cast) {
+    const name = sanitizeWikiCastField(entry.name);
+    if (!name || AGE_SPEAKER.test(name) || !isVoiceprintName(name)) continue;
+    const key = name.toLowerCase();
+    if (!fullNames.has(key)) fullNames.set(key, name);
+    for (const value of [name.split(/\s+/)[0], ...(entry.aliases ?? [])]) {
+      const alias = sanitizeWikiCastField(value)?.toLowerCase();
+      if (!alias) continue;
+      const candidates = shortNames.get(alias) ?? new Set<string>();
+      candidates.add(key);
+      shortNames.set(alias, candidates);
+    }
+  }
+
+  return (name) => {
+    const key = name.trim().replace(/\s+/g, ' ').toLowerCase();
+    const candidates = shortNames.get(key);
+    if (candidates?.size === 1 && !key.includes(' ')) {
+      return fullNames.get(candidates.values().next().value!)!;
+    }
+    if (key.includes(' ') && fullNames.has(key)) return fullNames.get(key)!;
+    if (candidates?.size === 1) return fullNames.get(candidates.values().next().value!)!;
+    return name;
+  };
+}
+
+type SpeakerHygieneMeta = NonDialogueMetaFields & {
+  pitchHz?: number | null;
+  matchedSpeaker?: string;
+  matchedVoice?: string | null;
+};
+
+interface SpeakerAgeGroup {
+  name: string;
+  total: number;
+  child: number;
+  adult: number;
+  childPitches: number[];
+  adultPitches: number[];
+  untaggedPitches: number[];
+  labels: Map<string, string>;
+}
+
+interface SpeakerVoiceVote {
+  voice: string;
+  count: number;
+  matched: number;
+}
+
+export function finalizeEpisodeSpeakers(
+  lines: readonly AnalyzedLineResult[],
+  cast: ReadonlyArray<{ name: string; aliases?: string[] }>,
+  segments: ReadonlyMap<string, SpeakerHygieneMeta>
+): AnalyzedLineResult[] {
+  const canonicalName = createCastNameResolver(cast);
+  const groups = new Map<string, SpeakerAgeGroup>();
+  const entries = lines.map((line) => {
+    const meta = segments.get(line.id);
+    if (isNonDialogueMetaLine(line) || (meta && isNonDialogueMetaLine(meta))) return { line };
+    const label = line.speaker.trim().replace(/\s+/g, ' ');
+    const match = AGE_SPEAKER.exec(label);
+    const age = match?.[1].toLowerCase();
+    const base = canonicalName(match?.[2] ?? label);
+    const key = base.toLowerCase();
+    const group = groups.get(key) ?? {
+      name: base, total: 0, child: 0, adult: 0, childPitches: [], adultPitches: [], untaggedPitches: [],
+      labels: new Map<string, string>()
+    };
+    groups.set(key, group);
+    group.total++;
+    const pitch = meta?.pitchHz ?? 0;
+    if (age === 'child') {
+      group.child++;
+      if (pitch > 0 && Number.isFinite(pitch)) group.childPitches.push(pitch);
+    } else if (age === 'adult') {
+      group.adult++;
+      if (pitch > 0 && Number.isFinite(pitch)) group.adultPitches.push(pitch);
+    } else if (pitch > 0 && Number.isFinite(pitch)) {
+      group.untaggedPitches.push(pitch);
+    }
+    if (age && !group.labels.has(age)) group.labels.set(age, label);
+    return { line, meta, age, group };
+  });
+
+  const collapsed = new Set<SpeakerAgeGroup>();
+  for (const group of groups.values()) {
+    const smaller = Math.min(group.child, group.adult);
+    const sparse = smaller === 0 || (smaller <= 3 && smaller / group.total < 0.1);
+    const childPitch = median(group.child ? group.childPitches : group.untaggedPitches);
+    const adultPitch = median(group.adult ? group.adultPitches : group.untaggedPitches);
+    const acousticSplit = (childPitch ?? 0) >= 180 && (adultPitch ?? Infinity) <= 150;
+    if (sparse && !acousticSplit) collapsed.add(group);
+  }
+
+  const voicesBySpeaker = new Map<string, Map<string, SpeakerVoiceVote>>();
+  const resolved = entries.map(({ line, meta, age, group }) => {
+    if (!group || !group.name) return { line };
+    const speaker = age && !collapsed.has(group) ? group.labels.get(age)! : group.name;
+    const key = speaker.toLowerCase();
+    const votes = voicesBySpeaker.get(key) ?? new Map<string, SpeakerVoiceVote>();
+    voicesBySpeaker.set(key, votes);
+    const vote = (voice: string, matched: boolean) => {
+      const voiceKey = voice.trim().toLowerCase();
+      if (!voiceKey) return;
+      const tally = votes.get(voiceKey) ?? { voice, count: 0, matched: 0 };
+      if (matched) tally.matched++;
+      else tally.count++;
+      votes.set(voiceKey, tally);
+    };
+    vote(line.voice, false);
+    if (meta?.matchedSpeaker && meta.matchedVoice) {
+      const matchedAge = AGE_SPEAKER.exec(meta.matchedSpeaker);
+      const matchedBase = canonicalName(matchedAge?.[2] ?? meta.matchedSpeaker);
+      const expectedAge = collapsed.has(group) ? undefined : age;
+      const actualAge = collapsed.has(group) ? undefined : matchedAge?.[1].toLowerCase();
+      if (matchedBase.toLowerCase() === group.name.toLowerCase() && actualAge === expectedAge) {
+        vote(meta.matchedVoice, true);
+      }
+    }
+    return { line: { ...line, speaker }, key };
+  });
+
+  const winners = new Map<string, string>();
+  for (const [key, votes] of voicesBySpeaker) {
+    const [winner] = [...votes.values()].sort((a, b) => b.matched - a.matched || b.count - a.count);
+    if (winner) winners.set(key, winner.voice);
+  }
+  return resolved.map(({ line, key }) => key ? { ...line, voice: winners.get(key) ?? line.voice } : line);
+}
+
 export function collectPureClusterWinners(
   lines: readonly AnalyzedLineResult[],
   segments: ReadonlyMap<string, LineClusterMeta>
 ): Map<string, { winner: ClusterVote; canRegisterVoiceprint: boolean }> {
-  const votesByCluster = new Map<string, Map<string, ClusterVote>>();
+  type ClusterSpeakerVotes = Omit<ClusterVote, 'voice'> & { voices: Map<string, number> };
+  const votesByCluster = new Map<string, Map<string, ClusterSpeakerVotes>>();
   for (const line of lines) {
     const segment = segments.get(line.id);
     const cid = segment?.clusterId;
     if (!segment || !cid || isNonDialogueMetaLine(line) || isNonDialogueMetaLine(segment)) continue;
 
-    const votes = votesByCluster.get(cid) ?? new Map<string, ClusterVote>();
+    const votes = votesByCluster.get(cid) ?? new Map<string, ClusterSpeakerVotes>();
     const key = line.speaker.toLowerCase();
-    const vote = votes.get(key) ?? { name: line.speaker, voice: line.voice, count: 0, voiceprintVotes: 0 };
+    const vote = votes.get(key) ?? {
+      name: line.speaker, count: 0, voiceprintVotes: 0, voices: new Map<string, number>()
+    };
     vote.count++;
+    vote.voices.set(line.voice, (vote.voices.get(line.voice) ?? 0) + 1);
     if (segment.voiceprintEligible) vote.voiceprintVotes++;
     votes.set(key, vote);
     votesByCluster.set(cid, votes);
@@ -106,7 +248,9 @@ export function collectPureClusterWinners(
 
     const canRegisterVoiceprint = winner.voiceprintVotes > 0 &&
       ranked.slice(1).every((vote) => winner.voiceprintVotes > vote.voiceprintVotes);
-    winners.set(cid, { winner, canRegisterVoiceprint });
+    const { voices, ...speakerVote } = winner;
+    const [[voice]] = [...voices].sort((a, b) => b[1] - a[1]);
+    winners.set(cid, { winner: { ...speakerVote, voice }, canRegisterVoiceprint });
   }
   return winners;
 }
@@ -116,7 +260,8 @@ export function harmonizeClusterLines(
   segments: ReadonlyMap<string, LineClusterMeta>,
   identities: ReadonlyMap<string, ClusterIdentity>,
   clusterMedianPitches: ReadonlyMap<string, number | null>,
-  includeSpeakerReason: boolean
+  includeSpeakerReason: boolean,
+  canonicalName: (name: string) => string = (name) => name
 ): AnalyzedLineResult[] {
   return lines.map((line) => {
     const segment = segments.get(line.id);
@@ -128,6 +273,12 @@ export function harmonizeClusterLines(
     if (id.name.toLowerCase() === line.speaker.toLowerCase()) {
       return { ...line, voice: id.voice };
     }
+
+    const lineAge = AGE_SPEAKER.exec(line.speaker);
+    const identityAge = AGE_SPEAKER.exec(id.name);
+    if (lineAge?.[1].toLowerCase() !== identityAge?.[1].toLowerCase() &&
+        canonicalName(lineAge?.[2] ?? line.speaker).toLowerCase() ===
+          canonicalName(identityAge?.[2] ?? id.name).toLowerCase()) return line;
 
     const pitch = segment.pitchHz ?? 0;
     const medianPitch = clusterMedianPitches.get(cid) ?? 0;
@@ -333,7 +484,7 @@ export function buildEpisodeSeriesCast(
       ...(personality ? { personality } : {})
     });
   }
-  // 3. Already-known characters in the current episode/voiceprints (e.g. Adult Rudeus)
+  // 3. Characters already identified in the episode or by voiceprints.
   for (const c of cleanRaw) {
     if (matchesSet(c, knownNames)) pushUnique(c);
   }
@@ -402,7 +553,8 @@ export function splitBimodalDualVoiceSpeakers<
   T extends { id: string; speaker: string; voice: string }
 >(
   lines: readonly T[],
-  metaById: ReadonlyMap<string, { pitchHz?: number; clusterId?: string }>
+  metaById: ReadonlyMap<string, { pitchHz?: number; clusterId?: string }>,
+  canonicalName?: (name: string) => string
 ): { lines: T[]; changed: T[] } {
   const bySpeaker = new Map<string, T[]>();
   for (const line of lines) {
@@ -453,7 +605,8 @@ export function splitBimodalDualVoiceSpeakers<
       else if (m !== undefined && m >= 180) clusterRole.set(cid, 'child');
     }
 
-    const baseFirst = spk.split(/\s+/)[0];
+    const first = spk.split(/\s+/)[0];
+    const baseFirst = canonicalName && canonicalName(first).toLowerCase() !== spk.toLowerCase() ? spk : first;
     splitTargets.set(spk, { baseFirst, clusterRole });
   }
 
@@ -1255,6 +1408,8 @@ export class DiarizationService {
       }
 
       if (signal.aborted) throw new Error('İşlem kullanıcı tarafından iptal edildi.');
+      const wikiCast = [...rawSeriesCast, ...(episodeCharacters ?? [])];
+      const canonicalName = createCastNameResolver(wikiCast);
       const voiceprintOptions: EpisodeVoiceprintOptions = {
         scope,
         ...(scope === 'series' && {
@@ -1401,6 +1556,13 @@ export class DiarizationService {
         };
       });
       const enrichedById = new Map(enriched.map((e) => [e.id, e]));
+      const speakerMeta = new Map(enriched.map((seg) => {
+        const acoustic = diarization?.segments[seg.id];
+        return [seg.id, {
+          ...seg,
+          matchedVoice: seg.matchedSpeaker ? acoustic?.matchedVoice : undefined
+        }] as const;
+      }));
 
       const seriesNotes =
         req.seriesId && this.ctx.seriesBrainService
@@ -1410,7 +1572,7 @@ export class DiarizationService {
       // Narrow seriesCast to the episode's Wiki cast + knownCharacters (<=15) and strip Wiki template noise
       const seriesCast = buildEpisodeSeriesCast(
         rawSeriesCast,
-        episodeContext?.episodeCharacters || [],
+        episodeCharacters,
         knownCharacters,
         15
       );
@@ -1597,12 +1759,8 @@ export class DiarizationService {
             adultProfileByBaseName
           });
           const key = line.speaker.toLowerCase();
-          let voice = line.voice;
-
-          const canonical = canonicalBySpeaker.get(key);
-          if (canonical) {
-            voice = canonical.voice;
-          } else {
+          const voice = line.voice;
+          if (!canonicalBySpeaker.has(key)) {
             const prof: CharacterProfile = {
               name: line.speaker,
               voice,
@@ -1637,7 +1795,7 @@ export class DiarizationService {
             clusterId: diarization?.segments[seg.id]?.clusterId ?? seg.clusterId
           });
         }
-        const bimodalSplit = splitBimodalDualVoiceSpeakers(allResults, acousticMetaById);
+        const bimodalSplit = splitBimodalDualVoiceSpeakers(allResults, acousticMetaById, canonicalName);
         if (bimodalSplit.changed.length > 0) {
           allResults.splice(0, allResults.length, ...bimodalSplit.lines);
           this.ctx.emitAnalysisBatch(bimodalSplit.changed);
@@ -1645,6 +1803,7 @@ export class DiarizationService {
       }
 
       // 2. Harmonize compatible dialogue in pure clusters and save eligible voiceprints.
+      let episodeLines = allResults;
       if (diarization && diarization.clusters.length > 0 && camMode === 'full') {
         const acousticSegmentsById = diarization.segments;
         const clusterVoteSegments = new Map(enriched.map((seg) => {
@@ -1708,8 +1867,8 @@ export class DiarizationService {
 
           // Acoustic Collision Guard (DUB-02):
           // Only force-split generic labels (e.g. "Erkek 1", "Kadın 1") when centroid sim < 0.72.
-          // Named canonical characters (e.g. "Child Rudeus", "Eris Greyrat") can naturally split across
-          // calm vs shouting/emotional acoustic clusters — keep them merged unless opposite gender + very distant (< 0.45).
+          // A named character can span calm and emotional clusters. Opposite gender and
+          // substantial centroid distance (< 0.45) can indicate a speaker collision.
           const existingClaims = claimedBySpeaker.get(finalName.toLowerCase());
           if (cluster.count >= 3 && existingClaims && existingClaims.length > 0 && cluster.centroid?.length) {
             const maxSimToClaimed = existingClaims.reduce(
@@ -1821,14 +1980,30 @@ export class DiarizationService {
           }
         }
 
-        const harmonizedBase = harmonizeClusterLines(
+        const harmonized = harmonizeClusterLines(
           allResults,
           enrichedById,
           clusterIdentity,
           new Map(diarization.clusters.map((cluster) => [cluster.clusterId, cluster.medianPitchHz])),
-          studio.diarization.includeSpeakerReason
+          studio.diarization.includeSpeakerReason,
+          canonicalName
         );
-        const harmonized = this.assignOverlapVolumes(harmonizedBase, valid);
+        episodeLines = finalizeEpisodeSpeakers(harmonized, wikiCast, speakerMeta);
+
+        // Persist the same name and voice emitted for clusters whose winning identity survived harmonization.
+        const lockedIdentities = new Map(harmonized.map((line, index) =>
+          [line.speaker.toLowerCase(), episodeLines[index]] as const
+        ));
+        for (const [clusterId, identity] of voiceprintIdentity) {
+          const locked = lockedIdentities.get(identity.name.toLowerCase());
+          if (locked) {
+            voiceprintIdentity.set(clusterId, {
+              name: locked.speaker,
+              voice: locked.voice,
+              gender: femaleVoices.has(locked.voice.toLowerCase()) ? 'female' : 'male'
+            });
+          }
+        }
 
         this.saveClusterVoiceprints(
           diarization.clusters,
@@ -1837,22 +2012,16 @@ export class DiarizationService {
           req.projectId,
           scope
         );
-        this.ctx.emitAnalysisBatch(harmonized);
-
-        const uniqueSpeakers = new Set(harmonized.map((h) => h.speaker)).size;
-        this.ctx.emitProgress(
-          'analyze',
-          `${uniqueSpeakers} karakter (${diarization.clusters.length} ses kümesi) ve ${harmonized.length} satır tonu belirlendi.`,
-          100
-        );
-        return harmonized;
+      } else {
+        episodeLines = finalizeEpisodeSpeakers(allResults, wikiCast, speakerMeta);
       }
 
-      const withOverlapVol = this.assignOverlapVolumes(allResults, valid);
+      const withOverlapVol = this.assignOverlapVolumes(episodeLines, valid);
+      const uniqueSpeakers = new Set(withOverlapVol.map((line) => line.speaker)).size;
       this.ctx.emitAnalysisBatch(withOverlapVol);
       this.ctx.emitProgress(
         'analyze',
-        `${knownCharacters.length} karakter ve ${withOverlapVol.length} satır tonu belirlendi.`,
+        `${uniqueSpeakers} karakter${clusterCountLabel} ve ${withOverlapVol.length} satır tonu belirlendi.`,
         100
       );
       return withOverlapVol;

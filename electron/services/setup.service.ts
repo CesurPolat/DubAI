@@ -6,6 +6,7 @@ import { FALLBACK_OPENROUTER_STT_MODELS, type OpenRouterSttModelInfo } from '../
 import {
   AiProvider,
   ConfigService,
+  DEFAULT_OPENROUTER_MODEL,
   OpenRouterTaskModels,
   PartialStudioSettings,
   StudioSettings,
@@ -391,7 +392,7 @@ export class SetupService {
   }
 
   setOpenRouterModel(model: string): boolean {
-    const trimmed = model.trim() || 'openai/gpt-4o-mini';
+    const trimmed = model.trim() || DEFAULT_OPENROUTER_MODEL;
     ConfigService.set('openRouterModel', trimmed);
     return true;
   }
@@ -724,7 +725,7 @@ export class SetupService {
     const ttsProvider: AiProvider = ConfigService.get('ttsProvider') || aiProvider;
     const gptToken = ConfigService.get('gptToken') || '';
     const openRouterToken = ConfigService.get('openRouterToken') || '';
-    const openRouterModel = ConfigService.get('openRouterModel') || 'openai/gpt-4o-mini';
+    const openRouterModel = ConfigService.resolveOpenRouterModel();
     const openRouterTtsModel =
       ConfigService.get('openRouterTtsModel') || 'openai/gpt-4o-mini-tts-2025-12-15';
     const openRouterTtsVoice = ConfigService.get('openRouterTtsVoice') || '';

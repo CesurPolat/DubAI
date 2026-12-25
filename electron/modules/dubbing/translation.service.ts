@@ -131,6 +131,7 @@ type QualityRetryItem = TranslationInputItem & TranslationQualityItem;
 
 interface QualityGateOptions {
   sameLanguage: boolean;
+  keepUnintelligibleSpeech?: boolean;
   signal: AbortSignal;
   translateBatch: (
     items: TranslationInputItem[],
@@ -141,9 +142,40 @@ interface QualityGateOptions {
 
 const QUALITY_RETRY_BATCH_SIZE = 18;
 
+// Closed-class words are evidence that a copied line may still be ordinary dialogue.
+const COMMON_DIALOGUE_WORDS = (
+  'a an and are as at been but can could did do for from had has have he her him his how i if in is it me my ' +
+  'no not of on or our she so than that the their them then there they this to up us was we were what when ' +
+  'where who why will with would yes you your come go get give keep look run say see stay stop tell try wait ' +
+  'ama artık ben beni benim bir bize biz bu bunu da daha de değil diye en evet gibi hayır için ile kadar ki mi mı ' +
+  'mu mü nasıl ne neden o olan olarak onu sen seni siz sonra şu şimdi tamam ve veya ya yok çok gel git yap ' +
+  'aber als auf aus bei bin das dass dem den der des die du ein eine er es für haben ich im ist mit nicht ' +
+  'oder sie sind und von war was wenn wer wie wir zu ' +
+  'al como con del ella ellos en eres esta este fue la las lo los muy nos para pero por que qué se si sin ' +
+  'son su sus te tu un una usted y yo ' +
+  'au aux avec ça ce ces cet dans des du elle est et il je le les leur lui ne nous on où pas pour sans ' +
+  'ses sont sur vous'
+).split(' ');
+
+function isUnintelligibleSourceCopy(item: QualityRetryItem, knownWords: ReadonlySet<string>): boolean {
+  const source = stripInlineAudioTags(item.sourceText).trim();
+  if (normalizeQualityText(source) !== normalizeQualityText(item.translatedText)) return false;
+
+  // This fallback uses a narrow pattern for strings of short, unfamiliar utterances.
+  // Other forms of unintelligible speech are handled by the retry prompt.
+  const clauses = source.split(/[.!?]+/).map((clause) => clause.trim()).filter(Boolean);
+  if (clauses.length < 3 || clauses.some((clause) => clause.split(/\s+/).length > 3) ||
+      !/^[a-z\s.!?,]+$/i.test(source)) return false;
+  const words = source.match(/\p{L}[\p{L}\p{M}]*/gu) ?? [];
+  if (words.every((word) => /^\p{Lu}/u.test(word))) return false;
+  const normalizedWords = new Set(words.map((word) => word.normalize('NFC').toLowerCase()));
+  const unfamiliar = [...normalizedWords].filter((word) => !knownWords.has(word)).length;
+  return normalizedWords.size >= 5 && unfamiliar >= normalizedWords.size - 1;
+}
+
 export async function runPostTranslationQualityGate(
   items: ReadonlyArray<QualityRetryItem>,
-  { sameLanguage, signal, translateBatch }: QualityGateOptions
+  { sameLanguage, keepUnintelligibleSpeech = true, signal, translateBatch }: QualityGateOptions
 ): Promise<TranslatedSegmentDTO[]> {
   signal.throwIfAborted();
   const issuesById = detectTranslationQualityIssues(items, { sameLanguage });
@@ -151,7 +183,6 @@ export async function runPostTranslationQualityGate(
   if (!flaggedIndices.length) return [];
 
   const working = [...items];
-  const improved: TranslatedSegmentDTO[] = [];
 
   for (let start = 0; start < flaggedIndices.length; start += QUALITY_RETRY_BATCH_SIZE) {
     signal.throwIfAborted();
@@ -203,6 +234,11 @@ export async function runPostTranslationQualityGate(
       const item = working[index];
       const candidate = candidates[item.id];
       if (typeof candidate !== 'string') continue;
+      if (isKeepOriginalText(candidate) && issuesById.get(item.id)?.includes('source-copy')) {
+        if (!keepUnintelligibleSpeech) continue;
+        const words = stripInlineAudioTags(item.sourceText).match(/\p{L}[\p{L}\p{M}'’-]*/gu) ?? [];
+        if (words.length <= 2 && words.every((word) => /^\p{Lu}/u.test(word))) continue;
+      }
       const better = pickBetterTranslation(item.translatedText, candidate, item.durationSec, item.sourceText, sameLanguage, {
         id: item.id,
         previous: working[index - 1],
@@ -210,11 +246,34 @@ export async function runPostTranslationQualityGate(
       });
       if (better !== item.translatedText) {
         working[index] = { ...item, translatedText: better };
-        improved.push({ id: item.id, translatedText: better });
       }
     }
   }
-  return improved;
+  const knownWords = new Set(COMMON_DIALOGUE_WORDS);
+  if (keepUnintelligibleSpeech && !sameLanguage) {
+    for (const item of working) {
+      const translation = normalizeQualityText(item.translatedText);
+      if (!translation || isKeepOriginalText(item.translatedText) ||
+          translation === normalizeQualityText(item.sourceText)) continue;
+      for (const text of [item.sourceText, item.translatedText]) {
+        for (const word of normalizeQualityText(text).match(/\p{L}[\p{L}\p{M}]*/gu) ?? []) {
+          knownWords.add(word);
+        }
+      }
+    }
+  }
+
+  return flaggedIndices.flatMap((index) => {
+    const item = working[index];
+    let translatedText = item.translatedText;
+    if (!isKeepOriginalText(translatedText)) {
+      translatedText = keepUnintelligibleSpeech && !sameLanguage &&
+          isUnintelligibleSourceCopy(item, knownWords)
+        ? KEEP_ORIGINAL_MARKER
+        : translatedText.replace(/-{2,}/g, '...');
+    }
+    return translatedText === items[index].translatedText ? [] : [{ id: item.id, translatedText }];
+  });
 }
 
 export class TranslationService {
@@ -998,6 +1057,7 @@ export class TranslationService {
       });
       const improved = await runPostTranslationQualityGate(qualityItems, {
         sameLanguage: req.sourceLang.trim().toLowerCase() === req.targetLang.trim().toLowerCase(),
+        keepUnintelligibleSpeech: this.shouldKeepNonverbal(),
         signal,
         translateBatch: async (items, context, retrySignal) => {
           await this.ctx.waitIfPaused(retrySignal);

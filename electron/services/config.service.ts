@@ -16,6 +16,7 @@ export { STUDIO_PRESETS, detectStudioPreset, type StudioPresetId } from '../../s
 
 // Configuration keys interface for type safety
 export type AiProvider = 'openai' | 'openrouter';
+export const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-5.6-luna';
 export type MangaProvider = 'openrouter' | 'openai' | 'local';
 export type LlmTaskKey = 'translate' | 'analyze' | 'shorten' | 'embedding';
 
@@ -759,7 +760,7 @@ export class ConfigService {
                 return taskModels[task]!;
             }
         }
-        return (this.get('openRouterModel') || 'openai/gpt-4o-mini').trim() || 'openai/gpt-4o-mini';
+        return this.get('openRouterModel')?.trim() || DEFAULT_OPENROUTER_MODEL;
     }
 
     static resolveEmbeddingModel(isOpenRouter: boolean): string {
