@@ -257,3 +257,44 @@ test('DUB-57 smart preview and execution select the same changed segment', async
   assert.deepEqual(unchanged.synthesizedIds, []);
   assert.equal(unchanged.dubTrackPath, rebuilt.dubTrackPath);
 });
+
+test('explicit targetSegmentIds redub only synthesizes requested line even when other lines changed or need review', async (t) => {
+  const { service, dir } = integrationFixture(t);
+  const a = segment('a', 0, 1);
+  const b = segment('b', 3, 4);
+  const c = segment('c', 6, 7);
+  const calls: string[] = [];
+  let markAnomalousForB = true;
+  service['synthesizeTtsClip'] = async (_file, temporary, _cacheResult, options) => {
+    calls.push(options.cleanText);
+    const filePath = path.join(dir, 'staged-' + calls.length + '.mp3');
+    temporary.add(filePath);
+    fs.writeFileSync(filePath, Buffer.alloc(1024));
+    const isB = markAnomalousForB && options.cleanText === b.translatedText;
+    return {
+      filePath, rawDurationSec: 1, fallbackUsed: isB,
+      trace: { acceptReason: isB ? 'fallback_anomalous' : 'clean', voiceIdentityDrift: isB }
+    };
+  };
+
+  const full = await service.synthesizeDub({ projectId: 'test', duration: 9, segments: [a, b, c] });
+  calls.length = 0;
+  markAnomalousForB = false;
+
+  const changedC = { ...c, translatedText: 'Edited unrelated line c' };
+  const result = await service.synthesizePartialDub({
+    projectId: 'test',
+    duration: 9,
+    existingDubTrackPath: full.dubTrackPath,
+    targetSegmentIds: ['a'],
+    forceRegenerate: true,
+    segments: [a, b, changedC]
+  });
+
+  assert.deepEqual(calls, [a.translatedText]);
+  assert.deepEqual(result.synthesizedIds, ['a']);
+  assert.equal(result.patchedExisting, true);
+  const manifest = service['readMixManifest'](dir, result.dubTrackPath);
+  assert.equal(manifest.find((entry) => entry.groupId === 'b')?.needsReview, true);
+  assert.ok(manifest.find((entry) => entry.groupId === 'c'));
+});

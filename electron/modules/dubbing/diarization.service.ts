@@ -175,19 +175,50 @@ export function finalizeEpisodeSpeakers<T extends AnalyzedLineResult>(
   });
 
   const collapsed = new Set<SpeakerAgeGroup>();
+  const groupPitchMedians = new Map<SpeakerAgeGroup, { child?: number; adult?: number }>();
   for (const group of groups.values()) {
     const smaller = Math.min(group.child, group.adult);
     const sparse = smaller === 0 || (smaller <= 3 && smaller / group.total < 0.1);
     const childPitch = median(group.child ? group.childPitches : group.untaggedPitches);
     const adultPitch = median(group.adult ? group.adultPitches : group.untaggedPitches);
+    groupPitchMedians.set(group, { child: childPitch, adult: adultPitch });
     const acousticSplit = (childPitch ?? 0) >= 180 && (adultPitch ?? Infinity) <= 150;
     if (sparse && !acousticSplit) collapsed.add(group);
   }
 
+  const inferDualAgeForUntagged = (
+    line: T,
+    meta: SpeakerHygieneMeta | undefined,
+    group: SpeakerAgeGroup
+  ): 'child' | 'adult' => {
+    const pitch = meta?.pitchHz ?? 0;
+    if (pitch > 0 && Number.isFinite(pitch)) {
+      const medians = groupPitchMedians.get(group);
+      if (pitch >= 180) return 'child';
+      if (pitch <= 155) return 'adult';
+      if (medians?.child !== undefined && medians?.adult !== undefined && medians.child > medians.adult + 25) {
+        return Math.abs(pitch - medians.child) < Math.abs(pitch - medians.adult) ? 'child' : 'adult';
+      }
+    }
+    const hintText = `${line.speakingStyle || ''} ${line.speakerReason || ''}`.toLowerCase();
+    if (/\b(inner|internal|monologue|monolog|adult|yetiskin|yetişkin|iç ses|ic ses)\b/.test(hintText)) {
+      return 'adult';
+    }
+    if (/\b(child|kid|boy|girl|cocuk|çocuk|baby|bebek)\b/.test(hintText)) {
+      return 'child';
+    }
+    return group.adult >= group.child ? 'adult' : 'child';
+  };
+
   const voicesBySpeaker = new Map<string, Map<string, SpeakerVoiceVote>>();
   const resolved = entries.map(({ line, meta, age, group }) => {
     if (!group || !group.name) return { line };
-    const speaker = age && !collapsed.has(group) ? group.labels.get(age)! : group.name;
+    const effectiveAge = collapsed.has(group)
+      ? undefined
+      : age ?? inferDualAgeForUntagged(line, meta, group);
+    const speaker = effectiveAge
+      ? (group.labels.get(effectiveAge) ?? `${effectiveAge === 'child' ? 'Child' : 'Adult'} ${group.name}`)
+      : group.name;
     const key = speaker.toLowerCase();
     const votes = voicesBySpeaker.get(key) ?? new Map<string, SpeakerVoiceVote>();
     voicesBySpeaker.set(key, votes);
@@ -203,7 +234,7 @@ export function finalizeEpisodeSpeakers<T extends AnalyzedLineResult>(
     if (meta?.matchedSpeaker && meta.matchedVoice) {
       const matchedAge = AGE_SPEAKER.exec(meta.matchedSpeaker);
       const matchedBase = canonicalName(matchedAge?.[2] ?? meta.matchedSpeaker);
-      const expectedAge = collapsed.has(group) ? undefined : age;
+      const expectedAge = collapsed.has(group) ? undefined : effectiveAge;
       const actualAge = collapsed.has(group) ? undefined : matchedAge?.[1].toLowerCase();
       if (matchedBase.toLowerCase() === group.name.toLowerCase() && actualAge === expectedAge) {
         vote(meta.matchedVoice, true);
@@ -217,7 +248,11 @@ export function finalizeEpisodeSpeakers<T extends AnalyzedLineResult>(
     const [winner] = [...votes.values()].sort((a, b) => b.matched - a.matched || b.count - a.count);
     if (winner) winners.set(key, winner.voice);
   }
-  return resolved.map(({ line, key }) => key ? { ...line, voice: winners.get(key) ?? line.voice } : line);
+  return resolved.map(({ line, key }) => {
+    if (key) return { ...line, voice: winners.get(key) ?? line.voice };
+    const fallbackKey = line.speaker.trim().toLowerCase();
+    return winners.has(fallbackKey) ? { ...line, voice: winners.get(fallbackKey)! } : line;
+  });
 }
 
 export function collectPureClusterWinners(

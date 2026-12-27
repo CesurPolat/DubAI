@@ -193,15 +193,20 @@ const DUB_IDENTITY_MIN_COSINE = 0.38;
 const genericSpeakerRoles = new Set([
   'speaker', 'spk', 'konusmaci', 'male', 'female', 'man', 'woman', 'boy', 'girl', 'child', 'adult',
   'erkek', 'kadin', 'adam', 'cocuk', 'kiz', 'oglan', 'guard', 'soldier', 'villager', 'doctor',
-  'doktor', 'gorevli', 'attendant', 'nurse', 'hemsire', 'muhafiz', 'asker', 'koylu', 'student',
+  'doktor', 'gorevli', 'gorevlisi', 'attendant', 'nurse', 'hemsire', 'muhafiz', 'asker', 'koylu', 'student',
   'ogrenci', 'extra', 'figuran', 'servant', 'hizmetci', 'maid', 'noble', 'soylu', 'anlatici',
-  'narrator', 'crowd', 'kalabalik', 'karakter', 'character', 'op', 'ed', 'chorus', 'koro', 'background'
+  'narrator', 'crowd', 'kalabalik', 'karakter', 'character', 'op', 'ed', 'chorus', 'koro', 'background',
+  'spiker', 'spikeri', 'memur', 'memuru', 'polis', 'muhabir', 'sunucu', 'paramedik', 'paramedic',
+  'announcer', 'anchor', 'reporter', 'officer', 'worker', 'operator', 'operatoru'
 ]);
+
+const genericRoleSuffixPattern = /(?:^|[\s_-])(gorevli(?:si)?|spiker(?:i)?|memur(?:u)?|polis|muhabir(?:i)?|sunucu(?:su)?|doktor(?:u)?|hemsire(?:si)?|asker(?:i)?|muhafiz(?:i)?|koylu(?:su)?|ogrenci(?:si)?|hizmetci(?:si)?|figuran|paramedik|paramedic|announcer|anchor|reporter|officer|worker|operator(?:u)?|guard|soldier|villager|attendant|servant|narrator|anlatici|crowd|kalabalik)(?:[\s_-]*\d+)?$/;
 
 function isGenericSpeakerLabel(speaker: string): boolean {
   const key = speaker.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i');
   return !key || /^(?:unknown|bilinmeyen)(?:[\s_-]+.*|\d+)?$/.test(key) ||
-    genericSpeakerRoles.has(key.replace(/[\s_-]*\d+$/, ''));
+    genericSpeakerRoles.has(key.replace(/[\s_-]*\d+$/, '')) ||
+    genericRoleSuffixPattern.test(key);
 }
 
 export function shouldTreatOverlapAsSameSpeaker(
@@ -228,16 +233,48 @@ export function mergeKeepOriginalSegments(
   vocalDur: number
 ): KeepOriginalRange[] {
   const clamp = (sec: number) => Math.max(0, vocalDur > 0 ? Math.min(vocalDur, sec) : sec);
+  const dubbedSpeech = segments
+    .filter((seg) => seg.translatedText.trim().length > 0 && !isKeepOriginalText(seg.translatedText) && seg.end > seg.start)
+    .map((seg) => ({ start: clamp(seg.start), end: clamp(seg.end) }))
+    .filter((interval) => interval.end > interval.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const subtractSpeech = (start: number, end: number): Array<{ start: number; end: number }> => {
+    let pieces = [{ start, end }];
+    for (const speech of dubbedSpeech) {
+      if (speech.start >= end) break;
+      if (speech.end <= start) continue;
+      const nextPieces: Array<{ start: number; end: number }> = [];
+      for (const piece of pieces) {
+        if (speech.end <= piece.start || speech.start >= piece.end) {
+          nextPieces.push(piece);
+          continue;
+        }
+        if (speech.start > piece.start) {
+          nextPieces.push({ start: piece.start, end: speech.start });
+        }
+        if (speech.end < piece.end) {
+          nextPieces.push({ start: speech.end, end: piece.end });
+        }
+      }
+      pieces = nextPieces;
+      if (!pieces.length) break;
+    }
+    return pieces.filter((piece) => piece.end - piece.start >= 0.08 - 1e-9);
+  };
+
   const ranges: KeepOriginalRange[] = [];
   for (const seg of segments) {
     if (!isKeepOriginalText(seg.translatedText) || seg.end - seg.start < 0.08 - 1e-9) continue;
     const clipStart = clamp(seg.start);
     const clipEnd = clamp(seg.end);
     if (!Number.isFinite(clipEnd - clipStart) || clipEnd <= clipStart) continue;
-    ranges.push({
-      segmentIds: [seg.id], clipStart, clipEnd,
-      volume: typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1
-    });
+    const volume = typeof seg.volume === 'number' && Number.isFinite(seg.volume) ? seg.volume : 1;
+    for (const piece of subtractSpeech(clipStart, clipEnd)) {
+      ranges.push({
+        segmentIds: [seg.id], clipStart: piece.start, clipEnd: piece.end, volume
+      });
+    }
   }
   ranges.sort((a, b) => a.clipStart - b.clipStart);
   const merged: KeepOriginalRange[] = [];
@@ -1568,8 +1605,11 @@ export class AudioMixService {
       }
       return result;
     };
+    const surgicalTargetsOnly = Boolean(
+      options.explicitTargetsOnly || (req.targetSegmentIds?.length && req.includeReviewFlagged !== true)
+    );
     const currentFingerprintsByGroupId: Record<string, string> = Object.create(null);
-    for (const group of options.explicitTargetsOnly ? [] : previousGroups) {
+    for (const group of surgicalTargetsOnly ? [] : previousGroups) {
       if (!group.inputFingerprint) continue;
       const segments = (group.sourceSegmentIds ?? group.segmentIds)
         .flatMap((id) => byId.get(id) ?? []);
@@ -1584,8 +1624,8 @@ export class AudioMixService {
     const plan = planSmartPartialRebuild({
       previousGroups, currentSegments, currentFingerprintsByGroupId,
       explicitTargetIds: req.targetSegmentIds?.length ? req.targetSegmentIds : undefined,
-      includeReviewFlagged: req.includeReviewFlagged,
-      explicitTargetsOnly: options.explicitTargetsOnly
+      includeReviewFlagged: surgicalTargetsOnly ? false : req.includeReviewFlagged,
+      explicitTargetsOnly: surgicalTargetsOnly
     });
     const affected = new Set(plan.affectedSegmentIds);
     const targets = allSorted.filter((segment) => affected.has(segment.id));
@@ -1621,7 +1661,7 @@ export class AudioMixService {
       const inputFingerprint = computeGroupInputFingerprint([seg], baseline.refHash, style);
       const shouldForceRegen = (req.forceRegenerate !== false &&
         ['explicit-target', 'group-member'].includes(plan.reasonBySegmentId[seg.id])) ||
-        (req.includeReviewFlagged !== false && previousGroups.some((group) =>
+        (!surgicalTargetsOnly && req.includeReviewFlagged !== false && previousGroups.some((group) =>
           group.segmentIds.includes(seg.id) && !group.judgeAccepted && (group.needsReview || auditReviewReason(group.trace))
         ));
       return {
@@ -2090,14 +2130,15 @@ export class AudioMixService {
     const refPath = (ref: TtsReferenceEntry) => typeof ref === 'string' ? ref : ref.path;
     const fixedRef = fixedRefs[0];
     const switchRef = Boolean(fixedRef && (refs.length > 1 || refs.some((ref) => refPath(ref) !== fixedRef)));
+    const triedLeakPaths = new Set<string>();
     const alternateReference = async (rejectedRefs: TtsReferenceEntry[]) => {
-      const rejectedPaths = new Set(rejectedRefs.map(refPath));
-      const unusedFixed = fixedRefs.find((ref) => !rejectedPaths.has(ref));
+      for (const ref of rejectedRefs) triedLeakPaths.add(refPath(ref));
+      const unusedFixed = fixedRefs.find((ref) => !triedLeakPaths.has(ref));
       if (unusedFixed) return unusedFixed;
       const sameLine = await request.resolveRetryLineRefs?.();
-      const unusedLine = sameLine?.refs.find((ref) => !rejectedPaths.has(refPath(ref)));
+      const unusedLine = sameLine?.refs.find((ref) => !triedLeakPaths.has(refPath(ref)));
       // A multi-reference pack can fall back to its best single clean identity clip.
-      return unusedLine ?? (rejectedPaths.size > 1 ? fixedRef ?? rejectedRefs[0] : undefined);
+      return unusedLine ?? (rejectedRefs.length > 1 ? fixedRef ?? rejectedRefs[0] : undefined);
     };
     const measureTailRmsDb = async (filePath: string): Promise<number> => {
       try {
@@ -2182,7 +2223,7 @@ export class AudioMixService {
       let sample: VoiceEmbeddingSample | null = null;
       let voiceDrift = false;
       let cosine = 1;
-      if (voiceConsistency && clip.rawDurationSec >= MIN_DUB_IDENTITY_DURATION_SEC && leakRetryRefs === undefined) {
+      if (voiceConsistency && clip.rawDurationSec >= MIN_DUB_IDENTITY_DURATION_SEC) {
         sample = await voiceConsistency.worker.embedFile(clip.filePath);
         const verdict = voiceConsistency.tracker.evaluate(voiceConsistency.speakerKey, sample);
         voiceDrift = verdict.cosine < DUB_IDENTITY_MIN_COSINE || verdict.reason === 'gender-pitch-jump';
@@ -2211,12 +2252,13 @@ export class AudioMixService {
         bestAnomalous = { clip, cosine, foreign };
       }
       if (foreign && attemptRefs.length && !result.fallbackUsed) {
-        if (leakRetryRefs === undefined) {
-          const alternate = await alternateReference(attemptRefs);
-          leakRetryRefs = alternate ? [alternate] : [];
-          maxAttempts = Math.max(maxAttempts, attempt + (alternate ? 3 : 2));
+        const alternate = await alternateReference(attemptRefs);
+        if (alternate) {
+          leakRetryRefs = [alternate];
+          maxAttempts = Math.max(maxAttempts, attempt + 3);
         } else {
           leakRetryRefs = [];
+          maxAttempts = Math.max(maxAttempts, attempt + 2);
         }
       }
       if (foreign && leakRetryRefs !== undefined && !attemptRefs.length) break;
@@ -2898,8 +2940,13 @@ export class AudioMixService {
         const grp = groups[prevIndex];
         const duration = grp.end - grp.start;
         const lead = next.start - grp.start;
-        if (next.start >= grp.end - 0.5 || lead >= Math.min(1, duration * 0.45) ||
-            (wordCounts[prevIndex] < 4 && duration < 1.5)) break;
+        const overlapSec = Math.min(grp.end, next.end) - Math.max(grp.start, next.start);
+        const severeLongOverlap = duration >= 3.0 && overlapSec >= Math.max(1.5, duration * 0.5) && lead < Math.min(2.2, duration * 0.45);
+        if (
+          !severeLongOverlap &&
+          (next.start >= grp.end - 0.5 || lead >= Math.min(1, duration * 0.45) ||
+            (wordCounts[prevIndex] < 4 && duration < 1.5))
+        ) break;
 
         if (next.end - next.start <= duration) {
           isOverlappingBg[i] = true;

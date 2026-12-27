@@ -400,7 +400,7 @@ export class LlmClientService {
       'Use the canonical Wiki name and keep the same voice across batches. Extras may have a consistent descriptive name. ' +
         'Use Child/Adult prefixes only for an evidenced dual-voice character. Keep title cards and song lyrics under OP or ED.',
       'Character presence, relationships and turn-taking outrank noisy voiceCluster or pitch clues. Never let a speaker address themself.',
-      'Give scene-specific English speakingStyle. Quiet means low measured volume. Use Whisper only with independent evidence of actual whispering.',
+      'Give scene-specific speakingStyle in English ONLY (never Turkish). Quiet means low measured volume. Use Whisper only with independent evidence of actual whispering.',
       'Give a concise Turkish speakerReason grounded in the supplied evidence.',
       'Fit speech to durationSec and maxChars when given. Use the episode glossary, appropriate register and address rules. Replace double hyphens with "...".',
       'Previous lines are context only. Return one JSON row for each item ID, without translating context or inventing a new line.',
