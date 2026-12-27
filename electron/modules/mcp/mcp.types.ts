@@ -1,6 +1,7 @@
 import type { DubbingService } from '../../services/dubbing.service';
 import type { MangaService } from '../../services/manga.service';
 import type { SeriesBrainService } from '../../services/series-brain.service';
+import type { DubFitInfo } from '../dubbing/dubbing.types';
 
 export interface McpServerStatus {
   running: boolean;
@@ -59,6 +60,11 @@ export interface WorkspaceSubtitleSegment {
   translatedText: string;
   voice: string;
   speakingStyle?: string;
+  speakerReason?: string;
+  dubFit?: DubFitInfo;
+  prosodyHint?: string;
+  audioEmotion?: string;
+  volume?: number;
   forceInstructions?: boolean;
   status: 'draft' | 'translated' | 'dubbed';
 }
@@ -67,6 +73,8 @@ export interface WorkspaceMediaAsset {
   id: string;
   name: string;
   filePath: string;
+  localFilePath?: string;
+  vocalPath?: string;
   duration?: number;
   dubTrackPath?: string;
   instrumentalPath?: string;
@@ -78,6 +86,7 @@ export interface WorkspaceProject {
   sourceLang: string;
   targetLang: string;
   seriesId?: string;
+  episodeKey?: string;
   volumeTag?: string;
   updatedAt?: string;
   activeMediaId: string | null;

@@ -29,7 +29,7 @@ export const dubbingTools: McpTool[] = [
   {
     name: 'read_subtitles',
     description:
-      'Read subtitle segments from a project with optional pagination and filtering by speaker, status, or text query.',
+      'Read subtitle segments with optional pagination and filters for speaker, status, text, and dub fit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -42,6 +42,8 @@ export const dubbingTools: McpTool[] = [
           enum: ['draft', 'translated', 'dubbed'],
           description: 'Filter by segment status.'
         },
+        needsReviewOnly: { type: 'boolean', description: 'Only include segments flagged for review.' },
+        clippedOnly: { type: 'boolean', description: 'Only include segments with clipped dub audio.' },
         query: {
           type: 'string',
           description: 'Filter by substring in originalText or translatedText (case-insensitive).'
@@ -53,7 +55,7 @@ export const dubbingTools: McpTool[] = [
   {
     name: 'update_subtitles',
     description:
-      'Update one or more subtitle segments (translatedText, speaker, voice, speakingStyle, status) and live-sync the open DubAI Studio UI.',
+      'Update subtitle text, speaker, voice, speaking style, volume, forceInstructions, or status and live-sync DubAI Studio.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -69,6 +71,8 @@ export const dubbingTools: McpTool[] = [
               speaker: { type: 'string' },
               voice: { type: 'string' },
               speakingStyle: { type: 'string' },
+              volume: { type: 'number' },
+              forceInstructions: { type: 'boolean' },
               status: { type: 'string', enum: ['draft', 'translated', 'dubbed'] }
             },
             required: ['segmentId']
@@ -273,8 +277,12 @@ function toolGetProjectSummary(context: McpToolHandlerContext, projectId?: strin
   const proj = context.resolveProject(ws, projectId);
   const speakers: Record<string, { count: number; voices: Record<string, number> }> = {};
   const statusCounts: Record<string, number> = { draft: 0, translated: 0, dubbed: 0 };
+  let clippedCount = 0;
+  let needsReviewCount = 0;
 
   for (const seg of proj.segments || []) {
+    if (seg.dubFit?.status === 'clipped') clippedCount++;
+    if (seg.dubFit?.needsReview) needsReviewCount++;
     statusCounts[seg.status] = (statusCounts[seg.status] || 0) + 1;
     const sp = seg.speaker || 'Bilinmiyor';
     if (!speakers[sp]) speakers[sp] = { count: 0, voices: {} };
@@ -294,9 +302,12 @@ function toolGetProjectSummary(context: McpToolHandlerContext, projectId?: strin
     sourceLang: proj.sourceLang,
     targetLang: proj.targetLang,
     seriesId: proj.seriesId || null,
+    episodeKey: proj.episodeKey || null,
     volumeTag: proj.volumeTag || null,
     totalSegments: proj.segments?.length || 0,
     statusCounts,
+    clippedCount,
+    needsReviewCount,
     speakers,
     activeMedia: activeMedia
       ? {
@@ -305,7 +316,8 @@ function toolGetProjectSummary(context: McpToolHandlerContext, projectId?: strin
           filePath: activeMedia.filePath,
           duration: activeMedia.duration || 0,
           dubTrackPath: activeMedia.dubTrackPath || null,
-          instrumentalPath: activeMedia.instrumentalPath || null
+          instrumentalPath: activeMedia.instrumentalPath || null,
+          vocalPath: activeMedia.vocalPath || null
         }
       : null
   };
@@ -333,6 +345,12 @@ function toolReadSubtitles(context: McpToolHandlerContext, args: McpToolArgument
         (r.originalText || '').toLowerCase().includes(queryFilter) ||
         (r.translatedText || '').toLowerCase().includes(queryFilter)
     );
+  }
+  if (args['needsReviewOnly'] === true) {
+    rows = rows.filter((r) => r.dubFit?.needsReview === true);
+  }
+  if (args['clippedOnly'] === true) {
+    rows = rows.filter((r) => r.dubFit?.status === 'clipped');
   }
 
   const slice = rows.slice(offset, offset + limit);
@@ -382,6 +400,8 @@ function toolUpdateSubtitles(context: McpToolHandlerContext, args: McpToolArgume
     if (typeof item['speaker'] === 'string') seg.speaker = item['speaker'].trim();
     if (typeof item['voice'] === 'string') seg.voice = item['voice'].trim();
     if (typeof item['speakingStyle'] === 'string') seg.speakingStyle = item['speakingStyle'];
+    if (typeof item['volume'] === 'number' && Number.isFinite(item['volume'])) seg.volume = item['volume'];
+    if (typeof item['forceInstructions'] === 'boolean') seg.forceInstructions = item['forceInstructions'];
     if (
       item['status'] === 'draft' ||
       item['status'] === 'translated' ||
@@ -482,6 +502,7 @@ async function toolRunPartialDub(context: McpToolHandlerContext, args: McpToolAr
     targetLang: proj.targetLang,
     existingDubTrackPath: activeMedia.dubTrackPath,
     targetSegmentIds: targetIds,
+    includeReviewFlagged: false,
     forceRegenerate: args['forceRegenerate'] !== false,
     duration,
     segments: proj.segments.map((s) => ({
@@ -493,6 +514,7 @@ async function toolRunPartialDub(context: McpToolHandlerContext, args: McpToolAr
       translatedText: s.translatedText,
       voice: s.voice || 'nova',
       speakingStyle: s.speakingStyle,
+      volume: s.volume,
       forceInstructions: s.forceInstructions
     }))
   });

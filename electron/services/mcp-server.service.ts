@@ -18,6 +18,7 @@ import type {
   WorkspaceStateSnapshot
 } from '../modules/mcp/mcp.types';
 import { dubbingTools, llmTracesTool } from '../modules/mcp/tools/dubbing.tools';
+import { pipelineStudioTools } from '../modules/mcp/tools/pipeline-studio.tools';
 import { frameCaptureTools } from '../modules/mcp/tools/frame-capture.tools';
 import { mangaStateTool, seriesTools } from '../modules/mcp/tools/series-manga.tools';
 
@@ -29,7 +30,7 @@ const MAX_PORT_ATTEMPTS = 20;
 const MCP_PROTOCOL_VERSION = '2025-03-26';
 
 // MCP clients receive tools in the original listing order.
-const TOOLS = [...dubbingTools, ...seriesTools, llmTracesTool, mangaStateTool, ...frameCaptureTools];
+const TOOLS = [...dubbingTools, ...seriesTools, llmTracesTool, mangaStateTool, ...frameCaptureTools, ...pipelineStudioTools];
 const MCP_TOOLS = TOOLS.map(({ handler, ...definition }) => definition);
 const TOOLS_BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
