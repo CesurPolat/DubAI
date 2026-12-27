@@ -17,6 +17,8 @@ import type {
   ExportVideoRequest,
   PartialDubRequest,
   PartialDubResult,
+  PreviewSpeakerRefsRequest,
+  SpeakerReferenceBankSnapshot,
   PipelineCheckpoint,
   PipelineFeedbackInput,
   SeparateVocalsRequest,
@@ -350,6 +352,14 @@ export class ElectronBridgeService {
   async translateSegments(req: TranslateRequest): Promise<TranslatedSegmentDTO[]> {
     this.requireElectron('AI Çeviri');
     return window.API.TranslateSegments(req);
+  }
+
+  previewSpeakerReferenceBank(req: PreviewSpeakerRefsRequest): Promise<SpeakerReferenceBankSnapshot[]> {
+    return window.API.PreviewSpeakerRefs(req);
+  }
+
+  setSpeakerRefOverride(projectId: string, speakerKey: string, clipPath: string | null): Promise<void> {
+    return window.API.SetSpeakerRefOverride(projectId, speakerKey, clipPath);
   }
 
   async synthesizeDub(req: SynthesizeDubRequest): Promise<SynthesizeDubResult> {

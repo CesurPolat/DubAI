@@ -3,7 +3,7 @@ import { DecimalPipe, PercentPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TranslatePipe } from '@ngx-translate/core';
 import type {
-  PipelineCheckpoint, PipelineMode, SeriesNoteDecision
+  PipelineCheckpoint, PipelineMode, SeriesNoteDecision, SpeakerReferenceBankSnapshot
 } from '../../../../electron/services/dubbing.service';
 import { ElectronBridgeService } from '../../core/services/electron-bridge.service';
 import { WorkspaceStoreService } from '../../core/services/workspace-store.service';
@@ -22,6 +22,12 @@ export class PipelineDrawerComponent {
   readonly store = inject(WorkspaceStoreService);
   private readonly bridge = inject(ElectronBridgeService);
   private readonly dubAudio = viewChild<ElementRef<HTMLAudioElement>>('dubAudio');
+  private readonly referenceAudio = viewChild<ElementRef<HTMLAudioElement>>('referenceAudio');
+  private readonly referenceScope = computed(() => JSON.stringify([
+    this.store.activeProjectId(), this.store.activeMedia()?.id
+  ]));
+  private readonly loadedReferences = signal<{ scope: string; bank: SpeakerReferenceBankSnapshot[] } | null>(null);
+  private readonly referenceFailure = signal<{ scope: string; key: string } | null>(null);
   private clipEnd?: number;
   private readonly selectedMode = signal<PipelineMode>('stepped');
   private lastAutoStage = '';
@@ -39,6 +45,16 @@ export class PipelineDrawerComponent {
   readonly busy = signal(false);
   readonly feedback = signal('');
   readonly error = signal('');
+  readonly referenceBusy = signal(false);
+  readonly playingReferencePath = signal('');
+  readonly speakerReferences = computed(() => {
+    const result = this.loadedReferences();
+    return result?.scope === this.referenceScope() ? result.bank : null;
+  });
+  readonly referenceError = computed(() => {
+    const failure = this.referenceFailure();
+    return failure?.scope === this.referenceScope() ? failure.key : '';
+  });
   readonly stages = ['uvr', 'recon', 'combined', 'dub', 'judge'] as const;
   readonly formatTime = formatSrtTimestamp;
 
@@ -175,6 +191,12 @@ export class PipelineDrawerComponent {
       else if (stage === 'combined') this.activeTab.set('combined');
       else if (stage === 'dub' || stage === 'judge' || stage === 'completed') this.activeTab.set('dub');
     });
+    effect((onCleanup) => {
+      this.referenceScope();
+      const audio = this.referenceAudio()?.nativeElement;
+      this.playingReferencePath.set('');
+      if (audio) onCleanup(() => audio.pause());
+    });
   }
 
   open(): void {
@@ -188,6 +210,7 @@ export class PipelineDrawerComponent {
   close(): void {
     this.isOpen.set(false);
     this.dubAudio()?.nativeElement.pause();
+    this.stopReferencePlayback();
     this.clipEnd = undefined;
   }
 
@@ -217,11 +240,71 @@ export class PipelineDrawerComponent {
     }
   }
 
+  loadSpeakerReferences(): void {
+    void this.refreshSpeakerReferences();
+  }
+
+  changeSpeakerReference(speakerKey: string, clipPath: string | null): void {
+    const projectId = this.store.activeProjectId();
+    void this.refreshSpeakerReferences(() => this.bridge.setSpeakerRefOverride(projectId, speakerKey, clipPath));
+  }
+
+  private async refreshSpeakerReferences(save?: () => Promise<void>): Promise<void> {
+    if (this.referenceBusy() || this.busy() || this.store.jobState().running) return;
+    const scope = this.referenceScope();
+    const project = this.store.activeProject();
+    const media = this.store.activeMedia();
+    this.referenceBusy.set(true);
+    this.referenceFailure.set(null);
+    this.stopReferencePlayback();
+    try {
+      await save?.();
+      const bank = await this.bridge.previewSpeakerReferenceBank({
+        projectId: project.id,
+        segments: project.segments,
+        sourceFilePath: media?.localFilePath,
+        vocalPath: media?.vocalPath
+      });
+      if (scope === this.referenceScope()) this.loadedReferences.set({ scope, bank });
+    } catch {
+      if (scope === this.referenceScope()) this.referenceFailure.set({ scope, key: 'pipeline.refs.loadError' });
+    } finally {
+      this.referenceBusy.set(false);
+    }
+  }
+
+  async toggleReferencePlayback(clipPath: string): Promise<void> {
+    const audio = this.referenceAudio()?.nativeElement;
+    if (!audio) return;
+    if (this.playingReferencePath() === clipPath) {
+      this.stopReferencePlayback();
+      return;
+    }
+    const scope = this.referenceScope();
+    this.referenceFailure.set(null);
+    audio.src = this.bridge.getMediaUrl(clipPath);
+    this.playingReferencePath.set(clipPath);
+    try {
+      await audio.play();
+    } catch (error) {
+      if (scope !== this.referenceScope() || this.playingReferencePath() !== clipPath ||
+          (error as DOMException)?.name === 'AbortError') return;
+      this.playingReferencePath.set('');
+      this.referenceFailure.set({ scope, key: 'pipeline.refs.playError' });
+    }
+  }
+
+  stopReferencePlayback(): void {
+    this.referenceAudio()?.nativeElement.pause();
+    this.playingReferencePath.set('');
+  }
+
   selectMode(mode: PipelineMode): void {
     this.selectedMode.set(mode);
   }
 
   start(): void {
+    if (this.referenceBusy()) return;
     const project = this.store.activeProject();
     const media = this.store.activeMedia();
     const mode = this.mode();
@@ -249,6 +332,7 @@ export class PipelineDrawerComponent {
   }
 
   resume(): void {
+    if (this.referenceBusy()) return;
     const projectId = this.store.activeProjectId();
     void this.perform(() => this.bridge.resumeUnifiedPipeline(projectId));
   }
@@ -267,7 +351,7 @@ export class PipelineDrawerComponent {
   submitFeedback(resume: boolean): void {
     const state = this.checkpoint();
     const text = this.feedback().trim();
-    if (!state || state.currentStage === 'completed' || !text) return;
+    if (!state || state.currentStage === 'completed' || !text || (resume && this.referenceBusy())) return;
     const { projectId, currentStage: stage } = state;
     void this.perform(async () => {
       const updated = await this.bridge.submitPipelineFeedback(projectId, { stage, text });

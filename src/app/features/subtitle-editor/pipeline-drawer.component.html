@@ -39,7 +39,7 @@
           </label>
           <div class="actions">
             @if (canStart()) {
-              <button type="button" class="primary" (click)="start()" [disabled]="busy() || store.jobState().running || !hasLines()">
+              <button type="button" class="primary" (click)="start()" [disabled]="busy() || referenceBusy() || store.jobState().running || !hasLines()">
                 {{ 'pipeline.start' | translate }}
               </button>
             } @else if (checkpoint()?.status === 'running') {
@@ -47,7 +47,7 @@
                 {{ 'pipeline.pause' | translate }}
               </button>
             } @else if (canResume()) {
-              <button type="button" class="primary" (click)="resume()" [disabled]="busy() || store.jobState().running">
+              <button type="button" class="primary" (click)="resume()" [disabled]="busy() || referenceBusy() || store.jobState().running">
                 {{ 'pipeline.resume' | translate }}
               </button>
             }
@@ -172,6 +172,76 @@
 
         <!-- TAB 2: CHARACTERS & TRANSLATION INSPECTOR -->
         @if (activeTab() === 'combined') {
+          <details #refsPanel open class="rounded-lg border border-slate-700 bg-slate-900 p-3"
+                   (toggle)="!refsPanel.open && stopReferencePlayback()">
+            <summary class="cursor-pointer font-semibold text-slate-100">{{ 'pipeline.refs.title' | translate }}</summary>
+            <div class="mt-3 space-y-3" [attr.aria-busy]="referenceBusy()">
+              <button type="button" class="rounded-md border border-sky-700 bg-sky-950 px-2 py-1 font-semibold text-sky-100 hover:bg-sky-900"
+                      [disabled]="referenceBusy() || busy() || store.jobState().running || !store.activeProject().segments.length"
+                      (click)="loadSpeakerReferences()">
+                {{ (referenceBusy() ? 'pipeline.refs.loading' : 'pipeline.refs.load') | translate }}
+              </button>
+              @if (referenceError(); as key) {
+                <p class="text-xs text-rose-200" role="alert">{{ key | translate }}</p>
+              }
+              <audio #referenceAudio hidden preload="none" (ended)="stopReferencePlayback()"></audio>
+              @for (ref of speakerReferences(); track ref.speakerKey) {
+                <section class="rounded-md border border-slate-700 bg-slate-950 p-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="font-semibold text-slate-100">{{ ref.displayName }}</h3>
+                    @if (ref.overridden) {
+                      <span class="rounded bg-amber-950 px-1.5 text-xs text-amber-200">{{ 'pipeline.refs.custom' | translate }}</span>
+                      <button type="button" class="ms-auto rounded border border-slate-600 px-2 py-0.5 text-xs hover:bg-slate-800"
+                              [disabled]="referenceBusy() || busy() || store.jobState().running"
+                              (click)="changeSpeakerReference(ref.speakerKey, null)">
+                        {{ 'pipeline.refs.reset' | translate }}
+                      </button>
+                    }
+                  </div>
+                  @for (candidate of ref.candidates; track candidate.path) {
+                    <div class="mt-2 rounded-md border border-slate-800 p-2" [class.bg-slate-900]="candidate.path === ref.primaryPath">
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300">
+                        @if (candidate.path === ref.primaryPath) {
+                          <span class="font-semibold text-sky-200">{{ 'pipeline.refs.primary' | translate }}</span>
+                        }
+                        <span class="rounded bg-slate-800 px-1.5 text-slate-100">
+                          {{ ('pipeline.refs.bucket.' + candidate.bucket) | translate }}
+                        </span>
+                        <span>{{ 'pipeline.refs.score' | translate : { value: (candidate.qualityScore | number : '1.1-1') } }}</span>
+                        <span>{{ 'pipeline.refs.duration' | translate : { value: (candidate.durationSec | number : '1.1-1') } }}</span>
+                        @if (candidate.camCosine !== undefined) {
+                          <span>CAM++ {{ candidate.camCosine | number : '1.2-2' }}</span>
+                        }
+                      </div>
+                      @if (candidate.sampleText) {
+                        <p class="mt-1 wrap-anywhere text-xs text-slate-300">{{ candidate.sampleText }}</p>
+                      }
+                      <div class="mt-2 flex flex-wrap gap-2">
+                        <button type="button" class="rounded border border-slate-600 px-2 py-0.5 text-xs hover:bg-slate-800"
+                                (click)="toggleReferencePlayback(candidate.path)">
+                          {{ (playingReferencePath() === candidate.path ? 'pipeline.refs.stop' : 'pipeline.refs.play') | translate }}
+                        </button>
+                        @if (candidate.path !== ref.primaryPath) {
+                          <button type="button" class="rounded border border-sky-700 px-2 py-0.5 text-xs text-sky-100 hover:bg-sky-950"
+                                  [disabled]="referenceBusy() || busy() || store.jobState().running"
+                                  (click)="changeSpeakerReference(ref.speakerKey, candidate.path)">
+                            {{ 'pipeline.refs.makePrimary' | translate }}
+                          </button>
+                        }
+                      </div>
+                    </div>
+                  } @empty {
+                    <p class="mt-2 text-xs text-slate-400">{{ 'pipeline.refs.empty' | translate }}</p>
+                  }
+                </section>
+              } @empty {
+                @if (speakerReferences()) {
+                  <p class="text-xs text-slate-400">{{ 'pipeline.refs.empty' | translate }}</p>
+                }
+              }
+            </div>
+          </details>
+
           @if (checkpoint()?.combinedSummary; as combined) {
             <section class="card">
               <dl class="metrics">
@@ -392,7 +462,7 @@
             <div class="actions">
               <button type="button" class="secondary" [disabled]="busy() || !feedback().trim()"
                       (click)="submitFeedback(false)">{{ 'pipeline.feedback.add' | translate }}</button>
-              <button type="button" class="primary" [disabled]="busy() || store.jobState().running || !feedback().trim()"
+              <button type="button" class="primary" [disabled]="busy() || referenceBusy() || store.jobState().running || !feedback().trim()"
                       (click)="submitFeedback(true)">{{ 'pipeline.feedback.apply' | translate }}</button>
             </div>
           </section>

@@ -43,6 +43,27 @@
       "tight": "Sıkışık (>17.5)",
       "searchPlaceholder": "Satır no, konuşmacı veya metin ara..."
     },
+    "refs": {
+      "title": "Altın Ses Referansları (DUB-75)",
+      "load": "Referansları Hazırla / Yenile",
+      "loading": "Referanslar hazırlanıyor…",
+      "custom": "Özel",
+      "reset": "Sıfırla",
+      "primary": "Birincil",
+      "score": "Skor: {{value}}",
+      "duration": "{{value}} sn",
+      "play": "▶ Dinle",
+      "stop": "⏹ Durdur",
+      "makePrimary": "Birincil Yap",
+      "empty": "Uygun ses referansı bulunamadı.",
+      "loadError": "Ses referansları güncellenemedi. Tekrar dene.",
+      "playError": "Referans klibi oynatılamadı.",
+      "bucket": {
+        "neutral": "Nötr",
+        "intense": "Yoğun",
+        "soft": "Yumuşak"
+      }
+    },
     "review": {
       "recon": "Bölüm keşif özeti",
       "tools": "Çağrılan araçlar",

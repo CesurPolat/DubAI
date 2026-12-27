@@ -28,6 +28,8 @@ import {
   MediaProbeResult,
   PartialDubRequest,
   PartialDubResult,
+  PreviewSpeakerRefsRequest,
+  SpeakerReferenceBankSnapshot,
   PipelineCheckpoint,
   PipelineFeedbackInput,
   PipelineProgressEvent,
@@ -128,6 +130,8 @@ export interface IAPIs {
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => Promise<AnalyzedLineResult[]>;
   TranslateSegments: (req: TranslateRequest) => Promise<TranslatedSegmentDTO[]>;
   SynthesizeDub: (req: SynthesizeDubRequest) => Promise<SynthesizeDubResult>;
+  PreviewSpeakerRefs: (req: PreviewSpeakerRefsRequest) => Promise<SpeakerReferenceBankSnapshot[]>;
+  SetSpeakerRefOverride: (projectId: string, speakerKey: string, clipPath: string | null) => Promise<void>;
   SynthesizePartialDub: (req: PartialDubRequest) => Promise<PartialDubResult>;
   EstimatePartialRebuild?: (req: EstimatePartialRebuildRequest) => Promise<SmartPartialRebuildEstimate>;
   SeparateVocals: (req: SeparateVocalsRequest) => Promise<SeparateVocalsResult>;
@@ -283,6 +287,9 @@ const APIs: IAPIs = {
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => ipcRenderer.invoke('analyzeCharacters', req),
   TranslateSegments: (req: TranslateRequest) => ipcRenderer.invoke('translateSegments', req),
   SynthesizeDub: (req: SynthesizeDubRequest) => ipcRenderer.invoke('synthesizeDub', req),
+  PreviewSpeakerRefs: (req) => ipcRenderer.invoke('dubbing:preview-speaker-refs', req),
+  SetSpeakerRefOverride: (projectId, speakerKey, clipPath) =>
+    ipcRenderer.invoke('dubbing:set-speaker-ref-override', projectId, speakerKey, clipPath),
   SynthesizePartialDub: (req: PartialDubRequest) =>
     ipcRenderer.invoke('synthesizePartialDub', req),
   EstimatePartialRebuild: (req: EstimatePartialRebuildRequest) =>

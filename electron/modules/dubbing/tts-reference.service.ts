@@ -6,7 +6,7 @@ import { ConfigService, type StudioSettings } from '../../services/config.servic
 import { writeTextAtomically } from '../atomic-file';
 import type { DubbingContext } from './dubbing-context';
 import type { SeparatedSegmentClip } from './overlap-separation.service';
-import { execFilePromise, isKeepOriginalText, type SynthesizeDubRequest } from './dubbing.types';
+import { execFilePromise, isKeepOriginalText, type PreviewSpeakerRefsRequest, type SynthesizeDubRequest } from './dubbing.types';
 import { isHighIntensityEmotion, resolveVoiceIdentityKey } from './scene-emotion.service';
 import { cosineSimilarity } from './voice-consistency.service';
 
@@ -23,9 +23,31 @@ export interface SpeakerReferenceEntry {
   meanDb: number;
   maxDb: number;
   camCosine?: number;
+  segmentId?: string;
+  sampleText?: string;
+  startSec?: number;
+  endSec?: number;
 }
 
+export interface SpeakerReferenceBankSnapshot {
+  speakerKey: string;
+  displayName: string;
+  primaryPath: string;
+  overridden: boolean;
+  candidates: SpeakerReferenceEntry[];
+}
+
+type ReferenceProvenance = Pick<SpeakerReferenceEntry, 'segmentId' | 'sampleText' | 'startSec' | 'endSec'>;
 type ReferenceAudioMetrics = Pick<SpeakerReferenceEntry, 'durationSec' | 'meanDb' | 'maxDb'>;
+type CachedReferenceCandidate = ReferenceAudioMetrics & ReferenceProvenance & { bucket: RefEmotionBucket; textLen: number };
+type ReferenceSegment = Omit<SynthesizeDubRequest['segments'][number], 'id' | 'voice'> & { id?: string };
+type ReferenceBankOptions = {
+  embedFile?: (filePath: string) => Promise<{ embedding: number[]; pitchHz?: number } | null>;
+};
+
+function speakerReferenceHash(speakerKey: string): string {
+  return crypto.createHash('md5').update(speakerKey).digest('hex').slice(0, 10);
+}
 
 export function classifyRefEmotionBucket(speakingStyle?: string, text?: string, audioEmotion?: string): RefEmotionBucket {
   const cues = [speakingStyle, audioEmotion, ...(text?.match(/\[[^\]]+\]/g) ?? [])].join(' ').toLowerCase()
@@ -179,6 +201,65 @@ export class TtsReferenceService {
 
   public getSpeakerReferenceBank(speakerKey: string): SpeakerReferenceEntry[] {
     return (this.referenceBankBySpeaker.get(speakerKey) ?? []).map((entry) => ({ ...entry }));
+  }
+
+  public readSpeakerRefOverrides(projectId: string): Record<string, string> {
+    const file = path.join(this.ctx.getProjectSubDir(projectId, 'refs'), 'speaker-ref-overrides.json');
+    const overrides: Record<string, string> = Object.create(null);
+    try {
+      const stored: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        for (const [key, value] of Object.entries(stored)) {
+          if (typeof value === 'string') overrides[key] = value;
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+    }
+    return overrides;
+  }
+
+  public setSpeakerRefOverride(projectId: string, speakerKey: string, clipPath: string | null): void {
+    const refsDir = this.ctx.getProjectSubDir(projectId, 'refs');
+    const overrides = this.readSpeakerRefOverrides(projectId);
+    if (clipPath === null) {
+      delete overrides[speakerKey];
+    } else {
+      const validPath = this.validSpeakerOverride(refsDir, speakerKey, clipPath);
+      if (!validPath) throw new Error('Invalid speaker reference clip');
+      overrides[speakerKey] = validPath;
+    }
+    writeTextAtomically(path.join(refsDir, 'speaker-ref-overrides.json'), JSON.stringify(overrides, null, 2));
+  }
+
+  private validSpeakerOverride(refsDir: string, speakerKey: string, clipPath?: string): string | undefined {
+    if (!clipPath || !fs.existsSync(clipPath)) return undefined;
+    const name = path.basename(clipPath);
+    const match = /^ref_([0-9a-f]{10})_[0-9a-f]{8}[.]wav$/.exec(name);
+    if (match?.[1] !== speakerReferenceHash(speakerKey) || path.relative(refsDir, clipPath) !== name ||
+        !fs.lstatSync(clipPath, { throwIfNoEntry: false })?.isFile()) return undefined;
+    return path.join(refsDir, name);
+  }
+
+  public async previewSpeakerReferenceBank(
+    req: PreviewSpeakerRefsRequest,
+    options?: ReferenceBankOptions
+  ): Promise<SpeakerReferenceBankSnapshot[]> {
+    const source = req.vocalPath && fs.existsSync(req.vocalPath) ? req.vocalPath : req.sourceFilePath;
+    const { bank, overridden } = await this.buildSpeakerReferenceBank(req.projectId, source, req.segments, 3, undefined, options);
+    const names = new Map<string, string>();
+    for (const seg of req.segments) {
+      const speaker = seg.speaker?.trim() || 'konuşmacı 1';
+      const key = resolveVoiceIdentityKey(speaker, seg);
+      if (!names.has(key)) names.set(key, key === resolveVoiceIdentityKey(speaker) ? speaker : key);
+    }
+    return [...names].map(([speakerKey, displayName]) => {
+      const candidates = bank.get(speakerKey) ?? [];
+      return {
+        speakerKey, displayName, candidates, primaryPath: candidates[0]?.path ?? '',
+        overridden: overridden.has(speakerKey)
+      };
+    });
   }
 
   public async resolveSegmentReferences(
@@ -396,24 +477,38 @@ export class TtsReferenceService {
   public async prepareSpeakerReferenceClips(
     projectId: string,
     sourceFilePath: string | undefined,
-    segments: ReadonlyArray<Omit<SynthesizeDubRequest['segments'][number], 'id' | 'voice'> & { id?: string }>,
+    segments: ReadonlyArray<ReferenceSegment>,
     maxRefsPerSpeaker: number,
     separatedSegmentClips?: ReadonlyMap<string, SeparatedSegmentClip>,
-    options?: { embedFile?: (filePath: string) => Promise<{ embedding: number[]; pitchHz?: number } | null> }
+    options?: ReferenceBankOptions
   ): Promise<Map<string, string[]>> {
-    const result = new Map<string, string[]>();
+    const { bank } = await this.buildSpeakerReferenceBank(
+      projectId, sourceFilePath, segments, maxRefsPerSpeaker, separatedSegmentClips, options
+    );
+    this.referenceBankBySpeaker = bank;
+    return new Map([...bank].map(([key, entries]) => [key, entries.map(({ path }) => path)]));
+  }
+
+  private async buildSpeakerReferenceBank(
+    projectId: string,
+    sourceFilePath: string | undefined,
+    segments: ReadonlyArray<ReferenceSegment>,
+    maxRefsPerSpeaker: number,
+    separatedSegmentClips?: ReadonlyMap<string, SeparatedSegmentClip>,
+    options?: ReferenceBankOptions
+  ): Promise<{ bank: Map<string, SpeakerReferenceEntry[]>; overridden: Set<string> }> {
     const bank = new Map<string, SpeakerReferenceEntry[]>();
+    const overridden = new Set<string>();
+    if (maxRefsPerSpeaker <= 0) return { bank, overridden };
     const originalPath = sourceFilePath && fs.existsSync(sourceFilePath) ? sourceFilePath : undefined;
-    if (maxRefsPerSpeaker <= 0 || (!originalPath && !separatedSegmentClips?.size)) {
-      this.referenceBankBySpeaker = bank;
-      return result;
-    }
 
     const MIN_REF_US = 1_200_000;
     const MIN_SHORT_REF_US = 800_000;
     const refsDir = this.ctx.getProjectSubDir(projectId, 'refs');
+    const overrides = this.readSpeakerRefOverrides(projectId);
     const bySpeaker = new Map<string, Array<{
       inputPath: string; startUs: number; durationUs: number; bucket: RefEmotionBucket; textLen: number; score: number;
+      provenance: ReferenceProvenance;
     }>>();
     const timeline = segments
       .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start)
@@ -437,15 +532,21 @@ export class TtsReferenceService {
           }
         }
       }
+      const key = resolveVoiceIdentityKey(seg.speaker?.trim() || 'konuşmacı 1', seg);
+      const arr = bySpeaker.get(key) ?? [];
+      bySpeaker.set(key, arr);
       if (!inputPath || durationUs < MIN_SHORT_REF_US || isKeepOriginalText(seg.translatedText)) continue;
 
-      const key = resolveVoiceIdentityKey(seg.speaker?.trim() || 'konuşmacı 1', seg);
-      const arr = bySpeaker.get(key) || [];
-      const textLen = (seg.originalText || seg.translatedText || '').trim().length;
+      const transcript = (seg.originalText || seg.translatedText || '').trim();
+      const textLen = transcript.length;
       const bucket = classifyRefEmotionBucket(seg.speakingStyle, seg.translatedText, seg.audioEmotion);
       const score = scoreReferenceCandidate({ durationSec: durationUs / 1_000_000, textLen, bucket });
-      arr.push({ inputPath, startUs, durationUs, bucket, textLen, score });
-      bySpeaker.set(key, arr);
+      const sourceStartSec = inputPath === originalPath ? startUs / 1_000_000 : seg.start;
+      const provenance = {
+        segmentId: seg.id, sampleText: transcript.length > 160 ? transcript.slice(0, 159) + '…' : transcript,
+        startSec: sourceStartSec, endSec: Math.min(seg.end, sourceStartSec + durationUs / 1_000_000)
+      };
+      arr.push({ inputPath, startUs, durationUs, bucket, textLen, score, provenance });
     }
 
     const dubSettings = ConfigService.getStudioSettings().dubbing;
@@ -459,11 +560,12 @@ export class TtsReferenceService {
       const bucketLeaders = (['neutral', 'intense', 'soft'] as const)
         .flatMap((bucket) => segs.find((seg) => seg.bucket === bucket) ?? []);
       const ordered = [...new Set([...bucketLeaders, ...segs])];
-      const speakerHash = crypto.createHash('md5').update(speakerKey).digest('hex').slice(0, 10);
-      const candidates = new Map<string, ReferenceAudioMetrics & { bucket: RefEmotionBucket; textLen: number }>();
+      const speakerHash = speakerReferenceHash(speakerKey);
+      const overridePath = this.validSpeakerOverride(refsDir, speakerKey, overrides[speakerKey]);
+      const candidates = new Map<string, CachedReferenceCandidate>();
 
       const preferredAttempts = Math.max(maxRefsPerSpeaker * 4, 8);
-      for (const [attempt, { inputPath, startUs, durationUs, bucket, textLen }] of ordered.entries()) {
+      for (const [attempt, { inputPath, startUs, durationUs, bucket, textLen, provenance }] of ordered.entries()) {
         if (attempt >= preferredAttempts && candidates.size >= Math.min(3, maxRefsPerSpeaker) &&
             (!options?.embedFile || candidates.size >= 3)) break;
         let sourceSignature = sourceSignatures.get(inputPath);
@@ -491,7 +593,7 @@ export class TtsReferenceService {
           const cached = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as ReferenceAudioMetrics;
           if (fs.statSync(outWav).size >= minWavBytes && Number.isFinite(cached.durationSec) &&
               cached.meanDb >= MIN_CLEAN_MEAN_DB && cached.maxDb >= MIN_PEAK_DB) {
-            candidates.set(outWav, { ...cached, bucket, textLen });
+            candidates.set(outWav, { ...cached, ...provenance, bucket, textLen });
             continue;
           }
         } catch {
@@ -560,8 +662,9 @@ export class TtsReferenceService {
           }
           fs.renameSync(readyWav, outWav);
           const metrics = { durationSec, ...vol };
-          candidates.set(outWav, { ...metrics, bucket, textLen });
-          writeTextAtomically(metadataPath, JSON.stringify(metrics));
+          const candidate = { ...metrics, ...provenance, bucket, textLen };
+          candidates.set(outWav, candidate);
+          writeTextAtomically(metadataPath, JSON.stringify(candidate));
         } catch {
           continue;
         } finally {
@@ -583,23 +686,46 @@ export class TtsReferenceService {
       }
       const { keptIds, cosineById } = filterOutlierReferenceEmbeddings(embeddings);
       const ranked = [...candidates].flatMap(([refPath, { textLen, ...metrics }]): SpeakerReferenceEntry[] => {
-        if (embeddings.length && !keptIds.has(refPath)) return [];
+        if (embeddings.length && !keptIds.has(refPath) && refPath !== overridePath) return [];
         const camCosine = cosineById.get(refPath);
         const qualityScore = scoreReferenceCandidate({ ...metrics, textLen, camCosineToCentroid: camCosine });
         return [{ path: refPath, ...metrics, qualityScore, ...(camCosine !== undefined ? { camCosine } : {}) }];
       }).sort((a, b) => b.qualityScore - a.qualityScore);
+      const pinned = overridePath
+        ? ranked.find((entry) => entry.path === overridePath) ?? await this.readPinnedReference(overridePath)
+        : undefined;
       const core = ranked.find((entry) => entry.bucket === 'neutral') ?? ranked[0];
-      if (!core) continue;
-      const otherBuckets = (['intense', 'soft'] as const).filter((bucket) => bucket !== core.bucket)
+      const otherBuckets = (['intense', 'soft'] as const).filter((bucket) => bucket !== core?.bucket)
         .flatMap((bucket) => ranked.find((entry) => entry.bucket === bucket) ?? [])
         .sort((a, b) => b.qualityScore - a.qualityScore);
-      const selected = [...new Set([core, ...otherBuckets, ...ranked])].slice(0, maxRefsPerSpeaker);
-      bank.set(speakerKey, selected);
-      result.set(speakerKey, selected.map((entry) => entry.path));
+      const selected = [...new Set([
+        ...(pinned ? [pinned] : []), ...(core ? [core] : []), ...otherBuckets, ...ranked
+      ])].slice(0, maxRefsPerSpeaker);
+      if (selected.length) bank.set(speakerKey, selected);
+      if (pinned) overridden.add(speakerKey);
     }
 
-    this.referenceBankBySpeaker = bank;
-    return result;
+    return { bank, overridden };
+  }
+
+  private async readPinnedReference(clipPath: string): Promise<SpeakerReferenceEntry> {
+    let cached: Partial<CachedReferenceCandidate> = {};
+    try {
+      cached = JSON.parse(fs.readFileSync(`${clipPath}.json`, 'utf8')) ?? {};
+    } catch {
+      // Some clips have no metadata sidecar.
+    }
+    const { bucket = 'neutral', segmentId, sampleText, startSec, endSec } = cached;
+    const durationSec = cached.durationSec ?? await this.getReferenceDuration(clipPath) ?? 0;
+    const volume = cached.meanDb === undefined || cached.maxDb === undefined
+      ? await this.probeAudioVolumeDb(clipPath) : undefined;
+    const meanDb = cached.meanDb ?? volume?.meanDb;
+    const maxDb = cached.maxDb ?? volume?.maxDb;
+    return {
+      path: clipPath, bucket, durationSec, meanDb: meanDb ?? -Infinity, maxDb: maxDb ?? -Infinity,
+      qualityScore: scoreReferenceCandidate({ durationSec, bucket, meanDb, maxDb, textLen: cached.textLen ?? 0 }),
+      segmentId, sampleText, startSec, endSec
+    };
   }
 
   private async probeAudioVolumeDb(

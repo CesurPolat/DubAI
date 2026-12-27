@@ -144,6 +144,13 @@ export interface SynthesizeDubRequest {
   duration: number;
 }
 
+export interface PreviewSpeakerRefsRequest {
+  projectId: string;
+  sourceFilePath?: string;
+  vocalPath?: string;
+  segments: Array<Omit<SynthesizeDubRequest['segments'][number], 'voice'>>;
+}
+
 export interface SynthesizeDubResult {
   dubTrackPath: string;
   synthesizedIds: string[];

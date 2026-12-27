@@ -1,5 +1,5 @@
 import { ipcMain, type WebContents } from 'electron';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   runTwoTierAudioJudge,
@@ -32,6 +32,7 @@ import type {
   MediaProbeResult,
   PartialDubRequest,
   PartialDubResult,
+  PreviewSpeakerRefsRequest,
   SeparateVocalsRequest,
   SeparateVocalsResult,
   ShortenClippedRequest,
@@ -47,7 +48,8 @@ import type {
   VoiceVectorRequest
 } from '../modules/dubbing/dubbing.types';
 import { TranslationService } from '../modules/dubbing/translation.service';
-import { TtsReferenceService } from '../modules/dubbing/tts-reference.service';
+import { TtsReferenceService, type SpeakerReferenceBankSnapshot } from '../modules/dubbing/tts-reference.service';
+import { PersistentCamVoiceWorker } from '../modules/dubbing/voice-consistency.service';
 import { UvrVocalService } from '../modules/dubbing/uvr-vocal.service';
 import { ConfigService } from './config.service';
 import type { AnalyzedLineResult } from './gpt.service';
@@ -59,6 +61,7 @@ import type {
 } from './voice-calibration.service';
 
 export * from '../modules/dubbing/dubbing.types';
+export type { SpeakerReferenceBankSnapshot } from '../modules/dubbing/tts-reference.service';
 export type {
   AudioJudgeAdvice,
   AudioJudgeReport,
@@ -81,12 +84,13 @@ export class DubbingService {
   private readonly combinedPipeline: CombinedPipelineService;
   private readonly translation: TranslationService;
   private readonly audioMix: AudioMixService;
+  private readonly ttsReference: TtsReferenceService;
   private readonly stt = new SttService();
 
   constructor(webContents: WebContents, seriesBrainService?: SeriesBrainService) {
     this.ctx = new DubbingContext(webContents, seriesBrainService);
     const uvr = new UvrVocalService(this.ctx, this.stt);
-    const ttsReference = new TtsReferenceService(this.ctx);
+    const ttsReference = this.ttsReference = new TtsReferenceService(this.ctx);
     const overlapSeparation = new OverlapSeparationService(this.ctx);
 
     this.uvr = uvr;
@@ -194,6 +198,24 @@ export class DubbingService {
     }, options, (request, repairOptions) => this.audioMix.synthesizePartialDub(request, repairOptions));
   }
 
+  async previewSpeakerReferenceBank(req: PreviewSpeakerRefsRequest): Promise<SpeakerReferenceBankSnapshot[]> {
+    const vocalPath = req.vocalPath && existsSync(req.vocalPath)
+      ? req.vocalPath : this.uvr.findCachedUvrVocalPath(req.projectId) ?? undefined;
+    const worker = ConfigService.getStudioSettings().dubbing.voiceConsistencyCheck
+      ? new PersistentCamVoiceWorker(this.ctx.getSpeakerModelsDir()) : undefined;
+    try {
+      return await this.ttsReference.previewSpeakerReferenceBank(
+        { ...req, vocalPath }, worker ? { embedFile: worker.embedFile.bind(worker) } : undefined
+      );
+    } finally {
+      worker?.dispose();
+    }
+  }
+
+  setSpeakerRefOverride(projectId: string, speakerKey: string, clipPath: string | null): void {
+    this.ttsReference.setSpeakerRefOverride(projectId, speakerKey, clipPath);
+  }
+
   private initListeners(): void {
     ipcMain.handle('inspectMedia', (_e, filePath: string) => this.inspectMedia(filePath));
     ipcMain.handle('preparePreview', (_e, filePath: string, projectId: string) =>
@@ -208,6 +230,12 @@ export class DubbingService {
     );
     ipcMain.handle('translateSegments', (_e, req: TranslateRequest) => this.translateSegments(req));
     ipcMain.handle('synthesizeDub', (_e, req: SynthesizeDubRequest) => this.synthesizeDub(req));
+    ipcMain.handle('dubbing:preview-speaker-refs', (_e, req: PreviewSpeakerRefsRequest) =>
+      this.previewSpeakerReferenceBank(req)
+    );
+    ipcMain.handle('dubbing:set-speaker-ref-override', (_e, projectId: string, speakerKey: string, clipPath: string | null) =>
+      this.setSpeakerRefOverride(projectId, speakerKey, clipPath)
+    );
     ipcMain.handle('dubbing:estimate-partial-rebuild', (_e, req: EstimatePartialRebuildRequest) =>
       this.estimatePartialRebuild(req)
     );

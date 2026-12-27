@@ -43,6 +43,27 @@
       "tight": "Tight (>17.5)",
       "searchPlaceholder": "Search line #, speaker, or text..."
     },
+    "refs": {
+      "title": "Golden Voice References (DUB-75)",
+      "load": "Prepare / Refresh References",
+      "loading": "Preparing references…",
+      "custom": "Custom",
+      "reset": "Reset",
+      "primary": "Primary",
+      "score": "Score: {{value}}",
+      "duration": "{{value}} s",
+      "play": "▶ Play",
+      "stop": "⏹ Stop",
+      "makePrimary": "Make Primary",
+      "empty": "No suitable voice references found.",
+      "loadError": "Could not update voice references. Try again.",
+      "playError": "Could not play the reference clip.",
+      "bucket": {
+        "neutral": "Neutral",
+        "intense": "Intense",
+        "soft": "Soft"
+      }
+    },
     "review": {
       "recon": "Episode brief",
       "tools": "Tool calls",
