@@ -71,7 +71,7 @@ export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
   },
   studio: {
     uvr: {
-      autoVocalSnap: true, mode: 'selective', karaokePass: 'on',
+      autoVocalSnap: true, mode: 'selective', karaokePass: 'auto',
       karaokeModel: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt'
     },
     rag: { contextMode: 'auto', episodeTokenBudget: 30000, enablePromptCache: true },

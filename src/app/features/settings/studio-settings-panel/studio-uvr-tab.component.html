@@ -55,30 +55,38 @@
         </div>
 
         <div>
-          <div data-setting-id="karaoke" class="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div data-setting-id="karaoke" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
             <div>
               <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.secondPassKaraoke' | translate }}</div>
               <div class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.movesResidualBackgroundSoundsFromTheVocal' | translate }}</div>
             </div>
-            <button
-              type="button"
-              [attr.aria-label]="'studioSettings.secondPassBackgroundVocalRecovery' | translate"
-              [attr.aria-pressed]="studio.settings().uvr.karaokePass === 'on'"
-              [disabled]="studio.isSaving()"
-              (click)="studio.updateField('uvr', 'karaokePass', studio.settings().uvr.karaokePass === 'on' ? 'off' : 'on', 'studioSettings.secondPassBackgroundVocalRecovery')"
-              class="px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer shrink-0"
-              [ngClass]="studio.settings().uvr.karaokePass === 'on'
-                ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
-                : 'bg-white/[0.04] border-white/[0.1] text-slate-400 hover:text-white'"
-            >
-              {{ (studio.settings().uvr.karaokePass === 'on' ? 'common.on' : 'common.off') | translate }}
-            </button>
+            <div class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08] shrink-0">
+              @for (opt of [
+                { id: 'off', label: 'common.off' },
+                { id: 'auto', label: 'common.auto' },
+                { id: 'on', label: 'common.on' }
+              ]; track opt.id) {
+                <button
+                  type="button"
+                  [disabled]="studio.isSaving()"
+                  (click)="studio.updateField('uvr', 'karaokePass', $any(opt.id), 'studioSettings.secondPassBackgroundVocalRecovery')"
+                  class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                  [ngClass]="studio.settings().uvr.karaokePass === opt.id
+                    ? (opt.id === 'off'
+                      ? 'bg-white/[0.1] text-slate-100 border border-white/[0.18]'
+                      : 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35')
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                >
+                  {{ opt.label | translate }}
+                </button>
+              }
+            </div>
           </div>
 
           <div
             class="grid motion-safe:transition-[grid-template-rows] motion-safe:duration-200"
             [class.grid-rows-[0fr]]="studio.settings().uvr.karaokePass === 'off'"
-            [class.grid-rows-[1fr]]="studio.settings().uvr.karaokePass === 'on'"
+            [class.grid-rows-[1fr]]="studio.settings().uvr.karaokePass !== 'off'"
             [attr.inert]="studio.settings().uvr.karaokePass === 'off' ? '' : null"
           >
             <div class="min-h-0 overflow-hidden">
@@ -94,7 +102,7 @@
                   ]; track opt.id) {
                     <button
                       type="button"
-                      [disabled]="studio.settings().uvr.karaokePass !== 'on' || studio.isSaving()"
+                      [disabled]="studio.settings().uvr.karaokePass === 'off' || studio.isSaving()"
                       (click)="studio.updateField('uvr', 'karaokeModel', $any(opt.id), 'studioSettings.karaokeModel')"
                       class="px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
                       [ngClass]="studio.settings().uvr.karaokeModel === opt.id

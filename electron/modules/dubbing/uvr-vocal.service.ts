@@ -31,17 +31,34 @@ export interface UvrCacheKeyParams {
   mtimeMs: number;
   uvrModel: string;
   speechRanges?: Array<{ start: number; end: number }>;
+  songRanges?: Array<{ start: number; end: number }>;
   karaokePass?: UvrKaraokePassMode;
   karaokeModel?: UvrKaraokeModel;
+}
+
+export function hasSongDialogueOverlap(
+  speechRanges?: ReadonlyArray<{ start: number; end: number }>,
+  songRanges?: ReadonlyArray<{ start: number; end: number }>
+): boolean {
+  if (!speechRanges?.length || !songRanges?.length) return false;
+  for (const song of songRanges) {
+    for (const speech of speechRanges) {
+      const overlap = Math.min(song.end, speech.end) - Math.max(song.start, speech.start);
+      if (overlap >= 0.25 - 1e-9) return true;
+    }
+  }
+  return false;
 }
 
 export function shouldRunKaraokePass(
   uvrSettings: Pick<StudioUvrSettings, 'karaokePass' | 'karaokeModel'>,
   primaryModel: string,
-  hasVocalFile: boolean
+  hasVocalFile: boolean,
+  hasSongOverlap = false
 ): boolean {
   if (!hasVocalFile) return false;
-  if (uvrSettings.karaokePass !== 'on') return false;
+  if (uvrSettings.karaokePass === 'off') return false;
+  if (uvrSettings.karaokePass === 'auto' && !hasSongOverlap) return false;
   if (!uvrSettings.karaokeModel) return false;
   return primaryModel.trim().toLowerCase() !== uvrSettings.karaokeModel.trim().toLowerCase();
 }
@@ -59,8 +76,9 @@ export function buildUvrCacheKey(params: UvrCacheKeyParams): string {
           .digest('hex')
           .slice(0, 12)}`
       : 'full';
+  const songOverlap = hasSongDialogueOverlap(params.speechRanges, params.songRanges);
   const karaokeActive =
-    params.karaokePass === 'on' &&
+    (params.karaokePass === 'on' || (params.karaokePass === 'auto' && songOverlap)) &&
     Boolean(params.karaokeModel) &&
     params.uvrModel.trim().toLowerCase() !== String(params.karaokeModel).trim().toLowerCase();
   const karaokeFingerprint = karaokeActive ? `:kara:${params.karaokeModel}` : '';
@@ -435,7 +453,8 @@ export class UvrVocalService {
     const uvrModel = (ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx').trim();
     const uvrSettings = ConfigService.getStudioSettings().uvr;
     const uvrMode = uvrSettings.mode;
-    const karaokeEnabled = shouldRunKaraokePass(uvrSettings, uvrModel, true);
+    const songOverlap = hasSongDialogueOverlap(req.speechRanges, req.songRanges);
+    const karaokeEnabled = shouldRunKaraokePass(uvrSettings, uvrModel, true, songOverlap);
     const effectiveSpeechRanges = uvrMode === 'full' ? undefined : req.speechRanges;
     const stat = fs.statSync(req.sourceFilePath);
     const cacheKey = buildUvrCacheKey({
@@ -444,6 +463,7 @@ export class UvrVocalService {
       mtimeMs: stat.mtimeMs,
       uvrModel,
       speechRanges: effectiveSpeechRanges,
+      songRanges: req.songRanges,
       karaokePass: uvrSettings.karaokePass,
       karaokeModel: uvrSettings.karaokeModel
     });
@@ -587,7 +607,7 @@ with open(req['manifest'], 'w', encoding='utf-8') as f:
       let generatedVocalPath = vocalFile ? path.join(uvrOutDir, vocalFile) : null;
       let karaokeBackingPath: string | null = null;
 
-      if (shouldRunKaraokePass(uvrSettings, uvrModel, Boolean(generatedVocalPath && fs.existsSync(generatedVocalPath)))) {
+      if (shouldRunKaraokePass(uvrSettings, uvrModel, Boolean(generatedVocalPath && fs.existsSync(generatedVocalPath)), songOverlap)) {
         const karaokeModel = uvrSettings.karaokeModel;
         const karaOutDir = path.join(tmpDir, 'kara_out');
         fs.mkdirSync(karaOutDir, { recursive: true });

@@ -1426,13 +1426,19 @@ export class WorkspaceStoreService {
         paused: false
       });
       try {
+        const isSongSeg = (s: { speaker?: string; originalText?: string }) =>
+          /^(?:op|ed|chorus|koro)$/i.test((s.speaker || '').trim()) || /[♪♫♩♬]/.test(s.originalText || '');
+        const songRanges = project.segments
+          .filter((s) => isSongSeg(s))
+          .map((s) => ({ start: s.start, end: s.end }));
         const speechRanges = project.segments
-          .filter((s) => !isKeepOriginalText(s.translatedText))
+          .filter((s) => !isKeepOriginalText(s.translatedText) && !isSongSeg(s))
           .map((s) => ({ start: s.start, end: s.end }));
         const res = await this.bridge.separateVocals({
           projectId: project.id,
           sourceFilePath: media.localFilePath,
-          speechRanges: speechRanges.length > 0 ? speechRanges : undefined
+          speechRanges: speechRanges.length > 0 ? speechRanges : undefined,
+          songRanges: songRanges.length > 0 ? songRanges : undefined
         });
         const ts = Date.now();
         const instrumentalUrl = `${this.bridge.getMediaUrl(res.instrumentalPath)}&v=${ts}`;

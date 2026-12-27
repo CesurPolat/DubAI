@@ -190,6 +190,7 @@ export interface SeparateVocalsRequest {
   projectId: string;
   sourceFilePath: string;
   speechRanges?: Array<{ start: number; end: number }>;
+  songRanges?: Array<{ start: number; end: number }>;
 }
 
 export interface SeparateVocalsResult {

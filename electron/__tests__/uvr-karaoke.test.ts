@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildUvrCacheKey,
+  hasSongDialogueOverlap,
   pickSeparatedStemFiles,
   shouldRunKaraokePass
 } from '../modules/dubbing/uvr-vocal.service';
@@ -9,10 +10,26 @@ import {
 const MEL_BAND = 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt' as const;
 const MDX_KARA2 = 'UVR_MDXNET_KARA_2.onnx' as const;
 
-test('shouldRunKaraokePass gates on mode, vocal presence, and primary-model duplication', () => {
+test('shouldRunKaraokePass gates on mode (off/auto/on), song overlap, vocal presence, and primary-model duplication', () => {
   assert.equal(
     shouldRunKaraokePass({ karaokePass: 'off', karaokeModel: MEL_BAND }, 'UVR-MDX-NET-Inst_HQ_3.onnx', true),
     false
+  );
+  assert.equal(
+    shouldRunKaraokePass({ karaokePass: 'auto', karaokeModel: MEL_BAND }, 'UVR-MDX-NET-Inst_HQ_3.onnx', true, false),
+    false
+  );
+  assert.equal(
+    shouldRunKaraokePass({ karaokePass: 'auto', karaokeModel: MEL_BAND }, 'UVR-MDX-NET-Inst_HQ_3.onnx', true, true),
+    true
+  );
+  assert.equal(
+    hasSongDialogueOverlap([{ start: 10, end: 12 }], [{ start: 100, end: 120 }]),
+    false
+  );
+  assert.equal(
+    hasSongDialogueOverlap([{ start: 10, end: 12 }], [{ start: 11, end: 15 }]),
+    true
   );
   assert.equal(
     shouldRunKaraokePass({ karaokePass: 'on', karaokeModel: MEL_BAND }, 'UVR-MDX-NET-Inst_HQ_3.onnx', false),

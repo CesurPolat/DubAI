@@ -643,6 +643,7 @@
     "interfaceLanguage": "Arayüz Dili",
     "on": "Açık",
     "off": "Kapalı",
+    "auto": "Oto",
     "closePicker": "Kapat ▴",
     "changePicker": "Değiştir ▾",
     "refresh": "Yenile",

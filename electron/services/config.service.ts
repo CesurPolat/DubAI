@@ -139,7 +139,7 @@ export const DEFAULT_TRANSLATION_RULES: TranslationRule[] = [
     }
 ];
 
-export type UvrKaraokePassMode = 'off' | 'on';
+export type UvrKaraokePassMode = 'off' | 'auto' | 'on';
 export type UvrKaraokeModel =
     | 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt'
     | 'UVR_MDXNET_KARA_2.onnx';
@@ -321,7 +321,7 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
         uvr: {
             autoVocalSnap: coerceBoolean(uvr.autoVocalSnap, def.uvr.autoVocalSnap),
             mode: coerceEnum(uvr.mode, ['selective', 'full'] as const, def.uvr.mode),
-            karaokePass: coerceEnum(uvr.karaokePass, ['off', 'on'] as const, def.uvr.karaokePass),
+            karaokePass: coerceEnum(uvr.karaokePass, ['off', 'auto', 'on'] as const, def.uvr.karaokePass),
             karaokeModel: coerceEnum(uvr.karaokeModel, UVR_KARAOKE_MODELS, def.uvr.karaokeModel),
             snapLeadPaddingMs: clampNumber(uvr.snapLeadPaddingMs, def.uvr.snapLeadPaddingMs, 0, 300, true),
             snapTailPaddingMs: clampNumber(uvr.snapTailPaddingMs, def.uvr.snapTailPaddingMs, 0, 400, true),

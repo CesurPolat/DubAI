@@ -643,6 +643,7 @@
     "interfaceLanguage": "Interface Language",
     "on": "On",
     "off": "Off",
+    "auto": "Auto",
     "closePicker": "Close ▴",
     "changePicker": "Change ▾",
     "refresh": "Refresh",

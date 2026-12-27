@@ -113,9 +113,17 @@ export class DubbingService {
         const cachedVocal = this.uvr.findCachedUvrVocalPath(request.projectId);
         if (cachedVocal) return { vocalPath: cachedVocal, cached: true };
         if (!request.sourceFilePath) return null;
+        const songRanges = request.segments
+          .filter((s) => /^(?:op|ed|chorus|koro)$/i.test((s.speaker || '').trim()) || /[♪♫♩♬]/.test(s.originalText || s.text || ''))
+          .map((s) => ({ start: s.start, end: s.end }));
+        const speechRanges = request.segments
+          .filter((s) => !/^(?:op|ed|chorus|koro)$/i.test((s.speaker || '').trim()) && !/[♪♫♩♬]/.test(s.originalText || s.text || ''))
+          .map((s) => ({ start: s.start, end: s.end }));
         const separated = await this.separateVocals({
           projectId: request.projectId,
-          sourceFilePath: request.sourceFilePath
+          sourceFilePath: request.sourceFilePath,
+          speechRanges: speechRanges.length > 0 ? speechRanges : undefined,
+          songRanges: songRanges.length > 0 ? songRanges : undefined
         });
         return { instrumentalPath: separated.instrumentalPath, vocalPath: separated.vocalPath, cached: false };
       },
