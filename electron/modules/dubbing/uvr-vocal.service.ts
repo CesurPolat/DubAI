@@ -48,9 +48,25 @@ type TimeRange = { start: number; end: number };
 type SpeechTail = SegmentTimingUpdate & { tailStart: number; tailEnd: number };
 
 export function planSpeechTailTrimming(
-  segments: ReadonlyArray<TimeRange & { id: string }>,
+  segments: ReadonlyArray<TimeRange & { id: string; originalText?: string; translatedText?: string }>,
   whisperWords: ReadonlyArray<{ end: number; start?: number }>,
-  { windowPaddingSec = 0.15, speechPaddingSec = 0.12, minTailSec = 0.35, minSpeechSec = 0.45 } = {}
+  {
+    windowPaddingSec = 0.15,
+    speechPaddingSec = 0.12,
+    minTailSec = 0.35,
+    minSpeechSec = 0.45,
+    maxTailRatio = 0.45,
+    maxTailSec = 2.0,
+    uvrSettings
+  }: {
+    windowPaddingSec?: number;
+    speechPaddingSec?: number;
+    minTailSec?: number;
+    minSpeechSec?: number;
+    maxTailRatio?: number;
+    maxTailSec?: number;
+    uvrSettings?: StudioUvrSettings;
+  } = {}
 ): SpeechTail[] {
   const sorted = [...segments].sort((a, b) => a.start - b.start || a.end - b.end);
   let previousEnd = -Infinity;
@@ -58,6 +74,8 @@ export function planSpeechTailTrimming(
     const earlierEnd = previousEnd;
     previousEnd = Math.max(previousEnd, segment.end);
     const nextStart = sorted[index + 1]?.start ?? Infinity;
+    const rawDur = segment.end - segment.start;
+    if (!(rawDur > 0)) return [];
     let lastWordEnd = -Infinity;
     for (const word of whisperWords) {
       if (word.end >= segment.start - windowPaddingSec && word.end <= segment.end + windowPaddingSec &&
@@ -68,8 +86,18 @@ export function planSpeechTailTrimming(
     if (!Number.isFinite(lastWordEnd)) return [];
     const end = Math.min(segment.end, lastWordEnd + speechPaddingSec);
     const tailEnd = Math.min(segment.end, nextStart);
-    if (segment.end - end < minTailSec - 1e-9 || end - segment.start < minSpeechSec - 1e-9 ||
-        tailEnd <= end || earlierEnd > end) {
+    const trimmedTailSec = segment.end - end;
+    const minSafeSpeechSec = uvrSettings
+      ? Math.max(minSpeechSec, getMinSafeSnapDuration(segment, rawDur, uvrSettings))
+      : minSpeechSec;
+    if (
+      trimmedTailSec < minTailSec - 1e-9 ||
+      trimmedTailSec > maxTailSec + 1e-9 ||
+      trimmedTailSec / rawDur > maxTailRatio + 1e-9 ||
+      end - segment.start < minSafeSpeechSec - 1e-9 ||
+      tailEnd <= end ||
+      earlierEnd > end
+    ) {
       return [];
     }
     return [{ id: segment.id, start: segment.start, end, tailStart: end, tailEnd }];
@@ -133,8 +161,8 @@ export function buildUvrCacheKey(params: UvrCacheKeyParams): string {
     params.uvrModel.trim().toLowerCase() !== String(params.karaokeModel).trim().toLowerCase();
   const karaokeFingerprint = karaokeActive ? `:kara:${params.karaokeModel}` : '';
   const tailFingerprint = params.tailRecoveryMode && params.tailRecoveryMode !== 'off'
-    ? ':tail:' + params.tailRecoveryMode + ':' + JSON.stringify([
-        params.uvrMode, params.sourceLang, params.sttModel, params.tailSegments, params.speechRanges, params.songRanges
+    ? ':tail:v2:' + params.tailRecoveryMode + ':' + JSON.stringify([
+        params.uvrMode, params.sttModel, params.tailSegments, params.speechRanges, params.songRanges
       ])
     : '';
   return crypto
@@ -575,8 +603,9 @@ export class UvrVocalService {
     let recoveryCompleted = false;
 
     const planTails = async (audioPath: string): Promise<SpeechTail[]> => {
-      const words = await this.stt.transcribeLocalWords(audioPath, sttModel, req.sourceLang, signal);
-      return planSpeechTailTrimming(req.segments ?? [], words).filter((tail) =>
+      // Auto-detect spoken audio language (project sourceLang is the subtitle language, e.g. 'en' on Japanese anime).
+      const words = await this.stt.transcribeLocalWords(audioPath, sttModel, undefined, signal);
+      return planSpeechTailTrimming(req.segments ?? [], words, { uvrSettings }).filter((tail) =>
         req.speechRanges
           ? req.speechRanges.some((range) => range.start === tail.start && range.end >= tail.tailEnd)
           : !req.songRanges?.some((range) => range.start < tail.tailEnd && range.end > tail.start)

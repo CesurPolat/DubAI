@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildUvrCacheKey, planSpeechTailTrimming } from '../modules/dubbing/uvr-vocal.service';
-import { ConfigService } from '../services/config.service';
+import { ConfigService, DEFAULT_STUDIO_SETTINGS } from '../services/config.service';
 
 const segment = { id: 'a', start: 1, end: 3 };
 const words = [{ end: 0.8 }, { end: 1.6 }, { end: 2.1 }, { end: 3.2 }];
@@ -18,8 +18,27 @@ test('leaves a tail shorter than 0.35 seconds in place', () => {
 });
 
 test('keeps the speech window at or above the 0.45 second safety minimum', () => {
-  assert.deepEqual(planSpeechTailTrimming([segment], [{ end: 1.32 }]), []);
-  assert.equal(planSpeechTailTrimming([segment], [{ end: 1.33 }]).length, 1);
+  const shortSegment = { id: 'short', start: 1, end: 1.81 };
+  assert.deepEqual(planSpeechTailTrimming([shortSegment], [{ end: 1.32 }]), []);
+  assert.equal(planSpeechTailTrimming([shortSegment], [{ end: 1.33 }]).length, 1);
+});
+
+test('rejects excessive tail trimming (>45% ratio, >2.0s cap, or below text minSafeDuration)', () => {
+  // #262 regression: 4.95s segment with early word at 0.36s must never collapse to 0.48s
+  const longSeg = { id: '262', start: 10, end: 14.95, originalText: 'This is a full spoken sentence that takes several seconds.' };
+  assert.deepEqual(planSpeechTailTrimming([longSeg], [{ end: 10.36 }]), []);
+  // >2.0s tail cap on a 6s segment (2.5s tail = 41.7% ratio, still exceeds 2.0s cap)
+  const sixSec = { id: 'six', start: 0, end: 6 };
+  assert.deepEqual(planSpeechTailTrimming([sixSec], [{ end: 3.38 }]), []);
+  // Text-based minSafeDuration guard via uvrSettings
+  const uvrSettings = DEFAULT_STUDIO_SETTINGS.uvr;
+  const denseText = {
+    id: 'dense',
+    start: 0,
+    end: 3,
+    originalText: 'A dense line with plenty of words that requires at least two point five seconds.'
+  };
+  assert.deepEqual(planSpeechTailTrimming([denseText], [{ end: 2.0 }], { uvrSettings }), []);
 });
 
 test('clips a recovered tail at the next line without treating its first word as the previous line', () => {
@@ -46,7 +65,7 @@ test('isolates recovery modes and keeps the legacy cache key in off mode', () =>
   const post = buildUvrCacheKey({ ...params, tailRecoveryMode: 'post_uvr' });
   assert.equal(off, buildUvrCacheKey(params));
   assert.equal(new Set([off, pre, post]).size, 3);
-  assert.notEqual(post, buildUvrCacheKey({ ...params, tailRecoveryMode: 'post_uvr', sourceLang: 'ja' }));
+  assert.notEqual(post, buildUvrCacheKey({ ...params, tailRecoveryMode: 'post_uvr', sttModel: 'medium' }));
 });
 
 test('normalizes missing and invalid recovery modes and retains supported values', (t) => {
