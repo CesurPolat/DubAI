@@ -161,7 +161,7 @@ export function buildUvrCacheKey(params: UvrCacheKeyParams): string {
     params.uvrModel.trim().toLowerCase() !== String(params.karaokeModel).trim().toLowerCase();
   const karaokeFingerprint = karaokeActive ? `:kara:${params.karaokeModel}` : '';
   const tailFingerprint = params.tailRecoveryMode && params.tailRecoveryMode !== 'off'
-    ? ':tail:v2:' + params.tailRecoveryMode + ':' + JSON.stringify([
+    ? ':tail:v3:' + params.tailRecoveryMode + ':' + JSON.stringify([
         params.uvrMode, params.sttModel, params.tailSegments, params.speechRanges, params.songRanges
       ])
     : '';
@@ -1201,22 +1201,45 @@ if out_vocal is not None and req.get('outVocal'):
 import json, sys, numpy as np, soundfile as sf
 req = json.loads(sys.stdin.read())
 applied = []
+# -35 dBFS RMS^2 threshold to avoid slicing mid-syllable through sustained speech (#317).
+DIP_POWER = 10 ** (-35.0 / 10.0)
+AUDIBLE_POWER = 0.0001
+MIN_TAIL_SEC = 0.35
 with sf.SoundFile(req['inst']) as inst, sf.SoundFile(req['vocal']) as vocal:
     sr = inst.samplerate
     window = round(sr * 0.020)
+    pre_pad = round(sr * 0.060)
+    min_tail_frames = round(sr * MIN_TAIL_SEC)
     if sr != vocal.samplerate or vocal.channels != 1:
         raise ValueError('Unexpected tail stem format')
     with sf.SoundFile(req['out'], 'w', sr, inst.channels, subtype='FLOAT') as out:
         for index, tail in enumerate(req['tails']):
             start = round(tail['tailStart'] * sr)
             end = min(round(tail['tailEnd'] * sr), inst.frames, vocal.frames)
-            if start < inst.tell() or end <= start:
+            if start < inst.tell() or end - start < min_tail_frames:
                 continue
+            probe_start = max(inst.tell(), start - pre_pad)
+            vocal.seek(probe_start)
+            probe = vocal.read(end - probe_start, dtype='float32')
+            n_blocks = len(probe) // window
+            if n_blocks < 3:
+                continue
+            powers = np.mean(probe[:n_blocks * window].reshape(n_blocks, window) ** 2, axis=1)
+            start_block = max(0, (start - probe_start) // window)
+            # Require a vocal energy dip near tailStart; if speech is still sustained, slide to the first dip.
+            boundary_slice = powers[max(0, start_block - 3):min(n_blocks, start_block + 2)]
+            if len(boundary_slice) == 0 or np.min(boundary_slice) >= DIP_POWER:
+                forward_dips = np.flatnonzero(powers[start_block:] < DIP_POWER)
+                if len(forward_dips) == 0:
+                    continue
+                start = probe_start + (start_block + int(forward_dips[0])) * window
+                if start < inst.tell() or end - start < min_tail_frames:
+                    continue
             vocal.seek(start)
             reaction = vocal.read(end - start, dtype='float32')
             # Require at least 60 ms of audible signal in 20 ms windows (-40 dBFS RMS).
             blocks = reaction[:(len(reaction) // window) * window].reshape(-1, window)
-            if np.count_nonzero(np.mean(blocks ** 2, axis=1) >= 0.0001) < 3:
+            if np.count_nonzero(np.mean(blocks ** 2, axis=1) >= AUDIBLE_POWER) < 3:
                 continue
             while inst.tell() < start:
                 out.write(inst.read(min(start - inst.tell(), sr), dtype='float32'))
@@ -1226,7 +1249,7 @@ with sf.SoundFile(req['inst']) as inst, sf.SoundFile(req['vocal']) as vocal:
             reaction[-fade:] *= ramp[::-1]
             bed = inst.read(len(reaction), dtype='float32', always_2d=True)
             out.write(np.clip(bed + reaction[:, None], -1, 1))
-            applied.append({'index': index, 'tailEnd': end / sr})
+            applied.append({'index': index, 'tailStart': start / sr, 'tailEnd': end / sr})
         for block in inst.blocks(blocksize=sr, dtype='float32'):
             out.write(block)
 with open(req['applied'], 'w', encoding='utf-8') as result:
@@ -1237,15 +1260,22 @@ with open(req['applied'], 'w', encoding='utf-8') as result:
     }, signal)) {
       throw new Error('UVR tail mix failed');
     }
-    const applied = JSON.parse(fs.readFileSync(appliedPath, 'utf8')) as Array<{ index: number; tailEnd: number }>;
+    const applied = JSON.parse(fs.readFileSync(appliedPath, 'utf8')) as Array<{ index: number; tailStart: number; tailEnd: number }>;
     if (!applied.length) return [];
     const mixedMp3 = path.join(workDir, 'tail_mixed.mp3');
     await this.ctx.runFfmpegSimple(['-y', '-i', mixedWav, '-c:a', 'libmp3lame', '-b:a', '192k', mixedMp3], signal);
     signal.throwIfAborted();
     fs.renameSync(mixedMp3, instrumentalPath);
-    return applied.map(({ index, tailEnd }) => ({
-      ...candidates[index], tailEnd: Math.min(tailEnd, candidates[index].tailEnd)
-    }));
+    return applied.map(({ index, tailStart, tailEnd }) => {
+      const candidate = candidates[index];
+      const safeStart = Math.max(candidate.tailStart, Math.min(tailStart, tailEnd));
+      return {
+        ...candidate,
+        end: safeStart,
+        tailStart: safeStart,
+        tailEnd: Math.min(tailEnd, candidate.tailEnd)
+      };
+    });
   }
 
   private async runAudioSeparator(opts: {
