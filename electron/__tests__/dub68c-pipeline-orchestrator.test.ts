@@ -79,6 +79,63 @@ async function waitForStatus(service: PipelineOrchestratorService, status: Pipel
   return state;
 }
 
+async function reviewCombined(service: PipelineOrchestratorService) {
+  service.startUnifiedPipeline({ ...request('stepped'), mediaId: 'episode' });
+  await waitForStatus(service, 'waiting_review');
+  service.resumePipeline(projectId);
+  const state = await waitForStatus(service, 'waiting_review');
+  assert.equal(state.currentStage, 'combined');
+  return state;
+}
+
+test('DUB-79 reloads saved edits by id at both review boundaries, including after restart', async (t) => {
+  const edit = { speaker: 'Eris', voice: 'alloy', translatedText: 'Dur!', speakingStyle: 'Urgent' };
+  const expected = { ...firstLine, ...edit };
+  const { service, create, directory } = fixture(t, {
+    runDub: async ({ segments }) => {
+      assert.deepEqual(segments[0], { ...expected, originalText: 'Hello', start: 0, end: 1 });
+      return { dubTrackPath: 'dub.mp3', synthesizedIds: [firstLine.id] };
+    },
+    runJudge: async ({ segments }) => {
+      assert.equal(segments[0].voice, 'echo');
+      assert.equal(segments[0].translatedText, edit.translatedText);
+      return judgeReport;
+    }
+  });
+  const save = (state: PipelineCheckpoint, voice: string) => writeFileSync(join(directory, 'project.json'), JSON.stringify({
+    id: projectId, mediaAssets: [{ id: 'episode' }],
+    appliedPipelineOutput: { runId: state.runId, revision: state.output!.revision },
+    segments: [{ id: 'unrelated' }, { id: firstLine.id, ...edit, voice, start: 99, speakerReason: 'old' }]
+  }));
+  save(await reviewCombined(service), edit.voice);
+  const resumed = create();
+  resumed.resumePipeline(projectId);
+  const dub = await waitForStatus(resumed, 'waiting_review');
+  assert.deepEqual(dub.output?.lines, [expected, secondLine]);
+  save(dub, 'echo');
+  resumed.resumePipeline(projectId);
+  const judge = await waitForStatus(resumed, 'waiting_review');
+  assert.deepEqual(judge.output?.lines[0], { ...expected, voice: 'echo', translatedText: 'Selam' });
+});
+
+for (const mismatch of ['run', 'revision', 'media']) {
+  test(`DUB-79 ignores saved lines from a different ${mismatch}`, async (t) => {
+    const { service, directory } = fixture(t);
+    const state = await reviewCombined(service);
+    writeFileSync(join(directory, 'project.json'), JSON.stringify({
+      id: projectId, mediaAssets: [{ id: mismatch === 'media' ? 'other' : 'episode' }],
+      appliedPipelineOutput: {
+        runId: mismatch === 'run' ? 'other' : state.runId,
+        revision: state.output!.revision - (mismatch === 'revision' ? 1 : 0)
+      },
+      segments: [{ ...firstLine, translatedText: 'stale' }]
+    }));
+    service.resumePipeline(projectId);
+    const dub = await waitForStatus(service, 'waiting_review');
+    assert.deepEqual(dub.output?.lines, [firstLine, secondLine]);
+  });
+}
+
 test('DUB-68C stepped runs all four stages with durable review boundaries', async (t) => {
   const { service, create, calls, updates, directory } = fixture(t);
   assert.equal(service.getPipelineState(projectId), null);

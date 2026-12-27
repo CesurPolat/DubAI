@@ -334,7 +334,12 @@ export class PipelineDrawerComponent {
   resume(): void {
     if (this.referenceBusy()) return;
     const projectId = this.store.activeProjectId();
-    void this.perform(() => this.bridge.resumeUnifiedPipeline(projectId));
+    void this.perform(() => this.resumeAfterSave(projectId));
+  }
+
+  private async resumeAfterSave(projectId: string): Promise<PipelineCheckpoint> {
+    await this.store.flushPipelineWorkspace();
+    return this.bridge.resumeUnifiedPipeline(projectId);
   }
 
   reset(): void {
@@ -357,7 +362,7 @@ export class PipelineDrawerComponent {
       const updated = await this.bridge.submitPipelineFeedback(projectId, { stage, text });
       this.store.acceptPipelineCheckpoint(updated);
       this.feedback.set('');
-      return resume ? this.bridge.resumeUnifiedPipeline(projectId) : updated;
+      return resume ? this.resumeAfterSave(projectId) : updated;
     });
   }
 

@@ -228,10 +228,16 @@ export class WorkspaceStoreService {
   }
 
   async flushPipelineWorkspace(): Promise<void> {
+    if (!this.hydrated) throw new Error('PIPELINE_WORKSPACE_SAVE_FAILED');
+    const pendingSave = this.saveTimer;
     const saved = await this.bridge.saveWorkspaceState(JSON.stringify({
       activeProjectId: this.activeProjectId(), projects: this.projects()
     }));
     if (!saved) throw new Error('PIPELINE_WORKSPACE_SAVE_FAILED');
+    if (pendingSave && this.saveTimer === pendingSave) {
+      clearTimeout(pendingSave);
+      this.saveTimer = null;
+    }
   }
 
   clearUnifiedPipelineState(projectId: string): void {

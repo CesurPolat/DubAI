@@ -297,6 +297,7 @@ export class PipelineOrchestratorService {
         }
         this.save(state, {
           stageComplete: false, stageFeedbackCount: state.feedbackHistory.length,
+          ...(stage === 'dub' || stage === 'judge' ? { output: this.withProjectEdits(state) } : {}),
           ...(stage === 'combined' && hasNewFeedback ? { combinedBatches: [], combinedProgress: undefined } : {})
         });
         const result = await this.runStage(state, stage);
@@ -472,6 +473,42 @@ export class PipelineOrchestratorService {
         };
       }
     }
+  }
+
+  private withProjectEdits({ projectId, runId, output }: StoredCheckpoint): PipelineCheckpoint['output'] {
+    if (!output?.lines.length) return output;
+    let content: string;
+    try {
+      content = readFileSync(join(this.deps.projectDirectory(projectId), 'project.json'), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return output;
+      throw error;
+    }
+    const project = JSON.parse(content) as {
+      id: string;
+      appliedPipelineOutput?: { runId: string; revision: number };
+      mediaAssets?: { id: string }[];
+      segments: Array<Partial<CombinedLineResult> & { id: string }>;
+    };
+    // Autopilot can reach the next stage before the renderer persists the previous result.
+    const applied = project.appliedPipelineOutput;
+    if (project.id !== projectId || applied?.runId !== runId || applied.revision !== output.revision ||
+        (output.mediaId && !project.mediaAssets?.some((media) => media.id === output.mediaId))) return output;
+
+    const edits = new Map(project.segments.map((segment) => [segment.id, segment]));
+    const lines = output.lines.map((line) => {
+      const edit = edits.get(line.id);
+      if (!edit) return line;
+      // Keep alignment and analysis metadata from the pipeline. Only import editable TTS fields.
+      const updated = { ...line };
+      for (const key of ['speaker', 'voice', 'translatedText', 'speakingStyle'] as const) {
+        if (typeof edit[key] === 'string') updated[key] = edit[key];
+      }
+      if (Number.isFinite(edit.volume)) updated.volume = edit.volume;
+      if (typeof edit.forceInstructions === 'boolean') updated.forceInstructions = edit.forceInstructions;
+      return updated;
+    });
+    return { ...output, lines };
   }
 
   private dubRequest({ request, output }: StoredCheckpoint): SynthesizeDubRequest {
