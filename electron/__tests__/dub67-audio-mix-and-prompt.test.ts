@@ -74,6 +74,16 @@ test('tight cues can share one TTS group across similar urgent speaking styles',
   const scene = deriveSceneEmotionFlow(cues.map((cue) => ({ ...cue, text: cue.translatedText })));
   assert.deepEqual(mix['buildWaveformAwareUtteranceGroups'](cues, [], 80, 0.1, cues, scene)
     .map(({ segmentIds }) => segmentIds), [['23', '24']]);
+
+  const opening = [
+    { ...shortCue, id: '1', start: 12.62, end: 13.87, speaker: 'Emergency Responder', clusterId: 'SPK_1',
+      translatedText: 'İyi misin?', speakingStyle: 'sharp, alarmed' },
+    { ...followup, id: '2', start: 13.87, end: 15.95, speaker: 'Emergency Responder', clusterId: 'SPK_1',
+      translatedText: 'Beni duyuyor musun?', speakingStyle: 'breathy, concerned, measured' }
+  ];
+  const openingScene = deriveSceneEmotionFlow(opening.map((cue) => ({ ...cue, text: cue.translatedText })));
+  assert.deepEqual(mix['buildWaveformAwareUtteranceGroups'](opening, [], 30, 0.1, opening, openingScene)
+    .map(({ segmentIds }) => segmentIds), [['1', '2']]);
 });
 
 for (const keepLeaking of [false, true]) {

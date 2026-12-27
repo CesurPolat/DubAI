@@ -203,7 +203,7 @@ const genericSpeakerRoles = new Set([
   'announcer', 'anchor', 'reporter', 'officer', 'worker', 'operator', 'operatoru'
 ]);
 
-const genericRoleSuffixPattern = /(?:^|[\s_-])(gorevli(?:si)?|spiker(?:i)?|memur(?:u)?|polis|muhabir(?:i)?|sunucu(?:su)?|doktor(?:u)?|hemsire(?:si)?|asker(?:i)?|muhafiz(?:i)?|koylu(?:su)?|ogrenci(?:si)?|hizmetci(?:si)?|figuran|paramedik|paramedic|announcer|anchor|reporter|dispatcher|officer|worker|operator(?:u)?|guard|soldier|villager|attendant|servant|narrator|anlatici|crowd|kalabalik)(?:[\s_-]*\d+)?$/;
+const genericRoleSuffixPattern = /(?:^|[\s_-])(gorevli(?:si)?|spiker(?:i)?|memur(?:u)?|polis|muhabir(?:i)?|sunucu(?:su)?|doktor(?:u)?|hemsire(?:si)?|asker(?:i)?|muhafiz(?:i)?|koylu(?:su)?|ogrenci(?:si)?|hizmetci(?:si)?|figuran|paramedik|paramedic|announcer|anchor|reporter|dispatcher|responder|rescuer|officer|worker|operator(?:u)?|guard|soldier|villager|attendant|servant|narrator|anlatici|crowd|kalabalik)(?:[\s_-]*\d+)?$/;
 
 function isGenericSpeakerLabel(speaker: string): boolean {
   const key = speaker.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i');
@@ -2835,7 +2835,7 @@ export class AudioMixService {
         const cueDuration = lastCue.end - lastCue.start;
         const cueCps = stripInlineAudioTags(lastCue.text).trim().length / cueDuration;
         const tightContinuation = (sameIdentifiedSpeaker || sameGenericVoice) && classicVolumeAllows &&
-          gap <= 0.15 + 1e-9 && (cueDuration < 1.2 || cueCps > 17) && combinedDuration <= 6.5 + 1e-9;
+          gap <= 0.15 + 1e-9 && (cueDuration <= 1.5 + 1e-9 || cueCps > 17) && combinedDuration <= 6.5 + 1e-9;
 
         if (
           sameVoice &&
