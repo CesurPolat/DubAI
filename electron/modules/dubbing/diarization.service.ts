@@ -268,8 +268,30 @@ export function finalizeEpisodeSpeakers<T extends AnalyzedLineResult>(
   }
   return resolved.map(({ line, key }) => {
     if (key) return { ...line, voice: winners.get(key) ?? line.voice };
-    const fallbackKey = line.speaker.trim().toLowerCase();
-    return winners.has(fallbackKey) ? { ...line, voice: winners.get(fallbackKey)! } : line;
+    const rawLabel = line.speaker.trim().replace(/\s+/g, ' ');
+    if (!rawLabel || /^(?:op|ed|anlat[ıi]c[ıi]|narrator)$/i.test(rawLabel)) return line;
+    const parsed = parseAgeSpeaker(rawLabel);
+    const base = canonicalName(parsed?.base ?? rawLabel);
+    const group = groups.get(base.toLowerCase());
+    let speaker = rawLabel;
+    if (group && group.name) {
+      if (collapsed.has(group)) {
+        speaker = group.name;
+      } else if (parsed?.age) {
+        speaker = group.labels.get(parsed.age) ?? `${parsed.age === 'child' ? 'Child' : 'Adult'} ${group.name}`;
+      } else {
+        const defaultAge = group.adult >= group.child ? 'adult' : 'child';
+        speaker = group.labels.get(defaultAge) ?? `${defaultAge === 'child' ? 'Child' : 'Adult'} ${group.name}`;
+      }
+    } else if (base) {
+      speaker = parsed?.age ? `${parsed.age === 'child' ? 'Child' : 'Adult'} ${base}` : base;
+    }
+    const fallbackKey = speaker.toLowerCase();
+    return {
+      ...line,
+      speaker,
+      voice: winners.get(fallbackKey) ?? line.voice
+    };
   });
 }
 

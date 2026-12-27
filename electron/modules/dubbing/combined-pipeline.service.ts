@@ -63,14 +63,44 @@ type TranslateWithContext = (
 const COMBINED_BATCH_SIZE = 28;
 const DELTA_BATCH_SIZE = 12;
 
+function parseSpeakerIdentity(name: string, canonicalName?: (value: string) => string): { base: string; age?: 'child' | 'adult' } {
+  const cleaned = name.trim().replace(/\s+/g, ' ');
+  const prefix = /^(child|adult)\s+(.+)$/i.exec(cleaned);
+  const suffix = !prefix ? /^(.+?)\s*\(\s*(child|adult|çocuk|cocuk|yetişkin|yetiskin)\s*\)$/i.exec(cleaned) : null;
+  let age: 'child' | 'adult' | undefined;
+  let stripped = cleaned;
+  if (prefix) {
+    age = prefix[1].toLowerCase() === 'child' ? 'child' : 'adult';
+    stripped = prefix[2].trim();
+  } else if (suffix) {
+    const rawAge = suffix[2].toLowerCase();
+    age = rawAge === 'child' || rawAge === 'çocuk' || rawAge === 'cocuk' ? 'child' : 'adult';
+    stripped = suffix[1].trim();
+  }
+  const resolved = canonicalName ? canonicalName(stripped || cleaned) : (stripped || cleaned);
+  return { base: resolved.trim().toLowerCase(), age };
+}
+
+function isMaterialSpeakerChange(before: string, after: string, canonicalName?: (value: string) => string): boolean {
+  const prev = parseSpeakerIdentity(before, canonicalName);
+  const next = parseSpeakerIdentity(after, canonicalName);
+  if (prev.base !== next.base) return true;
+  if (prev.age && prev.age !== next.age) return true;
+  return false;
+}
+
 export async function retranslateSpeakerChangedSegments(
   items: readonly DeltaItem[],
   beforeSpeakers: ReadonlyMap<string, string>,
   translate: TranslateWithContext,
-  signal: AbortSignal
+  signal: AbortSignal,
+  canonicalName?: (name: string) => string
 ): Promise<Map<string, string>> {
-  const changed = items.flatMap(({ id, speaker }, index) =>
-    beforeSpeakers.has(id) && beforeSpeakers.get(id) !== speaker ? [index] : []);
+  const changed = items.flatMap(({ id, speaker }, index) => {
+    const before = beforeSpeakers.get(id);
+    if (!before || !speaker) return [];
+    return isMaterialSpeakerChange(before, speaker, canonicalName) ? [index] : [];
+  });
   const translations = new Map<string, string>();
 
   for (let start = 0; start < changed.length; start += DELTA_BATCH_SIZE) {
@@ -329,7 +359,7 @@ export class CombinedPipelineService {
         return { id, speaker, speakingStyle, translatedText, text, start, end,
           prosodyHint, audioEmotion, spokenDurationSec, continuesNext };
       });
-      const refreshed = await retranslateSpeakerChangedSegments(translated, beforeSpeakers, translate, signal);
+      const refreshed = await retranslateSpeakerChangedSegments(translated, beforeSpeakers, translate, signal, canonicalName);
       const qualityItems = translated.map((item) => ({
         ...item, sourceText: item.text,
         translatedText: refreshed.get(item.id) ?? item.translatedText,
