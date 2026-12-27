@@ -60,7 +60,7 @@ export function formatProsodyHint(features: Omit<ProsodyFeatures, 'prosodyHint'>
   const parts: string[] = [];
 
   if (features.energyDynamic === 'whisper') {
-    parts.push(features.hasLeadingBreath ? 'soft breathy whisper' : 'soft whisper');
+    parts.push(features.hasLeadingBreath ? 'low volume, soft breathy' : 'low volume, subdued');
   } else if (features.energyDynamic === 'shouting') {
     parts.push('loud shouting');
   } else if (features.energyDynamic === 'burst') {

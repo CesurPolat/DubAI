@@ -52,7 +52,8 @@ function makeSyllablePcm(durationSec: number, syllablesPerSec: number, amplitude
 test('DUB-60 analyzePcmProsody distinguishes whisper, shouting, and dynamic burst energy', () => {
   const whisper = analyzePcmProsody(makeSyllablePcm(1.6, 3.5, 0.02));
   assert.equal(whisper.energyDynamic, 'whisper');
-  assert.match(whisper.prosodyHint, /whisper/i);
+  assert.doesNotMatch(whisper.prosodyHint, /\bwhisper\b/i);
+  assert.match(whisper.prosodyHint, /low volume/i);
 
   const shouting = analyzePcmProsody(makeSyllablePcm(1.6, 3.5, 0.6));
   assert.equal(shouting.energyDynamic, 'shouting');
