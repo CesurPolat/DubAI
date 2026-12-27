@@ -28,7 +28,7 @@ test('isolated line references bypass fixed and continuity pools, including shar
   fs.writeFileSync(dub, 'fixture');
   const service = new TtsReferenceService({ getProjectSubDir: () => dir, probeAudioDuration: async () => 1 });
   let available = true;
-  t.mock.method(service, 'prepareSegmentReference', async () => available ? { path: own, text: '', hash: 'own' } : undefined);
+  service['prepareSegmentReference'] = async () => available ? { path: own, text: '', hash: 'own' } : undefined;
   for (const ttsRefMode of ['fixed', 'continuity-3ref'] as const) {
     const request = {
       projectId: 'fixture', group: { segmentIds: ['23'], start: 0, end: 1 }, speakerKey: 'unknown male',
@@ -77,13 +77,13 @@ test('tight cues can share one TTS group across similar urgent speaking styles',
 });
 
 for (const keepLeaking of [false, true]) {
-  test(`language leak retries a clean singleton${keepLeaking ? ' then the preset voice' : ' and stops when clean'}`, async (t) => {
+  test(`language leak retries a clean singleton${keepLeaking ? ' and keeps an identity reference when exhausted' : ' and stops when clean'}`, async (t) => {
     const cacheFile = path.join(tempDir(t), 'cache.mp3');
     const service = new AudioMixService({ probeAudioDuration: async () => 0.3 } as never, {} as never);
     const attempts: TtsReferenceEntry[][] = [];
     const cleanText = 'Lütfen telsizden yeni talimatı bekleyin.';
     const verify = t.mock.fn(async () => {
-      const leaks = attempts.length <= (keepLeaking ? 2 : 1);
+      const leaks = keepLeaking || attempts.length === 1;
       return evaluateAsrDubbingClip({
         expectedText: cleanText, asrText: leaks ? 'Stand by for backup' : cleanText,
         targetLang: 'tr', detectedLanguage: leaks ? 'en' : 'tr', languageProbability: 0.98
@@ -101,12 +101,12 @@ for (const keepLeaking of [false, true]) {
           .map((word, index) => ({ word, start: index * 0.05, end: (index + 1) * 0.05 }))
       };
     });
-    assert.deepEqual(attempts, [ ['fixed.wav', 'continuity.wav'], ['alternate.wav'], ...(keepLeaking ? [[]] : []) ]);
+    assert.deepEqual(attempts, [['fixed.wav', 'continuity.wav'], ['fixed.wav'], ...(keepLeaking ? [['alternate.wav']] : [])]);
     assert.equal(verify.mock.callCount(), attempts.length);
-    assert.equal(result.trace?.refMode, keepLeaking ? 'none' : 'alternate-single');
+    assert.equal(result.trace?.refMode, keepLeaking ? 'continuity-3ref' : 'alternate-single');
     assert.equal(result.trace?.retryCount, attempts.length - 1);
-    assert.equal(result.trace?.acceptReason, 'retry_clean');
-    assert.equal(result.trace?.asrReason, undefined);
+    assert.equal(result.trace?.acceptReason, keepLeaking ? 'fallback_anomalous' : 'retry_clean');
+    assert.equal(result.trace?.asrReason, keepLeaking ? 'foreign-language-leak' : undefined);
     assert.equal(fs.existsSync(cacheFile), false);
   });
 }

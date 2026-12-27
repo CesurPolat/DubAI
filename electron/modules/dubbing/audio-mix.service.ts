@@ -5,6 +5,7 @@ import * as crypto from 'crypto';
 import { stripInlineAudioTags } from '../../../shared/inline-audio-tags';
 import { ConfigService, type StudioSettings } from '../../services/config.service';
 import { resolveTtsPricePerMChars } from '../../services/usage-ledger.service';
+import { isFemaleVoice } from '../../services/voice-catalog';
 import type { TtsOptions, TtsReferenceEntry, TtsSynthesisResult, TtsWordTiming } from '../ai/ai.types';
 import { readTtsWordTimings, writeTtsWordTimings } from '../ai/tts-client.service';
 import { requireSourceMedia } from './source-media';
@@ -51,6 +52,7 @@ export interface AudioMixDeps {
     deltasById: Map<string, { snappedStartDelta?: number; snappedEndDelta?: number }>;
   };
   prepareSpeakerReferenceClips: TtsReferenceService['prepareSpeakerReferenceClips'];
+  getSpeakerReferenceBank?: TtsReferenceService['getSpeakerReferenceBank'];
   resolveSegmentReferences: TtsReferenceService['resolveSegmentReferences'];
   inspectMedia: (filePath: string) => Promise<MediaProbeResult>;
 }
@@ -201,7 +203,7 @@ const genericSpeakerRoles = new Set([
   'announcer', 'anchor', 'reporter', 'officer', 'worker', 'operator', 'operatoru'
 ]);
 
-const genericRoleSuffixPattern = /(?:^|[\s_-])(gorevli(?:si)?|spiker(?:i)?|memur(?:u)?|polis|muhabir(?:i)?|sunucu(?:su)?|doktor(?:u)?|hemsire(?:si)?|asker(?:i)?|muhafiz(?:i)?|koylu(?:su)?|ogrenci(?:si)?|hizmetci(?:si)?|figuran|paramedik|paramedic|announcer|anchor|reporter|officer|worker|operator(?:u)?|guard|soldier|villager|attendant|servant|narrator|anlatici|crowd|kalabalik)(?:[\s_-]*\d+)?$/;
+const genericRoleSuffixPattern = /(?:^|[\s_-])(gorevli(?:si)?|spiker(?:i)?|memur(?:u)?|polis|muhabir(?:i)?|sunucu(?:su)?|doktor(?:u)?|hemsire(?:si)?|asker(?:i)?|muhafiz(?:i)?|koylu(?:su)?|ogrenci(?:si)?|hizmetci(?:si)?|figuran|paramedik|paramedic|announcer|anchor|reporter|dispatcher|officer|worker|operator(?:u)?|guard|soldier|villager|attendant|servant|narrator|anlatici|crowd|kalabalik)(?:[\s_-]*\d+)?$/;
 
 function isGenericSpeakerLabel(speaker: string): boolean {
   const key = speaker.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i');
@@ -1097,6 +1099,8 @@ export class AudioMixService {
             onProgress: (label) => this.ctx.emitProgress('dub', label, 2)
           })
         : undefined;
+      const modelsDir = studio.dubbing.voiceConsistencyCheck ? this.ctx.getSpeakerModelsDir?.() : undefined;
+      camWorker = modelsDir ? new PersistentCamVoiceWorker(modelsDir) : null;
       const speakerRefMap =
         effectiveMaxRefs > 0 && !signal.aborted
           ? await this.deps.prepareSpeakerReferenceClips(
@@ -1104,9 +1108,11 @@ export class AudioMixService {
               refSourcePath,
               req.segments,
               effectiveMaxRefs,
-              separatedSegmentClips
+              separatedSegmentClips,
+              camWorker ? { embedFile: camWorker.embedFile.bind(camWorker) } : undefined
             )
           : new Map<string, string[]>();
+      const fallbackRefsByGender = this.collectFallbackReferences(req.segments, speakerRefMap);
       const continuityMode = studio.dubbing.ttsRefMode === 'continuity-3ref';
       const concurrency = continuityMode || isFreeModel || isOpenRouter ? 1 : 2;
       const paceDelayMs = isFreeModel ? 3200 : 0;
@@ -1183,9 +1189,6 @@ export class AudioMixService {
       const continuitySchedule = continuityMode ? initialScheduler.schedule : undefined;
       const continuityClips: ScheduledClip[] = [];
       const lastCleanTrDubRef = new Map<string, CleanDubReference>();
-      camWorker = studio.dubbing.voiceConsistencyCheck
-        ? new PersistentCamVoiceWorker(this.ctx.getSpeakerModelsDir())
-        : null;
       const voiceConsistencyTracker = new VoiceConsistencyTracker();
       let completed = 0;
       let cursor = 0;
@@ -1216,8 +1219,9 @@ export class AudioMixService {
           const rawEnd = Math.max(...segments.map((segment) => segment.end));
           const sourceGroup = { segmentIds: grp.segmentIds, start: rawStart, end: rawEnd };
           const referenceRequest = {
-            projectId: req.projectId, sourceFilePath: refSourcePath, timeline: req.segments,
+            projectId: req.projectId, sourceFilePath: refSourcePath, timeline: enrichedTimeline,
             group: isolateOwnLine ? sourceGroup : grp, speakerKey, fixedRefs, separatedSegmentClips, isolateOwnLine,
+            fallbackRefs: isolateOwnLine ? fallbackRefsByGender.get(isFemaleVoice(grp.voice)) : undefined,
             previousDub: isolateOwnLine ? undefined : lastCleanTrDubRef.get(speakerKey), maxRefs: effectiveMaxRefs,
             settings: studio.dubbing, forceInstructions: forceInst, speakingStyle: style, text
           };
@@ -1560,16 +1564,20 @@ export class AudioMixService {
           onProgress: reportProgress ? (label) => this.ctx.emitProgress('dub', label, 2) : undefined
         })
       : undefined;
-    const speakerRefMap =
-      effectiveMaxRefs > 0 && !signal.aborted
-        ? await this.deps.prepareSpeakerReferenceClips(
-            req.projectId,
-            refSourcePath,
-            req.segments,
-            effectiveMaxRefs,
-            separatedSegmentClips
-          )
-        : new Map<string, string[]>();
+    let speakerRefMap = new Map<string, string[]>();
+    if (effectiveMaxRefs > 0 && !signal.aborted) {
+      const modelsDir = studio.dubbing.voiceConsistencyCheck ? this.ctx.getSpeakerModelsDir?.() : undefined;
+      const camWorker = modelsDir ? new PersistentCamVoiceWorker(modelsDir) : null;
+      try {
+        speakerRefMap = await this.deps.prepareSpeakerReferenceClips(
+          req.projectId, refSourcePath, req.segments, effectiveMaxRefs, separatedSegmentClips,
+          camWorker ? { embedFile: camWorker.embedFile.bind(camWorker) } : undefined
+        );
+      } finally {
+        camWorker?.dispose();
+      }
+    }
+    const fallbackRefsByGender = this.collectFallbackReferences(req.segments, speakerRefMap);
     const resolveReferences = (
       segments: DubSegment[],
       previousDub?: CleanDubReference,
@@ -1582,13 +1590,14 @@ export class AudioMixService {
       const forceInstructions = segments.some((segment) => segment.forceInstructions === true) ? true
         : segments.every((segment) => segment.forceInstructions === false) ? false : undefined;
       const request = {
-        projectId: req.projectId, sourceFilePath: refSourcePath, timeline: req.segments,
+        projectId: req.projectId, sourceFilePath: refSourcePath, timeline: enrichedSegments,
         group: {
           segmentIds: segments.map((segment) => segment.id),
           start: Math.min(...segments.map((segment) => segment.start)),
           end: Math.max(...segments.map((segment) => segment.end))
         },
         speakerKey, fixedRefs: isolateOwnLine ? [] : speakerRefMap.get(speakerKey) || [], separatedSegmentClips,
+        fallbackRefs: isolateOwnLine ? fallbackRefsByGender.get(isFemaleVoice(first.voice || 'nova')) : undefined,
         previousDub: isolateOwnLine ? undefined : previousDub, isolateOwnLine,
         maxRefs: effectiveMaxRefs, settings: studio.dubbing, forceInstructions,
         speakingStyle: styleFor(first), text: segments.map((seg) => seg.translatedText).join(' ')
@@ -2089,6 +2098,33 @@ export class AudioMixService {
     return JSON.stringify([ino, size, mtimeMs]);
   }
 
+  private collectFallbackReferences(timeline: DubSegment[], speakerRefMap: ReadonlyMap<string, string[]>) {
+    const fallbackRefs = new Map<boolean, string[]>();
+    const bestScores = new Map<boolean, number>();
+    const voiceCounts = new Map<string, { female: number; male: number }>();
+    for (const segment of timeline) {
+      const speaker = segment.speaker ?? '';
+      if (isGenericSpeakerLabel(speaker) || !segment.voice?.trim()) continue;
+      const speakerKey = resolveVoiceIdentityKey(speaker, segment);
+      if (!speakerRefMap.has(speakerKey)) continue;
+      const counts = voiceCounts.get(speakerKey) ?? { female: 0, male: 0 };
+      counts[isFemaleVoice(segment.voice) ? 'female' : 'male']++;
+      voiceCounts.set(speakerKey, counts);
+    }
+    for (const [speakerKey, counts] of voiceCounts) {
+      if (counts.female === counts.male) continue;
+      const female = counts.female > counts.male;
+      const corePath = speakerRefMap.get(speakerKey)?.[0];
+      if (!corePath) continue;
+      const core = this.deps.getSpeakerReferenceBank?.(speakerKey)[0];
+      if (core?.path !== corePath || core.bucket !== 'neutral' ||
+          core.qualityScore <= (bestScores.get(female) ?? -Infinity)) continue;
+      fallbackRefs.set(female, [corePath]);
+      bestScores.set(female, core.qualityScore);
+    }
+    return fallbackRefs;
+  }
+
   private resolveRetryLineRefs(request: Parameters<TtsReferenceService['resolveSegmentReferences']>[0]) {
     return this.deps.resolveSegmentReferences({
       ...request, fixedRefs: [], previousDub: undefined, maxRefs: Math.min(1, request.maxRefs),
@@ -2146,13 +2182,12 @@ export class AudioMixService {
     const switchRef = Boolean(fixedRef && (refs.length > 1 || refs.some((ref) => refPath(ref) !== fixedRef)));
     const triedLeakPaths = new Set<string>();
     const alternateReference = async (rejectedRefs: TtsReferenceEntry[]) => {
-      for (const ref of rejectedRefs) triedLeakPaths.add(refPath(ref));
-      const unusedFixed = fixedRefs.find((ref) => !triedLeakPaths.has(ref));
-      if (unusedFixed) return unusedFixed;
+      if (rejectedRefs.length === 1) triedLeakPaths.add(refPath(rejectedRefs[0]));
+      if (fixedRefs.length) return fixedRefs.find((ref) => !triedLeakPaths.has(ref));
       const sameLine = await request.resolveRetryLineRefs?.();
-      const unusedLine = sameLine?.refs.find((ref) => !triedLeakPaths.has(refPath(ref)));
-      // A multi-reference pack can fall back to its best single clean identity clip.
-      return unusedLine ?? (rejectedRefs.length > 1 ? fixedRef ?? rejectedRefs[0] : undefined);
+      const packPaths = new Set(rejectedRefs.map(refPath));
+      const unusedLine = sameLine?.refs.find((ref) => !triedLeakPaths.has(refPath(ref)) && !packPaths.has(refPath(ref)));
+      return unusedLine ?? (rejectedRefs.length > 1 ? rejectedRefs[0] : undefined);
     };
     const measureTailRmsDb = async (filePath: string): Promise<number> => {
       try {
@@ -2179,6 +2214,14 @@ export class AudioMixService {
     // CAM++ voice/gender drift (e.g. ep10 #177 Hitogami), or severe word-coverage drop (ep9 #274).
     let maxAttempts = isShort ? 3 : 2;
     let leakRetryRefs: TtsReferenceEntry[] | undefined;
+    const advanceLeakRetry = async (attemptRefs: TtsReferenceEntry[], attempt: number): Promise<boolean> => {
+      if (leakRetryRefs?.length === 0) return false;
+      const alternate = await alternateReference(attemptRefs);
+      if (!alternate && fixedRefs.length) return false;
+      leakRetryRefs = alternate ? [alternate] : [];
+      maxAttempts = Math.max(maxAttempts, attempt + 2);
+      return true;
+    };
     let retryCount = request.retryCount;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       signal.throwIfAborted();
@@ -2196,7 +2239,7 @@ export class AudioMixService {
         });
       } catch (error) {
         if (attempt === 0 || signal.aborted) throw error;
-        if (leakRetryRefs?.length) leakRetryRefs = [];
+        if (leakRetryRefs && !await advanceLeakRetry(attemptRefs, attempt)) break;
         continue;
       }
       let clip: TtsClip = {
@@ -2233,7 +2276,10 @@ export class AudioMixService {
           if (signal.aborted) throw error;
         }
       }
-      if (!Number.isFinite(clip.rawDurationSec) || clip.rawDurationSec < 0.15) continue;
+      if (!Number.isFinite(clip.rawDurationSec) || clip.rawDurationSec < 0.15) {
+        if (leakRetryRefs && !await advanceLeakRetry(attemptRefs, attempt)) break;
+        continue;
+      }
       let sample: VoiceEmbeddingSample | null = null;
       let voiceDrift = false;
       let cosine = 1;
@@ -2265,17 +2311,9 @@ export class AudioMixService {
       ) {
         bestAnomalous = { clip, cosine, foreign };
       }
-      if (foreign && attemptRefs.length && !result.fallbackUsed) {
-        const alternate = await alternateReference(attemptRefs);
-        if (alternate) {
-          leakRetryRefs = [alternate];
-          maxAttempts = Math.max(maxAttempts, attempt + 3);
-        } else {
-          leakRetryRefs = [];
-          maxAttempts = Math.max(maxAttempts, attempt + 2);
-        }
+      if ((foreign && attemptRefs.length && !result.fallbackUsed) || leakRetryRefs !== undefined) {
+        if (!await advanceLeakRetry(attemptRefs, attempt)) break;
       }
-      if (foreign && leakRetryRefs !== undefined && !attemptRefs.length) break;
     }
 
     if (bestValid) {

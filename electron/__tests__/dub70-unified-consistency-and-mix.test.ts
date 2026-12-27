@@ -96,7 +96,7 @@ test('DUB-70 runs CAM++ voice consistency check even during language-leak fallba
   const cacheFile = path.join(tempDir(t), 'cache.mp3');
   const service = new AudioMixService({ probeAudioDuration: async () => 1.8 } as never, {} as never);
   const tracker = new VoiceConsistencyTracker();
-  tracker.recordCleanSample('roxy', { embedding: [1, 0, 0, 0], pitchHz: 250, durationSec: 2.0 });
+  tracker.recordCleanSample('roxy', { embedding: [1, 0, 0, 0], pitchHz: 250 });
 
   const attempts: TtsReferenceEntry[][] = [];
   const cleanText = 'Önce büyü sözleriyle göstereyim.';
@@ -112,11 +112,12 @@ test('DUB-70 runs CAM++ voice consistency check even during language-leak fallba
   });
 
   const worker = {
-    embedFile: async () =>
-      attempts.length === 3
-        // Simulated male whisper produced by reference-free fallback
-        ? { embedding: [0, 1, 0, 0], pitchHz: 105, durationSec: 1.8 }
-        : { embedding: [0.95, 0.31, 0, 0], pitchHz: 245, durationSec: 1.8 }
+    embedFile: t.mock.fn(async () =>
+      attempts.length >= 3
+        // The remaining singleton references still synthesize the wrong voice.
+        ? { embedding: [0, 1, 0, 0], pitchHz: 105 }
+        : { embedding: [0.95, 0.31, 0, 0], pitchHz: 245 }
+    )
   };
 
   const result = await service['synthesizeTtsClip'](cacheFile, new Set(), true, {
@@ -135,9 +136,8 @@ test('DUB-70 runs CAM++ voice consistency check even during language-leak fallba
     return { fallbackUsed: false };
   });
 
-  // Tried ref1+ref2 -> unused fixed ref3 -> reference-free []
-  assert.deepEqual(attempts, [['ref1.wav', 'ref2.wav'], ['ref3.wav'], []]);
-  // Male whisper on reference-free attempt must NOT be accepted as retry_clean
+  assert.deepEqual(attempts, [['ref1.wav', 'ref2.wav'], ['ref1.wav'], ['ref2.wav'], ['ref3.wav']]);
+  assert.equal(worker.embedFile.mock.callCount(), attempts.length);
   assert.equal(result.trace?.voiceIdentityDrift, true);
   assert.equal(result.trace?.acceptReason, 'fallback_anomalous');
 });
