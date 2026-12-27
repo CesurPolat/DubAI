@@ -1385,7 +1385,7 @@ export class DiarizationService {
   }
 
   async prepareEpisodeAcoustics<T extends AnalyzeCharactersRequest['segments'][number]>(
-    req: Pick<AnalyzeCharactersRequest, 'sourceFilePath' | 'seriesId' | 'projectId' | 'projectName'>,
+    req: Pick<AnalyzeCharactersRequest, 'sourceFilePath' | 'vocalPath' | 'seriesId' | 'projectId' | 'projectName'>,
     valid: T[],
     signal: AbortSignal,
     studio: StudioSettings,
@@ -1401,10 +1401,10 @@ export class DiarizationService {
 
     if (req.sourceFilePath && fs.existsSync(req.sourceFilePath)) {
       const audioSource = studio.speaker.audioSource;
-      const uvrVocalPath =
-        audioSource === 'uvr-vocal' && req.projectId
-          ? this.deps.findCachedUvrVocalPath(req.projectId)
-          : null;
+      const uvrVocalPath = audioSource === 'uvr-vocal'
+        ? (req.vocalPath && fs.existsSync(req.vocalPath) ? req.vocalPath : null) ||
+          (req.projectId ? this.deps.findCachedUvrVocalPath(req.projectId) : null)
+        : null;
       diarizationAudioPath =
         uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : req.sourceFilePath;
       if (camMode !== 'off') {

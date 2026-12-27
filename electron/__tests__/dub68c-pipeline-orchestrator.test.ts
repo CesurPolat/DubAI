@@ -111,6 +111,32 @@ test('DUB-68C stepped runs all four stages with durable review boundaries', asyn
   assert.equal(current.getPipelineState(projectId), null);
 });
 
+test('DUB-73 persists UVR timing updates before recon and carries them into Combined', async (t) => {
+  const timing = { id: firstLine.id, start: 0.1, end: 0.6, recoveredTailSec: 0.4 };
+  const { service, create } = fixture(t, {
+    ensureUvr: async () => ({ instrumentalPath: 'background.mp3', vocalPath: 'voice.mp3', segmentTimingUpdates: [timing] }),
+    runRecon: async (input) => {
+      assert.equal(input.segments[0].end, timing.end);
+      return brief;
+    },
+    runCombined: async (input) => {
+      assert.equal(input.vocalPath, 'voice.mp3');
+      assert.equal(input.segments[0].start, timing.start);
+      assert.equal(input.segments[0].end, timing.end);
+      assert.equal(input.segments[1].end, 3);
+      return { episodeBrief: brief, lines: [firstLine, secondLine], speakerChangedIds: [] };
+    }
+  });
+  service.startUnifiedPipeline({ ...request('stepped'), sourceFilePath: 'episode.mkv' });
+  const recon = await waitForStatus(service, 'waiting_review');
+  assert.deepEqual(recon.output?.uvr?.segmentTimingUpdates, [timing]);
+  const reopened = create();
+  reopened.resumePipeline(projectId);
+  const combined = await waitForStatus(reopened, 'waiting_review');
+  assert.equal(combined.currentStage, 'combined');
+  assert.deepEqual(combined.output?.uvr?.segmentTimingUpdates, [timing]);
+});
+
 test('DUB-68C autopilot pauses at a stage boundary and resumes after reopening', async (t) => {
   const { promise, resolve } = Promise.withResolvers<EpisodeBrief>();
   const { service, create, calls } = fixture(t, { runRecon: () => promise });

@@ -18,8 +18,18 @@ def transcribe(model, request):
     if language == "auto":
         language = None
     is_file = command == "transcribe_file"
+    audio = request["audioPath"]
+    if is_file and request.get("includeWords"):
+        import wave
+        import numpy as np
+
+        # The tail-recovery caller has already decoded and resampled this track with FFmpeg.
+        with wave.open(audio, "rb") as pcm:
+            if (pcm.getnchannels(), pcm.getsampwidth(), pcm.getframerate()) != (1, 2, 16000):
+                raise ValueError("Expected 16 kHz mono PCM for word timestamps")
+            audio = np.frombuffer(pcm.readframes(pcm.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
     segments, info = model.transcribe(
-        request["audioPath"],
+        audio,
         language=language,
         beam_size=5 if is_file else 1,
         vad_filter=is_file,
@@ -32,6 +42,12 @@ def transcribe(model, request):
         "languageProbability": info.language_probability,
     }
     if is_file:
+        segments = list(segments)
+        if request.get("includeWords"):
+            response["words"] = [
+                {"start": word.start, "end": word.end, "word": word.word.strip()}
+                for segment in segments for word in (segment.words or [])
+            ]
         response["segments"] = [
             {"start": segment.start, "end": segment.end, "text": segment.text.strip()}
             for segment in segments

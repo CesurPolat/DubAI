@@ -50,7 +50,7 @@ export const STUDIO_PRESET_META: Record<StudioPresetId, { icon: string; label: s
 
 export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
   fast: {
-    uvr: { autoVocalSnap: true, mode: 'selective', karaokePass: 'off' },
+    uvr: { autoVocalSnap: true, mode: 'selective', karaokePass: 'off', tailRecoveryMode: 'off' },
     rag: { contextMode: 'auto', episodeTokenBudget: 10000, enablePromptCache: true },
     speaker: { camMode: 'hint-only', voiceprintScope: 'project', overlapSeparation: 'off' },
     diarization: { includeSpeakerReason: false },
@@ -60,7 +60,7 @@ export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
     }
   },
   balanced: {
-    uvr: { autoVocalSnap: true, mode: 'selective', karaokePass: 'off' },
+    uvr: { autoVocalSnap: true, mode: 'selective', karaokePass: 'off', tailRecoveryMode: 'off' },
     rag: { contextMode: 'auto', episodeTokenBudget: 19000, enablePromptCache: true },
     speaker: { camMode: 'full', voiceprintScope: 'project', overlapSeparation: 'off' },
     diarization: { includeSpeakerReason: true },
@@ -71,7 +71,7 @@ export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
   },
   studio: {
     uvr: {
-      autoVocalSnap: true, mode: 'selective', karaokePass: 'auto',
+      autoVocalSnap: true, mode: 'selective', karaokePass: 'auto', tailRecoveryMode: 'off',
       karaokeModel: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt'
     },
     rag: { contextMode: 'auto', episodeTokenBudget: 30000, enablePromptCache: true },

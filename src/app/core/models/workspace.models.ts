@@ -11,6 +11,7 @@ import type {
   StudioUvrSettings,
   UvrKaraokeModel,
   UvrKaraokePassMode,
+  UvrTailRecoveryMode,
   UiLanguage
 } from '../../../../electron/services/config.service';
 
@@ -27,6 +28,7 @@ export type {
   StudioUvrSettings,
   UvrKaraokeModel,
   UvrKaraokePassMode,
+  UvrTailRecoveryMode,
   UiLanguage
 };
 

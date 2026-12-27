@@ -3,8 +3,10 @@ import { execFile, spawn } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ConfigService, type StudioUvrSettings, type UvrKaraokeModel, type UvrKaraokePassMode } from '../../services/config.service';
+import { ConfigService, type StudioUvrSettings, type UvrKaraokeModel, type UvrKaraokePassMode, type UvrTailRecoveryMode } from '../../services/config.service';
 import type { DubbingContext } from './dubbing-context';
+import { writeTextAtomically } from '../atomic-file';
+import { SttService, type SttModelSize } from './stt.service';
 import { requireSourceMedia } from './source-media';
 import {
   BROWSER_FRIENDLY_AUDIO,
@@ -17,6 +19,7 @@ import {
   type EmbeddedSubtitleTrack,
   type ExportSrtRequest,
   type MediaProbeResult,
+  type SegmentTimingUpdate,
   type SeparateVocalsRequest,
   type SeparateVocalsResult,
   type SnapSegmentsToVocalRequest,
@@ -34,6 +37,53 @@ export interface UvrCacheKeyParams {
   songRanges?: Array<{ start: number; end: number }>;
   karaokePass?: UvrKaraokePassMode;
   karaokeModel?: UvrKaraokeModel;
+  tailRecoveryMode?: UvrTailRecoveryMode;
+  uvrMode?: StudioUvrSettings['mode'];
+  tailSegments?: SeparateVocalsRequest['segments'];
+  sourceLang?: string;
+  sttModel?: SttModelSize;
+}
+
+type TimeRange = { start: number; end: number };
+type SpeechTail = SegmentTimingUpdate & { tailStart: number; tailEnd: number };
+
+export function planSpeechTailTrimming(
+  segments: ReadonlyArray<TimeRange & { id: string }>,
+  whisperWords: ReadonlyArray<{ end: number; start?: number }>,
+  { windowPaddingSec = 0.15, speechPaddingSec = 0.12, minTailSec = 0.35, minSpeechSec = 0.45 } = {}
+): SpeechTail[] {
+  const sorted = [...segments].sort((a, b) => a.start - b.start || a.end - b.end);
+  let previousEnd = -Infinity;
+  return sorted.flatMap((segment, index) => {
+    const earlierEnd = previousEnd;
+    previousEnd = Math.max(previousEnd, segment.end);
+    const nextStart = sorted[index + 1]?.start ?? Infinity;
+    let lastWordEnd = -Infinity;
+    for (const word of whisperWords) {
+      if (word.end >= segment.start - windowPaddingSec && word.end <= segment.end + windowPaddingSec &&
+          (word.start ?? word.end) < nextStart) {
+        lastWordEnd = Math.max(lastWordEnd, word.end);
+      }
+    }
+    if (!Number.isFinite(lastWordEnd)) return [];
+    const end = Math.min(segment.end, lastWordEnd + speechPaddingSec);
+    const tailEnd = Math.min(segment.end, nextStart);
+    if (segment.end - end < minTailSec - 1e-9 || end - segment.start < minSpeechSec - 1e-9 ||
+        tailEnd <= end || earlierEnd > end) {
+      return [];
+    }
+    return [{ id: segment.id, start: segment.start, end, tailStart: end, tailEnd }];
+  });
+}
+
+function excludeSpeechTails(zones: TimeRange[], tails: SpeechTail[]): TimeRange[] {
+  return tails.reduce((remaining, { tailStart, tailEnd }) => remaining.flatMap((zone) => {
+    if (zone.end <= tailStart || zone.start >= tailEnd) return [zone];
+    const parts: TimeRange[] = [];
+    if (zone.start < tailStart) parts.push({ start: zone.start, end: tailStart });
+    if (zone.end > tailEnd) parts.push({ start: tailEnd, end: zone.end });
+    return parts;
+  }), zones);
 }
 
 export function hasSongDialogueOverlap(
@@ -82,10 +132,15 @@ export function buildUvrCacheKey(params: UvrCacheKeyParams): string {
     Boolean(params.karaokeModel) &&
     params.uvrModel.trim().toLowerCase() !== String(params.karaokeModel).trim().toLowerCase();
   const karaokeFingerprint = karaokeActive ? `:kara:${params.karaokeModel}` : '';
+  const tailFingerprint = params.tailRecoveryMode && params.tailRecoveryMode !== 'off'
+    ? ':tail:' + params.tailRecoveryMode + ':' + JSON.stringify([
+        params.uvrMode, params.sourceLang, params.sttModel, params.tailSegments, params.speechRanges, params.songRanges
+      ])
+    : '';
   return crypto
     .createHash('md5')
     .update(
-      `${params.sourceFilePath}:${params.size}:${params.mtimeMs}:${params.uvrModel}:${rangesFingerprint}${karaokeFingerprint}`
+      `${params.sourceFilePath}:${params.size}:${params.mtimeMs}:${params.uvrModel}:${rangesFingerprint}${karaokeFingerprint}${tailFingerprint}`
     )
     .digest('hex')
     .slice(0, 14);
@@ -115,7 +170,7 @@ export function pickSeparatedStemFiles(
 }
 
 export class UvrVocalService {
-  constructor(private readonly ctx: DubbingContext) {}
+  constructor(private readonly ctx: DubbingContext, private readonly stt = new SttService()) {}
 
   public async extractWaveform(filePath: string, maxSamples = 120000, timelineSec = 0): Promise<number[]> {
     if (!filePath || !fs.existsSync(filePath)) {
@@ -451,7 +506,8 @@ export class UvrVocalService {
     requireSourceMedia(req.sourceFilePath);
 
     const uvrModel = (ConfigService.get('uvrModel') || 'UVR-MDX-NET-Inst_HQ_3.onnx').trim();
-    const uvrSettings = ConfigService.getStudioSettings().uvr;
+    const { uvr: uvrSettings, dubbing: { sttModel } } = ConfigService.getStudioSettings();
+    const { tailRecoveryMode } = uvrSettings;
     const uvrMode = uvrSettings.mode;
     const songOverlap = hasSongDialogueOverlap(req.speechRanges, req.songRanges);
     const karaokeEnabled = shouldRunKaraokePass(uvrSettings, uvrModel, true, songOverlap);
@@ -465,21 +521,38 @@ export class UvrVocalService {
       speechRanges: effectiveSpeechRanges,
       songRanges: req.songRanges,
       karaokePass: uvrSettings.karaokePass,
-      karaokeModel: uvrSettings.karaokeModel
+      karaokeModel: uvrSettings.karaokeModel,
+      tailRecoveryMode,
+      uvrMode,
+      tailSegments: req.segments,
+      sourceLang: req.sourceLang,
+      sttModel
     });
 
     const workDir = this.ctx.getProjectSubDir(req.projectId, 'uvr');
-    const finalInstPath = path.join(workDir, `uvr_${cacheKey}_instrumental.mp3`);
-    const finalVocalPath = path.join(workDir, `uvr_${cacheKey}_vocals.mp3`);
+    const instrumentalPath = path.join(workDir, `uvr_${cacheKey}_instrumental.mp3`);
+    const vocalPath = path.join(workDir, `uvr_${cacheKey}_vocals.mp3`);
+    const tailMetadataPath = path.join(workDir, `uvr_${cacheKey}_tail.json`);
+    const recoverTails = tailRecoveryMode !== 'off' && Boolean(req.segments?.length) &&
+      (tailRecoveryMode === 'post_uvr' || uvrMode === 'selective');
+    let cachedTail: Pick<SeparateVocalsResult, 'segmentTimingUpdates' | 'tailRecoveryApplied'> | undefined;
+    if (recoverTails) {
+      try {
+        cachedTail = JSON.parse(fs.readFileSync(tailMetadataPath, 'utf8'));
+      } catch {
+        // Retry recovery when a previous attempt failed or was interrupted.
+      }
+    }
 
     if (
-      fs.existsSync(finalInstPath) &&
-      fs.statSync(finalInstPath).size > 0 &&
-      fs.existsSync(finalVocalPath) &&
-      fs.statSync(finalVocalPath).size > 0
+      (!recoverTails || cachedTail) &&
+      fs.existsSync(instrumentalPath) &&
+      fs.statSync(instrumentalPath).size > 0 &&
+      fs.existsSync(vocalPath) &&
+      fs.statSync(vocalPath).size > 0
     ) {
       this.ctx.emitProgress('uvr', 'UVR arka plan ve vokal kanalları önbellekten yüklendi.', 100);
-      return { instrumentalPath: finalInstPath, vocalPath: finalVocalPath };
+      return { instrumentalPath, vocalPath, cached: true, ...cachedTail };
     }
 
     const uvrCmd = await this.resolveUvrCommand();
@@ -491,12 +564,24 @@ export class UvrVocalService {
 
     const controller = this.ctx.beginJob();
     const { signal } = controller;
-    const tmpDir = path.join(workDir, `uvr_tmp_${cacheKey}`);
+    const tmpDir = fs.mkdtempSync(path.join(workDir, `uvr_tmp_${cacheKey}_`));
     const modelsDir = path.join(this.ctx.getBaseWorkRoot(), '_uvr_models');
-    fs.mkdirSync(tmpDir, { recursive: true });
     fs.mkdirSync(modelsDir, { recursive: true });
 
     const extractedWav = path.join(tmpDir, 'source_audio.wav');
+    const finalInstPath = path.join(tmpDir, 'instrumental.mp3');
+    const finalVocalPath = path.join(tmpDir, 'vocals.mp3');
+    let tailPlan: SpeechTail[] = [];
+    let recoveryCompleted = false;
+
+    const planTails = async (audioPath: string): Promise<SpeechTail[]> => {
+      const words = await this.stt.transcribeLocalWords(audioPath, sttModel, req.sourceLang, signal);
+      return planSpeechTailTrimming(req.segments ?? [], words).filter((tail) =>
+        req.speechRanges
+          ? req.speechRanges.some((range) => range.start === tail.start && range.end >= tail.tailEnd)
+          : !req.songRanges?.some((range) => range.start < tail.tailEnd && range.end > tail.start)
+      );
+    };
 
     try {
       this.ctx.emitProgress('uvr', 'UVR: Videodan ses çıkarılıyor...', 8);
@@ -509,16 +594,36 @@ export class UvrVocalService {
         throw new Error('İşlem kullanıcı tarafından iptal edildi.');
       }
 
+      if (recoverTails && tailRecoveryMode === 'pre_uvr') {
+        try {
+          this.ctx.emitProgress('uvr', 'UVR: Konuşma bitişleri belirleniyor...', 12);
+          tailPlan = await planTails(req.sourceFilePath);
+          recoveryCompleted = true;
+        } catch (err) {
+          signal.throwIfAborted();
+          console.warn('[UVR] Konuşma kuyrukları belirlenemedi, standart ayrıştırma kullanılacak:', err);
+        }
+      }
+      const tailById = new Map(tailPlan.map((tail) => [tail.id, tail]));
+      const eligibleEnds = new Map(
+        req.segments?.flatMap((segment) => {
+          const tail = tailById.get(segment.id);
+          return tail ? [[JSON.stringify([segment.start, segment.end]), tail.end] as const] : [];
+        })
+      );
+      const trimmedSpeechRanges = (effectiveSpeechRanges ?? (tailPlan.length ? req.segments : undefined))
+        ?.map(({ start, end }) => ({ start, end: eligibleEnds.get(JSON.stringify([start, end])) ?? end }));
       const totalDur = await this.ctx.probeAudioDuration(extractedWav);
-      const zones =
-        effectiveSpeechRanges && effectiveSpeechRanges.length > 0 && totalDur > 0
-          ? this.mergeSpeechZones(effectiveSpeechRanges, totalDur, 0.5, 1.6)
+      const paddedZones =
+        trimmedSpeechRanges?.length && totalDur > 0
+          ? this.mergeSpeechZones(trimmedSpeechRanges, totalDur, 0.5, 1.6)
           : [];
+      const zones = excludeSpeechTails(paddedZones, tailPlan);
       const speechTotalSec = zones.reduce((acc, z) => acc + (z.end - z.start), 0);
       const coverageRatio = totalDur > 0 ? speechTotalSec / totalDur : 1;
 
       // Use selective speech-zone UVR when dialogue covers < 88% of the video
-      let useSelective = zones.length > 0 && coverageRatio < 0.88;
+      let useSelective = zones.length > 0 && (coverageRatio < 0.88 || tailPlan.length > 0);
       let uvrInputWav = extractedWav;
       const speechOnlyWav = path.join(tmpDir, 'speech_only.wav');
       const manifestPath = path.join(tmpDir, 'zones_manifest.json');
@@ -567,6 +672,11 @@ with open(req['manifest'], 'w', encoding='utf-8') as f:
         } else {
           useSelective = false;
         }
+      }
+
+      if (!useSelective && tailPlan.length) {
+        tailPlan = [];
+        recoveryCompleted = false;
       }
 
       const useGpu = Boolean(ConfigService.get('useGpu'));
@@ -779,14 +889,44 @@ if out_vocal is not None and req.get('outVocal'):
           ? finalVocalPath
           : undefined;
 
+      if (recoverTails && tailRecoveryMode === 'post_uvr' && savedVocalPath) {
+        try {
+          this.ctx.emitProgress('uvr', 'UVR: Konuşma kuyrukları kurtarılıyor...', 97);
+          const candidates = await planTails(savedVocalPath);
+          tailPlan = candidates.length
+            ? await this.mixRecoveredTails(finalInstPath, savedVocalPath, tmpDir, candidates, signal)
+            : [];
+          recoveryCompleted = true;
+        } catch (err) {
+          signal.throwIfAborted();
+          console.warn('[UVR] Konuşma kuyrukları kurtarılamadı, standart ayrıştırma kullanılacak:', err);
+        }
+      }
+
+      signal.throwIfAborted();
+      const segmentTimingUpdates = tailPlan.map(({ id, start, end, tailStart, tailEnd }) => ({
+        id, start, end, recoveredTailSec: tailEnd - tailStart
+      }));
+      const recovery = { segmentTimingUpdates, tailRecoveryApplied: segmentTimingUpdates.length };
+      fs.renameSync(finalInstPath, instrumentalPath);
+      if (savedVocalPath) fs.renameSync(savedVocalPath, vocalPath);
+      if (recoveryCompleted && savedVocalPath) {
+        try {
+          writeTextAtomically(tailMetadataPath, JSON.stringify(recovery));
+        } catch (err) {
+          console.warn('[UVR] Kuyruk zamanlaması önbelleğe yazılamadı:', err);
+        }
+      }
+
       this.ctx.emitProgress(
         'uvr',
         savedVocalPath ? 'UVR arka plan ve vokal kanalları hazır.' : 'UVR arka plan kanalı hazır.',
         100
       );
       return {
-        instrumentalPath: finalInstPath,
-        ...(savedVocalPath ? { vocalPath: savedVocalPath } : {}),
+        instrumentalPath,
+        ...(savedVocalPath ? { vocalPath } : {}),
+        ...(recoveryCompleted ? recovery : {}),
         selectiveMode: useSelective,
         processedPct: useSelective ? processedPct : 100
       };
@@ -1012,6 +1152,71 @@ if out_vocal is not None and req.get('outVocal'):
     });
 
     return { segments: snapped, snappedCount, deltasById };
+  }
+
+  private async mixRecoveredTails(
+    instrumentalPath: string,
+    vocalPath: string,
+    workDir: string,
+    candidates: SpeechTail[],
+    signal: AbortSignal
+  ): Promise<SpeechTail[]> {
+    const instWav = path.join(workDir, 'tail_inst.wav');
+    const vocalWav = path.join(workDir, 'tail_vocal.wav');
+    const mixedWav = path.join(workDir, 'tail_mixed.wav');
+    const appliedPath = path.join(workDir, 'tail_applied.json');
+    for (const [input, output] of [[instrumentalPath, instWav], [vocalPath, vocalWav]]) {
+      await this.ctx.runFfmpegSimple(['-y', '-i', input, '-ar', '44100', '-c:a', 'pcm_f32le', output], signal);
+    }
+    const mixPy = `
+import json, sys, numpy as np, soundfile as sf
+req = json.loads(sys.stdin.read())
+applied = []
+with sf.SoundFile(req['inst']) as inst, sf.SoundFile(req['vocal']) as vocal:
+    sr = inst.samplerate
+    window = round(sr * 0.020)
+    if sr != vocal.samplerate or vocal.channels != 1:
+        raise ValueError('Unexpected tail stem format')
+    with sf.SoundFile(req['out'], 'w', sr, inst.channels, subtype='FLOAT') as out:
+        for index, tail in enumerate(req['tails']):
+            start = round(tail['tailStart'] * sr)
+            end = min(round(tail['tailEnd'] * sr), inst.frames, vocal.frames)
+            if start < inst.tell() or end <= start:
+                continue
+            vocal.seek(start)
+            reaction = vocal.read(end - start, dtype='float32')
+            # Require at least 60 ms of audible signal in 20 ms windows (-40 dBFS RMS).
+            blocks = reaction[:(len(reaction) // window) * window].reshape(-1, window)
+            if np.count_nonzero(np.mean(blocks ** 2, axis=1) >= 0.0001) < 3:
+                continue
+            while inst.tell() < start:
+                out.write(inst.read(min(start - inst.tell(), sr), dtype='float32'))
+            fade = min(round(sr * 0.030), len(reaction) // 2)
+            ramp = np.linspace(0, 1, fade, dtype='float32')
+            reaction[:fade] *= ramp
+            reaction[-fade:] *= ramp[::-1]
+            bed = inst.read(len(reaction), dtype='float32', always_2d=True)
+            out.write(np.clip(bed + reaction[:, None], -1, 1))
+            applied.append({'index': index, 'tailEnd': end / sr})
+        for block in inst.blocks(blocksize=sr, dtype='float32'):
+            out.write(block)
+with open(req['applied'], 'w', encoding='utf-8') as result:
+    json.dump(applied, result)
+`;
+    if (!await this.runPythonInline(mixPy, {
+      inst: instWav, vocal: vocalWav, out: mixedWav, applied: appliedPath, tails: candidates
+    }, signal)) {
+      throw new Error('UVR tail mix failed');
+    }
+    const applied = JSON.parse(fs.readFileSync(appliedPath, 'utf8')) as Array<{ index: number; tailEnd: number }>;
+    if (!applied.length) return [];
+    const mixedMp3 = path.join(workDir, 'tail_mixed.mp3');
+    await this.ctx.runFfmpegSimple(['-y', '-i', mixedWav, '-c:a', 'libmp3lame', '-b:a', '192k', mixedMp3], signal);
+    signal.throwIfAborted();
+    fs.renameSync(mixedMp3, instrumentalPath);
+    return applied.map(({ index, tailEnd }) => ({
+      ...candidates[index], tailEnd: Math.min(tailEnd, candidates[index].tailEnd)
+    }));
   }
 
   private async runAudioSeparator(opts: {

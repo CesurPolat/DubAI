@@ -119,6 +119,32 @@
         </div>
       </div>
     </section>
+    <div data-setting-id="tail-recovery" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-3.5 py-2.5">
+      <div>
+        <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.tailRecovery' | translate }}</div>
+        <div class="mt-0.5 text-[11px] text-slate-400">{{ 'studioSettings.tailRecoveryDescription' | translate }}</div>
+      </div>
+      <div role="group" [attr.aria-label]="'studioSettings.tailRecovery' | translate" class="inline-flex gap-0.5 rounded-lg border border-white/[0.08] bg-black/30 p-0.5">
+        @for (opt of [
+          { id: 'off', label: 'common.off' },
+          { id: 'post_uvr', label: 'studioSettings.tailRecoveryPost' },
+          { id: 'pre_uvr', label: 'studioSettings.tailRecoveryPre' }
+        ]; track opt.id) {
+          <button
+            type="button"
+            [disabled]="studio.isSaving()"
+            [attr.aria-pressed]="studio.settings().uvr.tailRecoveryMode === opt.id"
+            (click)="studio.updateField('uvr', 'tailRecoveryMode', $any(opt.id), 'studioSettings.tailRecovery')"
+            class="rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer"
+            [ngClass]="studio.settings().uvr.tailRecoveryMode === opt.id
+              ? 'bg-emerald-500/20 text-emerald-200'
+              : 'text-slate-400 hover:bg-white/[0.06] hover:text-white'"
+          >
+            {{ opt.label | translate }}
+          </button>
+        }
+      </div>
+    </div>
     <section class="space-y-1.5">
       <h3 class="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ 'studioSettings.srtAlignment' | translate }}</h3>
       <div class="divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">

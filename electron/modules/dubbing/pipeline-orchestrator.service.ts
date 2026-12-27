@@ -7,7 +7,7 @@ import type { AudioJudgeReport, AudioJudgeRequest } from './audio-judge.service'
 import type {
   CombinedBatchProgress, CombinedEpisodeRequest, CombinedEpisodeResult, CombinedPipelineOptions
 } from './combined-pipeline.service';
-import type { SynthesizeDubRequest, SynthesizeDubResult } from './dubbing.types';
+import type { SegmentTimingUpdate, SynthesizeDubRequest, SynthesizeDubResult } from './dubbing.types';
 import type { EpisodeBrief } from './episode-recon.service';
 
 export type PipelineMode = 'autopilot' | 'stepped';
@@ -34,7 +34,6 @@ export interface StartUnifiedPipelineRequest extends Omit<CombinedEpisodeRequest
   mode: PipelineMode;
   duration: number;
   mediaId?: string;
-  vocalPath?: string;
   existingDubTrackPath?: string;
 }
 
@@ -51,6 +50,12 @@ export interface PipelineActivityEntry {
   stage: PipelineStage | 'uvr';
   message: string;
   level?: 'info' | 'warn' | 'error';
+}
+
+interface PipelineUvrOutput {
+  instrumentalPath?: string;
+  vocalPath?: string;
+  segmentTimingUpdates?: SegmentTimingUpdate[];
 }
 
 export interface PipelineCheckpoint {
@@ -80,7 +85,7 @@ export interface PipelineCheckpoint {
     mediaId?: string;
     lines: CombinedLineResult[];
     dub?: SynthesizeDubResult;
-    uvr?: { instrumentalPath?: string; vocalPath?: string };
+    uvr?: PipelineUvrOutput;
   };
 }
 
@@ -93,7 +98,7 @@ interface StoredCheckpoint extends PipelineCheckpoint {
 
 interface PipelineDependencies {
   projectDirectory(projectId: string): string;
-  ensureUvr?(request: StartUnifiedPipelineRequest): Promise<{ instrumentalPath?: string; vocalPath?: string; cached?: boolean } | null>;
+  ensureUvr?(request: StartUnifiedPipelineRequest): Promise<(PipelineUvrOutput & { cached?: boolean }) | null>;
   runRecon(request: CombinedEpisodeRequest): Promise<EpisodeBrief>;
   runCombined(request: CombinedEpisodeRequest, options: CombinedPipelineOptions): Promise<CombinedEpisodeResult>;
   runDub(request: SynthesizeDubRequest): Promise<SynthesizeDubResult>;
@@ -330,9 +335,8 @@ export class PipelineOrchestratorService {
     }));
     switch (stage) {
       case 'recon': {
-        let uvrResult: { instrumentalPath?: string; vocalPath?: string; cached?: boolean } | undefined = output?.uvr;
         let uvrStatus = state.uvrStatus ?? (request.vocalPath ? 'cached' : 'skipped');
-        if (!request.vocalPath && request.sourceFilePath && this.deps.ensureUvr) {
+        if (!request.vocalPath && !output?.uvr && request.sourceFilePath && this.deps.ensureUvr) {
           this.save(state, {
             uvrStatus: 'running',
             stageProgress: { percent: 10, detail: 'UVR vokal ve arka plan ayrımı çalışıyor...', subStage: 'uvr' },
@@ -340,10 +344,25 @@ export class PipelineOrchestratorService {
           });
           const separated = await this.deps.ensureUvr(request);
           if (separated) {
-            uvrResult = separated;
             uvrStatus = separated.cached ? 'cached' : 'done';
-            if (separated.vocalPath) state.request.vocalPath = separated.vocalPath;
+            const { instrumentalPath, vocalPath, segmentTimingUpdates } = separated;
+            const timings = new Map(segmentTimingUpdates?.map((update) => [update.id, update]));
             this.save(state, {
+              request: {
+                ...request,
+                vocalPath,
+                segments: request.segments.map((segment) => {
+                  const timing = timings.get(segment.id);
+                  return timing ? { ...segment, start: timing.start, end: timing.end } : segment;
+                })
+              },
+              output: {
+                revision: (output?.revision ?? 0) + 1,
+                mediaId: request.mediaId,
+                lines: output?.lines ?? [],
+                dub: output?.dub,
+                uvr: { instrumentalPath, vocalPath, segmentTimingUpdates }
+              },
               uvrStatus,
               stageProgress: { percent: 100, detail: separated.cached ? 'Önbellekteki UVR vokali kullanıldı' : 'UVR ayrımı tamamlandı', subStage: 'uvr' },
               activityLog: this.appendLog(state, 'uvr', separated.cached ? 'Önbellekteki UVR vokal dosyası bulundu' : 'UVR vokal ve arka plan ayrımı tamamlandı')
@@ -360,16 +379,7 @@ export class PipelineOrchestratorService {
           uvrStatus,
           episodeBrief: { ...brief, userFeedbackNotes },
           stageProgress: { percent: 100, detail: `Keşif bitti · ${brief.characters.length} karakter, ${brief.scenes.length} sahne`, subStage: 'recon' },
-          activityLog: this.appendLog(state, 'recon', `Keşif tamamlandı: ${brief.characters.length} karakter, ${brief.scenes.length} sahne, ${brief.toolCallTrace.length} araç çağrısı`),
-          ...(uvrResult ? {
-            output: {
-              revision: (output?.revision ?? 0) + 1,
-              mediaId: request.mediaId,
-              lines: output?.lines ?? [],
-              dub: output?.dub,
-              uvr: { instrumentalPath: uvrResult.instrumentalPath, vocalPath: uvrResult.vocalPath }
-            }
-          } : {})
+          activityLog: this.appendLog(state, 'recon', `Keşif tamamlandı: ${brief.characters.length} karakter, ${brief.scenes.length} sahne, ${brief.toolCallTrace.length} araç çağrısı`)
         };
       }
       case 'combined': {

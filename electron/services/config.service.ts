@@ -149,7 +149,10 @@ export const UVR_KARAOKE_MODELS: readonly UvrKaraokeModel[] = [
     'UVR_MDXNET_KARA_2.onnx'
 ];
 
+export type UvrTailRecoveryMode = 'off' | 'post_uvr' | 'pre_uvr';
+
 export interface StudioUvrSettings {
+    tailRecoveryMode: UvrTailRecoveryMode;
     autoVocalSnap: boolean;
     mode: 'selective' | 'full';
     karaokePass: UvrKaraokePassMode;
@@ -240,6 +243,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         autoVocalSnap: true,
         mode: 'selective',
         karaokePass: 'off',
+        tailRecoveryMode: 'off',
         karaokeModel: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt',
         snapLeadPaddingMs: 50,
         snapTailPaddingMs: 100,
@@ -321,6 +325,7 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
         uvr: {
             autoVocalSnap: coerceBoolean(uvr.autoVocalSnap, def.uvr.autoVocalSnap),
             mode: coerceEnum(uvr.mode, ['selective', 'full'] as const, def.uvr.mode),
+            tailRecoveryMode: coerceEnum(uvr.tailRecoveryMode, ['off', 'post_uvr', 'pre_uvr'] as const, def.uvr.tailRecoveryMode),
             karaokePass: coerceEnum(uvr.karaokePass, ['off', 'auto', 'on'] as const, def.uvr.karaokePass),
             karaokeModel: coerceEnum(uvr.karaokeModel, UVR_KARAOKE_MODELS, def.uvr.karaokeModel),
             snapLeadPaddingMs: clampNumber(uvr.snapLeadPaddingMs, def.uvr.snapLeadPaddingMs, 0, 300, true),

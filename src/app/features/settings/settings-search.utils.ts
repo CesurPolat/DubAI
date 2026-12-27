@@ -63,6 +63,7 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'uvr-model', section: 'studio', tab: 'uvr', titleKey: 'studioSettings.mainUvrModel', keywords: 'audio separator BS-Roformer MDX-Net' },
   { id: 'uvr-scope', section: 'studio', tab: 'uvr', titleKey: 'studioSettings.uvrSeparationScope', keywords: 'global selective tüm bölüm seçici' },
   { id: 'karaoke', section: 'studio', tab: 'uvr', titleKey: 'studioSettings.secondPassKaraoke', keywords: 'karaoke model instrumental enstrümantal' },
+  { id: 'tail-recovery', section: 'studio', tab: 'uvr', titleKey: 'studioSettings.tailRecovery', keywords: 'kuyruk kahkaha tepki laughter breath reaction faster-whisper' },
   { id: 'vocal-snap', section: 'studio', tab: 'uvr', titleKey: 'studioSettings.automaticVocalSrtAlignment', keywords: 'auto vocal snap SRT timing zamanlama hizalama' },
   { id: 'snap-duration', section: 'studio', tab: 'uvr', advanced: true, titleKey: 'studioSettings.minimumSafeDuration', keywords: 'vocal snap min safe duration minimum süre' },
   { id: 'rag-mode', section: 'studio', tab: 'rag', titleKey: 'studioSettings.contextMode', keywords: 'LN RAG light novel series brain bağlam modu' },

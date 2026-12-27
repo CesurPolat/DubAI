@@ -63,6 +63,7 @@ export interface AnalyzeCharactersRequest {
   projectId?: string;
   projectName?: string;
   sourceFilePath?: string;
+  vocalPath?: string;
   seriesId?: string;
   episodeKey?: string;
   volumeTag?: string;
@@ -189,6 +190,8 @@ export interface PartialDubResult {
 export interface SeparateVocalsRequest {
   projectId: string;
   sourceFilePath: string;
+  sourceLang?: string;
+  segments?: Array<{ id: string; start: number; end: number; originalText?: string; speaker?: string }>;
   speechRanges?: Array<{ start: number; end: number }>;
   songRanges?: Array<{ start: number; end: number }>;
 }
@@ -198,6 +201,16 @@ export interface SeparateVocalsResult {
   vocalPath?: string;
   selectiveMode?: boolean;
   processedPct?: number;
+  cached?: boolean;
+  segmentTimingUpdates?: SegmentTimingUpdate[];
+  tailRecoveryApplied?: number;
+}
+
+export interface SegmentTimingUpdate {
+  id: string;
+  start: number;
+  end: number;
+  recoveredTailSec?: number;
 }
 
 export interface SnapSegmentsToVocalRequest {

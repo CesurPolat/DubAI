@@ -125,7 +125,14 @@ export function shouldRunAsrCheckForClip({ cleanText, hasWordTimings, tempo, mod
   ));
 }
 
+export interface SttWord {
+  start: number;
+  end: number;
+  word: string;
+}
+
 interface SttTranscript {
+  words?: SttWord[];
   language?: string;
   languageProbability?: number;
   segments?: SttSegment[];
@@ -133,7 +140,6 @@ interface SttTranscript {
 }
 
 interface OpenRouterSttTranscript extends SttTranscript {
-  words?: Array<{ start: number; end: number; word: string }>;
   usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number; cost?: number };
 }
 
@@ -159,7 +165,7 @@ export class PersistentSttWorker {
 
   constructor(private readonly model: SttModelSize, private readonly workDir: string) {}
 
-  transcribe(cmd: 'transcribe_file' | 'transcribe_clip', audioPath: string, language?: string, signal?: AbortSignal): Promise<SttTranscript> {
+  transcribe(cmd: 'transcribe_file' | 'transcribe_clip', audioPath: string, language?: string, signal?: AbortSignal, includeWords = false): Promise<SttTranscript> {
     const result = this.queue.then(async () => {
       signal?.throwIfAborted();
       if (this.disposed) throw new SttUnavailableError('STT_WORKER_CLOSED');
@@ -168,7 +174,7 @@ export class PersistentSttWorker {
       let message: WorkerMessage;
       try {
         message = await this.receive(process, cmd === 'transcribe_clip' ? 60_000 : 3_600_000, signal, {
-          cmd, audioPath, language: language ?? (cmd === 'transcribe_file' ? 'auto' : null)
+          cmd, audioPath, language: language ?? (cmd === 'transcribe_file' ? 'auto' : null), includeWords
         });
       } catch (error) {
         process.child.kill();
@@ -301,7 +307,7 @@ export interface AsrClipVerifier {
   close(): Promise<void>;
 }
 
-async function transcribeWithOpenAi(filePath: string, timeoutMs: number, language?: string, signal?: AbortSignal): Promise<SttTranscript> {
+async function transcribeWithOpenAi(filePath: string, timeoutMs: number, language?: string, signal?: AbortSignal, includeWords = false): Promise<SttTranscript> {
   let apiKey: string;
   try {
     apiKey = getOpenAiApiKey();
@@ -389,7 +395,35 @@ async function transcribeWithOpenRouter(
   };
 }
 
+function buildSttAudioArgs(inputPath: string): string[] {
+  return [
+    '-hide_banner', '-loglevel', 'error', '-nostdin', '-i', inputPath, '-map', '0:a:0',
+    '-af', 'aresample=16000:async=1:first_pts=0', '-ac', '1', '-c:a', 'pcm_s16le'
+  ];
+}
+
 export class SttService {
+  async transcribeLocalWords(
+    mediaPath: string,
+    model: SttModelSize,
+    sourceLang?: string,
+    signal?: AbortSignal
+  ): Promise<SttWord[]> {
+    signal?.throwIfAborted();
+    requireSourceMedia(mediaPath);
+    const workDir = await fs.mkdtemp(path.join(tmpdir(), 'dubai-stt-'));
+    const worker = new PersistentSttWorker(model, workDir);
+    try {
+      const audioPath = path.join(workDir, 'source.wav');
+      await execFilePromise('ffmpeg', [...buildSttAudioArgs(path.resolve(mediaPath)), audioPath], { signal, windowsHide: true });
+      const result = await worker.transcribe('transcribe_file', audioPath, baseLanguage(sourceLang), signal, true);
+      return result.words ?? [];
+    } finally {
+      await worker.close();
+      await fs.rm(workDir, { recursive: true, force: true });
+    }
+  }
+
   async transcribeMediaToSubtitles({
     mediaPath, vocalPath, sourceLang, engine = DEFAULT_STT_SETTINGS.sttEngine,
     model = DEFAULT_STT_SETTINGS.sttModel, openrouterSttModel = DEFAULT_STT_SETTINGS.openrouterSttModel, signal, onProgress
@@ -406,10 +440,7 @@ export class SttService {
     try {
       const inputPath = path.resolve(vocalPath && (await fs.stat(vocalPath).catch(() => null))?.isFile()
         ? vocalPath : mediaPath);
-      const audioArgs = [
-        '-hide_banner', '-loglevel', 'error', '-nostdin', '-i', inputPath, '-map', '0:a:0',
-        '-af', 'aresample=16000:async=1:first_pts=0', '-ac', '1', '-c:a', 'pcm_s16le'
-      ];
+      const audioArgs = buildSttAudioArgs(inputPath);
       const language = sourceLang === 'auto' ? undefined : baseLanguage(sourceLang);
       let detectedLanguage: string | undefined;
       let cues: SttSegment[] = [];

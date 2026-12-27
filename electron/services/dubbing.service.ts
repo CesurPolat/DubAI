@@ -21,6 +21,7 @@ import { DubbingContext } from '../modules/dubbing/dubbing-context';
 import { requireSourceMedia } from '../modules/dubbing/source-media';
 import { OverlapSeparationService } from '../modules/dubbing/overlap-separation.service';
 import { SttService, type TranscribeMediaRequest, type TranscribeMediaResult } from '../modules/dubbing/stt.service';
+import { isKeepOriginalText } from '../modules/ai/ai.types';
 import type {
   AnalyzeCharactersRequest,
   EstimatePartialRebuildRequest,
@@ -84,7 +85,7 @@ export class DubbingService {
 
   constructor(webContents: WebContents, seriesBrainService?: SeriesBrainService) {
     this.ctx = new DubbingContext(webContents, seriesBrainService);
-    const uvr = new UvrVocalService(this.ctx);
+    const uvr = new UvrVocalService(this.ctx, this.stt);
     const ttsReference = new TtsReferenceService(this.ctx);
     const overlapSeparation = new OverlapSeparationService(this.ctx);
 
@@ -110,22 +111,41 @@ export class DubbingService {
     this.pipeline = new PipelineOrchestratorService({
       projectDirectory,
       ensureUvr: async (request) => {
-        const cachedVocal = this.uvr.findCachedUvrVocalPath(request.projectId);
-        if (cachedVocal) return { vocalPath: cachedVocal, cached: true };
         if (!request.sourceFilePath) return null;
-        const songRanges = request.segments
-          .filter((s) => /^(?:op|ed|chorus|koro)$/i.test((s.speaker || '').trim()) || /[♪♫♩♬]/.test(s.originalText || s.text || ''))
-          .map((s) => ({ start: s.start, end: s.end }));
-        const speechRanges = request.segments
-          .filter((s) => !/^(?:op|ed|chorus|koro)$/i.test((s.speaker || '').trim()) && !/[♪♫♩♬]/.test(s.originalText || s.text || ''))
-          .map((s) => ({ start: s.start, end: s.end }));
+        const segments = request.segments.map((s) => ({ ...s, originalText: s.originalText || s.text }));
+        const isSong = (s: (typeof segments)[number]) =>
+          /^(?:op|ed|chorus|koro)$/i.test((s.speaker || '').trim()) || /[♪♫♩♬]/.test(s.originalText);
+        const songRanges = segments.filter(isSong).map(({ start, end }) => ({ start, end }));
+        const speechRanges = segments
+          .filter((s) => !isSong(s) && !isKeepOriginalText(s.translatedText))
+          .map(({ start, end }) => ({ start, end }));
         const separated = await this.separateVocals({
           projectId: request.projectId,
           sourceFilePath: request.sourceFilePath,
-          speechRanges: speechRanges.length > 0 ? speechRanges : undefined,
-          songRanges: songRanges.length > 0 ? songRanges : undefined
+          sourceLang: request.sourceLang,
+          segments: segments.map(({ id, start, end, originalText, speaker }) => ({ id, start, end, originalText, speaker })),
+          speechRanges,
+          songRanges
         });
-        return { instrumentalPath: separated.instrumentalPath, vocalPath: separated.vocalPath, cached: false };
+        const updates = new Map(separated.segmentTimingUpdates?.map((update) => [update.id, update]));
+        if (ConfigService.getStudioSettings().uvr.autoVocalSnap && separated.vocalPath && updates.size < segments.length) {
+          try {
+            const snapped = await this.snapSegmentsToVocal({
+              projectId: request.projectId,
+              sourceFilePath: request.sourceFilePath,
+              vocalPath: separated.vocalPath,
+              segments: segments.map((segment) => ({
+                ...segment, ...updates.get(segment.id)
+              }))
+            });
+            for (const { id, start, end } of snapped.updates) {
+              if (!updates.has(id)) updates.set(id, { id, start, end });
+            }
+          } catch (error) {
+            console.warn('[UVR] Automatic subtitle alignment failed:', error);
+          }
+        }
+        return { ...separated, segmentTimingUpdates: [...updates.values()] };
       },
       runRecon: (request) => this.runEpisodeRecon(request),
       runCombined: (request, options) => this.runCombinedAnalyzeAndTranslate(request, options),

@@ -274,6 +274,7 @@ export class WorkspaceStoreService {
 
     const track = output.dub?.dubTrackPath;
     const uvr = output.uvr;
+    const timings = new Map(uvr?.segmentTimingUpdates?.map((update) => [update.id, update]));
     const hasMediaUpdates = Boolean(track || uvr?.instrumentalPath || uvr?.vocalPath);
     this.projects.update((projects) => projects.map((item) => item.id !== projectId ? item : {
       ...item,
@@ -284,12 +285,20 @@ export class WorkspaceStoreService {
         ...(uvr?.instrumentalPath ? { instrumentalPath: uvr.instrumentalPath, instrumentalUrl: this.bridge.getMediaUrl(uvr.instrumentalPath) } : {}),
         ...(uvr?.vocalPath ? { vocalPath: uvr.vocalPath, vocalUrl: this.bridge.getMediaUrl(uvr.vocalPath) } : {})
       }) : item.mediaAssets,
-      segments: output.lines.length > 0 ? item.segments.map((segment) => {
+      segments: output.lines.length > 0 || timings.size > 0 ? item.segments.map((segment) => {
+        const timing = timings.get(segment.id);
+        const aligned = timing ? {
+          ...segment,
+          rawStart: segment.rawStart ?? segment.start,
+          rawEnd: segment.rawEnd ?? segment.end,
+          start: timing.start,
+          end: timing.end
+        } : segment;
         const line = lines.get(segment.id);
-        if (!line) return segment;
+        if (!line) return aligned;
         const hasDub = dubbed.has(segment.id);
         return {
-          ...segment, ...line, status: hasDub ? 'dubbed' : 'translated',
+          ...aligned, ...line, status: hasDub ? 'dubbed' : 'translated',
           dubFit: hasDub ? output.dub?.fitBySegmentId?.[segment.id] : undefined
         };
       }) : item.segments
@@ -1426,19 +1435,29 @@ export class WorkspaceStoreService {
         paused: false
       });
       try {
+        const studioSettings = await this.bridge.getStudioSettings();
+        const recoverTails = studioSettings?.uvr.tailRecoveryMode === 'post_uvr' ||
+          (studioSettings?.uvr.tailRecoveryMode === 'pre_uvr' && studioSettings.uvr.mode === 'selective');
+        const uvrSegments = project.segments.map((segment) => recoverTails ? {
+          ...segment,
+          start: segment.rawStart ?? segment.start,
+          end: segment.rawEnd ?? segment.end
+        } : segment);
         const isSongSeg = (s: { speaker?: string; originalText?: string }) =>
           /^(?:op|ed|chorus|koro)$/i.test((s.speaker || '').trim()) || /[♪♫♩♬]/.test(s.originalText || '');
-        const songRanges = project.segments
+        const songRanges = uvrSegments
           .filter((s) => isSongSeg(s))
           .map((s) => ({ start: s.start, end: s.end }));
-        const speechRanges = project.segments
+        const speechRanges = uvrSegments
           .filter((s) => !isKeepOriginalText(s.translatedText) && !isSongSeg(s))
           .map((s) => ({ start: s.start, end: s.end }));
         const res = await this.bridge.separateVocals({
           projectId: project.id,
           sourceFilePath: media.localFilePath,
-          speechRanges: speechRanges.length > 0 ? speechRanges : undefined,
-          songRanges: songRanges.length > 0 ? songRanges : undefined
+          sourceLang: project.sourceLang,
+          segments: uvrSegments.map(({ id, start, end, originalText, speaker }) => ({ id, start, end, originalText, speaker })),
+          speechRanges,
+          songRanges
         });
         const ts = Date.now();
         const instrumentalUrl = `${this.bridge.getMediaUrl(res.instrumentalPath)}&v=${ts}`;
@@ -1455,8 +1474,9 @@ export class WorkspaceStoreService {
           res.selectiveMode && res.processedPct
             ? this.i18n.instant('studio.feedback.uvrSelective', { percent: res.processedPct })
             : '';
-        let snapNote = '';
-        const studioSettings = await this.bridge.getStudioSettings();
+        const recovered = this.applySegmentTimingUpdates(project.id, res.segmentTimingUpdates ?? []);
+        let alignedCount = recovered.snappedCount;
+        let alignedSeconds = recovered.savedSilenceSec;
         const autoVocalSnap = studioSettings ? studioSettings.uvr.autoVocalSnap : true;
         if (autoVocalSnap && res.vocalPath && project.segments.length > 0) {
           this.jobState.set({
@@ -1465,11 +1485,16 @@ export class WorkspaceStoreService {
             progress: 96,
             paused: false
           });
-          const snap = await this.snapSegmentsToVocal(res.vocalPath, { silent: true });
-          if (snap && snap.snappedCount > 0) {
-            snapNote = this.i18n.instant('studio.feedback.uvrAligned', { count: snap.snappedCount, seconds: snap.savedSilenceSec });
-          }
+          const snap = await this.snapSegmentsToVocal(res.vocalPath, {
+            silent: true,
+            protectedIds: new Set(res.segmentTimingUpdates?.map(({ id }) => id))
+          });
+          alignedCount += snap?.snappedCount ?? 0;
+          alignedSeconds += snap?.savedSilenceSec ?? 0;
         }
+        const snapNote = alignedCount > 0
+          ? this.i18n.instant('studio.feedback.uvrAligned', { count: alignedCount, seconds: Math.round(alignedSeconds * 10) / 10 })
+          : '';
         this.statusMessage.set(
           this.i18n.instant('studio.feedback.uvrReady', { mode: modeNote, alignment: snapNote })
         );
@@ -1889,9 +1914,37 @@ export class WorkspaceStoreService {
     )
   );
 
+  private applySegmentTimingUpdates(
+    projectId: string,
+    updates: ReadonlyArray<{ id: string; start: number; end: number }>
+  ): { snappedCount: number; savedSilenceSec: number } {
+    if (!updates.length) return { snappedCount: 0, savedSilenceSec: 0 };
+    const byId = new Map(updates.map((update) => [update.id, update]));
+    let snappedCount = 0;
+    let savedSilenceSec = 0;
+    this.projects.update((list) => list.map((project) => project.id !== projectId ? project : {
+      ...project,
+      updatedAt: 'Az önce',
+      segments: project.segments.map((segment) => {
+        const update = byId.get(segment.id);
+        if (!update || (update.start === segment.start && update.end === segment.end)) return segment;
+        snappedCount++;
+        savedSilenceSec += Math.max(0, (segment.end - segment.start) - (update.end - update.start));
+        return {
+          ...segment,
+          rawStart: segment.rawStart ?? segment.start,
+          rawEnd: segment.rawEnd ?? segment.end,
+          start: update.start,
+          end: update.end
+        };
+      })
+    }));
+    return { snappedCount, savedSilenceSec };
+  }
+
   async snapSegmentsToVocal(
     explicitVocalPath?: string,
-    options?: { silent?: boolean }
+    options?: { silent?: boolean; protectedIds?: ReadonlySet<string> }
   ): Promise<{ snappedCount: number; savedSilenceSec: number } | null> {
     const project = this.activeProject();
     if (project.segments.length === 0) return null;
@@ -1910,38 +1963,17 @@ export class WorkspaceStoreService {
           translatedText: s.translatedText
         }))
       });
-      if (res.updates.length > 0) {
-        const byId = new Map(res.updates.map((u) => [u.id, u]));
-        const pid = project.id;
-        this.projects.update((list) =>
-          list.map((p) => {
-            if (p.id !== pid) return p;
-            return {
-              ...p,
-              updatedAt: 'Az önce',
-              segments: p.segments.map((seg) => {
-                const u = byId.get(seg.id);
-                if (!u) return seg;
-                return {
-                  ...seg,
-                  rawStart: typeof seg.rawStart === 'number' ? seg.rawStart : seg.start,
-                  rawEnd: typeof seg.rawEnd === 'number' ? seg.rawEnd : seg.end,
-                  start: u.start,
-                  end: u.end
-                };
-              })
-            };
-          })
-        );
-      }
+      const updates = res.updates.filter(({ id }) => !options?.protectedIds?.has(id));
+      const { snappedCount, savedSilenceSec } = this.applySegmentTimingUpdates(project.id, updates);
+      const roundedSeconds = Math.round(savedSilenceSec * 10) / 10;
       if (!options?.silent) {
         this.statusMessage.set(
-          res.snappedCount > 0
-            ? this.i18n.instant('studio.feedback.aligned', { count: res.snappedCount, track: res.usedVocalTrack ? this.i18n.instant('studio.feedback.uvrVocal') : this.i18n.instant('studio.feedback.audio'), seconds: res.savedSilenceSec })
+          snappedCount > 0
+            ? this.i18n.instant('studio.feedback.aligned', { count: snappedCount, track: res.usedVocalTrack ? this.i18n.instant('studio.feedback.uvrVocal') : this.i18n.instant('studio.feedback.audio'), seconds: roundedSeconds })
             : this.i18n.instant('studio.feedback.alreadyAligned')
         );
       }
-      return { snappedCount: res.snappedCount, savedSilenceSec: res.savedSilenceSec };
+      return { snappedCount, savedSilenceSec: roundedSeconds };
     } catch (err) {
       if (!options?.silent) {
         this.reportError(err, this.i18n.instant('studio.feedback.alignFailed'));
