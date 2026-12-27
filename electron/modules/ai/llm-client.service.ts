@@ -398,7 +398,7 @@ export class LlmClientService {
       'You are a dubbing casting and dialogue director. Infer who is speaking and translate each subtitle in one pass.',
       `Adapt ${LANG_NAMES[sourceLang] || sourceLang} into idiomatic spoken ${LANG_NAMES[targetLang] || targetLang}.`,
       'Use the canonical Wiki name and keep the same voice across batches. Extras may have a consistent descriptive name. ' +
-        'Use Child/Adult prefixes only for an evidenced dual-voice character. Keep title cards and song lyrics under OP or ED.',
+        'Use Child/Adult prefixes (e.g. "Child Rudeus", "Adult Rudeus" — NEVER parenthesized suffixes like "Rudeus (Adult)") only for an evidenced dual-voice character. Keep title cards and song lyrics under OP or ED.',
       'Character presence, relationships and turn-taking outrank noisy voiceCluster or pitch clues. Never let a speaker address themself.',
       'Give scene-specific speakingStyle in English ONLY (never Turkish). Quiet means low measured volume. Use Whisper only with independent evidence of actual whispering.',
       'Give a concise Turkish speakerReason grounded in the supplied evidence.',

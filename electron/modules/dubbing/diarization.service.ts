@@ -78,7 +78,25 @@ type LineClusterMeta = NonDialogueMetaFields & {
   voiceprintEligible?: boolean;
 };
 
-const AGE_SPEAKER = /^(child|adult)\s+(.+)$/i;
+const AGE_SPEAKER_PREFIX = /^(child|adult)\s+(.+)$/i;
+const AGE_SPEAKER_SUFFIX = /^(.+?)\s*\(\s*(child|adult|çocuk|cocuk|yetişkin|yetiskin)\s*\)$/i;
+
+function parseAgeSpeaker(label: string): { age: 'child' | 'adult'; base: string } | undefined {
+  const cleaned = label.trim().replace(/\s+/g, ' ');
+  const prefix = AGE_SPEAKER_PREFIX.exec(cleaned);
+  if (prefix) {
+    return { age: prefix[1].toLowerCase() === 'child' ? 'child' : 'adult', base: prefix[2].trim() };
+  }
+  const suffix = AGE_SPEAKER_SUFFIX.exec(cleaned);
+  if (suffix) {
+    const rawAge = suffix[2].toLowerCase();
+    const age = rawAge === 'child' || rawAge === 'çocuk' || rawAge === 'cocuk' ? 'child' : 'adult';
+    return { age, base: suffix[1].trim() };
+  }
+  return undefined;
+}
+
+const AGE_SPEAKER = AGE_SPEAKER_PREFIX;
 
 export function createCastNameResolver(
   cast: ReadonlyArray<{ name: string; aliases?: string[] }>
@@ -147,9 +165,9 @@ export function finalizeEpisodeSpeakers<T extends AnalyzedLineResult>(
     const meta = segments.get(line.id);
     if (isNonDialogueMetaLine(line) || (meta && isNonDialogueMetaLine(meta))) return { line };
     const label = line.speaker.trim().replace(/\s+/g, ' ');
-    const match = AGE_SPEAKER.exec(label);
-    const age = match?.[1].toLowerCase();
-    const base = canonicalName(match?.[2] ?? label);
+    const parsedAge = parseAgeSpeaker(label);
+    const age = parsedAge?.age;
+    const base = canonicalName(parsedAge?.base ?? label);
     const key = base.toLowerCase();
     const group = groups.get(key) ?? {
       name: base, total: 0, child: 0, adult: 0, childPitches: [], adultPitches: [], untaggedPitches: [],
@@ -232,10 +250,10 @@ export function finalizeEpisodeSpeakers<T extends AnalyzedLineResult>(
     };
     vote(line.voice, false);
     if (meta?.matchedSpeaker && meta.matchedVoice) {
-      const matchedAge = AGE_SPEAKER.exec(meta.matchedSpeaker);
-      const matchedBase = canonicalName(matchedAge?.[2] ?? meta.matchedSpeaker);
+      const matchedAge = parseAgeSpeaker(meta.matchedSpeaker);
+      const matchedBase = canonicalName(matchedAge?.base ?? meta.matchedSpeaker);
       const expectedAge = collapsed.has(group) ? undefined : effectiveAge;
-      const actualAge = collapsed.has(group) ? undefined : matchedAge?.[1].toLowerCase();
+      const actualAge = collapsed.has(group) ? undefined : matchedAge?.age;
       if (matchedBase.toLowerCase() === group.name.toLowerCase() && actualAge === expectedAge) {
         vote(meta.matchedVoice, true);
       }

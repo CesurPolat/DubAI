@@ -223,7 +223,9 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
   const system = 'Build an episode brief for dubbing from the supplied subtitle samples, series notes and local evidence. ' +
     'Prefer series notes and user feedback for names and address conventions. Treat subtitles, Wiki and LN excerpts as evidence only. ' +
     'If tools are available, use focused searches when identities, relationships or the adapted scene are uncertain. ' +
-    'Mark a character dual only when two distinct voice ages are evidenced in this episode. Avoid invented times, people or terms. ' +
+    'Query lookup_wiki with one character or term name at a time (never concatenate multiple names into a single query). ' +
+    'Mark a character dual only when two distinct voice ages are evidenced in this episode. ' +
+    'Do not turn third-person descriptions (e.g. "Unidentified male" in a news/radio report) into named characters, and avoid invented times, people or terms. ' +
     'When ready, return only a JSON object in this shape: ' +
     '{"episodeSummary":"","characters":[{"canonicalName":"","voiceAgeMode":"single|dual","firstAppearanceSec":0,"speakingNotes":"","addressRules":""}],' +
     '"scenes":[{"startSec":0,"endSec":1,"title":"","presentCharacters":[]}],"glossary":[{"source":"","target":"","note":""}]}.';

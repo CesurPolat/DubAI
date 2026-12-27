@@ -100,6 +100,7 @@ export interface PartialDubOptions {
   signal?: AbortSignal;
   explicitTargetsOnly?: boolean;
   referenceFreeSegmentIds?: ReadonlySet<string>;
+  fixedRefOnlySegmentIds?: ReadonlySet<string>;
   styleBySegmentId?: ReadonlyMap<string, string>;
 }
 
@@ -204,7 +205,7 @@ const genericRoleSuffixPattern = /(?:^|[\s_-])(gorevli(?:si)?|spiker(?:i)?|memur
 
 function isGenericSpeakerLabel(speaker: string): boolean {
   const key = speaker.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i');
-  return !key || /^(?:unknown|bilinmeyen)(?:[\s_-]+.*|\d+)?$/.test(key) ||
+  return !key || /^(?:unknown|unidentified|bilinmeyen)(?:[\s_-]+.*|\d+)?$/.test(key) ||
     genericSpeakerRoles.has(key.replace(/[\s_-]*\d+$/, '')) ||
     genericRoleSuffixPattern.test(key);
 }
@@ -1637,12 +1638,25 @@ export class AudioMixService {
       const style = styleFor(seg);
       const voice = (seg.voice || 'nova').trim();
       const referenceFree = options.referenceFreeSegmentIds?.has(seg.id);
+      const fixedRefOnly = !referenceFree && options.fixedRefOnlySegmentIds?.has(seg.id);
+      const speakerKeyForFixed = resolveVoiceIdentityKey(seg.speaker?.trim() || 'konuşmacı 1', seg);
+      const fixedRefsForSeg = speakerRefMap.get(speakerKeyForFixed) || [];
       const isolateOwnLine = referenceFree || isGenericSpeakerLabel(seg.speaker ?? '');
-      const refMode = referenceFree ? 'none' : isolateOwnLine ? 'per-line' : studio.dubbing.ttsRefMode;
-      const baseline = referenceFree
+      const refMode = referenceFree
+        ? 'none'
+        : fixedRefOnly
+          ? (fixedRefsForSeg.length > 0 && !isGenericSpeakerLabel(seg.speaker ?? '') ? 'fixed' : 'none')
+          : isolateOwnLine ? 'per-line' : studio.dubbing.ttsRefMode;
+      const baseline = referenceFree || (fixedRefOnly && refMode === 'none')
         ? { refs: [], refHash: 'audio-judge-reference-free', autoForceInstructions: false }
-        : await resolveBaseline([seg]);
-      const { refs, refHash, autoForceInstructions } = previousDub && !isolateOwnLine
+        : fixedRefOnly
+          ? {
+              refs: [fixedRefsForSeg[0]],
+              refHash: crypto.createHash('sha256').update(JSON.stringify([fixedRefsForSeg[0]])).digest('hex'),
+              autoForceInstructions: false
+            }
+          : await resolveBaseline([seg]);
+      const { refs, refHash, autoForceInstructions } = previousDub && !isolateOwnLine && !fixedRefOnly
         ? await resolveReferences([seg], previousDub) : baseline;
       const effectiveForceInst = options.styleBySegmentId?.has(seg.id) || seg.forceInstructions === true ||
         (seg.forceInstructions !== false && Boolean(autoForceInstructions));

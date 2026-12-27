@@ -83,7 +83,7 @@ interface AudioJudgeSegmentUpdate {
   id: string;
   translatedText?: string;
   speakingStyle?: string;
-  referenceMode?: 'none';
+  referenceMode?: 'none' | 'fixed';
 }
 
 export interface AudioJudgeRepairPlan {
@@ -318,7 +318,7 @@ export function planAudioJudgeRepairs(
       if (!segment?.translatedText.trim() || isKeepOriginalText(segment.translatedText)) break;
 
       if (verdict === 'change_ref_retry') {
-        plan.updates.push({ id, referenceMode: 'none' });
+        plan.updates.push({ id, referenceMode: 'fixed' });
       } else if (verdict === 'adjust_style') {
         const style = item.suggestedStyle?.trim();
         if (!style || style === segment.speakingStyle?.trim()) break;
@@ -363,6 +363,7 @@ export async function executeAudioJudgeRepairs(
     }, {
       signal, explicitTargetsOnly: true,
       referenceFreeSegmentIds: new Set(updates.filter((update) => update.referenceMode === 'none').map(({ id }) => id)),
+      fixedRefOnlySegmentIds: new Set(updates.filter((update) => update.referenceMode === 'fixed').map(({ id }) => id)),
       styleBySegmentId: new Map(updates.flatMap(({ id, speakingStyle }) => speakingStyle ? [[id, speakingStyle]] : []))
     });
     signal?.throwIfAborted();

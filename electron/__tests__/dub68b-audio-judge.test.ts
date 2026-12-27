@@ -226,7 +226,7 @@ test('DUB-68B public entry point applies one targeted repair round and retains o
   assert.equal(regenerated[2].style, 'with quiet urgency');
   assert.deepEqual(report.appliedSegmentUpdates, [
     { id: 'shorten', translatedText: 'Gel.' },
-    { id: 'ref', referenceMode: 'none' },
+    { id: 'ref', referenceMode: 'fixed' },
     { id: 'style', speakingStyle: 'with quiet urgency' }
   ]);
   assert.deepEqual(report.acceptedSegmentIds, ['accept']);
