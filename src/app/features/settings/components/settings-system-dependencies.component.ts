@@ -1,5 +1,6 @@
-import { NgClass } from '@angular/common';
-import { Component, TemplateRef, ViewChild, computed, inject, input, output, signal, type WritableSignal } from '@angular/core';
+import { NgClass, NgTemplateOutlet } from '@angular/common';
+import { Component, DestroyRef, TemplateRef, ViewChild, computed, inject, input, output, signal, type WritableSignal } from '@angular/core';
+import type { DependencyId, DependencyProgress } from '../../../../../electron/services/dependency-progress';
 import { TranslatePipe } from '@ngx-translate/core';
 import { ElectronBridgeService } from '../../../core/services/electron-bridge.service';
 import { I18nService } from '../../../core/services/i18n.service';
@@ -17,7 +18,7 @@ type PythonDependency = (typeof PYTHON_DEPENDENCIES)[number];
 @Component({
   selector: 'app-settings-system-dependencies',
   standalone: true,
-  imports: [NgClass, NgIcon, TranslatePipe],
+  imports: [NgClass, NgIcon, TranslatePipe, NgTemplateOutlet],
   providers: [provideIcons({ matCheckCircle, matError, matRefresh })],
   templateUrl: './settings-system-dependencies.component.html'
 })
@@ -42,7 +43,25 @@ export class SettingsSystemDependenciesComponent {
   readonly pythonDependencies = PYTHON_DEPENDENCIES;
   readonly installingDependency = signal<PythonDependency['id'] | null>(null);
   readonly pythonInstallFeedback = signal<{ id: PythonDependency['id']; ok: boolean; message: string } | null>(null);
-  readonly isInstallingPython = computed(() => this.isInstallingUvr() || this.installingDependency() !== null);
+  readonly progress = signal<DependencyProgress[]>([]);
+  readonly isInstallingPython = computed(() => this.isInstallingUvr() || this.installingDependency() !== null ||
+    this.progress().some(event => event.kind === 'package' && event.phase !== 'done' && event.phase !== 'failed'));
+
+  constructor() {
+    const stop = this.bridge.onDependencyProgress(event => {
+      this.progress.update(events => {
+        const index = events.findIndex(item => item.id === event.id && item.kind === event.kind);
+        if (index < 0) return [...events, event];
+        if (events[index].revision >= event.revision) return events;
+        return events.map((item, i) => i === index ? event : item);
+      });
+    });
+    inject(DestroyRef).onDestroy(stop);
+  }
+
+  progressFor(id: DependencyId): DependencyProgress[] {
+    return this.progress().filter(event => event.id === id);
+  }
 
   async refreshSystemStatus(forceRefresh = false): Promise<void> {
     if (!forceRefresh && this.config()?.systemStatusChecked) return;

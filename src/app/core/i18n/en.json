@@ -173,6 +173,17 @@
       "openAiModels": "STT Engine & Model → AI & Models"
     },
     "dependencies": {
+      "progress": {
+        "package": "Package",
+        "log": "Recent activity",
+        "model": "Model",
+        "preparing": "Preparing",
+        "downloading": "Downloading file",
+        "installing": "Installing",
+        "verifying": "Verifying",
+        "done": "Completed",
+        "failed": "Failed"
+      },
       "ffmpeg": "FFmpeg",
       "fasterWhisper": "Faster Whisper (Local STT)",
       "clearVoice": "ClearerVoice (MossFormer2 Overlap)",

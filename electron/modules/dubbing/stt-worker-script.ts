@@ -74,6 +74,16 @@ def main():
     except (ImportError, OSError, RuntimeError):
         cuda = False
 
+    # faster-whisper requests a disabled progress class even during a first download.
+    # Use tqdm only in this isolated worker. Its stderr is separate from protocol_stdout.
+    try:
+        import faster_whisper.utils as fw_utils
+        from tqdm.auto import tqdm
+        if hasattr(fw_utils, "disabled_tqdm"):
+            fw_utils.disabled_tqdm = tqdm
+    except ImportError:
+        pass
+
     model_size = sys.argv[1]
     try:
         try:

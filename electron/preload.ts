@@ -1,6 +1,7 @@
 import type { OpenRouterSttModelInfo } from '../shared/studio-presets';
 import type { StemPreviewRequest, StemPreviewSources } from './modules/dubbing/stem-preview.service';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { DependencyProgress } from './services/dependency-progress';
 import {
   AiProvider,
   OpenRouterTaskModels,
@@ -98,6 +99,7 @@ export interface IAPIs {
   SetOpenRouterTtsInstructions: (instructions: string) => Promise<boolean>;
   SetUvrModel: (model: string) => Promise<boolean>;
   SetUseGpu: (enabled: boolean) => Promise<boolean>;
+  OnDependencyProgress: (cb: (event: DependencyProgress) => void) => () => void;
   InstallUvrCli: (gpu?: boolean) => Promise<{ ok: boolean; message: string }>;
   InstallFasterWhisper: () => Promise<{ ok: boolean; message: string }>;
   InstallClearVoice: () => Promise<{ ok: boolean; message: string }>;
@@ -250,6 +252,18 @@ const APIs: IAPIs = {
     ipcRenderer.invoke('setOpenRouterTtsInstructions', instructions),
   SetUvrModel: (model: string) => ipcRenderer.invoke('setUvrModel', model),
   SetUseGpu: (enabled: boolean) => ipcRenderer.invoke('setUseGpu', enabled),
+  OnDependencyProgress: (cb) => {
+    let active = true;
+    const listener = (_event: Electron.IpcRendererEvent, payload: DependencyProgress) => cb(payload);
+    ipcRenderer.on('setup:progress', listener);
+    void ipcRenderer.invoke('setup:progress-snapshot').then((events: DependencyProgress[]) => {
+      if (active) events.forEach(cb);
+    }).catch(() => {});
+    return () => {
+      active = false;
+      ipcRenderer.removeListener('setup:progress', listener);
+    };
+  },
   InstallUvrCli: (gpu?: boolean) => ipcRenderer.invoke('installUvrCli', gpu),
   InstallFasterWhisper: () => ipcRenderer.invoke('installFasterWhisper'),
   InstallClearVoice: () => ipcRenderer.invoke('installClearVoice'),

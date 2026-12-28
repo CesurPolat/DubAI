@@ -173,6 +173,17 @@
       "openAiModels": "STT Motoru & Modeli → AI & Modeller"
     },
     "dependencies": {
+      "progress": {
+        "package": "Paket",
+        "log": "Son işlemler",
+        "model": "Model",
+        "preparing": "Hazırlanıyor",
+        "downloading": "Dosya indiriliyor",
+        "installing": "Kuruluyor",
+        "verifying": "Doğrulanıyor",
+        "done": "Tamamlandı",
+        "failed": "Tamamlanamadı"
+      },
       "ffmpeg": "FFmpeg",
       "fasterWhisper": "Faster Whisper (Yerel STT)",
       "clearVoice": "ClearerVoice (MossFormer2 Çakışma Ayrımı)",

@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import type { DubbingContext } from './dubbing-context';
 import { isNonDialogueMetaLine, type NonDialogueMetaFields } from './non-dialogue-meta';
 import { OVERLAP_SEPARATE_PY } from './overlap-separate-script';
+import { watchModelDownload } from './model-download';
 
 interface TimedSegment {
   id: string;
@@ -196,10 +197,11 @@ function runWorker(command: string, script: string, payload: string, signal?: Ab
   return new Promise((resolve, reject) => {
     const child = spawn(command, [script], {
       cwd: path.dirname(script), signal, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8', TQDM_POSITION: '-1' }
     });
     let stdout = '';
     let stderr = '';
+    const finishDownload = watchModelDownload(child.stderr, 'clearvoice', 'MossFormer2_SS_16K');
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
       stderr = (stderr + chunk).slice(-500);
@@ -207,6 +209,7 @@ function runWorker(command: string, script: string, payload: string, signal?: Ab
     let spawnError: Error | undefined;
     child.on('error', (error) => { spawnError = error; });
     child.on('close', (code) => {
+      finishDownload(code === 0 && !spawnError);
       if (spawnError) {
         reject(spawnError);
         return;

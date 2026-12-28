@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { Readable } from 'node:stream';
 
 import { SetupService } from './services/setup.service';
+import { dependencySnapshot, subscribeDependencyProgress } from './services/dependency-progress';
 import { WebInstallationService } from './services/webInstallation.service';
 import {
   DubbingService, type PipelineFeedbackInput, type SeriesNoteDecision,
@@ -157,6 +158,14 @@ function createWindow() {
   });
 
   const setupService = new SetupService();
+  ipcMain.handle('setup:progress-snapshot', () => dependencySnapshot());
+  const stopProgress = subscribeDependencyProgress(event => {
+    if (!win.webContents.isDestroyed()) win.webContents.send('setup:progress', event);
+  });
+  win.once('closed', () => {
+    stopProgress();
+    ipcMain.removeHandler('setup:progress-snapshot');
+  });
   ipcMain.handle('setup:openrouter-stt-models', (_event, forceRefresh?: boolean) =>
     setupService.getOpenRouterSttModels(Boolean(forceRefresh))
   );

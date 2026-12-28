@@ -8,6 +8,7 @@ import type { DubbingContext } from './dubbing-context';
 import { writeTextAtomically } from '../atomic-file';
 import { SttService, type SttModelSize } from './stt.service';
 import { requireSourceMedia } from './source-media';
+import { watchModelDownload } from './model-download';
 import {
   BROWSER_FRIENDLY_AUDIO,
   BROWSER_FRIENDLY_VIDEO,
@@ -1352,6 +1353,7 @@ with open(req['applied'], 'w', encoding='utf-8') as result:
 
     await new Promise<void>((resolve, reject) => {
       const child = spawn(opts.uvrCmd.cmd, uvrArgs, { windowsHide: true });
+      const finishDownload = watchModelDownload(child.stderr, 'uvr', path.basename(opts.modelName));
       this.ctx.activeChildProcess = child;
       let outputTail = '';
       let fakePct = opts.progressStart;
@@ -1380,12 +1382,14 @@ with open(req['applied'], 'w', encoding='utf-8') as result:
       child.stderr.on('data', handleOutput);
 
       child.on('error', (err) => {
+        finishDownload(false);
         opts.signal.removeEventListener('abort', onAbort);
         if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
         reject(err);
       });
 
       child.on('close', (code) => {
+        finishDownload(code === 0 && !opts.signal.aborted);
         opts.signal.removeEventListener('abort', onAbort);
         if (this.ctx.activeChildProcess === child) this.ctx.activeChildProcess = null;
         if (code === 0) {

@@ -79,6 +79,7 @@ def main(req):
         return {"available": False, "reason": "clearvoice_not_installed"}
 
     model = ClearVoice(task="speech_separation", model_names=["MossFormer2_SS_16K"])
+    print("DUBAI_MOSS_READY", file=sys.stderr, flush=True)
     completed, failed = 0, 0
     for item in req["windows"]:
         try:

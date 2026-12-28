@@ -1,5 +1,6 @@
 import { ipcMain, dialog } from "electron";
-import { exec, execFile } from 'child_process';
+import { exec, execFile, spawn } from 'child_process';
+import { beginDependencyProgress, type DependencyId } from './dependency-progress';
 import * as fs from 'fs';
 import * as path from 'path';
 import { FALLBACK_OPENROUTER_STT_MODELS, type OpenRouterSttModelInfo } from '../../shared/studio-presets';
@@ -268,6 +269,7 @@ export interface SelectedMediaFile {
 const PYTHON_RUNNERS = process.platform === 'win32' ? ['py', 'python'] : ['python3', 'python'];
 type PythonDependency = 'faster_whisper' | 'clearvoice' | 'funasr';
 type InstallResult = { ok: boolean; message: string };
+type InstallProgress = ReturnType<typeof beginDependencyProgress>;
 
 export class SetupService {
   private systemStatusCache: SystemStatusSummary | null = null;
@@ -477,32 +479,71 @@ export class SetupService {
     return false;
   }
 
-  private async runPythonInstall(install: () => Promise<InstallResult>): Promise<InstallResult> {
+  private async runPythonInstall(
+    id: DependencyId,
+    install: (progress: InstallProgress) => Promise<InstallResult>
+  ): Promise<InstallResult> {
     if (this.pythonInstallInProgress) {
       return { ok: false, message: 'Another Python dependency installation is in progress.' };
     }
     this.pythonInstallInProgress = true;
+    let progress: InstallProgress | undefined;
+    let ok = false;
     try {
-      return await install();
+      progress = beginDependencyProgress(id, 'package');
+      const result = await install(progress);
+      ok = result.ok;
+      return result;
     } finally {
       // Let any existing probe finish before invalidating its cached result.
       await this.systemStatusPromise?.catch(() => undefined);
       this.systemStatusCache = null;
       this.pythonInstallInProgress = false;
+      progress?.finish(ok);
     }
+  }
+
+  private async runPip(runner: string, args: string[], progress: InstallProgress): Promise<InstallResult> {
+    // pip's raw format reports byte counts even when stdout is a pipe. Keep only
+    // the diagnostic tail in memory, since CUDA wheels can produce very long logs.
+    const run = (options: string[]) => new Promise<InstallResult>((resolve) => {
+      const child = spawn(runner, ['-u', '-m', 'pip', ...args, ...options], {
+        windowsHide: true, env: { ...process.env, PIP_NO_INPUT: '1', PYTHONIOENCODING: 'utf-8' },
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      let stderr = '';
+      child.stdout.on('data', (chunk: Buffer) => progress.write(chunk));
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr = (stderr + chunk.toString('utf8')).slice(-500);
+        progress.write(chunk);
+      });
+      child.once('error', error => resolve({ ok: false, message: error.message }));
+      child.once('close', code => resolve({ ok: code === 0, message: stderr.trim() || `pip exit ${code}` }));
+    });
+    if (args[0] !== 'install') return run([]);
+    const result = await run(['--progress-bar', 'raw']);
+    // Older pip versions reject raw before processing the installation. Do not
+    // replay actual installation failures, which could leave partial changes.
+    if (!result.ok && /--progress-bar.*invalid choice.*raw/i.test(result.message)) {
+      return run(['--progress-bar', 'on']);
+    }
+    return result;
   }
 
   private installPythonDependency(
     pkgs: ReadonlyArray<'faster-whisper' | 'clearvoice' | 'funasr' | 'modelscope'>,
     module: PythonDependency
   ): Promise<InstallResult> {
-    return this.runPythonInstall(async () => {
+    const id = module === 'funasr' ? 'local-ser' : module === 'faster_whisper' ? 'faster-whisper' : 'clearvoice';
+    return this.runPythonInstall(id, async progress => {
       const runner = await this.resolvePythonRunner();
       if (!runner) return { ok: false, message: 'Python and pip are required.' };
 
-      const installed = await this.runPython(runner, ['-m', 'pip', 'install', '--upgrade', ...pkgs]);
+      progress.stage('installing', pkgs[0]);
+      const installed = await this.runPip(runner, ['install', '--upgrade', ...pkgs], progress);
       if (!installed.ok) return installed;
 
+      progress.stage('verifying', module);
       const imported = await this.probePythonImport(runner, module);
       return imported.ok ? { ok: true, message: `${pkgs.join(', ')} installed successfully.` } : imported;
     });
@@ -542,10 +583,10 @@ export class SetupService {
   }
 
   installUvrCli(gpu = false): Promise<InstallResult> {
-    return this.runPythonInstall(() => this.installUvrPackages(gpu));
+    return this.runPythonInstall('uvr', progress => this.installUvrPackages(gpu, progress));
   }
 
-  private async installUvrPackages(gpu: boolean): Promise<InstallResult> {
+  private async installUvrPackages(gpu: boolean, progress: InstallProgress): Promise<InstallResult> {
     const py = await this.resolvePythonRunner();
     if (!py) {
       return {
@@ -555,19 +596,21 @@ export class SetupService {
     }
 
     if (!gpu) {
-      const res = await this.execAsync(`${py} -m pip install --upgrade "audio-separator[cpu]" audioread`);
+      progress.stage('installing', 'audio-separator[cpu]');
+      const res = await this.runPip(py, ['install', '--upgrade', 'audio-separator[cpu]', 'audioread'], progress);
       if (res.ok) {
         return { ok: true, message: 'UVR CLI (CPU) başarıyla kuruldu.' };
       }
       return {
         ok: false,
-        message: `CPU kurulumu başarısız: ${res.stderr.slice(-260)}`
+        message: `CPU kurulumu başarısız: ${res.message.slice(-260)}`
       };
     }
 
     // GPU (CUDA) kurulumu:
     // 1) Çakışan CPU-only torch ve onnxruntime paketlerini temizle (ortak onnxruntime klasörünün bozulmaması için onnxruntime-gpu da kaldırılır)
-    await this.execAsync(`${py} -m pip uninstall -y torch torchvision torchaudio onnxruntime onnxruntime-gpu`);
+    progress.stage('preparing', 'torch');
+    await this.runPip(py, ['uninstall', '-y', 'torch', 'torchvision', 'torchaudio', 'onnxruntime', 'onnxruntime-gpu'], progress);
 
     // 2) PyTorch CUDA tekerleklerini (cu126 -> cu128 -> cu124 sırasıyla) kur
     const cudaIndexes = [
@@ -579,14 +622,13 @@ export class SetupService {
     let lastTorchErr = '';
 
     for (const indexUrl of cudaIndexes) {
-      const res = await this.execAsync(
-        `${py} -m pip install --no-cache-dir torch torchvision --index-url ${indexUrl}`
-      );
+      progress.stage('installing', `torch+${indexUrl.split('/').pop()}`);
+      const res = await this.runPip(py, ['install', '--no-cache-dir', 'torch', 'torchvision', '--index-url', indexUrl], progress);
       if (res.ok) {
         torchInstalled = true;
         break;
       }
-      lastTorchErr = res.stderr;
+      lastTorchErr = res.message;
     }
 
     if (!torchInstalled) {
@@ -597,17 +639,17 @@ export class SetupService {
     }
 
     // 3) audio-separator[gpu] ve onnxruntime-gpu paketlerini kur
-    const uvrRes = await this.execAsync(
-      `${py} -m pip install --upgrade "audio-separator[gpu]" onnxruntime-gpu audioread`
-    );
+    progress.stage('installing', 'audio-separator[gpu]');
+    const uvrRes = await this.runPip(py, ['install', '--upgrade', 'audio-separator[gpu]', 'onnxruntime-gpu', 'audioread'], progress);
     if (!uvrRes.ok) {
       return {
         ok: false,
-        message: `audio-separator[gpu] kurulumu başarısız: ${uvrRes.stderr.slice(-260)}`
+        message: `audio-separator[gpu] kurulumu başarısız: ${uvrRes.message.slice(-260)}`
       };
     }
 
     // 4) Gerçekten CUDA aktif mi doğrula
+    progress.stage('verifying', 'torch.cuda');
     const cudaReady = await this.checkUvrCudaReady();
     if (cudaReady) {
       ConfigService.set('useGpu', true);

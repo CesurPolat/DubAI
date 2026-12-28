@@ -1,4 +1,38 @@
 <ng-template #content>
+  <ng-template #transfer let-id>
+    @for (event of progressFor(id); track event.kind) {
+      @let failed = event.phase === 'failed';
+      @let done = event.phase === 'done';
+      @let name = 'settings.dependencies.progress.' + event.kind | translate;
+      @let phase = 'settings.dependencies.progress.' + event.phase | translate;
+      <div class="space-y-1.5 rounded-lg bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
+        <div class="flex items-center justify-between gap-2">
+          <span role="status" [class.text-rose-300]="failed" [class.text-emerald-300]="done">{{ name }} · {{ phase }}</span>
+          <span class="shrink-0 font-mono-code tabular-nums text-slate-200">
+            {{ event.amount }}
+            @if (event.percent !== null) { <strong class="ml-1">{{ event.percent }}%</strong> }
+          </span>
+        </div>
+        @if (!failed) {
+          <progress class="block h-1.5 w-full overflow-hidden rounded-full accent-sky-400"
+            [attr.aria-label]="name + ' · ' + phase" max="100" [attr.value]="event.percent"></progress>
+        }
+        @if (event.detail) {
+          <div class="truncate font-mono-code text-slate-400" [title]="event.detail">{{ event.detail }}</div>
+        }
+        @if (event.history.length) {
+          <details class="text-slate-400">
+            <summary class="cursor-pointer hover:text-slate-200">{{ 'settings.dependencies.progress.log' | translate }}</summary>
+            <ol class="mt-1 space-y-0.5 border-l border-white/10 pl-2">
+              @for (entry of event.history; track $index) {
+                <li class="break-all">{{ 'settings.dependencies.progress.' + entry.phase | translate }} {{ entry.detail }}</li>
+              }
+            </ol>
+          </details>
+        }
+      </div>
+    }
+  </ng-template>
   <section data-setting-id="system-dependencies" class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-3">
     <div class="flex items-center justify-between">
       <div>
@@ -85,7 +119,8 @@
           </div>
         </div>
 
-        @if (uvrInstallStatus()) {
+        <ng-container [ngTemplateOutlet]="transfer" [ngTemplateOutletContext]="{ $implicit: 'uvr' }" />
+        @if (uvrInstallStatus() && !isInstallingUvr()) {
           <div class="rounded-lg bg-emerald-500/10 border border-emerald-400/25 px-3 py-2 text-[11px] text-emerald-200">
             {{ uvrInstallStatus() }}
           </div>
@@ -126,6 +161,7 @@
               }
             </div>
           </div>
+          <ng-container [ngTemplateOutlet]="transfer" [ngTemplateOutletContext]="{ $implicit: dependency.id }" />
           @if (pythonInstallFeedback(); as result) {
             @if (result.id === dependency.id) {
               <div role="status" class="rounded-lg border px-3 py-2 text-[11px]"

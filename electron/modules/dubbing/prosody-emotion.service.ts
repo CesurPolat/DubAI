@@ -10,6 +10,7 @@ import { estimateLlmCostUsd, usageLedger } from '../../services/usage-ledger.ser
 import type { EnergyHint, GptUsageContext } from '../ai/ai.types';
 import { validateAsciiKey } from '../ai/llm-client.service';
 import { SER_WORKER_PY } from './ser-worker-script';
+import { watchModelDownload } from './model-download';
 
 export type { EmotionAnalysisMode, EmotionEngine };
 
@@ -773,7 +774,7 @@ export class PersistentSerWorker {
       } catch {
         continue;
       }
-      child.stderr.resume();
+      const finishDownload = watchModelDownload(child.stderr, 'local-ser', 'emotion2vec_plus_base');
       child.on('error', () => undefined);
       child.stdin.on('error', () => undefined);
       const lines = createInterface({ input: child.stdout });
@@ -791,6 +792,8 @@ export class PersistentSerWorker {
         if (response?.ready) return proc;
       } catch {
         // try next or degrade cleanly
+      } finally {
+        finishDownload(Boolean(response?.ready));
       }
       child.kill();
       await closed;

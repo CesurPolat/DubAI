@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import type { DependencyProgress } from '../../../../electron/services/dependency-progress';
 import type { StemPreviewRequest, StemPreviewSources } from '../../../../electron/modules/dubbing/stem-preview.service';
 import { DEFAULT_EMOTION_SETTINGS, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS } from '../../../../shared/studio-presets';
 import type {
@@ -194,6 +195,10 @@ export class ElectronBridgeService {
       return window.API.SetUseGpu(enabled);
     }
     return true;
+  }
+
+  onDependencyProgress(cb: (event: DependencyProgress) => void): () => void {
+    return this.isElectron && window.API.OnDependencyProgress ? window.API.OnDependencyProgress(cb) : () => {};
   }
 
   async installUvrCli(gpu = false): Promise<{ ok: boolean; message: string }> {

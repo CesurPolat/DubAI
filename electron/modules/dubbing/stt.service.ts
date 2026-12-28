@@ -12,6 +12,7 @@ import { usageLedger } from '../../services/usage-ledger.service';
 import { getOpenAiApiKey, validateAsciiKey } from '../ai/llm-client.service';
 import { execFilePromise } from './dubbing.types';
 import { STT_WORKER_PY } from './stt-worker-script';
+import { watchModelDownload } from './model-download';
 
 export type SttEngine = typeof STT_ENGINES[number];
 export type SttModelSize = typeof STT_MODELS[number];
@@ -195,7 +196,7 @@ export class PersistentSttWorker {
       signal?.throwIfAborted();
       if (this.disposed) throw new SttUnavailableError('STT_WORKER_CLOSED');
       const child = spawn(command, ['-u', '-c', STT_WORKER_PY, this.model], { cwd: this.workDir, windowsHide: true });
-      child.stderr.resume();
+      const finishDownload = watchModelDownload(child.stderr, 'faster-whisper', this.model);
       // Process/pipe failures can also arrive between protocol exchanges.
       child.on('error', () => undefined);
       child.stdin.on('error', () => undefined);
@@ -218,6 +219,7 @@ export class PersistentSttWorker {
           break;
         }
       } finally {
+        finishDownload(Boolean(response?.ready));
         if (!response?.ready) {
           child.kill();
           await closed;
