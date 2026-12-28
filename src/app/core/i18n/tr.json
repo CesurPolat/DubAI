@@ -451,6 +451,7 @@
     "audioEmotionAnalysis": "Ses Duygu Analizi",
     "extractsAcousticProsodyAndOptionalEmotion": "Ücretsiz akustik prozodiyi her zaman çıkarır ve isteğe bağlı olarak dramatik repliklerde ses duygusunu sınıflandırır.",
     "emotionEngine": "Duygu Motoru",
+    "openEmotionSettings": "AI & Modeller’de duygu motorunu ayarla",
     "chooseMultimodalAudioLlmOrLocalSer": "OpenRouter çok modlu ses LLM'i veya yerel emotion2vec+ Python işçisini seçin.",
     "openrouterEmotionModel": "OpenRouter Ses Modeli",
     "multimodalModelWithInputAudioSupport": "input_audio destekleyen çok modlu model (varsayılan: google/gemini-3.8-flash).",

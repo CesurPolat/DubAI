@@ -113,6 +113,7 @@ export class StudioSettingsPanelComponent {
 
   readonly openGeneral = output<void>();
   readonly openAiModels = output<void>();
+  readonly openEmotionSettings = output<void>();
   readonly feedback = output<string>();
   readonly errorFeedback = output<string>();
 
@@ -146,16 +147,17 @@ export class StudioSettingsPanelComponent {
     counts.diarization =
       Number(this.isFieldModified('diarization', 'includeSpeakerReason')) +
       Number(this.isFieldModified('diarization', 'autoSplitDualVoice')) +
-      Number(this.isFieldModified('diarization', 'emotionAnalysisMode')) +
-      Number(this.isFieldModified('diarization', 'emotionEngine')) +
-      Number(this.isFieldModified('diarization', 'openrouterEmotionModel'));
+      Number(this.isFieldModified('diarization', 'emotionAnalysisMode'));
     counts.speaker += counts.diarization;
     return counts;
   });
 
   readonly totalModifiedCount = computed<number>(() => {
     const counts = this.sectionModifiedCounts();
-    return this.tabs.reduce((sum, tab) => sum + counts[tab.id], 0);
+    // Reset all also covers the engine and model managed under AI & Models.
+    return this.tabs.reduce((sum, tab) => sum + counts[tab.id], 0) +
+      Number(this.isFieldModified('diarization', 'emotionEngine')) +
+      Number(this.isFieldModified('diarization', 'openrouterEmotionModel'));
   });
 
   readonly activeSectionModifiedCount = computed<number>(

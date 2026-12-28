@@ -40,6 +40,7 @@ type SettingsSearchDefinition = SettingsSearchTarget & {
 export type SettingsSearchEntry = SettingsSearchDefinition & SearchText;
 
 export const STT_SETTINGS_TARGET = { id: 'stt-settings', section: 'ai' } as const;
+export const EMOTION_SETTINGS_TARGET = { id: 'emotion-engine', section: 'ai' } as const;
 
 const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'language', section: 'general', titleKey: 'common.interfaceLanguage', keywords: 'dil Turkish English Türkçe İngilizce' },
@@ -59,6 +60,8 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'stt-engine', section: 'ai', fallbackId: STT_SETTINGS_TARGET.id, titleKey: 'studioSettings.sttEngine', keywords: 'Faster Whisper OpenRouter OpenAI Whisper local yerel' },
   { id: 'stt-model', section: 'ai', fallbackId: STT_SETTINGS_TARGET.id, titleKey: 'studioSettings.sttModel', keywords: 'Faster Whisper local yerel tiny base small medium large-v3-turbo' },
   { id: 'openrouter-stt', section: 'ai', fallbackId: STT_SETTINGS_TARGET.id, titleKey: 'studioSettings.openRouterSttModel', keywords: 'transcribe audio custom model özel model' },
+  { ...EMOTION_SETTINGS_TARGET, titleKey: 'studioSettings.emotionEngine', descriptionKey: 'studioSettings.chooseMultimodalAudioLlmOrLocalSer', keywords: 'openrouter audio local ser emotion2vec funasr duygu motoru' },
+  { id: 'emotion-openrouter-model', section: 'ai', titleKey: 'studioSettings.openrouterEmotionModel', descriptionKey: 'studioSettings.multimodalModelWithInputAudioSupport', keywords: 'gemini flash input_audio multimodal model' },
 
   { id: 'uvr-model', section: 'studio', tab: 'uvr', titleKey: 'studioSettings.mainUvrModel', keywords: 'audio separator BS-Roformer MDX-Net' },
   { id: 'uvr-scope', section: 'studio', tab: 'uvr', titleKey: 'studioSettings.uvrSeparationScope', keywords: 'global selective tüm bölüm seçici' },
@@ -75,8 +78,6 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'overlap-separation', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.overlappingSpeakerSeparation', keywords: 'CAM++ MossFormer2 ClearerVoice clearvoice üst üste' },
   { id: 'overlap-ducking', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.overlapDucking', keywords: 'level attenuation çakışma bastırma seviye' },
   { id: 'emotion-analysis-mode', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.audioEmotionAnalysis', descriptionKey: 'studioSettings.extractsAcousticProsodyAndOptionalEmotion', keywords: 'prosody emotion duygu prozodi akıllı off smart all' },
-  { id: 'emotion-engine', section: 'studio', tab: 'speaker', fallbackId: 'emotion-analysis-mode', titleKey: 'studioSettings.emotionEngine', descriptionKey: 'studioSettings.chooseMultimodalAudioLlmOrLocalSer', keywords: 'openrouter audio local ser emotion2vec funasr' },
-  { id: 'emotion-openrouter-model', section: 'studio', tab: 'speaker', fallbackId: 'emotion-analysis-mode', titleKey: 'studioSettings.openrouterEmotionModel', descriptionKey: 'studioSettings.multimodalModelWithInputAudioSupport', keywords: 'gemini flash input_audio multimodal model' },
   { id: 'speaker-threshold', section: 'studio', tab: 'speaker', advanced: true, titleKey: 'studioSettings.similarityDistanceThreshold', keywords: 'CAM++ distance ses benzerliği eşik' },
   { id: 'translation-speed', section: 'studio', tab: 'translation', titleKey: 'studioSettings.targetSpeakingRate', keywords: 'speed characters per second CPS hız süre karakter saniye' },
   { id: 'translation-batch', section: 'studio', tab: 'translation', titleKey: 'studioSettings.translationBatchSize', keywords: 'batch batching toplu çeviri' },

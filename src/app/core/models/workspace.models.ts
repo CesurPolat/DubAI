@@ -208,6 +208,7 @@ export interface OpenRouterTtsModelInfo {
 }
 
 export interface OpenRouterLlmModelInfo {
+  supportsAudioInput?: boolean;
   id: string;
   name: string;
   provider: string;

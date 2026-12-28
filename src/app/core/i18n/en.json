@@ -451,6 +451,7 @@
     "audioEmotionAnalysis": "Audio Emotion Analysis",
     "extractsAcousticProsodyAndOptionalEmotion": "Always extracts zero-cost acoustic prosody and optionally classifies vocal emotion on dramatic lines.",
     "emotionEngine": "Emotion Engine",
+    "openEmotionSettings": "Configure emotion engine in AI & Models",
     "chooseMultimodalAudioLlmOrLocalSer": "Choose OpenRouter multimodal audio LLM or local emotion2vec+ Python worker.",
     "openrouterEmotionModel": "OpenRouter Audio Model",
     "multimodalModelWithInputAudioSupport": "Multimodal model supporting input_audio (default: google/gemini-3.8-flash).",

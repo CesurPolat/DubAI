@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import type { DependencyProgress } from '../../../../electron/services/dependency-progress';
 import type { StemPreviewRequest, StemPreviewSources } from '../../../../electron/modules/dubbing/stem-preview.service';
-import { DEFAULT_EMOTION_SETTINGS, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS } from '../../../../shared/studio-presets';
+import { DEFAULT_EMOTION_SETTINGS, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS, resetStudioSection } from '../../../../shared/studio-presets';
 import type {
   PartialStudioSettings,
   StudioSettings,
@@ -428,6 +428,8 @@ export class ElectronBridgeService {
     return [];
   }
 
+  private browserStudioSettings?: StudioSettings;
+
   private getFallbackStudioSettings(): StudioSettings {
     return {
       uvr: {
@@ -493,15 +495,15 @@ export class ElectronBridgeService {
     if (this.isElectron && typeof window.API.GetStudioSettings === 'function') {
       return window.API.GetStudioSettings();
     }
-    return this.getFallbackStudioSettings();
+    return this.browserStudioSettings ?? this.getFallbackStudioSettings();
   }
 
   async setStudioSettings(partial: PartialStudioSettings): Promise<StudioSettings> {
     if (this.isElectron && typeof window.API.SetStudioSettings === 'function') {
       return window.API.SetStudioSettings(partial);
     }
-    const base = this.getFallbackStudioSettings();
-    return {
+    const base = this.browserStudioSettings ?? this.getFallbackStudioSettings();
+    this.browserStudioSettings = {
       uvr: { ...base.uvr, ...(partial?.uvr ?? {}) },
       rag: { ...base.rag, ...(partial?.rag ?? {}) },
       speaker: { ...base.speaker, ...(partial?.speaker ?? {}) },
@@ -509,13 +511,16 @@ export class ElectronBridgeService {
       translation: { ...base.translation, ...(partial?.translation ?? {}) },
       dubbing: { ...base.dubbing, ...(partial?.dubbing ?? {}) }
     };
+    return this.browserStudioSettings;
   }
 
   async resetStudioSettings(section?: StudioSettingsSection): Promise<StudioSettings> {
     if (this.isElectron && typeof window.API.ResetStudioSettings === 'function') {
       return window.API.ResetStudioSettings(section);
     }
-    return this.getFallbackStudioSettings();
+    const defaults = this.getFallbackStudioSettings();
+    this.browserStudioSettings = section ? resetStudioSection(this.browserStudioSettings ?? defaults, defaults, section) : defaults;
+    return this.browserStudioSettings;
   }
 
   async exportDubbedVideo(req: ExportVideoRequest): Promise<string | null> {

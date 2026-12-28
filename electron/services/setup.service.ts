@@ -39,6 +39,7 @@ export interface OpenRouterTtsModelInfo {
 }
 
 export interface OpenRouterLlmModelInfo {
+  supportsAudioInput: boolean;
   id: string;
   name: string;
   provider: string;
@@ -72,7 +73,7 @@ export async function fetchOpenRouterLlmCatalog(forceRefresh = false): Promise<O
       name?: string;
       context_length?: number;
       pricing?: { prompt?: string | number; completion?: string | number };
-      architecture?: { output_modalities?: string[] };
+      architecture?: { input_modalities?: string[]; output_modalities?: string[] };
     }>;
   };
 
@@ -97,6 +98,7 @@ export async function fetchOpenRouterLlmCatalog(forceRefresh = false): Promise<O
       return {
         id,
         name: m.name || id,
+        supportsAudioInput: m.architecture?.input_modalities?.includes('audio') === true,
         provider,
         contextLength: Number(m.context_length || 0),
         promptPricePerM,

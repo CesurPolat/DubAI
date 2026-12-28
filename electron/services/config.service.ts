@@ -5,6 +5,7 @@ import {
     DEFAULT_STT_SETTINGS,
     EMOTION_ANALYSIS_MODES,
     EMOTION_ENGINES,
+    resetStudioSection,
     STT_ENGINES,
     STT_MODELS,
     type EmotionAnalysisMode,
@@ -718,11 +719,7 @@ export class ConfigService {
             return this.getStudioSettings();
         }
         const current = this.getStudioSettings();
-        const next: StudioSettings = {
-            ...current,
-            ...(section === 'speaker' ? { diarization: { ...DEFAULT_STUDIO_SETTINGS.diarization } } : {}),
-            [section]: { ...DEFAULT_STUDIO_SETTINGS[section] }
-        };
+        const next = resetStudioSection(current, DEFAULT_STUDIO_SETTINGS, section);
         const normalized = normalizeStudioSettings(next);
         this.set('studioSettings', normalized);
         return normalized;

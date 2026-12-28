@@ -312,6 +312,16 @@ test('DUB-60 deriveSceneEmotionFlow integrates audioEmotion and prosodyHint and 
   assert.equal(whispered.highEmotion, false);
 });
 
+test('DUB-65 speaker reset restores the mode but preserves AI engine and model preferences', t => {
+  const diarization = { emotionAnalysisMode: 'all', emotionEngine: 'local-ser', openrouterEmotionModel: 'test/audio' };
+  t.mock.method(ConfigService, 'get', () => ({ diarization }));
+  const save = t.mock.method(ConfigService, 'set', () => {});
+  const reset = ConfigService.resetStudioSettings('speaker');
+  assert.deepEqual(reset.diarization, { ...DEFAULT_STUDIO_SETTINGS.diarization,
+    emotionEngine: 'local-ser', openrouterEmotionModel: 'test/audio' });
+  assert.equal(save.mock.callCount(), 1);
+});
+
 test('DUB-60 ConfigService normalizes emotionAnalysisMode, emotionEngine, and openrouterEmotionModel', (t) => {
   let rawSettings: unknown = undefined;
   t.mock.method(ConfigService, 'get', () => rawSettings);

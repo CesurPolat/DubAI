@@ -9,6 +9,15 @@ export const EMOTION_ENGINES = ['openrouter-audio', 'local-ser'] as const;
 export type EmotionAnalysisMode = typeof EMOTION_ANALYSIS_MODES[number];
 export type EmotionEngine = typeof EMOTION_ENGINES[number];
 
+export function resetStudioSection(current: StudioSettings, defaults: StudioSettings, section: StudioSettingsSection): StudioSettings {
+  const next = { ...current, [section]: { ...defaults[section] } };
+  if (section === 'speaker') {
+    const { emotionEngine, openrouterEmotionModel } = current.diarization;
+    next.diarization = { ...defaults.diarization, emotionEngine, openrouterEmotionModel };
+  }
+  return next;
+}
+
 export const DEFAULT_EMOTION_SETTINGS = {
   emotionAnalysisMode: 'off' as EmotionAnalysisMode,
   emotionEngine: 'openrouter-audio' as EmotionEngine,

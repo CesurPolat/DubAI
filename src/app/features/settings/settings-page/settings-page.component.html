@@ -704,6 +704,41 @@
       </section>
 
       <ng-container [ngTemplateOutlet]="sttSection.content" />
+      @if (studioSettings()?.diarization; as emotion) {
+        @let busy = studioSettingsBusy() || sttSection.isSavingStt();
+        <section class="rounded-2xl bg-[#0f1524] border border-white/[0.08] p-5 space-y-4">
+          <div data-setting-id="emotion-engine" class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="font-display font-semibold text-sm text-white">{{ 'studioSettings.emotionEngine' | translate }}</h2>
+              <p class="text-xs text-slate-400 mt-1">{{ 'studioSettings.chooseMultimodalAudioLlmOrLocalSer' | translate }}</p>
+            </div>
+            <div role="group" [attr.aria-label]="'studioSettings.emotionEngine' | translate"
+                 class="flex flex-wrap gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+              @for (engine of emotionEngines; track engine.id) {
+                <button type="button" [disabled]="busy" [attr.aria-pressed]="emotion.emotionEngine === engine.id"
+                  (click)="studioPanel.updateField('diarization', 'emotionEngine', engine.id, 'studioSettings.emotionEngine')"
+                  class="px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer disabled:opacity-50"
+                  [ngClass]="emotion.emotionEngine === engine.id ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-white'">
+                  {{ engine.label | translate }}
+                </button>
+              }
+            </div>
+          </div>
+          <div data-setting-id="emotion-openrouter-model" class="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
+            <div>
+              <label for="emotion-model" class="text-xs font-medium text-slate-100">{{ 'studioSettings.openrouterEmotionModel' | translate }}</label>
+              <p class="text-[11px] text-slate-400 mt-0.5">{{ 'studioSettings.multimodalModelWithInputAudioSupport' | translate }}</p>
+            </div>
+            <input #emotionInput id="emotion-model" type="text" list="emotion-audio-models" autocomplete="off"
+              [disabled]="busy" [value]="emotion.openrouterEmotionModel"
+              (change)="saveEmotionModel(emotionInput)" (keydown.enter)="emotionInput.blur()"
+              class="w-72 max-w-full font-mono-code bg-black/45 border border-white/10 focus:border-sky-400/60 rounded-lg px-3 py-2 text-xs text-white outline-none" />
+            <datalist id="emotion-audio-models">
+              @for (model of emotionModels(); track model) { <option [value]="model"></option> }
+            </datalist>
+          </div>
+        </section>
+      }
       }
 
       <!-- Studio Flow & Fine-Tuning Settings (kept mounted for instant tab switching) -->
@@ -714,6 +749,7 @@
           [isApplyingPreset]="isApplyingPreset() || sttSection.isSavingStt()"
           (openGeneral)="activeSection.set('general')"
           (openAiModels)="openSttSettings()"
+          (openEmotionSettings)="jumpToSetting(emotionTarget)"
           [uvrModel]="config()?.uvrModel"
           [uvrModels]="uvrModels()"
           (uvrModelChange)="saveUvrModel($event)"

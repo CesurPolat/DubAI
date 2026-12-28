@@ -19,6 +19,7 @@ import {
 import { ElectronBridgeService } from '../../../core/services/electron-bridge.service';
 import {
   STUDIO_PRESETS,
+  DEFAULT_EMOTION_SETTINGS,
   STUDIO_PRESET_IDS,
   STUDIO_PRESET_META,
   detectStudioPreset,
@@ -46,6 +47,7 @@ import {
   SETTINGS_SEARCH_ENTRIES,
   SETTINGS_SECTION_LABELS,
   STT_SETTINGS_TARGET,
+  EMOTION_SETTINGS_TARGET,
   STUDIO_TAB_LABELS,
   filterSettingsSearchEntries,
   type SettingsSearchTarget,
@@ -151,6 +153,21 @@ export class SettingsPageComponent implements OnInit {
     return this.uvrModels().find((option) => option.id === model)?.label || model || '—';
   });
   readonly liveLlmModels = signal<OpenRouterLlmModelInfo[]>([]);
+  readonly emotionTarget = EMOTION_SETTINGS_TARGET;
+  readonly emotionEngines = [
+    { id: 'openrouter-audio', label: 'studioSettings.emotionEngines.openrouterAudio' },
+    { id: 'local-ser', label: 'studioSettings.emotionEngines.localSer' }
+  ] as const;
+  readonly emotionModels = computed(() => [...new Set([
+    DEFAULT_EMOTION_SETTINGS.openrouterEmotionModel,
+    ...this.liveLlmModels().filter(model => model.supportsAudioInput).map(model => model.id)
+  ])]);
+
+  async saveEmotionModel(input: HTMLInputElement): Promise<void> {
+    const value = input.value.trim() || DEFAULT_EMOTION_SETTINGS.openrouterEmotionModel;
+    await this.studioPanel().updateField('diarization', 'openrouterEmotionModel', value, 'studioSettings.openrouterEmotionModel');
+    input.value = this.studioSettings()?.diarization.openrouterEmotionModel ?? value;
+  }
   readonly isLoadingLlms = signal<boolean>(false);
   readonly activeLlmPickerTarget = signal<'default' | LlmTaskKey | null>(null);
   readonly llmPickerOpen = computed<boolean>(() => this.activeLlmPickerTarget() !== null);
