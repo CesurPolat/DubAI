@@ -38,6 +38,32 @@ export interface DiarizationDeps {
   findCachedUvrVocalPath: (projectId: string) => string | null;
 }
 
+type AcousticSegment = { id: string; start: number; end: number } & NonDialogueMetaFields;
+
+// Speaker labels may themselves be the result of a previous mixed-voice match.
+// Never let them exempt two simultaneous lines from the acoustic guard.
+function mixedDialogueIds(segments: readonly AcousticSegment[]): Set<string> {
+  const dialogue = segments.filter((s) => !isNonDialogueMetaLine(s))
+    .map(({ id, start, end }) => ({ id, start, end }));
+  return new Set(findOverlappingSegmentGroups(dialogue).flatMap((group) => group.segmentIds));
+}
+
+export function buildEmbeddingSegments(
+  segments: readonly AcousticSegment[],
+  clips?: ReadonlyMap<string, SeparatedSegmentClip>
+) {
+  const mixed = mixedDialogueIds(segments);
+  // Exclude mixed audio before clustering, so it cannot affect centroids, votes or voiceprints.
+  return segments.filter((s) => !isNonDialogueMetaLine(s) && (!mixed.has(s.id) || clips?.get(s.id)?.clipPath))
+    .map(({ id, start, end }) => {
+      const clip = clips?.get(id);
+      return {
+        id, start, end,
+        ...(clip && { audioPath: clip.clipPath, audioStart: clip.start, audioEnd: clip.end })
+      };
+    });
+}
+
 function canCacheVoiceVectors(
   segments: VoiceVectorRequest['segments'],
   clips?: ReadonlyMap<string, SeparatedSegmentClip>
@@ -942,9 +968,7 @@ export class DiarizationService {
     const { scope, episodeCharacters, seriesCast } = options;
     return JSON.stringify([
       scope, req.seriesId, req.projectId, mode,
-      mode === 'mossformer2'
-        ? req.segments.map((s) => [s.id, s.start, s.end, s.speaker, isNonDialogueMetaLine(s)])
-        : null,
+      req.segments.map((s) => [s.id, s.start, s.end, mode === 'mossformer2' ? s.speaker : null, isNonDialogueMetaLine(s)]),
       episodeCharacters?.map((c) => c.name),
       seriesCast?.map((c) => [c.name, c.aliases])
     ]);
@@ -966,7 +990,7 @@ export class DiarizationService {
       const srcTag = audioSource === 'original' ? ':orig' : '';
       const key = crypto
         .createHash('md5')
-        .update(`v8:${threshKey}${srcTag}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}:${voiceprintKey}`)
+        .update(`v9:${threshKey}${srcTag}:${sourceFilePath}:${stat.size}:${stat.mtimeMs}:${segSig}:${voiceprintKey}`)
         .digest('hex')
         .slice(0, 16);
       return path.join(this.ctx.getVoiceVectorsCacheDir(), `vec_${key}.json`);
@@ -1179,7 +1203,7 @@ export class DiarizationService {
 
   private async runSpeakerEmbeddingDiarization(
     audioPath: string,
-    segments: Array<{ id: string; start: number; end: number }>,
+    segments: AcousticSegment[],
     signal?: AbortSignal,
     distanceThreshold = 0.5,
     seriesId?: string,
@@ -1269,13 +1293,7 @@ export class DiarizationService {
               modelPath,
               voiceprints,
               distanceThreshold,
-              segments: segments.map(({ id, start, end }) => {
-                const clip = separatedClips?.get(id);
-                return {
-                  id, start, end,
-                  ...(clip && { audioPath: clip.clipPath, audioStart: clip.start, audioEnd: clip.end })
-                };
-              })
+              segments: buildEmbeddingSegments(segments, separatedClips)
             })
           );
           child.stdin.end();
@@ -1481,6 +1499,7 @@ export class DiarizationService {
     }
 
     const clusterSizeById = new Map((diarization?.clusters || []).map((c) => [c.clusterId, c.count]));
+    const mixedFallback = fallbackPitchFrames.length ? mixedDialogueIds(valid) : undefined;
     const acousticSegments = valid.map((seg) => {
       const dSeg = diarization?.segments[seg.id];
       const loudnessDb = this.estimateSegmentLoudness(energyFrames, seg.start, seg.end);
@@ -1499,7 +1518,7 @@ export class DiarizationService {
               : undefined
         };
       }
-      const pitch = this.estimateSegmentPitch(fallbackPitchFrames, seg.start, seg.end);
+      const pitch = this.estimateSegmentPitch(mixedFallback?.has(seg.id) ? [] : fallbackPitchFrames, seg.start, seg.end);
       return {
         ...seg,
         loudnessDb,

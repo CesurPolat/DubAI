@@ -2284,11 +2284,17 @@ export class AudioMixService {
       let voiceDrift = false;
       let cosine = 1;
       if (voiceConsistency && clip.rawDurationSec >= MIN_DUB_IDENTITY_DURATION_SEC) {
-        sample = await voiceConsistency.worker.embedFile(clip.filePath);
-        const verdict = voiceConsistency.tracker.evaluate(voiceConsistency.speakerKey, sample);
+        const { tracker, speakerKey, worker } = voiceConsistency;
+        if (fixedRefs.length && !tracker.getAnchor(speakerKey)) {
+          const neutral = this.deps.getSpeakerReferenceBank?.(speakerKey)
+            .find((entry) => entry.bucket === 'neutral' && fixedRefs.includes(entry.path));
+          if (neutral) await tracker.seedAnchorFromGoldenRef(speakerKey, () => worker.embedFile(neutral.path));
+        }
+        sample = await worker.embedFile(clip.filePath);
+        const verdict = tracker.evaluate(speakerKey, sample);
         voiceDrift = verdict.cosine < DUB_IDENTITY_MIN_COSINE || verdict.reason === 'gender-pitch-jump';
         cosine = verdict.cosine;
-        if (sample?.embedding.length && voiceConsistency.tracker.getAnchor(voiceConsistency.speakerKey)) {
+        if (sample?.embedding.length && tracker.getAnchor(speakerKey)) {
           clip.trace = { ...clip.trace, camCosine: cosine };
         }
         if (voiceDrift) clip.trace = { ...clip.trace, voiceIdentityDrift: true };

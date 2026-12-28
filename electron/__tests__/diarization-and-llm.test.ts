@@ -161,6 +161,20 @@ test('omits disabled speaker reasons and supplies default style in regular mode'
   assert.equal(Object.hasOwn(lines[0], 'speakerReason'), false);
 });
 
+test('DUB-80 sends short-call F0 without a cluster or a stale voiceprint', async (t) => {
+  const fetchMock = mockAnalysisResponse(t, [{ id: '101', speaker: 'Zenith', speakingStyle: 'Call out' }]);
+  await new LlmClientService(() => ({})).analyzeCharactersBatch([{
+    id: '101', text: 'Rudy!', start: 1, end: 1.5, pitchHz: 275.9, audioGenderHint: 'uncertain',
+    clusterId: 'SPK_1', matchedSpeaker: 'Child Roxy'
+  }], []);
+  const [, init] = fetchMock.mock.calls[0].arguments as Parameters<typeof fetch>;
+  const [line] = JSON.parse(JSON.parse(String(init?.body)).messages[1].content).lines;
+  assert.equal(line.pitchHz, 276);
+  assert.equal(line.genderHint, 'female or child');
+  assert.equal(line.voiceCluster, undefined);
+  assert.equal(line.matchedVoiceprint, undefined);
+});
+
 test('DUB-67 character-analysis prompt treats quiet radio dialogue as spoken delivery', async (t) => {
   const fetchMock = mockAnalysisResponse(t, [{ id: 'radio', speaker: 'Unknown Male', speakingStyle: 'Speak urgently' }]);
   const client = new LlmClientService(() => ({}));

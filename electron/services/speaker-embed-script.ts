@@ -201,28 +201,32 @@ def main() -> None:
     seg_valid_ids = []
     voiceprint_indices = set()
     seg_pitches = {}
+    short_ids = set()
 
     for seg in segments:
         sid = seg["id"]
         source, start, end = wav, seg["start"], seg["end"]
         clip_path = seg.get("audioPath")
-        if clip_path and os.path.exists(clip_path):
+        if clip_path:
+            if not os.path.exists(clip_path):
+                continue
             if clip_path not in decoded_clips:
                 try:
                     decoded_clips[clip_path] = decode_audio_16k(clip_path)
                 except (OSError, RuntimeError):
                     decoded_clips[clip_path] = None
             clip = decoded_clips[clip_path]
-            if clip is not None and clip.size:
-                source = clip
-                start = seg.get("audioStart", start)
-                end = seg.get("audioEnd", end)
+            # A missing or undecodable stem must never fall back to the mixed recording.
+            if clip is None or not clip.size:
+                continue
+            source = clip
+            start = seg.get("audioStart", start)
+            end = seg.get("audioEnd", end)
         s_idx = max(0, int(float(start) * sr))
         e_idx = min(len(source), int(float(end) * sr))
         chunk = source[s_idx:e_idx]
-        if len(chunk) < int(0.25 * sr):
-            seg_pitches[sid] = 0.0
-            continue
+        if len(chunk) < int(1.6 * sr) or float(seg["end"]) - float(seg["start"]) < 1.6 - 1e-9:
+            short_ids.add(sid)
 
         # Trim very quiet edges slightly so silence doesn't dilute the embedding
         abs_c = np.abs(chunk)
@@ -450,7 +454,7 @@ def main() -> None:
 
                 seg_results[sid] = {
                     "clusterId": spk_id,
-                    "pitchHz": round(p, 1) if p > 0 else (round(med_pitch, 1) if med_pitch > 0 else None),
+                    "pitchHz": round(p, 1) if p > 0 else (round(med_pitch, 1) if med_pitch > 0 and sid not in short_ids else None),
                     "genderHint": g_hint if g_hint != "uncertain" else gender_from_pitch(p),
                     "matchedSpeaker": matched_speaker if i in voiceprint_indices else None,
                     "matchedVoice": matched_voice if i in voiceprint_indices else None,

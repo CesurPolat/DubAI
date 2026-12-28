@@ -120,6 +120,24 @@ export function buildSharedContextPrefixBlock(
   return parts.join('\n\n').trim();
 }
 
+// Short calls can have a measurable F0 even when they are too short for speaker matching.
+function speakerHints(item: CharacterAnalysisItem) {
+  const duration = item.end - item.start;
+  const reliable = Number.isFinite(duration) && duration >= 1.6;
+  const pitch = item.pitchHz;
+  const pitchHz = pitch && Number.isFinite(pitch) && pitch > 0 ? Math.round(pitch) : undefined;
+  const genderHint = item.audioGenderHint && item.audioGenderHint !== 'uncertain'
+    ? item.audioGenderHint
+    : !pitchHz ? undefined : pitchHz >= 210 ? 'female or child' : pitchHz <= 140 ? 'possibly adult male' : 'uncertain';
+  return {
+    voiceCluster: reliable ? item.clusterId : undefined,
+    pitchHz, genderHint,
+    matchedVoiceprint: reliable ? item.matchedSpeaker : undefined
+  };
+}
+
+const pitchGuidance = 'Use pitchHz and genderHint only as weak tie-breakers, including for short calls without a voiceCluster. High voices can also be boys. Never assign gender from pitch alone.';
+
 export class LlmClientService {
   constructor(private readonly getUsageContext: () => GptUsageContext) {}
 
@@ -400,6 +418,7 @@ export class LlmClientService {
       'Use the canonical Wiki name and keep the same voice across batches. Extras may have a consistent descriptive name. ' +
         'Use Child/Adult prefixes (e.g. "Child Rudeus", "Adult Rudeus" — NEVER parenthesized suffixes like "Rudeus (Adult)") only for an evidenced dual-voice character. Keep title cards and song lyrics under OP or ED.',
       'Character presence, relationships and turn-taking outrank noisy voiceCluster or pitch clues. Never let a speaker address themself.',
+      pitchGuidance,
       'Give scene-specific speakingStyle in English ONLY (never Turkish). Quiet means low measured volume. Use Whisper only with independent evidence of actual whispering.',
       'Give a concise Turkish speakerReason grounded in the supplied evidence.',
       'Fit speech to durationSec and maxChars when given. Use the episode glossary, appropriate register and address rules. Replace double hyphens with "...".',
@@ -418,8 +437,7 @@ export class LlmClientService {
           ? item.spokenDurationSec : item.end - item.start);
         return {
           id: item.id, start: item.start, end: item.end, text: item.text,
-          voiceCluster: item.clusterId, pitchHz: item.pitchHz, energyHint: item.energyHint,
-          audioGenderHint: item.audioGenderHint, matchedVoiceprint: item.matchedSpeaker,
+          ...speakerHints(item), energyHint: item.energyHint,
           prosodyHint: item.prosodyHint, audioEmotion: item.audioEmotion, continuesNext: item.continuesNext,
           durationSec: Math.round(durationSec * 100) / 100,
           ...(hasDurationBudget ? { maxChars: Math.max(8, Math.round(durationSec * settings.charsPerSecTarget)) } : {})
@@ -1057,9 +1075,7 @@ export class LlmClientService {
         start: i.start,
         end: i.end,
         text: i.text,
-        ...(i.clusterId ? { voiceCluster: i.clusterId } : {}),
-        ...(i.matchedSpeaker ? { matchedVoiceprint: i.matchedSpeaker } : {}),
-        ...(i.pitchHz && i.pitchHz > 0 ? { pitchHz: Math.round(i.pitchHz) } : {}),
+        ...speakerHints(i),
         ...(i.loudnessDb !== undefined ? { loudnessDb: i.loudnessDb } : {}),
         ...(i.energyHint ? { energyHint: i.energyHint } : {}),
         ...(i.prosodyHint ? { prosodyHint: i.prosodyHint } : {}),
@@ -1083,7 +1099,7 @@ export class LlmClientService {
 
     const systemPrompt =
       `You are an expert dubbing casting director and voice director. ` +
-      `Given sequential subtitle lines (with optional acoustic hints "voiceCluster", "matchedVoiceprint", and "pitchHz") and already-identified characters, infer WHO is speaking each line, their gender, and whether they are an adult or a child. ` +
+      `Given sequential subtitle lines (with optional acoustic hints "voiceCluster", "matchedVoiceprint", and "pitchHz") and already-identified characters, infer WHO is speaking each line, their gender, and whether they are an adult or a child. ${pitchGuidance} ` +
       `CRITICAL SPEAKER & GENDER RULES: ` +
       acousticRules +
       seriesCastRule +

@@ -13,6 +13,7 @@ export interface VoiceAnchor {
   embedding: number[];
   pitchHz: number;
   samples: number;
+  golden?: true;
 }
 
 export interface VoiceConsistencyVerdict {
@@ -90,6 +91,26 @@ export function evaluateVoiceConsistency(
 
 export class VoiceConsistencyTracker {
   private readonly anchors = new Map<string, VoiceAnchor>();
+  private readonly goldenSeeds = new Map<string, Promise<void>>();
+
+  // Parallel groups for the same identity must evaluate their first clips against the same reference.
+  async seedAnchorFromGoldenRef(speakerKey: string, load: () => Promise<VoiceEmbeddingSample | null>): Promise<void> {
+    if (this.anchors.has(speakerKey)) return;
+    const pending = this.goldenSeeds.get(speakerKey);
+    if (pending) return pending;
+    const seed = Promise.resolve().then(load).catch(() => null).then((sample) => {
+      if (!sample || this.anchors.has(speakerKey)) return;
+      const norm = Math.hypot(...sample.embedding);
+      if (!Number.isFinite(norm) || norm < 1e-8) return;
+      this.anchors.set(speakerKey, {
+        embedding: sample.embedding.map((value) => value / norm),
+        pitchHz: Number.isFinite(sample.pitchHz) ? sample.pitchHz : 0,
+        samples: 1, golden: true
+      });
+    });
+    this.goldenSeeds.set(speakerKey, seed);
+    return seed;
+  }
 
   getAnchor(speakerKey: string): VoiceAnchor | undefined {
     return this.anchors.get(speakerKey);
@@ -102,6 +123,7 @@ export class VoiceConsistencyTracker {
   recordCleanSample(speakerKey: string, sample: VoiceEmbeddingSample | null | undefined): void {
     if (!sample || !sample.embedding.length) return;
     const prev = this.anchors.get(speakerKey);
+    if (prev?.golden) return;
     if (!prev) {
       this.anchors.set(speakerKey, {
         embedding: [...sample.embedding],

@@ -367,9 +367,14 @@ test('GptService sends per-line acoustic context and records Combined LLM usage 
       ['prosodyHint', 'steady'], ['audioEmotion', 'sad']
     ]);
     assert.equal(payload.previousLines.length, 6);
+    assert.equal(payload.items[0].genderHint, 'female or child');
+    assert.equal(payload.items[1].genderHint, 'female');
+    assert.equal(payload.items[1].pitchHz, 243);
+    assert.equal(payload.items[1].voiceCluster, undefined);
+    assert.equal(payload.items[1].matchedVoiceprint, undefined);
     assert.ok(payload.items[0].maxChars > 0);
     return Response.json({
-      choices: [{ message: { content: JSON.stringify({ lines: [makeLine('a'), makeLine('unrequested')] }) } }],
+      choices: [{ message: { content: JSON.stringify({ lines: [makeLine('a'), makeLine('b'), makeLine('unrequested')] }) } }],
       usage: { prompt_tokens: 120, completion_tokens: 40, total_tokens: 160, cost: 0.01 }
     });
   });
@@ -377,14 +382,17 @@ test('GptService sends per-line acoustic context and records Combined LLM usage 
   service.setActiveUsageContext({ projectId: 'combined-test' });
   const result = await service.analyzeAndTranslateCombinedBatch([{
     ...segment('a'), clusterId: 'SPK_7', pitchHz: 228, energyHint: 'quiet', prosodyHint: 'steady', audioEmotion: 'sad'
+  }, {
+    ...segment('b', 'Rudy!', 3, 3.5), clusterId: 'SPK_7', matchedSpeaker: 'Child Roxy',
+    pitchHz: 242.6, audioGenderHint: 'female'
   }], {
     sourceLang: 'en', targetLang: 'tr', episodeBrief: brief, userFeedbackNotes: ['Feedback from the test'],
     previousLines: Array(8).fill({ id: 'previous', speaker: 'Ayla', voice: 'nova', original: 'Yes', translated: 'Evet' })
   });
   assert.equal(mockedFetch.mock.callCount(), 1);
-  assert.deepEqual(result, [makeLine('a')]);
+  assert.deepEqual(result, [makeLine('a'), makeLine('b')]);
   assert.equal(trace.mock.calls[0].arguments[0].stage, 'combined');
-  assert.deepEqual(trace.mock.calls[0].arguments[0].segmentIds, ['a']);
+  assert.deepEqual(trace.mock.calls[0].arguments[0].segmentIds, ['a', 'b']);
   assert.equal(ledger.mock.calls[0].arguments[0].op, 'combined');
   assert.equal(ledger.mock.calls[0].arguments[0].totalTokens, 160);
 });
