@@ -206,6 +206,8 @@ export interface SeparateVocalsRequest {
 export interface SeparateVocalsResult {
   instrumentalPath: string;
   vocalPath?: string;
+  backingVocalPath?: string;
+  cleanBackgroundPath?: string;
   selectiveMode?: boolean;
   processedPct?: number;
   cached?: boolean;

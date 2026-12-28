@@ -1,0 +1,149 @@
+.mixer-toggle {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  color: #cbd5e1;
+  background: #ffffff06;
+  border: 1px solid #ffffff16;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mixer-toggle:hover,
+.mixer-toggle[aria-pressed="true"] {
+  background: #38bdf81a;
+  border-color: #38bdf84d;
+  color: #7dd3fc;
+}
+
+.wave-plot,
+.subtitle-regions {
+  position: absolute;
+  inset: 0;
+}
+
+.stems-open {
+  --strip: 20px;
+}
+
+.stems-open .timeline-body {
+  min-height: 138px;
+}
+
+.stems-open .wave-plot {
+  top: var(--strip);
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.stems-open .wave-plot > * {
+  grid-area: 1 / 1;
+}
+
+.stems-open .subtitle-regions {
+  height: var(--strip);
+  background: #0c1320;
+  overflow: hidden;
+}
+
+.stems-open .subtitle-regions > div {
+  padding-block: 0;
+  justify-content: center;
+}
+
+.stems-open .subtitle-regions > div > span {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stems-open .subtitle-regions > div > div {
+  display: none;
+}
+
+.stem-panel {
+  display: grid;
+  flex: 0 0 178px;
+  grid-template-rows: var(--strip) 1fr 1.5rem;
+  background: #0c1320;
+  border-right: 1px solid #ffffff1a;
+}
+
+.stem-controls,
+.stem-messages {
+  display: grid;
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+}
+
+.stem-controls {
+  grid-row: 2;
+  border-bottom: 1px solid #ffffff12;
+}
+
+.stem-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 20px 20px;
+  gap: 4px;
+  padding: 0 7px 0 10px;
+  box-shadow: inset 2px 0 var(--stem-color);
+  border-top: 1px solid #ffffff12;
+  color: var(--stem-color);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.stem-row.no-source {
+  opacity: 0.55;
+}
+
+.stem-row button {
+  height: 18px;
+  border-radius: 4px;
+  cursor: pointer;
+  background: #ffffff0d;
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.stem-row button:disabled {
+  cursor: default;
+}
+
+.stem-row button:enabled:hover {
+  box-shadow: inset 0 0 0 1px #ffffff4d;
+}
+
+.solo[aria-pressed="true"] {
+  background: #fbbf24;
+  color: #422006;
+}
+
+.mute[aria-pressed="true"] {
+  background: #fb7185;
+  color: #4c0519;
+}
+
+.stem-messages {
+  position: sticky;
+  left: 0;
+  height: 100%;
+  pointer-events: none;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.stem-messages > div {
+  display: grid;
+  place-items: center;
+}
+
+.stem-messages span {
+  background: #12161f;
+  padding-inline: 8px;
+}

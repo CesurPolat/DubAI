@@ -1,4 +1,5 @@
 import type { OpenRouterSttModelInfo } from '../shared/studio-presets';
+import type { StemPreviewRequest, StemPreviewSources } from './modules/dubbing/stem-preview.service';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   AiProvider,
@@ -145,6 +146,7 @@ export interface IAPIs {
   LoadWorkspaceState: () => Promise<string | null>;
   DeleteProjectFiles: (projectId: string) => Promise<boolean>;
   OpenProjectFolder: (projectId?: string) => Promise<boolean>;
+  ResolveStemPreview: (request: StemPreviewRequest) => Promise<StemPreviewSources>;
   ExtractWaveform: (filePath: string, maxSamples?: number, timelineSec?: number) => Promise<number[]>;
   ExtractVoiceVectors: (req: VoiceVectorRequest) => Promise<VoiceVectorMapResult>;
   GetVoiceCatalogStatus: () => Promise<VoiceCatalogStatus>;
@@ -306,6 +308,7 @@ const APIs: IAPIs = {
   LoadWorkspaceState: () => ipcRenderer.invoke('loadWorkspaceState'),
   DeleteProjectFiles: (projectId: string) => ipcRenderer.invoke('deleteProjectFiles', projectId),
   OpenProjectFolder: (projectId?: string) => ipcRenderer.invoke('openProjectFolder', projectId),
+  ResolveStemPreview: (request) => ipcRenderer.invoke('resolveStemPreview', request),
   ExtractWaveform: (filePath: string, maxSamples?: number, timelineSec?: number) =>
     ipcRenderer.invoke('extractWaveform', filePath, maxSamples, timelineSec),
   ExtractVoiceVectors: (req: VoiceVectorRequest) =>

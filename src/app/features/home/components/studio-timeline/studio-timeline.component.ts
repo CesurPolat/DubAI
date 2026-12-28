@@ -9,21 +9,28 @@ import {
   computed,
   effect,
   inject,
-  signal
+  signal,
+  untracked,
+  type WritableSignal
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
-  matAdd,
+  matGraphicEq,
   matZoomIn,
   matZoomOut
 } from '@ng-icons/material-icons/baseline';
+import type { StemSource } from '../../../../core/services/stem-mixer';
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
 import { ElectronBridgeService } from '../../../../core/services/electron-bridge.service';
 import {
   SubtitleSegment,
   formatShortTime
 } from '../../../../core/models/workspace.models';
+
+const stemColors = {
+  vocal: '#fbbf24', backing: '#67e8f9', background: '#a78bfa', dub: '#34d399'
+};
 
 export interface TimelineSegmentLayout {
   seg: SubtitleSegment;
@@ -41,12 +48,13 @@ export interface TimelineSegmentLayout {
   imports: [TranslatePipe, CommonModule, NgIcon],
   providers: [
     provideIcons({
-      matAdd,
+      matGraphicEq,
       matZoomIn,
       matZoomOut
     })
   ],
-  templateUrl: './studio-timeline.component.html'
+  templateUrl: './studio-timeline.component.html',
+  styleUrl: './studio-timeline.component.css'
 })
 export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
   private readonly i18n = inject(I18nService);
@@ -64,18 +72,32 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
 
   readonly originalPeaks = signal<number[]>([]);
   readonly originalWaveformLoading = signal<boolean>(false);
-  readonly instrumentalPeaks = signal<number[]>([]);
-  readonly vocalPeaks = signal<number[]>([]);
-  readonly dubPeaks = signal<number[]>([]);
+  // Share peaks across the normal view and mixer. A pending entry is distinct from
+  // an empty (unavailable) result. Replacing a source cannot revive its old peaks.
+  private readonly waveforms = signal(new Map<string, WritableSignal<number[] | null>>());
+  private readonly standardTracks = computed(() => {
+    const media = this.store.activeMedia();
+    return {
+      instrumental: { path: media?.instrumentalPath, url: media?.instrumentalUrl },
+      vocal: { path: media?.vocalPath, url: media?.vocalUrl },
+      dub: { path: media?.dubTrackPath, url: media?.dubTrackUrl }
+    };
+  });
+  readonly instrumentalPeaks = computed(() => this.peaksFor(this.standardTracks().instrumental) ?? []);
+  readonly vocalPeaks = computed(() => this.peaksFor(this.standardTracks().vocal) ?? []);
+  readonly dubPeaks = computed(() => this.peaksFor(this.standardTracks().dub) ?? []);
+  readonly mixerRows = computed(() => this.store.stemMixerOpen()
+    ? this.store.stemLanes().map((lane) => ({
+        ...lane, color: stemColors[lane.id], peaks: this.peaksFor(lane)
+      }))
+    : []);
+  readonly scrollbarHeight = signal(0);
 
   readonly scrollLeftPx = signal<number>(0);
   readonly viewportWidthPx = signal<number>(1000);
 
   private isScrubbing = false;
   private lastOriginalKey = '';
-  private lastInstrumentalKey = '';
-  private lastVocalKey = '';
-  private lastDubKey = '';
   private resizeObserver: ResizeObserver | null = null;
   private rafDrawId: number | null = null;
 
@@ -294,15 +316,6 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       const media = this.store.activeMedia();
       const origKey = media ? `${media.id}|${media.localFilePath || media.objectUrl || ''}` : '';
-      const duration = this.store.duration();
-      const instKey = media
-        ? `${duration}|${media.id}|${media.instrumentalPath || ''}|${media.instrumentalUrl || ''}`
-        : '';
-      const vocalKey = media
-        ? `${duration}|${media.id}|${media.vocalPath || ''}|${media.vocalUrl || ''}`
-        : '';
-      const dubKey = media ? `${duration}|${media.id}|${media.dubTrackPath || ''}|${media.dubTrackUrl || ''}` : '';
-
       if (origKey !== this.lastOriginalKey) {
         this.lastOriginalKey = origKey;
         if (!media) {
@@ -313,32 +326,24 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
         }
       }
 
-      if (instKey !== this.lastInstrumentalKey) {
-        this.lastInstrumentalKey = instKey;
-        if (!media?.instrumentalPath && !media?.instrumentalUrl) {
-          this.instrumentalPeaks.set([]);
-        } else {
-          this.loadInstrumentalWaveform(media.instrumentalPath, media.instrumentalUrl, instKey, duration);
+      const sources: StemSource[] = Object.values(this.standardTracks());
+      const open = this.store.stemMixerOpen();
+      const lanes = this.store.stemLanes();
+      const previous = untracked(this.waveforms);
+      const next = new Map<string, WritableSignal<number[] | null>>();
+      for (const source of [...sources, ...lanes]) {
+        const key = this.waveKey(source);
+        if (!key || next.has(key)) continue;
+        const loaded = previous.get(key);
+        if (loaded) {
+          next.set(key, loaded);
+        } else if (open || sources.includes(source)) {
+          const peaks = signal<number[] | null>(null);
+          next.set(key, peaks);
+          void this.loadWaveform(source, this.store.duration()).then((result) => peaks.set(result));
         }
       }
-
-      if (vocalKey !== this.lastVocalKey) {
-        this.lastVocalKey = vocalKey;
-        if (!media?.vocalPath && !media?.vocalUrl) {
-          this.vocalPeaks.set([]);
-        } else {
-          this.loadVocalWaveform(media.vocalPath, media.vocalUrl, vocalKey, duration);
-        }
-      }
-
-      if (dubKey !== this.lastDubKey) {
-        this.lastDubKey = dubKey;
-        if (!media?.dubTrackPath && !media?.dubTrackUrl) {
-          this.dubPeaks.set([]);
-        } else {
-          this.loadDubWaveform(media.dubTrackPath, media.dubTrackUrl, dubKey, duration);
-        }
-      }
+      this.waveforms.set(next);
     });
 
     // Redraw waveform canvas when peaks, mixMode, zoom, mute/solo, or playhead change
@@ -347,6 +352,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
       this.instrumentalPeaks();
       this.vocalPeaks();
       this.dubPeaks();
+      this.mixerRows();
       this.store.audioMixMode();
       this.store.tracks();
       this.canvasWidthPercent();
@@ -437,73 +443,24 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  private async loadInstrumentalWaveform(
-    instrumentalPath: string | undefined,
-    instrumentalUrl: string | undefined,
-    requestKey: string,
-    duration: number
-  ): Promise<void> {
-    try {
-      let peaks: number[] = [];
-      if (instrumentalPath && this.bridge.isElectron) {
-        peaks = await this.bridge.extractWaveform(instrumentalPath, 120000, duration);
-      } else if (instrumentalUrl) {
-        peaks = await this.decodeWaveformInBrowser(instrumentalUrl, 4000, duration);
-      }
-      if (this.lastInstrumentalKey === requestKey) {
-        this.instrumentalPeaks.set(peaks);
-      }
-    } catch {
-      if (this.lastInstrumentalKey === requestKey) {
-        this.instrumentalPeaks.set([]);
-      }
-    }
+  private waveKey({ path, url }: StemSource): string {
+    if (!path && !url) return '';
+    return JSON.stringify([this.store.activeMedia()?.id, this.store.duration(), path, url]);
   }
 
-  private async loadVocalWaveform(
-    vocalPath: string | undefined,
-    vocalUrl: string | undefined,
-    requestKey: string,
-    duration: number
-  ): Promise<void> {
-    try {
-      let peaks: number[] = [];
-      if (vocalPath && this.bridge.isElectron) {
-        peaks = await this.bridge.extractWaveform(vocalPath, 120000, duration);
-      } else if (vocalUrl) {
-        peaks = await this.decodeWaveformInBrowser(vocalUrl, 4000, duration);
-      }
-      if (this.lastVocalKey === requestKey) {
-        this.vocalPeaks.set(peaks);
-      }
-    } catch {
-      if (this.lastVocalKey === requestKey) {
-        this.vocalPeaks.set([]);
-      }
-    }
+  private peaksFor(source: StemSource): number[] | null {
+    const key = this.waveKey(source);
+    return key ? this.waveforms().get(key)?.() ?? null : [];
   }
 
-  private async loadDubWaveform(
-    dubTrackPath: string | undefined,
-    dubTrackUrl: string | undefined,
-    requestKey: string,
-    duration: number
-  ): Promise<void> {
+  private async loadWaveform({ path, url }: StemSource, duration: number): Promise<number[]> {
     try {
-      let peaks: number[] = [];
-      if (dubTrackPath && this.bridge.isElectron) {
-        peaks = await this.bridge.extractWaveform(dubTrackPath, 120000, duration);
-      } else if (dubTrackUrl) {
-        peaks = await this.decodeWaveformInBrowser(dubTrackUrl, 4000, duration);
-      }
-      if (this.lastDubKey === requestKey) {
-        this.dubPeaks.set(peaks);
-      }
+      if (path && this.bridge.isElectron) return await this.bridge.extractWaveform(path, 120000, duration);
+      if (url) return await this.decodeWaveformInBrowser(url, 4000, duration);
     } catch {
-      if (this.lastDubKey === requestKey) {
-        this.dubPeaks.set([]);
-      }
+      // A missing or unreadable stem must not affect other lanes.
     }
+    return [];
   }
 
   private async decodeWaveformInBrowser(url: string, targetSamples: number, duration = 0): Promise<number[]> {
@@ -554,6 +511,7 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     const scrollEl = this.tracksScroll?.nativeElement;
     if (!canvas || !scrollEl) return;
 
+    this.scrollbarHeight.set(scrollEl.offsetHeight - scrollEl.clientHeight);
     const viewW = scrollEl.clientWidth;
     const totalW = Math.max(viewW, scrollEl.scrollWidth);
     const scrollLeft = scrollEl.scrollLeft;
@@ -615,6 +573,22 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
         ctx.lineTo(x, cssH);
         ctx.stroke();
       }
+    }
+
+    const rows = this.mixerRows();
+    if (rows.length) {
+      const height = cssH / rows.length;
+      rows.forEach(({ color, peaks, audible }, index) => {
+        const y = height * (index + 0.5);
+        ctx.fillStyle = 'rgba(255,255,255,0.09)';
+        ctx.fillRect(0, Math.floor(index * height), viewW, 1);
+        ctx.globalAlpha = audible ? 0.9 : 0.24;
+        if (peaks?.length) {
+          this.paintPeaks(ctx, peaks, viewW, y, height * 0.44, startFrac, endFrac, color);
+        }
+      });
+      ctx.restore();
+      return;
     }
 
     // Center baseline
@@ -772,6 +746,10 @@ export class StudioTimelineComponent implements AfterViewInit, OnDestroy {
     }
     ctx.closePath();
     ctx.fill();
+  }
+
+  toggleStemMixer(): void {
+    this.store.stemMixerOpen.update((open) => !open);
   }
 
   onTimelineWheel(event: WheelEvent): void {

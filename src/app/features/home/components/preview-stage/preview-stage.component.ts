@@ -1,5 +1,6 @@
 import { TranslatePipe } from '@ngx-translate/core';
-import { Component, ElementRef, effect, inject, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, effect, inject, viewChild } from '@angular/core';
+import { StemPlayer } from '../../../../core/services/stem-mixer';
 import { CommonModule } from '@angular/common';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
@@ -55,6 +56,8 @@ export class PreviewStageComponent {
   readonly vocalPlayer = viewChild<ElementRef<HTMLAudioElement>>('vocalPlayer');
 
   constructor() {
+    const mixer = new StemPlayer();
+    inject(DestroyRef).onDestroy(() => mixer.close());
     effect(() => {
       const playing = this.store.isPlaying();
       const rate = this.store.playbackRate();
@@ -82,7 +85,13 @@ export class PreviewStageComponent {
       let vocalVol = 0;
       let dubVol = 0;
 
-      if (anyAudioSolo) {
+      const mixing = this.store.stemPlayback();
+      if (mixing) {
+        // The video remains the playback clock. Only Web Audio emits sound.
+        for (const player of [instEl, vocalEl, dubEl]) {
+          if (player && !player.paused) player.pause();
+        }
+      } else if (anyAudioSolo) {
         if (a1Solo && !a2Solo) {
           videoVol = 1;
           instVol = 0;
@@ -168,6 +177,11 @@ export class PreviewStageComponent {
       }
 
       const refTime = videoEl ? (didSeekVideo ? time : videoEl.currentTime) : time;
+      if (mixing) {
+        mixer.sync(this.store.stemLanes(), refTime, playing, rate);
+        return;
+      }
+      mixer.close();
       const audioDriftThreshold = playing && !didSeekVideo ? 0.12 : 0.02;
 
       if (instEl) {

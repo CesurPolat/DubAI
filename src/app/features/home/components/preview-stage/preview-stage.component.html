@@ -138,9 +138,9 @@
       <div class="hidden sm:flex items-center bg-white/[0.04] border border-white/[0.08] rounded-lg p-0.5 text-[11px]">
         @for (mode of mixModes; track mode) {
           <button
-            (click)="store.audioMixMode.set(mode)"
+            (click)="store.stemMixerOpen.set(false); store.audioMixMode.set(mode)"
             class="px-2 py-0.5 rounded-md transition cursor-pointer"
-            [ngClass]="store.audioMixMode() === mode
+            [ngClass]="!store.stemPlayback() && store.audioMixMode() === mode
               ? 'bg-sky-500/20 text-sky-300 font-medium'
               : 'text-slate-400 hover:text-slate-200'"
           >

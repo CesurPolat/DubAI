@@ -1,4 +1,5 @@
 import { ipcMain, type WebContents } from 'electron';
+import { StemPreviewService, type StemPreviewRequest } from '../modules/dubbing/stem-preview.service';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -255,6 +256,8 @@ export class DubbingService {
     ipcMain.handle('loadWorkspaceState', () => this.loadWorkspaceState());
     ipcMain.handle('deleteProjectFiles', (_e, projectId: string) => this.deleteProjectFiles(projectId));
     ipcMain.handle('openProjectFolder', (_e, projectId?: string) => this.openProjectFolder(projectId));
+    const stems = new StemPreviewService(this.ctx);
+    ipcMain.handle('resolveStemPreview', (_e, request: StemPreviewRequest) => stems.resolve(request));
     ipcMain.handle('extractWaveform', (_e, filePath: string, maxSamples?: number, timelineSec?: number) =>
       this.extractWaveform(filePath, maxSamples, timelineSec)
     );

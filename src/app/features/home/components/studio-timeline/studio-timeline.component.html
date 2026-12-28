@@ -8,6 +8,18 @@
     <div class="flex items-center gap-2.5 min-w-0">
       <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">{{ 'timeline.heading' | translate }}</span>
 
+      <button type="button" class="mixer-toggle" (click)="toggleStemMixer()"
+        [attr.aria-pressed]="store.stemMixerOpen()" [title]="'timeline.stems.title' | translate">
+        <ng-icon name="matGraphicEq" class="text-sm"></ng-icon>
+        {{ 'timeline.stems.title' | translate }}
+      </button>
+      @if (store.stemMixerOpen()) {
+        <button type="button" class="text-[11px] text-slate-300 hover:text-sky-300 cursor-pointer"
+          (click)="store.resetStemMixer()">{{ 'timeline.stems.reset' | translate }}</button>
+        @if (store.stemLoading()) {
+          <span class="text-[11px] text-sky-300 truncate" role="status">{{ 'timeline.stems.loading' | translate }}</span>
+        }
+      } @else {
       <!-- Compact Audio Mute / Solo Controls -->
       <div class="flex items-center gap-1.5 text-[10px] shrink-0">
         @if (originalTrack(); as a1) {
@@ -45,6 +57,7 @@
           </div>
         }
       </div>
+      }
     </div>
 
     <div class="flex items-center gap-2.5 shrink-0">
@@ -83,12 +96,34 @@
     </div>
   </div>
 
-  <!-- Unified Subtitle-Edit Style Waveform + Overlaid Subtitles + Bottom Ruler -->
+  <div class="flex-1 min-h-0 overflow-y-auto" [class.stems-open]="store.stemMixerOpen()">
+  <div class="timeline-body flex h-full">
+    @if (store.stemMixerOpen()) {
+      <div class="stem-panel" [style.padding-bottom.px]="scrollbarHeight()">
+        <div class="stem-controls">
+          @for (lane of mixerRows(); track lane.id) {
+            @let label = 'timeline.stems.' + lane.id | translate;
+            @let available = lane.url;
+            <div class="stem-row" [style.--stem-color]="lane.color" [class.no-source]="!available">
+              <span class="truncate" [title]="label">{{ label }}</span>
+              <button type="button" class="solo" [disabled]="!available"
+                [attr.aria-label]="('timeline.stems.solo' | translate) + ' - ' + label"
+                [title]="('timeline.stems.solo' | translate) + ' - ' + label"
+                [attr.aria-pressed]="lane.solo" (click)="store.toggleStemSolo(lane.id)">S</button>
+              <button type="button" class="mute" [disabled]="!available"
+                [attr.aria-label]="('timeline.stems.mute' | translate) + ' - ' + label"
+                [title]="('timeline.stems.mute' | translate) + ' - ' + label"
+                [attr.aria-pressed]="lane.muted" (click)="store.toggleStemMute(lane.id)">M</button>
+            </div>
+          }
+        </div>
+      </div>
+    }
   <div
     #tracksScroll
     (wheel)="onTimelineWheel($event)"
     (scroll)="onTimelineScroll()"
-    class="flex-1 min-h-0 overflow-x-auto overflow-y-hidden relative bg-[#12161f]"
+    class="flex-1 min-w-0 min-h-0 overflow-x-auto overflow-y-hidden relative bg-[#12161f]"
   >
     <div
       #tracksCanvas
@@ -99,11 +134,22 @@
     >
       <!-- Main Tall Waveform Area with Overlaid Subtitle Regions -->
       <div class="flex-1 min-h-0 relative cursor-ew-resize">
+        <div class="wave-plot">
         <!-- High-DPI Sticky Viewport Waveform + Grid Canvas -->
         <canvas #mainWaveCanvas class="sticky left-0 block h-full pointer-events-none"></canvas>
 
         <!-- Empty / Loading Hint -->
-        @if (waveformEmptyHint(); as hint) {
+        @if (store.stemMixerOpen()) {
+          <div class="stem-messages" [style.width.px]="viewportWidthPx()">
+            @for (lane of mixerRows(); track lane.id) {
+              <div>
+                @if (!lane.peaks?.length && !store.stemLoading()) {
+                  <span>{{ (lane.peaks === null ? 'timeline.analyzing' : 'timeline.stems.unavailable') | translate }}</span>
+                }
+              </div>
+            }
+          </div>
+        } @else if (waveformEmptyHint(); as hint) {
           <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
             <span class="sticky left-1/2 -translate-x-1/2 text-[11px] text-slate-300/80 bg-[#0b0f19]/85 border border-white/[0.1] px-3 py-1 rounded-md">
               {{ hint }}
@@ -111,7 +157,9 @@
           </div>
         }
 
-        <!-- Subtitle Regions Directly Overlaid on the Waveform -->
+        </div>
+        <!-- Keep subtitle selection separate from stem scrubbing. -->
+        <div class="subtitle-regions">
         @for (item of visibleLayoutSegments(); track item.seg.id) {
           <div
             (mousedown)="$event.stopPropagation()"
@@ -140,6 +188,7 @@
             </div>
           </div>
         }
+        </div>
       </div>
 
       <!-- Bottom Time Ruler -->
@@ -162,5 +211,7 @@
         <div class="w-2.5 h-2.5 -ml-[4px] bg-sky-400 rotate-45 -mt-1 rounded-[1px]"></div>
       </div>
     </div>
+  </div>
+  </div>
   </div>
 </section>

@@ -1079,6 +1079,18 @@
     }
   },
   "timeline": {
+    "stems": {
+      "title": "Stem mixer",
+      "vocal": "Vocal 1",
+      "backing": "Vocal 2 / Backing",
+      "background": "Background",
+      "dub": "Dub",
+      "solo": "Solo",
+      "mute": "Mute",
+      "reset": "Reset channels",
+      "loading": "Preparing channels…",
+      "unavailable": "Unavailable"
+    },
     "heading": "Audio Waveform",
     "original": "Original",
     "muteOriginal": "Mute Original Audio",

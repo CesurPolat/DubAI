@@ -18,6 +18,7 @@ import {
   isKeepOriginalText
 } from '../models/workspace.models';
 import { ElectronBridgeService } from './electron-bridge.service';
+import { STEM_IDS, resolveStemLanes, toggleStem, type StemControls, type StemId, type StemSources } from './stem-mixer';
 import { Content } from '../../../../electron/DTOs/content';
 import type { AnalyzedLineResult } from '../../../../electron/services/gpt.service';
 import type { PipelineCheckpoint } from '../../../../electron/services/dubbing.service';
@@ -62,6 +63,24 @@ export class WorkspaceStoreService {
   readonly isPlaying = signal<boolean>(false);
   readonly playbackRate = signal<number>(1);
   readonly audioMixMode = signal<AudioMixMode>('original');
+  readonly stemMixerOpen = signal(false);
+  readonly stemLoading = signal(false);
+  private readonly stemSources = signal<StemSources>({});
+  private readonly stemControls = signal<StemControls>({ muted: [] });
+  readonly stemLanes = computed(() => resolveStemLanes(this.stemSources(), this.stemControls()));
+  readonly stemPlayback = computed(() => this.stemMixerOpen() && this.stemLanes().some(lane => lane.url));
+
+  toggleStemSolo(id: StemId): void {
+    if (this.stemSources()[id]?.url) this.stemControls.update(state => toggleStem(state, id, 'solo'));
+  }
+
+  toggleStemMute(id: StemId): void {
+    if (this.stemSources()[id]?.url) this.stemControls.update(state => toggleStem(state, id, 'mute'));
+  }
+
+  resetStemMixer(): void {
+    this.stemControls.set({ muted: [] });
+  }
   readonly subtitleOverlayMode = signal<SubtitleOverlayMode>('both');
 
   // Timeline State (zoom = 1 shows ~12s in viewport)
@@ -178,6 +197,52 @@ export class WorkspaceStoreService {
   private activeTranscription?: symbol;
 
   constructor() {
+    const stemScope = computed(() => this.stemMixerOpen()
+      ? JSON.stringify([this.activeProjectId(), this.activeMedia()?.id]) : '');
+    effect(() => {
+      stemScope();
+      this.resetStemMixer();
+      this.stemSources.set({});
+    });
+    const stemRequest = computed(() => {
+      const media = this.stemMixerOpen() && this.activeMedia();
+      if (!media) return null;
+      const { vocalPath, instrumentalPath, dubTrackPath, backingVocalPath, cleanBackgroundPath } = media;
+      const request = {
+        projectId: this.activeProjectId(), sourceFilePath: media.localFilePath,
+        vocalPath, instrumentalPath, dubTrackPath, backingVocalPath, cleanBackgroundPath,
+        segments: this.activeProject().segments.map(({ id, start, end, speaker, originalText, translatedText }) =>
+          ({ id, start, end, speaker, originalText, translatedText }))
+      };
+      const standard: StemSources = {
+        vocal: { path: vocalPath, url: media.vocalUrl },
+        background: { path: instrumentalPath, url: media.instrumentalUrl },
+        dub: { path: dubTrackPath, url: media.dubTrackUrl }
+      };
+      return { request, standard, mediaId: media.id };
+    }, { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+    effect(onCleanup => {
+      const input = stemRequest();
+      this.stemLoading.set(Boolean(input));
+      if (!input) return;
+      let stale = false;
+      onCleanup(() => { stale = true; });
+      const { request, standard } = input;
+      void this.bridge.resolveStemPreview(request).catch(() => null).then(paths => {
+        if (stale) return;
+        const sources: StemSources = {};
+        for (const id of STEM_IDS) {
+          const original = standard[id];
+          const path = paths ? paths[id] : original?.path;
+          // Partial dubs reuse the same file. Preserve the revision query and share its waveform.
+          const url = path === original?.path && original?.url
+            ? original.url : path ? this.bridge.getMediaUrl(path) : undefined;
+          if (url) sources[id] = { path, url };
+        }
+        this.stemSources.set(sources);
+        this.stemLoading.set(false);
+      });
+    });
     this.bridge.onPipelineUpdated((state) => this.zone.run(() => this.acceptPipelineCheckpoint(state)));
     this.bridge.onPipelineProgress((evt) => {
       this.zone.run(() => {
@@ -287,8 +352,11 @@ export class WorkspaceStoreService {
       appliedPipelineOutput: { runId, revision: output.revision },
       mediaAssets: hasMediaUpdates ? item.mediaAssets.map((media) => media.id !== output.mediaId ? media : {
         ...media,
-        ...(track ? { dubTrackPath: track, dubTrackUrl: this.bridge.getMediaUrl(track) } : {}),
-        ...(uvr?.instrumentalPath ? { instrumentalPath: uvr.instrumentalPath, instrumentalUrl: this.bridge.getMediaUrl(uvr.instrumentalPath) } : {}),
+        ...(track ? { dubTrackPath: track, dubTrackUrl: `${this.bridge.getMediaUrl(track)}&v=${state.updatedAt}` } : {}),
+        ...(uvr?.instrumentalPath ? {
+          instrumentalPath: uvr.instrumentalPath, instrumentalUrl: this.bridge.getMediaUrl(uvr.instrumentalPath),
+          backingVocalPath: uvr.backingVocalPath, cleanBackgroundPath: uvr.cleanBackgroundPath
+        } : {}),
         ...(uvr?.vocalPath ? { vocalPath: uvr.vocalPath, vocalUrl: this.bridge.getMediaUrl(uvr.vocalPath) } : {})
       }) : item.mediaAssets,
       segments: output.lines.length > 0 || timings.size > 0 ? item.segments.map((segment) => {
@@ -1470,6 +1538,8 @@ export class WorkspaceStoreService {
         const vocalUrl = res.vocalPath ? `${this.bridge.getMediaUrl(res.vocalPath)}&v=${ts}` : undefined;
         this.patchMediaAsset(media.id, {
           instrumentalPath: res.instrumentalPath,
+          backingVocalPath: res.backingVocalPath,
+          cleanBackgroundPath: res.cleanBackgroundPath,
           instrumentalUrl,
           ...(res.vocalPath ? { vocalPath: res.vocalPath, vocalUrl } : {})
         });

@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import type { StemPreviewRequest, StemPreviewSources } from '../../../../electron/modules/dubbing/stem-preview.service';
 import { DEFAULT_EMOTION_SETTINGS, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS } from '../../../../shared/studio-presets';
 import type {
   PartialStudioSettings,
@@ -578,6 +579,10 @@ export class ElectronBridgeService {
       return window.API.OpenProjectFolder(projectId);
     }
     return false;
+  }
+
+  async resolveStemPreview(request: StemPreviewRequest): Promise<StemPreviewSources | null> {
+    return this.isElectron && window.API.ResolveStemPreview ? window.API.ResolveStemPreview(request) : null;
   }
 
   async extractWaveform(filePath: string, maxSamples = 3200, timelineSec?: number): Promise<number[]> {

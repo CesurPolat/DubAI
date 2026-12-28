@@ -1079,6 +1079,18 @@
     }
   },
   "timeline": {
+    "stems": {
+      "title": "Kanal mikseri",
+      "vocal": "Vokal 1",
+      "backing": "Vokal 2 / Arka Vokal",
+      "background": "Arka Plan",
+      "dub": "Dublaj",
+      "solo": "Tek başına dinle",
+      "mute": "Sustur",
+      "reset": "Kanalları sıfırla",
+      "loading": "Kanallar hazırlanıyor…",
+      "unavailable": "Kanal yok"
+    },
     "heading": "Ses Dalga Formu",
     "original": "Orijinal",
     "muteOriginal": "Orijinal Sesi Sustur (Mute)",

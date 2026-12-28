@@ -146,6 +146,8 @@ export interface MediaAsset {
   dubTrackUrl?: string;
   instrumentalPath?: string;
   instrumentalUrl?: string;
+  backingVocalPath?: string;
+  cleanBackgroundPath?: string;
   vocalPath?: string;
   vocalUrl?: string;
   thumbnailUrl?: string;

@@ -548,7 +548,8 @@ export class UvrVocalService {
       uvrModel,
       speechRanges: effectiveSpeechRanges,
       songRanges: req.songRanges,
-      karaokePass: uvrSettings.karaokePass,
+      // In full mode the cache key omits speech ranges, so pass the resolved auto decision.
+      karaokePass: karaokeEnabled ? 'on' : 'off',
       karaokeModel: uvrSettings.karaokeModel,
       tailRecoveryMode,
       uvrMode,
@@ -560,6 +561,10 @@ export class UvrVocalService {
     const workDir = this.ctx.getProjectSubDir(req.projectId, 'uvr');
     const instrumentalPath = path.join(workDir, `uvr_${cacheKey}_instrumental.mp3`);
     const vocalPath = path.join(workDir, `uvr_${cacheKey}_vocals.mp3`);
+    const mixerPaths = {
+      backingVocalPath: path.join(workDir, `uvr_${cacheKey}_backing.mp3`),
+      cleanBackgroundPath: path.join(workDir, `uvr_${cacheKey}_background.mp3`)
+    };
     const tailMetadataPath = path.join(workDir, `uvr_${cacheKey}_tail.json`);
     const recoverTails = tailRecoveryMode !== 'off' && Boolean(req.segments?.length) &&
       (tailRecoveryMode === 'post_uvr' || uvrMode === 'selective');
@@ -573,6 +578,7 @@ export class UvrVocalService {
     }
 
     if (
+      (!karaokeEnabled || Object.values(mixerPaths).every((file) => (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 0)) &&
       (!recoverTails || cachedTail) &&
       fs.existsSync(instrumentalPath) &&
       fs.statSync(instrumentalPath).size > 0 &&
@@ -580,7 +586,7 @@ export class UvrVocalService {
       fs.statSync(vocalPath).size > 0
     ) {
       this.ctx.emitProgress('uvr', 'UVR arka plan ve vokal kanalları önbellekten yüklendi.', 100);
-      return { instrumentalPath, vocalPath, cached: true, ...cachedTail };
+      return { instrumentalPath, vocalPath, cached: true, ...cachedTail, ...(karaokeEnabled && mixerPaths) };
     }
 
     const uvrCmd = await this.resolveUvrCommand();
@@ -783,6 +789,8 @@ with open(req['manifest'], 'w', encoding='utf-8') as f:
         }
       }
 
+      const splicedBacking = path.join(tmpDir, 'spliced_backing.wav');
+      const splicedBackground = path.join(tmpDir, 'spliced_background.wav');
       if (useSelective) {
         this.ctx.emitProgress(
           'uvr',
@@ -808,6 +816,8 @@ with open(req['manifest'], 'r', encoding='utf-8') as f:
     manifest = json.load(f)['zones']
 out = orig.copy()
 out_vocal = np.zeros_like(orig) if sep_vocal is not None else None
+# Write the sparse backing lane directly to disk instead of allocating another episode-sized array.
+backing = sf.SoundFile(req['outBacking'], 'w', sr, orig.shape[1], subtype='PCM_16') if sep_backing is not None else None
 fade_len = int(0.08 * sr)
 for z in manifest:
     os_i, oe_i = z['origStart'], z['origEnd']
@@ -833,11 +843,23 @@ for z in manifest:
         w[:fl] = ramp
         w[-fl:] = ramp[::-1]
     out[os_i:os_i + length] = seg_orig * (1.0 - w) + seg_sep * w
+    if backing is not None:
+        # Reuse the original buffer as the clean background, retaining unprocessed gaps.
+        orig[os_i:os_i + length] = seg_orig * (1.0 - w) + sep[ps_i:ps_i + length] * w
+        if blen > 0:
+            backing.seek(os_i)
+            backing.write(np.broadcast_to(b_slice, (blen, orig.shape[1])) * w[:blen])
     if out_vocal is not None and sep_vocal is not None:
         vlen = min(length, sep_vocal.shape[0] - ps_i)
         if vlen > 0:
             out_vocal[os_i:os_i + vlen] = sep_vocal[ps_i:ps_i + vlen] * w[:vlen]
 sf.write(req['out'], out, sr, subtype='PCM_16')
+if backing is not None:
+    if backing.tell() < orig.shape[0]:
+        backing.seek(orig.shape[0] - 1)
+        backing.write(np.zeros((1, orig.shape[1]), dtype=np.float32))
+    backing.close()
+    sf.write(req['outBackground'], orig, sr, subtype='PCM_16')
 if out_vocal is not None and req.get('outVocal'):
     sf.write(req['outVocal'], out_vocal, sr, subtype='PCM_16')
 `;
@@ -848,6 +870,8 @@ if out_vocal is not None and req.get('outVocal'):
             sep: generatedPath,
             sepVocal: generatedVocalPath,
             sepBacking: karaokeBackingPath,
+            outBacking: splicedBacking,
+            outBackground: splicedBackground,
             manifest: manifestPath,
             out: splicedWav,
             outVocal: generatedVocalPath ? splicedVocalWav : null
@@ -913,6 +937,22 @@ if out_vocal is not None and req.get('outVocal'):
       }
 
       signal.throwIfAborted();
+      // Keep the existing combined instrumental for export and the regular mix modes.
+      // Mixer lanes come from the unclipped first pass and the isolated karaoke pass.
+      const stagedBacking = path.join(tmpDir, 'backing.mp3');
+      const stagedBackground = path.join(tmpDir, 'background.mp3');
+      if (karaokeBackingPath) {
+        const encode = (index: number, target: string) => [
+          '-map', `${index}:a:0`, '-ac', '2', '-ar', '44100',
+          ...(totalDur > 0 ? ['-af', `apad,atrim=duration=${totalDur}`] : []),
+          '-c:a', 'libmp3lame', '-b:a', '192k', target
+        ];
+        await this.ctx.runFfmpegSimple([
+          '-y', '-i', useSelective ? splicedBacking : karaokeBackingPath,
+          '-i', useSelective ? splicedBackground : generatedPath,
+          ...encode(0, stagedBacking), ...encode(1, stagedBackground)
+        ], signal);
+      }
       const savedVocalPath =
         fs.existsSync(finalVocalPath) && fs.statSync(finalVocalPath).size > 0
           ? finalVocalPath
@@ -939,6 +979,10 @@ if out_vocal is not None and req.get('outVocal'):
       const recovery = { segmentTimingUpdates, tailRecoveryApplied: segmentTimingUpdates.length };
       fs.renameSync(finalInstPath, instrumentalPath);
       if (savedVocalPath) fs.renameSync(savedVocalPath, vocalPath);
+      if (karaokeBackingPath) {
+        fs.renameSync(stagedBacking, mixerPaths.backingVocalPath);
+        fs.renameSync(stagedBackground, mixerPaths.cleanBackgroundPath);
+      }
       if (recoveryCompleted && savedVocalPath) {
         try {
           writeTextAtomically(tailMetadataPath, JSON.stringify(recovery));
@@ -955,6 +999,7 @@ if out_vocal is not None and req.get('outVocal'):
       return {
         instrumentalPath,
         ...(savedVocalPath ? { vocalPath } : {}),
+        ...(karaokeBackingPath && mixerPaths),
         ...(recoveryCompleted ? recovery : {}),
         selectiveMode: useSelective,
         processedPct: useSelective ? processedPct : 100

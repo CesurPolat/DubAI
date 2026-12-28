@@ -78,6 +78,13 @@ function registerMediaProtocol(): void {
       if (!stat.isFile()) return new Response('Media file not found', { status: 404 });
       const fileSize = stat.size;
       const rangeHeader = request.headers.get('range');
+      // Web Audio silences cross-origin media without CORS, including byte-range responses.
+      const origin = request.headers.get('origin');
+      const audioHeaders: Record<string, string> = {};
+      if (contentType.startsWith('audio/') && origin &&
+          (app.isPackaged ? origin === 'file://' || origin === 'null' : origin === 'http://localhost:4200')) {
+        audioHeaders['Access-Control-Allow-Origin'] = origin;
+      }
       const openStream = async (range?: { start: number; end: number }): Promise<ReadableStream> => {
         const file = await fs.promises.open(filePath, 'r');
         const stream = file.createReadStream(range);
@@ -106,6 +113,7 @@ function registerMediaProtocol(): void {
         return new Response(webStream, {
           status: 206,
           headers: {
+            ...audioHeaders,
             'Content-Type': contentType,
             'Content-Length': String(chunkSize),
             'Content-Range': `bytes ${start}-${end}/${fileSize}`,
@@ -118,6 +126,7 @@ function registerMediaProtocol(): void {
       return new Response(webStream, {
         status: 200,
         headers: {
+          ...audioHeaders,
           'Content-Type': contentType,
           'Content-Length': String(fileSize),
           'Accept-Ranges': 'bytes'

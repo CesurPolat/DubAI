@@ -53,6 +53,8 @@ export interface PipelineActivityEntry {
 }
 
 interface PipelineUvrOutput {
+  backingVocalPath?: string;
+  cleanBackgroundPath?: string;
   instrumentalPath?: string;
   vocalPath?: string;
   segmentTimingUpdates?: SegmentTimingUpdate[];
@@ -346,7 +348,7 @@ export class PipelineOrchestratorService {
           const separated = await this.deps.ensureUvr(request);
           if (separated) {
             uvrStatus = separated.cached ? 'cached' : 'done';
-            const { instrumentalPath, vocalPath, segmentTimingUpdates } = separated;
+            const { instrumentalPath, vocalPath, backingVocalPath, cleanBackgroundPath, segmentTimingUpdates } = separated;
             const timings = new Map(segmentTimingUpdates?.map((update) => [update.id, update]));
             this.save(state, {
               request: {
@@ -362,7 +364,7 @@ export class PipelineOrchestratorService {
                 mediaId: request.mediaId,
                 lines: output?.lines ?? [],
                 dub: output?.dub,
-                uvr: { instrumentalPath, vocalPath, segmentTimingUpdates }
+                uvr: { instrumentalPath, vocalPath, backingVocalPath, cleanBackgroundPath, segmentTimingUpdates }
               },
               uvrStatus,
               stageProgress: { percent: 100, detail: separated.cached ? 'Önbellekteki UVR vokali kullanıldı' : 'UVR ayrımı tamamlandı', subStage: 'uvr' },
