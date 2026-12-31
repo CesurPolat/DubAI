@@ -2,13 +2,13 @@ import { open, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 import type { SceneFrameVerificationMode } from '../../../shared/studio-presets';
 import { FEMALE_VOICE_SET, MALE_VOICE_SET } from '../../services/voice-catalog';
-import type { CombinedBatchItem, CombinedLineResult, SeriesCastHint } from '../ai/ai.types';
+import { isKeepOriginalText, type CombinedBatchItem, type CombinedLineResult, type SeriesCastHint } from '../ai/ai.types';
 import {
   buildAudioStatePart, buildImageStatePart, DEFAULT_OPENROUTER_DECISION_MODEL,
   readChoiceAnswer, readNoulAnswer, requestOpenRouterDecision, type DecisionCallOptions, type DecisionResponse, type DecisionStatePart
 } from '../ai/decision-client.service';
 import type { EpisodeBrief } from './episode-recon.service';
-import { isNonDialogueMetaLine } from './non-dialogue-meta';
+import { isNonDialogueMetaLine, type NonDialogueMetaFields } from './non-dialogue-meta';
 import { extractSegmentPcmMap, pcm16leToWavBuffer } from './prosody-emotion.service';
 import { captureSceneFramesForAnalysis, normalizeFrameTimestamps } from './video-frame-capture.service';
 
@@ -26,6 +26,12 @@ export interface FrameVerificationRecord {
 }
 
 export type SceneVerificationCast = SeriesCastHint & { refImagePath?: string };
+export interface OpeningVisualCastHint {
+  timestampSec: number;
+  characterName: string;
+  confidence: number;
+}
+
 type SceneSegment = CombinedBatchItem & { speaker?: string };
 type Identity = (name: string) => string;
 
@@ -40,6 +46,9 @@ const HEDGED_REASON = /\b(?:maybe|possibly|probably|likely|uncertain|unclear|gue
 const NARRATION_REASON = /\b(?:letter|narrat\w*|off[- ]?screen|voice[- ]?over|inner (?:voice|monologue)|internal monologue|mektup\w*|mektub\w*|anlatıcı\p{L}*|dış ses|dışarıdan ses|iç ses|iç monolog)(?!\p{L})/iu;
 const APOLOGY = /\b(?:sorry|apologi[sz]\w*|forgive|gomen\w*|özür|kusura bakma|affet\w*)\b/iu;
 const MAX_REFERENCE_BYTES = 350_000;
+const MAX_OPENING_FRAMES = 5;
+const OPENING_WINDOW_SEC = 360;
+const MAX_FALLBACK_LINES = 3;
 
 export function sceneSpeakerIdentity(name: string, canonicalName: Identity): { name: string; base: string; age?: 'Child' | 'Adult' } {
   const clean = name.trim().replace(/\s+/g, ' ');
@@ -226,7 +235,12 @@ export function selectUncertainGroupsForFrameVerification(options: Omit<Selectio
     for (const { segment } of targets) {
       if (segment.end - segment.start > audioSegment.end - audioSegment.start) audioSegment = segment;
     }
-    return { segments: targets.map(({ segment }) => segment), audioSegment };
+    return {
+      segments: targets.map(({ segment }) => segment), audioSegment,
+      fallbackSegmentIds: targets.map(({ segment }) => segment.id)
+        .sort((a, b) => scores.get(b)! - scores.get(a)! || Number(b === audioSegment.id) - Number(a === audioSegment.id))
+        .slice(0, MAX_FALLBACK_LINES)
+    };
   });
 }
 
@@ -258,6 +272,115 @@ export interface SceneSpeakerVerifierDeps {
   extractAudio?: typeof extractSceneVerificationAudio;
 }
 
+interface OpeningVisualCastOptions {
+  mode: SceneFrameVerificationMode;
+  sourceFilePath?: string;
+  segments: ReadonlyArray<{ start: number; end: number; text: string } & NonDialogueMetaFields>;
+  wikiCast: readonly SceneVerificationCast[];
+  lookupCharacter?: (name: string) => { appearance?: string; refImagePath?: string } | undefined;
+  decisionModel?: string;
+  projectId?: string;
+  projectName?: string;
+  signal?: AbortSignal;
+}
+
+function openingTimestamps(segments: OpeningVisualCastOptions['segments']): number[] {
+  const midpoints = normalizeFrameTimestamps(segments
+    .filter((segment) => Number.isFinite(segment.start) && Number.isFinite(segment.end) &&
+      segment.start >= 0 && segment.start < OPENING_WINDOW_SEC && segment.end > segment.start &&
+      segment.text.trim() && !isNonDialogueMetaLine(segment) && !isKeepOriginalText(segment.text))
+    .map(({ start, end }) => (start + Math.min(end, OPENING_WINDOW_SEC)) / 2)
+    .sort((a, b) => a - b), segments.length);
+  if (midpoints.length <= MAX_OPENING_FRAMES) return midpoints;
+
+  const first = midpoints[0];
+  const span = midpoints.at(-1)! - first;
+  // Reserve a second sample near the start, where unnamed characters may appear in quick succession.
+  return normalizeFrameTimestamps([0, 0.07, 0.35, 0.65, 1].map((fraction) => {
+    const desired = first + span * fraction;
+    return midpoints.reduce((closest, time) => Math.abs(time - desired) < Math.abs(closest - desired) ? time : closest);
+  }), MAX_OPENING_FRAMES);
+}
+
+export async function detectOpeningVisualCast(
+  options: OpeningVisualCastOptions, deps: SceneSpeakerVerifierDeps = {}
+): Promise<OpeningVisualCastHint[]> {
+  const { mode, sourceFilePath, segments, wikiCast, signal } = options;
+  signal?.throwIfAborted();
+  if (mode === 'off' || !sourceFilePath || !wikiCast.length) return [];
+  try {
+    if (!(await stat(sourceFilePath)).isFile()) return [];
+    const timestampsSec = openingTimestamps(segments);
+    if (!timestampsSec.length) return [];
+    signal?.throwIfAborted();
+    const frames = (await (deps.captureFrames ?? captureSceneFramesForAnalysis)({
+      videoPath: sourceFilePath, timestampsSec, maxWidth: 640, signal
+    })).slice(0, MAX_OPENING_FRAMES);
+    signal?.throwIfAborted();
+    if (!frames.length) return [];
+
+    const cast = wikiCast.filter(({ name }) => name.trim() && !UNKNOWN_SPEAKER.test(name.trim()));
+    if (!cast.length) return [];
+    const references: DecisionStatePart[] = [];
+    const referencePaths = new Set<string>();
+    const criteria = new Map<string, string>();
+    for (const character of cast) {
+      signal?.throwIfAborted();
+      let appearance: string | undefined;
+      try {
+        const details = options.lookupCharacter?.(character.name);
+        appearance = details?.appearance;
+        const path = character.refImagePath ?? details?.refImagePath;
+        if (path && referencePaths.size < 4 && !referencePaths.has(path)) {
+          const image = await readReferenceImage(path);
+          if (image) {
+            references.push(`Character reference image for ${character.name}:`, image);
+            referencePaths.add(path);
+          }
+        }
+      } catch {
+        // A missing reference still leaves the cast metadata and episode frames.
+      }
+      criteria.set(character.name, [
+        character.gender, character.ageGroup, `Aliases: ${character.aliases.slice(0, 5).join(', ')}`,
+        appearance?.slice(0, 180), character.personality?.slice(0, 140)
+      ].filter(Boolean).join(' | '));
+    }
+    const framesByQuestion = frames.map((frame, index) => ({ ...frame, key: `frame_${index}_character` }));
+    const state: DecisionStatePart[] = [JSON.stringify({
+      task: 'Identify the prominent visible character in each opening frame using the Wiki cast and reference images.',
+      frames: framesByQuestion.map(({ key, timestampSec }) => ({ key, timestampSec }))
+    })];
+    const choices = Object.fromEntries([...criteria, ['unknown', 'There is no reliably identifiable character in this frame.']]);
+    const questions = Object.fromEntries(framesByQuestion.map(({ key, timestampSec, buffer, mimeType }) => {
+      state.push(`${key}: episode frame at ${timestampSec}s`, buildImageStatePart(buffer, mimeType, 'low'));
+      return [key, { type: 'choice' as const, criteria: choices,
+        instructions: `Identify the most prominent recognizable character visible in the episode frame labeled ${key}. Choose unknown if uncertain. Ignore who may be speaking.` }];
+    }));
+    signal?.throwIfAborted();
+    const response = await (deps.requestDecision ?? requestOpenRouterDecision)({
+      model: options.decisionModel, state: [...state, ...references], questions, signal,
+      projectId: options.projectId, projectName: options.projectName
+    });
+    signal?.throwIfAborted();
+    if (response.truncated) return [];
+
+    const hints = new Map<string, OpeningVisualCastHint>();
+    for (const { key, timestampSec } of framesByQuestion) {
+      const answer = readChoiceAnswer(response.answers, key, Object.keys(choices));
+      if (!answer || answer.choice === 'unknown' || answer.confidence === undefined || answer.confidence < 0.55) continue;
+      const { choice: characterName, confidence } = answer;
+      const prior = hints.get(characterName);
+      hints.set(characterName, { characterName, timestampSec: Math.min(timestampSec, prior?.timestampSec ?? timestampSec),
+        confidence: Math.max(confidence, prior?.confidence ?? 0) });
+    }
+    return [...hints.values()].sort((a, b) => a.timestampSec - b.timestampSec);
+  } catch {
+    signal?.throwIfAborted();
+    return [];
+  }
+}
+
 interface VerificationContext {
   episodeBrief: EpisodeBrief;
   wikiCast: readonly SceneVerificationCast[];
@@ -265,7 +388,7 @@ interface VerificationContext {
   sourceFilePath: string;
   knownLines: readonly CombinedLineResult[];
   neighbors: readonly SceneSegment[];
-  getAudio?: () => Promise<Buffer | undefined>;
+  getAudio?: (segment: SceneSegment) => Promise<Buffer | undefined>;
   getReferenceImagePath?: (name: string) => string | undefined;
   signal?: AbortSignal;
   decisionModel?: string;
@@ -284,7 +407,6 @@ function buildCandidates(options: VerificationOptions, targets: readonly Verific
   const visible = new Set(scene?.presentCharacters.map(key));
   const characterNotes = new Map(episodeBrief.characters.map((character) => [key(character.canonicalName), character]));
   const context = [...targets.map(({ segment }) => segment.text), ...neighbors.map(({ text }) => text)].join(' ').toLowerCase();
-  const currentSpeakers = new Set(targets.map(({ line }) => identity(line.speaker).name));
   const rankedWiki = wikiCast.map((character) => ({ character, score:
     (visible.has(key(character.name)) ? 8 : 0) +
     (characterNotes.has(key(character.name)) ? 3 : 0) +
@@ -299,8 +421,7 @@ function buildCandidates(options: VerificationOptions, targets: readonly Verific
     const notes = characterNotes.get(key(name));
     const criteria = [
       age ?? entry?.ageGroup, entry?.gender, entry?.aliases.length ? `Aliases: ${entry.aliases.slice(0, 5).join(', ')}` : '',
-      entry?.personality, entry?.speechStyle, notes?.speakingNotes,
-      currentSpeakers.has(name) ? 'Current speaker assignment; verify independently.' : ''
+      entry?.personality, entry?.speechStyle, notes?.speakingNotes
     ].filter(Boolean).join(' | ').slice(0, 420);
     if (!candidates.has(name.toLowerCase())) candidates.set(name.toLowerCase(), { name, base, age, cast: entry, criteria: criteria || name });
   };
@@ -404,6 +525,7 @@ export async function verifyLineSpeakerWithDecision2(
 interface GroupVerificationOptions extends VerificationContext {
   targets: readonly VerificationTarget[];
   audioSegmentId: string;
+  fallbackSegmentIds?: readonly string[];
 }
 
 export async function verifyGroupSpeakerWithDecision2(options: GroupVerificationOptions, deps: SceneSpeakerVerifierDeps = {}) {
@@ -411,22 +533,24 @@ export async function verifyGroupSpeakerWithDecision2(options: GroupVerification
   if (!targets.length) return [];
   const anchor = { ...context, ...targets[0] };
   if (targets.length === 1) return [await verifyLineSpeakerWithDecision2(anchor, deps)];
-  return verifyTargetsWithDecision2(anchor, targets, deps, audioSegmentId);
+  return verifyTargetsWithDecision2(anchor, targets, deps, { audioSegmentId, fallbackSegmentIds: options.fallbackSegmentIds });
 }
 
-function buildTargetState({ line, segment }: VerificationTarget) {
+function buildTargetState({ line, segment }: VerificationTarget, isGroup = false) {
   return {
     id: line.id, text: segment.text, startSec: segment.start, endSec: segment.end,
-    currentSpeaker: line.speaker, currentReason: line.speakerReason.slice(0, 400),
+    ...(!isGroup && { currentSpeaker: line.speaker, currentReason: line.speakerReason.slice(0, 400) }),
     originalAudioHints: { pitchHz: segment.pitchHz, gender: segment.audioGenderHint, voiceprint: segment.matchedSpeaker }
   };
 }
 
 async function verifyTargetsWithDecision2(
-  options: VerificationOptions, targets: readonly VerificationTarget[], deps: SceneSpeakerVerifierDeps, audioSegmentId?: string
+  options: VerificationOptions, targets: readonly VerificationTarget[], deps: SceneSpeakerVerifierDeps,
+  group?: Pick<GroupVerificationOptions, 'audioSegmentId' | 'fallbackSegmentIds'>
 ) {
   const { segment, episodeBrief, neighbors, sourceFilePath, canonicalName, signal } = options;
-  const isGroup = targets.length > 1;
+  const isGroup = !!group;
+  const audioSegment = targets.find(({ segment }) => segment.id === group?.audioSegmentId)?.segment ?? segment;
   const evidence: Pick<FrameVerificationRecord, 'timestampsSec' | 'isOffscreenOrNarration' | 'confidence' | 'probabilities'> = { timestampsSec: [] };
   const uncertain = (reason: string) => targets.map(({ line }): { line: CombinedLineResult; record: FrameVerificationRecord } => ({
     line, record: { ...evidence, segmentId: line.id, previousSpeaker: line.speaker, verifiedSpeaker: line.speaker,
@@ -444,12 +568,12 @@ async function verifyTargetsWithDecision2(
     evidence.timestampsSec = frames.map(({ timestampSec }) => timestampSec);
 
     let audio: Buffer | undefined;
-    try { audio = await options.getAudio?.(); } catch { signal?.throwIfAborted(); }
+    try { audio = await options.getAudio?.(audioSegment); } catch { signal?.throwIfAborted(); }
     const { candidates, scene, referenceCandidates } = buildCandidates(options, targets);
     const { currentSpeaker, currentReason, originalAudioHints, ...targetLine } = buildTargetState(options);
     const state: DecisionStatePart[] = [JSON.stringify({
-      ...(isGroup ? { targetLines: targets.map(buildTargetState) } : { targetLine, currentSpeaker, currentReason, originalAudioHints }),
-      nearbyDialogue: neighbors.map(({ start, text, speaker }) => ({ start, text: text.slice(0, 180), speaker })),
+      ...(isGroup ? { targetLines: targets.map((target) => buildTargetState(target, true)) } : { targetLine, currentSpeaker, currentReason, originalAudioHints }),
+      nearbyDialogue: neighbors.map(({ start, text, speaker }) => ({ start, text: text.slice(0, 180), ...(!isGroup && { speaker }) })),
       scene, episodeSummary: episodeBrief.episodeSummary.slice(0, 1000),
       userFeedback: episodeBrief.userFeedbackNotes.slice(0, 8).map((note) => note.slice(0, 260))
     })];
@@ -489,14 +613,14 @@ async function verifyTargetsWithDecision2(
             'A visible person is not necessarily the speaker. Never replace a narrator or letter reader because another character is shown. ' +
             'For a child or adult voice of the same character, choose the corresponding age variant when supported. Choose unknown when the evidence is insufficient.' },
         ...(isGroup && { all_lines_same_speaker: { type: 'noul' as const,
-          instructions: 'Are all target lines in this group spoken by the same speaker?' } })
+          instructions: 'Are all target lines spoken by the same speaker? Judge continuity strictly from dialogue flow, original audio when available, and episode frames. Ignore prior speaker labels, character guesses and voiceprint labels. A reaction shot alone does not establish a speaker change.' } })
       }
     };
     let usedAudio = Boolean(audioPart);
     let response: DecisionResponse;
     try {
       response = await requestDecision(audioPart
-        ? { ...request, state: [state[0], isGroup ? `Original voice from target line ${audioSegmentId}:` : 'Original voice from the target line:',
+        ? { ...request, state: [state[0], isGroup ? `Original voice from target line ${audioSegment.id}:` : 'Original voice from the target line:',
           audioPart, ...state.slice(1)] }
         : request);
     } catch (error) {
@@ -516,13 +640,10 @@ async function verifyTargetsWithDecision2(
     evidence.isOffscreenOrNarration = offscreen?.probability;
     evidence.confidence = confidence;
     evidence.probabilities = probabilities;
-    if (isGroup && (readNoulAnswer(response.answers, 'all_lines_same_speaker')?.probability ?? 0) < 0.65) {
-      return uncertain('Grup içinde konuşmacı değişimi olasılığı nedeniyle toplu güncelleme atlandı.');
-    }
     const selected = candidates.find(({ name }) => name === choice?.choice);
     const runnerUp = Math.max(0, ...Object.entries(probabilities ?? {}).filter(([name]) => name !== choice?.choice).map(([, value]) => value));
     if (response.truncated || !offscreen || !visible || !selected || topProbability === undefined ||
-        confidence === undefined || confidence < 0.72 || Object.keys(probabilities ?? {}).length < 2 ||
+        confidence === undefined || confidence < 0.62 || Object.keys(probabilities ?? {}).length < 2 ||
         topProbability - runnerUp < 0.20 - Number.EPSILON) {
       return uncertain('Karar konuşmacıyı yeterli güvenle doğrulamadı.');
     }
@@ -539,13 +660,30 @@ async function verifyTargetsWithDecision2(
       const matchesCurrentVoiceprint = !!segment.matchedSpeaker && sameSpeaker(line.speaker, segment.matchedSpeaker);
       const hasNarratorEvidence = NARRATION_REASON.test(line.speakerReason) || matchesCurrentVoiceprint || acousticAgreement(line, segment);
       if (!hasNarratorEvidence) return false;
-      const supportsChosenVoice = usedAudio && (!isGroup || audioSegmentId === segment.id) &&
+      const supportsChosenVoice = usedAudio && audioSegment.id === segment.id &&
         segment.matchedSpeaker && sameSpeaker(selected.name, segment.matchedSpeaker);
       const supportsChosenContext = neighbors.some(({ speaker }) => speaker && sameSpeaker(selected.name, speaker));
       return confidence < 0.85 || !supportsChosenVoice || !supportsChosenContext || matchesCurrentVoiceprint;
     };
     if (checkedTargets.some(protectNarrator)) {
       return uncertain('Dış ses, iç monolog veya mektup olasılığı nedeniyle mevcut konuşmacı korundu.');
+    }
+    if (group) {
+      const continuity = readNoulAnswer(response.answers, 'all_lines_same_speaker');
+      if (!continuity || continuity.probability < 0.65) {
+        const results = uncertain('Grup içinde konuşmacı değişimi olasılığı nedeniyle toplu güncelleme atlandı.');
+        if (!continuity) return results;
+        const rankedIds = group.fallbackSegmentIds ?? [audioSegment.id, ...targets.map(({ segment }) => segment.id)];
+        for (const id of [...new Set(rankedIds)].slice(0, MAX_FALLBACK_LINES)) {
+          signal?.throwIfAborted();
+          const index = targets.findIndex(({ segment }) => segment.id === id);
+          if (index < 0) continue;
+          const neighbors = [...options.neighbors, ...targets.filter((_, i) => i !== index)
+            .map(({ segment }) => segment)].sort((a, b) => a.start - b.start);
+          results[index] = await verifyLineSpeakerWithDecision2({ ...options, ...targets[index], neighbors }, deps);
+        }
+        return results;
+      }
     }
     const rationale = checkedTargets.some(({ changed }) => changed) ? `Sahne karesi doğrulaması: ${selected.name}.`
       : 'Sahne karesiyle konuşmacı doğrulandı.';

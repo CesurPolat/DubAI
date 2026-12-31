@@ -1,5 +1,6 @@
 import type { SeriesCastHint } from '../ai/ai.types';
 import type { SeriesRagHit, WikiSearchHit } from '../series-brain/series-brain.types';
+import type { OpeningVisualCastHint } from './scene-speaker-verifier.service';
 import { normalizeFrameTimestamps, type CapturedSceneFrame } from './video-frame-capture.service';
 
 export interface EpisodeBrief {
@@ -14,6 +15,7 @@ export interface EpisodeBrief {
   scenes: Array<{ startSec: number; endSec: number; title: string; presentCharacters: string[] }>;
   glossary: Array<{ source: string; target: string; note?: string }>;
   userFeedbackNotes: string[];
+  visualCastHints?: OpeningVisualCastHint[];
   toolCallTrace: Array<{ tool: 'search_ln' | 'lookup_wiki'; query: string; hitCount: number }>;
   frameCaptureTrace?: Array<{
     timestampsSec: number[];
@@ -109,6 +111,7 @@ export interface EpisodeReconInput {
   segments: ReadonlyArray<{ start: number; end: number; text: string }>;
   seriesNotes?: string;
   wikiCast?: readonly SeriesCastHint[];
+  visualCastHints?: readonly OpeningVisualCastHint[];
   episodeKey?: string;
   volumeTag?: string;
   userFeedbackNotes?: readonly string[];
@@ -155,7 +158,7 @@ function parseObject(raw?: string | null): Record<string, unknown> | undefined {
   return undefined;
 }
 
-function parseBrief(raw: string | null): Omit<EpisodeBrief, 'toolCallTrace' | 'frameCaptureTrace' | 'userFeedbackNotes' | 'generatedAt'> | undefined {
+function parseBrief(raw: string | null): Omit<EpisodeBrief, 'toolCallTrace' | 'frameCaptureTrace' | 'visualCastHints' | 'userFeedbackNotes' | 'generatedAt'> | undefined {
   const value = parseObject(raw);
   if (!value) return undefined;
   const { episodeSummary, characters, scenes, glossary } = value;
@@ -256,8 +259,10 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
   let framesRemaining = maxFramesPerRecon;
   let canRequestFrames = !!deps.captureSceneFrames;
   const userFeedbackNotes = [...(input.userFeedbackNotes ?? [])];
+  const visualCastHints = input.visualCastHints?.length ? [...input.visualCastHints] : undefined;
   const finish = (brief: NonNullable<ReturnType<typeof parseBrief>>): EpisodeBrief => ({
     ...brief, userFeedbackNotes, toolCallTrace, generatedAt: Date.now(),
+    ...(visualCastHints ? { visualCastHints } : {}),
     ...(deps.captureSceneFrames ? { frameCaptureTrace: [...frameCalls.values()] } : {})
   });
   const system = 'Build an episode brief for dubbing from the supplied subtitle samples, series notes and local evidence. ' +
@@ -267,7 +272,8 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
     (canRequestFrames
       ? 'For unnamed speakers in opening scenes or unclear character appearances, you may use request_scene_frames with focused timestamps. '
       : '') +
-    'Separate who is visible on screen from who is actually speaking. Reaction shots, voice-overs, inner monologues and letters read over other scenes do not identify the speaker by appearance. ' +
+    'Use visualCastHints to include characters visually spotted in opening frames even when unnamed in the subtitles. These hints establish possible visual presence only. ' +
+    'Separate who is visible on screen from who is actually speaking. Reaction shots, voice-overs, inner monologues and letters read over other scenes do not identify the speaker by appearance. Keep off-screen narrators and letter readers (such as Paul reading his letter) distinct from visible characters. ' +
     'Mark a character dual only when two distinct voice ages are evidenced in this episode. ' +
     'Do not turn third-person descriptions (e.g. "Unidentified male" in a news/radio report) into named characters, and avoid invented times, people or terms. ' +
     'When ready, return only a JSON object in this shape: ' +
@@ -276,6 +282,7 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
   const user = JSON.stringify({
     episodeKey: input.episodeKey, volumeTag: input.volumeTag,
     seriesNotes: input.seriesNotes, userFeedbackNotes,
+    visualCastHints,
     subtitles: summarizeSubtitles(input.segments),
     wikiCast: input.wikiCast?.slice(0, 28).map(({ name, aliases, gender, ageGroup, personality, speechStyle }) => ({
       name, aliases: aliases.slice(0, 4), gender, ageGroup,
