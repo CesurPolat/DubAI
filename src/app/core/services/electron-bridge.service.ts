@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import type { DependencyProgress } from '../../../../electron/services/dependency-progress';
 import type { StemPreviewRequest, StemPreviewSources } from '../../../../electron/modules/dubbing/stem-preview.service';
-import { DEFAULT_EMOTION_SETTINGS, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS, resetStudioSection } from '../../../../shared/studio-presets';
+import { DEFAULT_EMOTION_SETTINGS, DEFAULT_OPENROUTER_DECISION_MODEL, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS, resetStudioSection } from '../../../../shared/studio-presets';
 import type {
   PartialStudioSettings,
   StudioSettings,
@@ -458,7 +458,8 @@ export class ElectronBridgeService {
         distanceThreshold: 0.5,
         autoDuckOverlap: true,
         overlapDuckLevel: 0.45,
-        namedCollisionGuard: false
+        namedCollisionGuard: false,
+        sceneFrameVerification: 'off'
       },
       diarization: {
         includeSpeakerReason: true,
@@ -481,6 +482,8 @@ export class ElectronBridgeService {
         autoForceInstructionsShortRef: true,
         voiceConsistencyCheck: true,
         ...DEFAULT_STT_SETTINGS,
+        openRouterDecisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,
+        audioJudgeMode: 'audio-llm',
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
         adjacentFadeMs: 140,

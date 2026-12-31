@@ -2,7 +2,7 @@ import { I18nService } from '../../../core/services/i18n.service';
 import { TranslatePipe } from '@ngx-translate/core';
 import { CommonModule } from '@angular/common';
 import { Component, computed, forwardRef, inject, input, model, output, signal } from '@angular/core';
-import { DEFAULT_EMOTION_SETTINGS, DEFAULT_STT_SETTINGS, detectStudioPreset } from '../../../../../shared/studio-presets';
+import { DEFAULT_EMOTION_SETTINGS, DEFAULT_OPENROUTER_DECISION_MODEL, DEFAULT_STT_SETTINGS, detectStudioPreset } from '../../../../../shared/studio-presets';
 import {
   PartialStudioSettings,
   StudioSettings,
@@ -44,7 +44,8 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     distanceThreshold: 0.5,
     autoDuckOverlap: true,
     overlapDuckLevel: 0.45,
-    namedCollisionGuard: false
+    namedCollisionGuard: false,
+    sceneFrameVerification: 'off'
   },
   diarization: {
     includeSpeakerReason: true,
@@ -67,6 +68,8 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     autoForceInstructionsShortRef: true,
     voiceConsistencyCheck: true,
     ...DEFAULT_STT_SETTINGS,
+    openRouterDecisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,
+    audioJudgeMode: 'audio-llm',
     sendRefTranscriptText: true,
     maxTtsSpeed: 1.42,
     adjacentFadeMs: 140,

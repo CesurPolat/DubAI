@@ -546,6 +546,8 @@ export class DubbingInspectorComponent {
         return this.i18n.instant('inspector.traceLabels.shorten');
       case 'combined':
         return this.i18n.instant('inspector.traceLabels.combined');
+      case 'decision':
+        return this.i18n.instant('inspector.traceLabels.decision');
     }
   }
 

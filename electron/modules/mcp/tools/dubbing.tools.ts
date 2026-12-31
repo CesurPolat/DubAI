@@ -1,5 +1,5 @@
 import { GEMINI_VOICE_CATALOG, OPENAI_VOICE_CATALOG } from '../../../services/voice-catalog';
-import { llmTraceService, type LlmTraceStage } from '../../../services/llm-trace.service';
+import { LLM_TRACE_STAGES, llmTraceService } from '../../../services/llm-trace.service';
 import type { McpTool, McpToolArguments, McpToolHandlerContext, WorkspaceSubtitleSegment } from '../mcp.types';
 
 export const dubbingTools: McpTool[] = [
@@ -162,7 +162,7 @@ export const dubbingTools: McpTool[] = [
 export const llmTracesTool: McpTool = {
   name: 'get_llm_traces',
   description:
-    'Inspect recorded LLM & RAG traces (translate, analyze, shorten) for a DubAI project or specific segmentId, including RAG query, scores, hits/no-hit, Wiki characters, active rules, model, tokens, cost, and optional full prompt/raw response.',
+    'Inspect recorded LLM, RAG, and Decisions traces for a DubAI project or specific segmentId, including RAG query, scores, hits/no-hit, Wiki characters, active rules, model, tokens, cost, and optional full prompt/raw response.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -176,7 +176,7 @@ export const llmTracesTool: McpTool = {
       },
       stage: {
         type: 'string',
-        enum: ['translate', 'analyze', 'shorten', 'combined'],
+        enum: [...LLM_TRACE_STAGES],
         description: 'Optional pipeline stage filter.'
       },
       limit: {
@@ -218,11 +218,7 @@ function toolGetLlmTraces(context: McpToolHandlerContext, args: McpToolArguments
   );
   const segmentId = typeof args['segmentId'] === 'string' ? args['segmentId'].trim() : undefined;
   const rawStage = typeof args['stage'] === 'string' ? args['stage'].trim() : undefined;
-  const stage = (
-    rawStage && ['translate', 'analyze', 'shorten', 'combined'].includes(rawStage)
-      ? rawStage
-      : undefined
-  ) as LlmTraceStage | undefined;
+  const stage = LLM_TRACE_STAGES.find((stage) => stage === rawStage);
   const limit = Math.max(1, Math.min(50, Number(args['limit']) || 15));
   const includePayloads = Boolean(args['includePayloads']);
 

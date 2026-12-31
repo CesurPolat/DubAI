@@ -1,15 +1,20 @@
 import Store from 'electron-store';
 import {
     ASR_VERIFICATION_MODES,
+    AUDIO_JUDGE_MODES,
     DEFAULT_EMOTION_SETTINGS,
+    DEFAULT_OPENROUTER_DECISION_MODEL,
     DEFAULT_STT_SETTINGS,
     EMOTION_ANALYSIS_MODES,
     EMOTION_ENGINES,
     resetStudioSection,
+    SCENE_FRAME_VERIFICATION_MODES,
     STT_ENGINES,
     STT_MODELS,
+    type AudioJudgeMode,
     type EmotionAnalysisMode,
-    type EmotionEngine
+    type EmotionEngine,
+    type SceneFrameVerificationMode
 } from '../../shared/studio-presets';
 import type { AsrVerificationMode, SttEngine, SttModelSize } from '../modules/dubbing/stt.service';
 
@@ -185,6 +190,7 @@ export interface StudioSpeakerSettings {
     autoDuckOverlap: boolean;
     overlapDuckLevel: number;
     namedCollisionGuard: boolean;
+    sceneFrameVerification: SceneFrameVerificationMode;
 }
 
 export interface StudioTranslationSettings {
@@ -208,6 +214,8 @@ export interface StudioDubbingSettings {
     sttModel: SttModelSize;
     openrouterSttModel: string;
     openRouterAudioModel?: string;
+    openRouterDecisionModel: string;
+    audioJudgeMode: AudioJudgeMode;
     sendRefTranscriptText: boolean;
     maxTtsSpeed: number;
     adjacentFadeMs: number;
@@ -266,7 +274,8 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         distanceThreshold: 0.5,
         autoDuckOverlap: true,
         overlapDuckLevel: 0.45,
-        namedCollisionGuard: false
+        namedCollisionGuard: false,
+        sceneFrameVerification: 'off'
     },
     diarization: {
         includeSpeakerReason: true,
@@ -289,6 +298,8 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         autoForceInstructionsShortRef: true,
         voiceConsistencyCheck: true,
         ...DEFAULT_STT_SETTINGS,
+        openRouterDecisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,
+        audioJudgeMode: 'audio-llm',
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
         adjacentFadeMs: 140,
@@ -349,7 +360,8 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             distanceThreshold: clampNumber(speaker.distanceThreshold, def.speaker.distanceThreshold, 0.25, 0.75),
             autoDuckOverlap: coerceBoolean(speaker.autoDuckOverlap, def.speaker.autoDuckOverlap),
             overlapDuckLevel: clampNumber(speaker.overlapDuckLevel, def.speaker.overlapDuckLevel, 0.15, 0.9),
-            namedCollisionGuard: coerceBoolean(speaker.namedCollisionGuard, def.speaker.namedCollisionGuard)
+            namedCollisionGuard: coerceBoolean(speaker.namedCollisionGuard, def.speaker.namedCollisionGuard),
+            sceneFrameVerification: coerceEnum(speaker.sceneFrameVerification, SCENE_FRAME_VERIFICATION_MODES, def.speaker.sceneFrameVerification)
         },
         diarization: {
             includeSpeakerReason: coerceBoolean(diarization.includeSpeakerReason, def.diarization.includeSpeakerReason),
@@ -383,6 +395,9 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
             ...(typeof dubbing.openRouterAudioModel === 'string' && dubbing.openRouterAudioModel.trim()
                 ? { openRouterAudioModel: dubbing.openRouterAudioModel.trim() }
                 : {}),
+            openRouterDecisionModel: (typeof dubbing.openRouterDecisionModel === 'string' && dubbing.openRouterDecisionModel.trim())
+                || def.dubbing.openRouterDecisionModel,
+            audioJudgeMode: coerceEnum(dubbing.audioJudgeMode, AUDIO_JUDGE_MODES, def.dubbing.audioJudgeMode),
             sendRefTranscriptText: coerceBoolean(dubbing.sendRefTranscriptText, def.dubbing.sendRefTranscriptText),
             maxTtsSpeed: clampNumber(dubbing.maxTtsSpeed, def.dubbing.maxTtsSpeed, 1.0, 1.8),
             adjacentFadeMs: clampNumber(dubbing.adjacentFadeMs, def.dubbing.adjacentFadeMs, 0, 300, true),

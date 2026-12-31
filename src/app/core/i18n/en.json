@@ -658,6 +658,7 @@
       "clearThisProjectSRecords": "Clear this project’s records",
       "clearAllUsageRecords": "Clear all usage records",
       "operations": {
+        "decision": "OpenRouter Decisions",
         "translate": "Translation (LLM)",
         "analyze": "Character & Delivery Analysis",
         "tts": "TTS Dubbing",
@@ -1037,6 +1038,7 @@
       "analyze": "Character",
       "shorten": "Shortening",
       "combined": "Combined",
+      "decision": "Decision",
       "hybrid": "Hybrid RAG",
       "bm25": "BM25 RAG",
       "wiki": "Wiki Chapter",

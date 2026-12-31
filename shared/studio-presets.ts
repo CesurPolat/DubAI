@@ -5,9 +5,14 @@ export const STT_MODELS = ['tiny', 'base', 'small', 'medium', 'large-v3-turbo'] 
 export const ASR_VERIFICATION_MODES = ['off', 'smart', 'all'] as const;
 export const EMOTION_ANALYSIS_MODES = ['off', 'smart', 'all'] as const;
 export const EMOTION_ENGINES = ['openrouter-audio', 'local-ser'] as const;
+export const AUDIO_JUDGE_MODES = ['audio-llm', 'decision-hybrid'] as const;
+export const SCENE_FRAME_VERIFICATION_MODES = ['off', 'on-demand', 'decision-hybrid'] as const;
+export const DEFAULT_OPENROUTER_DECISION_MODEL = 'google/gemini-decision-2';
 
 export type EmotionAnalysisMode = typeof EMOTION_ANALYSIS_MODES[number];
 export type EmotionEngine = typeof EMOTION_ENGINES[number];
+export type AudioJudgeMode = typeof AUDIO_JUDGE_MODES[number];
+export type SceneFrameVerificationMode = typeof SCENE_FRAME_VERIFICATION_MODES[number];
 
 export function resetStudioSection(current: StudioSettings, defaults: StudioSettings, section: StudioSettingsSection): StudioSettings {
   const next = { ...current, [section]: { ...defaults[section] } };
@@ -61,21 +66,21 @@ export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
   fast: {
     uvr: { autoVocalSnap: true, mode: 'selective', karaokePass: 'off', tailRecoveryMode: 'off' },
     rag: { contextMode: 'auto', episodeTokenBudget: 10000, enablePromptCache: true },
-    speaker: { camMode: 'hint-only', voiceprintScope: 'project', overlapSeparation: 'off' },
+    speaker: { camMode: 'hint-only', voiceprintScope: 'project', overlapSeparation: 'off', sceneFrameVerification: 'off' },
     diarization: { includeSpeakerReason: false },
     dubbing: {
       ttsRefMode: 'fixed', ttsRefClipCount: 2, voiceConsistencyCheck: false,
-      autoForceInstructionsShortRef: true, llmTraceMode: 'summary'
+      autoForceInstructionsShortRef: true, llmTraceMode: 'summary', audioJudgeMode: 'audio-llm'
     }
   },
   balanced: {
     uvr: { autoVocalSnap: true, mode: 'selective', karaokePass: 'off', tailRecoveryMode: 'off' },
     rag: { contextMode: 'auto', episodeTokenBudget: 19000, enablePromptCache: true },
-    speaker: { camMode: 'full', voiceprintScope: 'project', overlapSeparation: 'off' },
+    speaker: { camMode: 'full', voiceprintScope: 'project', overlapSeparation: 'off', sceneFrameVerification: 'off' },
     diarization: { includeSpeakerReason: true },
     dubbing: {
       ttsRefMode: 'fixed', ttsRefClipCount: 3, voiceConsistencyCheck: true,
-      autoForceInstructionsShortRef: true, llmTraceMode: 'full'
+      autoForceInstructionsShortRef: true, llmTraceMode: 'full', audioJudgeMode: 'audio-llm'
     }
   },
   studio: {
@@ -84,11 +89,11 @@ export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
       karaokeModel: 'mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt'
     },
     rag: { contextMode: 'auto', episodeTokenBudget: 30000, enablePromptCache: true },
-    speaker: { camMode: 'full', voiceprintScope: 'series', overlapSeparation: 'mossformer2' },
+    speaker: { camMode: 'full', voiceprintScope: 'series', overlapSeparation: 'mossformer2', sceneFrameVerification: 'decision-hybrid' },
     diarization: { includeSpeakerReason: true },
     dubbing: {
       ttsRefMode: 'continuity-3ref', ttsRefClipCount: 3, voiceConsistencyCheck: true,
-      asrVerification: 'smart', autoForceInstructionsShortRef: true, llmTraceMode: 'full'
+      asrVerification: 'smart', autoForceInstructionsShortRef: true, llmTraceMode: 'full', audioJudgeMode: 'decision-hybrid'
     }
   }
 };

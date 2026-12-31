@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as path from 'node:path';
 import { ConfigService } from './config.service';
 
-export type LlmTraceStage = 'translate' | 'analyze' | 'shorten' | 'combined';
+export const LLM_TRACE_STAGES = ['translate', 'analyze', 'shorten', 'combined', 'decision'] as const;
+export type LlmTraceStage = typeof LLM_TRACE_STAGES[number];
 
 export type LlmRagMode =
   | 'hybrid'

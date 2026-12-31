@@ -11,6 +11,7 @@ export type UsageOperation =
   | 'analyze'
   | 'combined'
   | 'audio-judge'
+  | 'decision'
   | 'tts'
   | 'stt'
   | 'calibrate'
@@ -120,6 +121,7 @@ const DEFAULT_UNIT_BY_OP: Record<UsageOperation, UsageUnitLabel> = {
   analyze: 'replik',
   combined: 'replik',
   'audio-judge': 'ses',
+  decision: 'istek',
   tts: 'replik',
   stt: 'istek',
   calibrate: 'ses',
@@ -128,14 +130,16 @@ const DEFAULT_UNIT_BY_OP: Record<UsageOperation, UsageUnitLabel> = {
   embedding: 'chunk'
 };
 
-const OPENAI_LLM_PRICING_PER_M: Array<{ match: string; input: number; output: number }> = [
+const LLM_PRICING_PER_M: Array<{ match: string; input: number; output: number }> = [
   { match: 'gpt-4o-mini', input: 0.15, output: 0.6 },
   { match: 'gpt-4.1-mini', input: 0.4, output: 1.6 },
   { match: 'gpt-4.1-nano', input: 0.1, output: 0.4 },
   { match: 'gpt-4.1', input: 2.0, output: 8.0 },
   { match: 'gpt-4o', input: 2.5, output: 10.0 },
   { match: 'text-embedding-3-large', input: 0.13, output: 0 },
-  { match: 'text-embedding-3-small', input: 0.02, output: 0 }
+  { match: 'text-embedding-3-small', input: 0.02, output: 0 },
+  { match: 'google/gemini-decision-2', input: 0.1, output: 0 },
+  { match: 'google/gemini-decision-1', input: 0.1, output: 0 }
 ];
 
 export function estimateLlmCostUsd(
@@ -147,7 +151,7 @@ export function estimateLlmCostUsd(
   if (low.includes(':free')) {
     return { costUsd: 0, isEstimated: false };
   }
-  const hit = OPENAI_LLM_PRICING_PER_M.find((p) => low.includes(p.match));
+  const hit = LLM_PRICING_PER_M.find((p) => low.includes(p.match));
   if (!hit) {
     return { costUsd: 0, isEstimated: true };
   }

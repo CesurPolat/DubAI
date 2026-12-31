@@ -658,6 +658,7 @@
       "clearThisProjectSRecords": "Bu projenin kayıtlarını sıfırla",
       "clearAllUsageRecords": "Tüm tüketim defterini sıfırla",
       "operations": {
+        "decision": "OpenRouter Kararları",
         "translate": "Çeviri (LLM)",
         "analyze": "Karakter & Ton Analizi",
         "tts": "TTS Dublaj",
@@ -1037,6 +1038,7 @@
       "analyze": "Karakter",
       "shorten": "Kısaltma",
       "combined": "Birleşik",
+      "decision": "Karar",
       "hybrid": "Hibrit RAG",
       "bm25": "BM25 RAG",
       "wiki": "Wiki Bölümü",
