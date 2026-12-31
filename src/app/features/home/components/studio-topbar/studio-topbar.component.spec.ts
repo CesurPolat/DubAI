@@ -93,7 +93,7 @@ describe('DUB-88 Studio topbar', () => {
 
   it('shows only the active Pipeline step and status without a long stepper or legacy buttons', () => {
     const idle = button('Unified Pipeline v2 · Ready');
-    expect(idle.textContent?.trim()).toBe('Unified Pipeline v2');
+    expect(idle.textContent?.trim()).toBe('Start');
     expect(idle.textContent).not.toContain('UVR');
 
     pipeline.set({ ...checkpoint, projectId: 'visible', status: 'waiting_review' });
@@ -205,7 +205,11 @@ describe('DUB-88 Studio topbar', () => {
     fixture.detectChanges();
     expect(estimateStudioActionCost).toHaveBeenCalledOnceWith(jasmine.objectContaining({ mode: 'dub', projectId: 'visible' }));
     expect(runStudioAction).toHaveBeenCalledTimes(1);
-    button('Start').click();
+    const confirmStart = Array.from(host.querySelectorAll('button'))
+      .filter((element) => element.textContent?.trim() === 'Start')
+      .at(-1);
+    expect(confirmStart).toBeTruthy();
+    confirmStart!.click();
     expect(runStudioAction).toHaveBeenCalledWith('dub');
   }));
 });
