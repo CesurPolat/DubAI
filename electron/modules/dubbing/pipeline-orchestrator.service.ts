@@ -78,6 +78,7 @@ export interface PipelineCheckpoint {
     speakerChangedIds?: string[];
     frameVerifiedCount?: number;
     frameCorrectedCount?: number;
+    overlapDecisionAdjustedCount?: number;
   };
   combinedProgress?: { completedBatches: number; totalBatches: number };
   judgeReport?: AudioJudgeReport;
@@ -424,7 +425,10 @@ export class PipelineOrchestratorService {
             ...(result.frameVerificationTrace ? {
               frameVerifiedCount: result.frameVerificationTrace.filter(({ status }) => status === 'verified').length,
               frameCorrectedCount
-            } : {})
+            } : {}),
+            ...(result.overlapDecisionAdjustedCount !== undefined
+              ? { overlapDecisionAdjustedCount: result.overlapDecisionAdjustedCount }
+              : {})
           },
           combinedBatches: [], combinedProgress: undefined,
           stageProgress: { percent: 100, current: result.lines.length, total: result.lines.length, detail: `${result.lines.length} satır analiz ve çeviri tamamlandı`, subStage: 'combined' },

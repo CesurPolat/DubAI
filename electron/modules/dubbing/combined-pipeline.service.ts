@@ -24,7 +24,9 @@ import {
 import type { DubbingContext } from './dubbing-context';
 import type { AnalyzeCharactersRequest } from './dubbing.types';
 import { formatEpisodeBriefForPrompt, runEpisodeRecon, type EpisodeBrief } from './episode-recon.service';
+import { applyOverlapDecisionGate } from './overlap-decision-gate.service';
 import {
+  detectOpeningVisualCast,
   extractSceneVerificationAudio,
   sceneSpeakerIdentity,
   selectUncertainGroupsForFrameVerification,
@@ -62,6 +64,7 @@ export interface CombinedEpisodeResult {
   lines: CombinedLineResult[];
   speakerChangedIds: string[];
   frameVerificationTrace?: FrameVerificationRecord[];
+  overlapDecisionAdjustedCount?: number;
 }
 
 type DeltaItem = TranslationInputItem & { translatedText: string };
@@ -194,13 +197,23 @@ export class CombinedPipelineService {
   ): Promise<EpisodeBrief> {
     const brain = this.ctx.seriesBrainService;
     const { seriesId, sourceFilePath } = req;
-    const capture = ConfigService.getStudioSettings().speaker.sceneFrameVerification !== 'off' &&
+    const studio = ConfigService.getStudioSettings();
+    const mode = studio.speaker.sceneFrameVerification;
+    const capture = mode !== 'off' &&
       sourceFilePath && existsSync(sourceFilePath);
     this.ctx.emitProgress('combined', 'Bölüm keşfi hazırlanıyor...', 2);
+    const wikiCast = brain && seriesId ? brain.buildAnimeCastContext(seriesId) : [];
+    const visualCastHints = capture ? await detectOpeningVisualCast({
+      mode, sourceFilePath, segments: req.segments, wikiCast, signal,
+      decisionModel: studio.dubbing.openRouterDecisionModel, projectId: req.projectId, projectName: req.projectName,
+      lookupCharacter: brain && seriesId ? (name) => brain.searchWiki(seriesId, name, 'character', 3)
+        .find(({ title }) => title.toLowerCase() === name.toLowerCase()) : undefined
+    }, this.sceneVerifierDeps) : undefined;
     return runEpisodeRecon({
       segments: req.segments, episodeKey: req.episodeKey, volumeTag: req.volumeTag, signal,
       seriesNotes: brain && seriesId ? brain.getSeries(seriesId)?.notes : undefined,
-      wikiCast: brain && seriesId ? brain.buildAnimeCastContext(seriesId) : undefined,
+      wikiCast: brain && seriesId ? wikiCast : undefined,
+      visualCastHints,
       userFeedbackNotes: req.userFeedbackNotes
     }, {
       chat: (request) => this.ctx.runWithRateLimitRetry(
@@ -370,11 +383,14 @@ export class CombinedPipelineService {
           return referencePaths.get(name);
         } : undefined;
         let audio: Promise<Map<string, Buffer>> | undefined;
+        const anchorSegments = selectedGroups.map(({ audioSegment }) => audioSegment);
+        const anchorIds = new Set(anchorSegments.map(({ id }) => id));
+        const extractAudio = this.sceneVerifierDeps.extractAudio ?? extractSceneVerificationAudio;
         if (selectedGroups.length) {
           const totalLines = selectedGroups.reduce((total, { segments }) => total + segments.length, 0);
           this.ctx.emitProgress('combined', `${selectedGroups.length} sahne bloğu (${totalLines} replik) sahne kareleriyle doğrulanıyor...`, 87);
         }
-        for (const { segments, audioSegment } of selectedGroups) {
+        for (const { segments, audioSegment, fallbackSegmentIds } of selectedGroups) {
           await wait();
           const targets = segments.map((segment) => ({ segment, line: harmonizedById.get(segment.id)! }));
           const targetIds = new Set(segments.map(({ id }) => id));
@@ -383,14 +399,16 @@ export class CombinedPipelineService {
             .filter(({ id }) => !targetIds.has(id))
             .map((item) => ({ ...item, speaker: harmonizedById.get(item.id)?.speaker }));
           const results = await verifyGroupSpeakerWithDecision2({
-            targets, audioSegmentId: audioSegment.id, episodeBrief, wikiCast, canonicalName, sourceFilePath: videoPath,
+            targets, audioSegmentId: audioSegment.id, fallbackSegmentIds, episodeBrief, wikiCast, canonicalName, sourceFilePath: videoPath,
             knownLines: harmonized, neighbors, getReferenceImagePath, signal,
             decisionModel: studio.dubbing.openRouterDecisionModel,
             projectId: req.projectId, projectName: req.projectName,
-            getAudio: async () => {
-              audio ??= (this.sceneVerifierDeps.extractAudio ?? extractSceneVerificationAudio)(
-                selectedGroups.map((group) => group.audioSegment), videoPath, req.vocalPath, signal);
-              return (await audio).get(audioSegment.id);
+            getAudio: async (segment) => {
+              if (!anchorIds.has(segment.id)) {
+                return (await extractAudio([segment], videoPath, req.vocalPath, signal)).get(segment.id);
+              }
+              audio ??= extractAudio(anchorSegments, videoPath, req.vocalPath, signal);
+              return (await audio).get(segment.id);
             }
           }, this.sceneVerifierDeps);
           for (const { line, record } of results) {
@@ -446,16 +464,25 @@ export class CombinedPipelineService {
       });
       const finalTranslations = new Map(qualityItems.map(({ id, translatedText }) => [id, translatedText]));
       for (const { id, translatedText } of improved) finalTranslations.set(id, translatedText);
-      const output = computeOverlapVolumes(
+      const standardVolumes = computeOverlapVolumes(
         finalized.map((line) => ({ ...line, translatedText: finalTranslations.get(line.id)! })),
         enriched, studio.speaker
       );
+      const overlapDecision = studio.speaker.autoDuckOverlap &&
+        (frameMode !== 'off' || studio.dubbing.audioJudgeMode !== 'audio-llm')
+        ? await applyOverlapDecisionGate({
+          lines: standardVolumes, segments: enriched, episodeSummary: episodeBrief.episodeSummary, signal,
+          overlapDuckLevel: studio.speaker.overlapDuckLevel, decisionModel: studio.dubbing.openRouterDecisionModel,
+          projectId: req.projectId, projectName: req.projectName
+        }, this.sceneVerifierDeps) : undefined;
+      const output = overlapDecision?.lines ?? standardVolumes;
 
       signal.throwIfAborted();
       this.ctx.emitProgress('combined', `${output.length} replik analiz edildi ve çevrildi.`, 100);
       return {
         episodeBrief, lines: output, speakerChangedIds: [...refreshed.keys()],
-        ...(frameVerificationTrace ? { frameVerificationTrace } : {})
+        ...(frameVerificationTrace ? { frameVerificationTrace } : {}),
+        ...(overlapDecision ? { overlapDecisionAdjustedCount: overlapDecision.adjustedIds.length } : {})
       };
     } finally {
       this.ctx.endJob(controller);
