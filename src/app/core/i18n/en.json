@@ -431,6 +431,13 @@
     "speakerDiarization": "Speaker Diarization",
     "camMode": "CAM++ Mode",
     "controlsHowVoiceSimilarityIsUsedFor": "Controls how voice similarity is used for speaker matching.",
+    "sceneFrameVerification": "Scene Frame Verification",
+    "sceneFrameVerificationDescription": "Controls how scene frames are used to verify speakers.",
+    "sceneFrameModes": {
+      "off": "Off",
+      "on-demand": "On Demand",
+      "decision-hybrid": "Decision Hybrid"
+    },
     "analysisAudioSource": "Analysis Audio Source",
     "chooseTheAudioTrackUsedForSpeaker": "Choose the audio track used for speaker analysis.",
     "speakerRationale": "Speaker Rationale",
@@ -492,6 +499,14 @@
       "all": "All Clips"
     },
     "sttEngine": "STT Engine",
+    "audioJudgeMode": "Audio Judge Mode",
+    "audioJudgeModeDescription": "Hybrid mode screens clips with Decision and sends clips that need further review or repair to the audio model.",
+    "audioJudgeModes": {
+      "audio-llm": "Audio LLM",
+      "decision-hybrid": "Decision Hybrid"
+    },
+    "decisionModel": "OpenRouter Decision Model",
+    "decisionModelResetHint": "Clear the field to restore the default model.",
     "sttEngines": {
       "faster-whisper": "Faster Whisper (Local)",
       "openrouter": "OpenRouter",

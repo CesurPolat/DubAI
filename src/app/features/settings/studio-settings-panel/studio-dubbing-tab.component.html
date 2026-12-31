@@ -134,6 +134,42 @@
             }
           </select>
         </label>
+        <label data-setting-id="audio-judge-mode" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <span>
+            <span class="block text-xs font-medium text-slate-100">{{ 'studioSettings.audioJudgeMode' | translate }}</span>
+            <span class="block text-[11px] text-slate-400">{{ 'studioSettings.audioJudgeModeDescription' | translate }}</span>
+          </span>
+          <select
+            [ngModel]="studio.settings().dubbing.audioJudgeMode"
+            (ngModelChange)="studio.updateField('dubbing', 'audioJudgeMode', $event, 'studioSettings.audioJudgeMode')"
+            [disabled]="studio.isSaving()"
+            class="rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
+          >
+            @for (mode of audioJudgeModes; track mode) {
+              <option [value]="mode">{{ ('studioSettings.audioJudgeModes.' + mode) | translate }}</option>
+            }
+          </select>
+        </label>
+        <div data-setting-id="decision-model" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <label for="studio-decision-model" class="text-xs font-medium text-slate-100">{{ 'studioSettings.decisionModel' | translate }}</label>
+            <p id="studio-decision-model-hint" class="text-[11px] text-slate-400">{{ 'studioSettings.decisionModelResetHint' | translate }}</p>
+          </div>
+          <input
+            #decisionModel
+            id="studio-decision-model"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby="studio-decision-model-hint"
+            [placeholder]="defaultDecisionModel"
+            [value]="studio.settings().dubbing.openRouterDecisionModel"
+            [disabled]="studio.isSaving()"
+            (change)="saveDecisionModel(decisionModel)"
+            (keydown.enter)="studio.onEnterBlur($event)"
+            class="w-64 max-w-full rounded-lg border border-white/10 bg-black/45 px-2.5 py-1 font-mono-code text-xs text-white outline-none focus:border-emerald-400/60"
+          />
+        </div>
         <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
           <div class="min-w-0">
             <p class="text-xs font-medium text-slate-100">{{ ('studioSettings.sttEngines.' + studio.settings().dubbing.sttEngine) | translate }}</p>

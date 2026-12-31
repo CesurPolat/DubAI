@@ -74,6 +74,7 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'rag-cache', section: 'studio', tab: 'rag', titleKey: 'studioSettings.promptCache', keywords: 'LN RAG cache_control önbellek' },
   { id: 'rag-cluster-gap', section: 'studio', tab: 'rag', advanced: true, titleKey: 'studioSettings.maximumClusterChunkGap', keywords: 'LN RAG probe cluster küme' },
   { id: 'cam-mode', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.camMode', keywords: 'CAM++ diarization konuşmacı tespiti karakter analizi' },
+  { id: 'scene-frame-verification', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.sceneFrameVerification', descriptionKey: 'studioSettings.sceneFrameVerificationDescription', keywords: 'vision frame scene visual verification konuşmacı sahne kare görsel doğrulama' },
   { id: 'voiceprint', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.voiceprintScope', keywords: 'ses izi ses kimliği voice identity project series' },
   { id: 'overlap-separation', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.overlappingSpeakerSeparation', keywords: 'CAM++ MossFormer2 ClearerVoice clearvoice üst üste' },
   { id: 'overlap-ducking', section: 'studio', tab: 'speaker', titleKey: 'studioSettings.overlapDucking', keywords: 'level attenuation çakışma bastırma seviye' },
@@ -87,6 +88,8 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'reference-count', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.referenceClipCount', keywords: 'voice cloning ses klonlama referans sayısı' },
   { id: 'voice-consistency', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.voiceConsistencyCheckCam', keywords: 'voice stability CAM++ ses kimliği kontrolü' },
   { id: 'asr-verification', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.asrVerification', keywords: 'speech recognition transcription dublaj denetimi doğrulama' },
+  { id: 'audio-judge-mode', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.audioJudgeMode', descriptionKey: 'studioSettings.audioJudgeModeDescription', keywords: 'quality audio judge decision-hybrid flash ses hakemi dublaj denetimi' },
+  { id: 'decision-model', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.decisionModel', descriptionKey: 'studioSettings.decisionModelResetHint', keywords: 'OpenRouter Gemini google/gemini-decision-2 model karar tarama' },
   { id: 'tts-speed', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.maximumTtsSpeed', keywords: 'speed tempo konuşma hızı süre' },
   { id: 'llm-trace', section: 'studio', tab: 'dubbing', advanced: true, titleKey: 'studioSettings.llmTraceLoggingMode', keywords: 'trace log debug günlük kayıt' },
 

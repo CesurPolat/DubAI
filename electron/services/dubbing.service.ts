@@ -158,9 +158,11 @@ export class DubbingService {
       runDub: (request) => this.synthesizeDub(request),
       runJudge: (request, onClipJudged) => {
         let judged = 0;
-        const estimatedTotal = 28;
         return this.runAudioJudge(request, onClipJudged
-          ? { onClipJudged: () => onClipJudged(++judged, Math.max(estimatedTotal, judged)) }
+          ? { onClipJudged: (_advice, progress) => {
+            judged = progress?.done ?? judged + 1;
+            return onClipJudged(judged, progress?.total ?? Math.max(28, judged));
+          } }
           : undefined);
       },
       appendSeriesNote: (projectId, note) => {

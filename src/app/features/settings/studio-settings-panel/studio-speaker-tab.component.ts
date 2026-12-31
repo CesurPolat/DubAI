@@ -1,6 +1,7 @@
 import { NgClass } from '@angular/common';
 import { Component, TemplateRef, ViewChild, inject } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
+import { SCENE_FRAME_VERIFICATION_MODES } from '../../../../../shared/studio-presets';
 import { STUDIO_TAB_CONTROLS } from './studio-tab-controls';
 
 @Component({
@@ -14,6 +15,8 @@ export class StudioSpeakerTabComponent {
   @ViewChild('advanced', { static: true }) readonly advanced!: TemplateRef<unknown>;
 
   protected readonly studio = inject(STUDIO_TAB_CONTROLS);
+
+  readonly sceneFrameVerificationModes = SCENE_FRAME_VERIFICATION_MODES;
 
   readonly overlapSeparationOptions = [
     { id: 'off', label: 'common.off' },

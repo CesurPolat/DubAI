@@ -431,6 +431,13 @@
     "speakerDiarization": "Konuşmacı Ayırma",
     "camMode": "CAM++ Modu",
     "controlsHowVoiceSimilarityIsUsedFor": "Ses benzerliğinin konuşmacı eşleştirmesinde nasıl kullanılacağını belirler.",
+    "sceneFrameVerification": "Sahne Karesiyle Doğrulama",
+    "sceneFrameVerificationDescription": "Konuşmacı doğrulamasında sahne karelerinin nasıl kullanılacağını belirler.",
+    "sceneFrameModes": {
+      "off": "Kapalı",
+      "on-demand": "Gerektiğinde",
+      "decision-hybrid": "Decision Hibrit"
+    },
     "analysisAudioSource": "Analiz Ses Kaynağı",
     "chooseTheAudioTrackUsedForSpeaker": "Konuşmacı analizinde kullanılacak ses kanalını seçin.",
     "speakerRationale": "Konuşmacı gerekçesi",
@@ -492,6 +499,14 @@
       "all": "Tüm Klipler"
     },
     "sttEngine": "STT Motoru",
+    "audioJudgeMode": "Ses Hakemi Modu",
+    "audioJudgeModeDescription": "Hibrit mod klipleri Decision ile tarar ve ek inceleme veya onarım gerekenleri ses modeline yönlendirir.",
+    "audioJudgeModes": {
+      "audio-llm": "Ses LLM’i",
+      "decision-hybrid": "Decision Hibrit"
+    },
+    "decisionModel": "OpenRouter Decision Modeli",
+    "decisionModelResetHint": "Varsayılan modeli kullanmak için alanı boş bırakın.",
     "sttEngines": {
       "faster-whisper": "Faster Whisper (Yerel)",
       "openrouter": "OpenRouter",

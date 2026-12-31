@@ -27,6 +27,30 @@
           </div>
         </div>
 
+        <div data-setting-id="scene-frame-verification" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.sceneFrameVerification' | translate }}</div>
+            <div class="text-[11px] text-slate-400">{{ 'studioSettings.sceneFrameVerificationDescription' | translate }}</div>
+          </div>
+          <div role="group" [attr.aria-label]="'studioSettings.sceneFrameVerification' | translate"
+               class="flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.08] bg-black/40 p-1">
+            @for (mode of sceneFrameVerificationModes; track mode) {
+              <button
+                type="button"
+                [disabled]="studio.isSaving()"
+                [attr.aria-pressed]="studio.settings().speaker.sceneFrameVerification === mode"
+                (click)="studio.updateField('speaker', 'sceneFrameVerification', mode, 'studioSettings.sceneFrameVerification')"
+                class="cursor-pointer rounded-md border px-2 py-1 text-[11px] font-medium transition"
+                [ngClass]="studio.settings().speaker.sceneFrameVerification === mode
+                  ? 'border-sky-400/40 bg-sky-500/20 text-sky-200'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'"
+              >
+                {{ ('studioSettings.sceneFrameModes.' + mode) | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
         <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
           <div>
             <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.analysisAudioSource' | translate }}</div>
