@@ -93,7 +93,7 @@ describe('DUB-88 Studio topbar', () => {
 
   it('shows only the active Pipeline step and status without a long stepper or legacy buttons', () => {
     const idle = button('Unified Pipeline v2 · Ready');
-    expect(idle.textContent?.trim()).toBe('Start');
+    expect(idle.textContent?.trim()).toBe('Start Dubbing');
     expect(idle.textContent).not.toContain('UVR');
 
     pipeline.set({ ...checkpoint, projectId: 'visible', status: 'waiting_review' });
