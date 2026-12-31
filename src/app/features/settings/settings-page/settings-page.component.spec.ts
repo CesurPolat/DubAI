@@ -2,6 +2,7 @@ import { NgZone } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideTranslateService } from '@ngx-translate/core';
+import { FALLBACK_OPENROUTER_DECISION_MODELS } from '../../../../../shared/studio-presets';
 import { ElectronBridgeService } from '../../../core/services/electron-bridge.service';
 import { SETTINGS_SEARCH_ENTRIES } from '../settings-search.utils';
 import { SettingsPageComponent } from './settings-page.component';
@@ -50,6 +51,80 @@ describe('SettingsPageComponent search', () => {
     expect((await bridge.resetStudioSettings('speaker')).diarization).toEqual(saved.diarization);
   });
 
+  it('opens the Decisions picker from Studio and saves catalog and custom model IDs', async () => {
+    TestBed.configureTestingModule({
+      imports: [SettingsPageComponent],
+      providers: [provideRouter([]), provideTranslateService()]
+    });
+    const bridge = TestBed.inject(ElectronBridgeService);
+    const omni = FALLBACK_OPENROUTER_DECISION_MODELS[0];
+    const vision = FALLBACK_OPENROUTER_DECISION_MODELS.find((model) => model.id === 'perplexity/pplx-decider-v1.3:free')!;
+    const textOnly = { ...vision, id: 'levanto/sage2', name: 'Sage 2', provider: 'levanto', supportsImage: false, isFree: false };
+    const catalog = spyOn(bridge, 'getOpenRouterDecisionModels').and.resolveTo([omni, vision, textOnly]);
+    await bridge.setStudioSettings({ dubbing: { audioJudgeMode: 'decision-hybrid' } });
+    const fixture = TestBed.createComponent(SettingsPageComponent);
+    const page = fixture.componentInstance;
+    spyOn(page as unknown as { showFeedback(message: string): void }, 'showFeedback').and.stub();
+    const host: HTMLElement = fixture.nativeElement;
+    const render = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    await render();
+
+    page.jumpToSetting(SETTINGS_SEARCH_ENTRIES.find((item) => item.id === 'audio-judge-mode')!);
+    await render();
+    host.querySelector('[data-setting-id="audio-judge-mode"]')!.nextElementSibling!.querySelector('button')!.click();
+    await render();
+    const section = host.querySelector<HTMLElement>('[data-setting-id="decision-model"]')!;
+    expect(page.activeSection()).toBe('ai');
+    expect(document.activeElement).toBe(section);
+    expect(catalog).toHaveBeenCalledWith(false);
+    section.querySelector('button')!.click();
+    await render();
+    expect(catalog).toHaveBeenCalledWith(true);
+
+    section.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+    await render();
+    const picker = host.querySelector<HTMLElement>('#openrouter-decision-picker')!;
+    const findModel = (id: string) => picker.querySelector<HTMLElement>(`[title="${id}"]`)?.closest('button');
+    expect(findModel(textOnly.id)).toBeTruthy();
+    const filters = picker.querySelectorAll<HTMLButtonElement>('[role="group"] button');
+    filters[1].click();
+    await render();
+    expect(findModel(omni.id)).toBeTruthy();
+    expect(findModel(vision.id)).toBeUndefined();
+    filters[3].click();
+    await render();
+    expect(findModel(omni.id)).toBeUndefined();
+    const search = picker.querySelector<HTMLInputElement>('input[type="search"]')!;
+    search.value = 'LEVANTO';
+    search.dispatchEvent(new Event('input'));
+    await render();
+    expect(findModel(vision.id)).toBeUndefined();
+    filters[0].click();
+    await render();
+    expect(findModel(textOnly.id)).toBeTruthy();
+    search.value = 'PERPLEXITY';
+    search.dispatchEvent(new Event('input'));
+    await render();
+    findModel(vision.id)!.click();
+    await render();
+    expect(page.studioSettings()?.dubbing.openRouterDecisionModel).toBe(vision.id);
+    expect(section.querySelector('[role="status"]')).toBeTruthy();
+    expect(host.querySelector('#openrouter-decision-picker')).toBeNull();
+
+    section.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+    await render();
+    const custom = host.querySelector<HTMLInputElement>('input[name="decisionModel"]')!;
+    custom.value = '  test/custom-decisions  ';
+    custom.dispatchEvent(new Event('input'));
+    custom.form!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await render();
+    expect((await bridge.getStudioSettings()).dubbing.openRouterDecisionModel).toBe('test/custom-decisions');
+  });
+
   it('focuses every indexed setting across sections and Studio tabs', async () => {
     await TestBed.configureTestingModule({
       imports: [SettingsPageComponent],
@@ -87,6 +162,7 @@ describe('SettingsPageComponent search', () => {
       const anchor = host.querySelector(`[data-setting-id="${target.id}"]`);
       expect(anchor).withContext(target.id).not.toBeNull();
       expect(document.activeElement).withContext(target.id).toBe(anchor);
+      if (target.id === 'decision-model') expect(settings.activeSection()).toBe('ai');
       if (target.id === 'emotion-engine' || target.id === 'emotion-openrouter-model') {
         expect(settings.activeSection()).toBe('ai');
         expect(settings.studioSettings()?.diarization.emotionAnalysisMode).toBe('off');

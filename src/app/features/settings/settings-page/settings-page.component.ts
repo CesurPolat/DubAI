@@ -40,6 +40,7 @@ import { SettingsApiKeyFieldsComponent } from '../components/settings-api-key-fi
 import { SettingsLlmPickerComponent, formatContextLength } from '../components/settings-llm-picker.component';
 import { SettingsTtsPickerComponent } from '../components/settings-tts-picker.component';
 import { SettingsSttSectionComponent } from '../components/settings-stt-section.component';
+import { SettingsDecisionSectionComponent } from '../components/settings-decision-section.component';
 import { SettingsSystemDependenciesComponent } from '../components/settings-system-dependencies.component';
 import { SettingsTranslationRulesComponent } from '../components/settings-translation-rules.component';
 import { StudioSettingsPanelComponent } from '../studio-settings-panel/studio-settings-panel.component';
@@ -48,6 +49,7 @@ import {
   SETTINGS_SECTION_LABELS,
   STT_SETTINGS_TARGET,
   EMOTION_SETTINGS_TARGET,
+  DECISION_SETTINGS_TARGET,
   STUDIO_TAB_LABELS,
   filterSettingsSearchEntries,
   type SettingsSearchTarget,
@@ -86,7 +88,7 @@ function availableRecommendations(
   standalone: true,
   imports: [
     TranslatePipe, CommonModule, FormsModule, RouterLink, NgIcon, StudioSettingsPanelComponent,
-    SettingsApiKeyFieldsComponent, SettingsLlmPickerComponent, SettingsSttSectionComponent, SettingsTtsPickerComponent,
+    SettingsApiKeyFieldsComponent, SettingsLlmPickerComponent, SettingsSttSectionComponent, SettingsDecisionSectionComponent, SettingsTtsPickerComponent,
     SettingsSystemDependenciesComponent, SettingsTranslationRulesComponent
   ],
   providers: [
@@ -154,6 +156,7 @@ export class SettingsPageComponent implements OnInit {
   });
   readonly liveLlmModels = signal<OpenRouterLlmModelInfo[]>([]);
   readonly emotionTarget = EMOTION_SETTINGS_TARGET;
+  readonly decisionTarget = DECISION_SETTINGS_TARGET;
   readonly emotionEngines = [
     { id: 'openrouter-audio', label: 'studioSettings.emotionEngines.openrouterAudio' },
     { id: 'local-ser', label: 'studioSettings.emotionEngines.localSer' }
@@ -168,6 +171,11 @@ export class SettingsPageComponent implements OnInit {
     await this.studioPanel().updateField('diarization', 'openrouterEmotionModel', value, 'studioSettings.openrouterEmotionModel');
     input.value = this.studioSettings()?.diarization.openrouterEmotionModel ?? value;
   }
+
+  readonly saveDecisionModel = async (id: string): Promise<boolean> => {
+    await this.studioPanel().updateField('dubbing', 'openRouterDecisionModel', id, 'studioSettings.decisionModel');
+    return this.studioSettings()?.dubbing.openRouterDecisionModel === id;
+  };
   readonly isLoadingLlms = signal<boolean>(false);
   readonly activeLlmPickerTarget = signal<'default' | LlmTaskKey | null>(null);
   readonly llmPickerOpen = computed<boolean>(() => this.activeLlmPickerTarget() !== null);

@@ -41,6 +41,7 @@ export type SettingsSearchEntry = SettingsSearchDefinition & SearchText;
 
 export const STT_SETTINGS_TARGET = { id: 'stt-settings', section: 'ai' } as const;
 export const EMOTION_SETTINGS_TARGET = { id: 'emotion-engine', section: 'ai' } as const;
+export const DECISION_SETTINGS_TARGET = { id: 'decision-model', section: 'ai' } as const;
 
 const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'language', section: 'general', titleKey: 'common.interfaceLanguage', keywords: 'dil Turkish English Türkçe İngilizce' },
@@ -62,6 +63,7 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'openrouter-stt', section: 'ai', fallbackId: STT_SETTINGS_TARGET.id, titleKey: 'studioSettings.openRouterSttModel', keywords: 'transcribe audio custom model özel model' },
   { ...EMOTION_SETTINGS_TARGET, titleKey: 'studioSettings.emotionEngine', descriptionKey: 'studioSettings.chooseMultimodalAudioLlmOrLocalSer', keywords: 'openrouter audio local ser emotion2vec funasr duygu motoru' },
   { id: 'emotion-openrouter-model', section: 'ai', titleKey: 'studioSettings.openrouterEmotionModel', descriptionKey: 'studioSettings.multimodalModelWithInputAudioSupport', keywords: 'gemini flash input_audio multimodal model' },
+  { ...DECISION_SETTINGS_TARGET, titleKey: 'studioSettings.decisionModel', descriptionKey: 'settings.decision.description', keywords: 'OpenRouter Gemini Clef Luna PPLX DUB-81 DUB-83 karar modeli' },
 
   { id: 'uvr-model', section: 'studio', tab: 'uvr', titleKey: 'studioSettings.mainUvrModel', keywords: 'audio separator BS-Roformer MDX-Net' },
   { id: 'uvr-scope', section: 'studio', tab: 'uvr', titleKey: 'studioSettings.uvrSeparationScope', keywords: 'global selective tüm bölüm seçici' },
@@ -89,7 +91,6 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'voice-consistency', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.voiceConsistencyCheckCam', keywords: 'voice stability CAM++ ses kimliği kontrolü' },
   { id: 'asr-verification', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.asrVerification', keywords: 'speech recognition transcription dublaj denetimi doğrulama' },
   { id: 'audio-judge-mode', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.audioJudgeMode', descriptionKey: 'studioSettings.audioJudgeModeDescription', keywords: 'quality audio judge decision-hybrid flash ses hakemi dublaj denetimi' },
-  { id: 'decision-model', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.decisionModel', descriptionKey: 'studioSettings.decisionModelResetHint', keywords: 'OpenRouter Gemini google/gemini-decision-2 model karar tarama' },
   { id: 'tts-speed', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.maximumTtsSpeed', keywords: 'speed tempo konuşma hızı süre' },
   { id: 'llm-trace', section: 'studio', tab: 'dubbing', advanced: true, titleKey: 'studioSettings.llmTraceLoggingMode', keywords: 'trace log debug günlük kayıt' },
 

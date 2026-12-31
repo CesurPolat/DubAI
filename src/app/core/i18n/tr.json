@@ -156,6 +156,20 @@
       "clear": "Aramayı temizle",
       "noResults": "Eşleşen ayar bulunamadı."
     },
+    "decision": {
+      "description": "Sahne Karesi Doğrulaması (DUB-81) ve Hibrit Ses Hakemi (DUB-83) bu modeli kullanır.",
+      "offlineModels": "{{count}} çevrimdışı model",
+      "search": "Decisions modellerinde ara",
+      "filters": "Decisions modellerini filtrele",
+      "audio": "Ses",
+      "image": "Görsel",
+      "audioAndImage": "Ses + Görsel",
+      "pricingHint": "Bir milyon girdi token’ı başına ABD doları",
+      "audioFallback": "Hibrit Ses Hakemi, ses destekleyen bir Decisions modeli gerektirir ve bu seçimle Flash modeline döner. Yalnızca görsel destekleyen modeller Sahne Karesi Doğrulaması için kullanılabilir.",
+      "noMatches": "Aramaya uyan Decisions modeli yok.",
+      "customId": "Özel Decisions model kimliği",
+      "changeInAiModels": "AI & Modeller’de değiştir"
+    },
     "stt": {
       "localBadge": "$0 · GPU/CPU",
       "openRouterBadge": "Çoklu model",
@@ -506,7 +520,7 @@
       "decision-hybrid": "Decision Hibrit"
     },
     "decisionModel": "OpenRouter Decision Modeli",
-    "decisionModelResetHint": "Varsayılan modeli kullanmak için alanı boş bırakın.",
+    "decisionModelResetHint": "Varsayılan modele dönmek için alanı boş bırakıp kaydedin.",
     "sttEngines": {
       "faster-whisper": "Faster Whisper (Yerel)",
       "openrouter": "OpenRouter",

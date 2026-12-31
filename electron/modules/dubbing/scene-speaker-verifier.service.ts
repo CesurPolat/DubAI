@@ -5,7 +5,7 @@ import { FEMALE_VOICE_SET, MALE_VOICE_SET } from '../../services/voice-catalog';
 import type { CombinedBatchItem, CombinedLineResult, SeriesCastHint } from '../ai/ai.types';
 import {
   buildAudioStatePart, buildImageStatePart, DEFAULT_OPENROUTER_DECISION_MODEL,
-  readChoiceAnswer, readNoulAnswer, requestOpenRouterDecision, type DecisionStatePart
+  readChoiceAnswer, readNoulAnswer, requestOpenRouterDecision, type DecisionCallOptions, type DecisionResponse, type DecisionStatePart
 } from '../ai/decision-client.service';
 import type { EpisodeBrief } from './episode-recon.service';
 import { isNonDialogueMetaLine } from './non-dialogue-meta';
@@ -291,6 +291,17 @@ function lineTimestamps({ start, end }: SceneSegment): number[] {
   return normalizeFrameTimestamps(end - safeStart < 0.8 ? [mid] : [safeStart + 0.1, mid, end - 0.1], 3);
 }
 
+function rejectsAudioInput(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const match = /\bHTTP (400|415)\b:?\s*([\s\S]*)/i.exec(error.message);
+  if (!match) return false;
+  const [, status, detail] = match;
+  return status === '415' || /unsupported media type/i.test(detail) || (
+    /\b(?:input[\s_-]+)?audio\b/i.test(detail) &&
+    /\b(?:unsupported|no support|not (?:currently )?(?:support\w*|accept\w*|allow\w*|available)|cannot|can't|only\b[^.\n]{0,60}\b(?:support\w*|accept\w*|allow\w*)|capabilit\w*|modalit\w*)\b/i.test(detail)
+  );
+}
+
 export async function verifyLineSpeakerWithDecision2(
   options: VerificationOptions, deps: SceneSpeakerVerifierDeps = {}
 ): Promise<{ line: CombinedLineResult; record: FrameVerificationRecord }> {
@@ -322,7 +333,7 @@ export async function verifyLineSpeakerWithDecision2(
       scene, episodeSummary: episodeBrief.episodeSummary.slice(0, 1000),
       userFeedback: episodeBrief.userFeedbackNotes.slice(0, 8).map((note) => note.slice(0, 260))
     })];
-    if (audio?.length) state.push('Original voice from the target line:', buildAudioStatePart(audio, 'wav'));
+    const audioPart = audio?.length ? buildAudioStatePart(audio, 'wav') : undefined;
     for (const frame of frames) {
       state.push(`Episode frame at ${frame.timestampSec}s:`, buildImageStatePart(frame.buffer, frame.mimeType, 'low'));
     }
@@ -344,20 +355,33 @@ export async function verifyLineSpeakerWithDecision2(
 
     const criteria = Object.fromEntries(candidates.map(({ name, criteria }) => [name, criteria]));
     criteria['unknown'] = 'The actual speaker cannot be identified from the evidence.';
-    const response = await (deps.requestDecision ?? requestOpenRouterDecision)({
+    const requestDecision = deps.requestDecision ?? requestOpenRouterDecision;
+    const request: DecisionCallOptions = {
       model: options.decisionModel?.trim() || DEFAULT_OPENROUTER_DECISION_MODEL, state, signal,
       projectId: options.projectId, projectName: options.projectName, segmentIds: [line.id],
       questions: {
         is_offscreen_or_narration: { type: 'noul',
           instructions: 'Is the target line off-screen, voice-over, inner monologue, letter reading, or a reaction shot where the visible person is not necessarily speaking?' },
         visible_matches_speaker: { type: 'noul',
-          instructions: 'Is the primary person shown speaking in the episode frames the same character whose voice is heard in the target line?' },
+          instructions: 'Is the primary person shown speaking in the episode frames the speaker of the target line?' },
         speaker: { type: 'choice', criteria,
-          instructions: 'Identify who actually speaks the target line. Weigh the original audio voice, dialogue context and episode frames together. ' +
+          instructions: 'Identify who actually speaks the target line. Weigh the dialogue context, acoustic hints, episode frames and original audio when provided. ' +
             'A visible person is not necessarily the speaker. Never replace a narrator or letter reader because another character is shown. ' +
             'For a child or adult voice of the same character, choose the corresponding age variant when supported. Choose unknown when the evidence is insufficient.' }
       }
-    });
+    };
+    let usedAudio = Boolean(audioPart);
+    let response: DecisionResponse;
+    try {
+      response = await requestDecision(audioPart
+        ? { ...request, state: [state[0], 'Original voice from the target line:', audioPart, ...state.slice(1)] }
+        : request);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!usedAudio || !rejectsAudioInput(error)) throw error;
+      usedAudio = false;
+      response = await requestDecision(request);
+    }
     signal?.throwIfAborted();
     const offscreen = readNoulAnswer(response.answers, 'is_offscreen_or_narration');
     const visible = readNoulAnswer(response.answers, 'visible_matches_speaker');
@@ -384,7 +408,7 @@ export async function verifyLineSpeakerWithDecision2(
     const matchesCurrentVoiceprint = !!segment.matchedSpeaker && sameSpeaker(line.speaker, segment.matchedSpeaker);
     const hasNarratorEvidence = NARRATION_REASON.test(line.speakerReason) || matchesCurrentVoiceprint || acousticAgreement(line, segment);
     if (changed && offscreen.probability >= 0.65 && hasNarratorEvidence) {
-      const supportsChosenVoice = audio?.length && segment.matchedSpeaker && sameSpeaker(selected.name, segment.matchedSpeaker);
+      const supportsChosenVoice = usedAudio && segment.matchedSpeaker && sameSpeaker(selected.name, segment.matchedSpeaker);
       const supportsChosenContext = neighbors.some(({ speaker }) => speaker && sameSpeaker(selected.name, speaker));
       if (confidence < 0.85 || !supportsChosenVoice || !supportsChosenContext || matchesCurrentVoiceprint) {
         return uncertain('Dış ses, iç monolog veya mektup olasılığı nedeniyle mevcut konuşmacı korundu.');

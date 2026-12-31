@@ -156,6 +156,20 @@
       "clear": "Clear search",
       "noResults": "No matching settings."
     },
+    "decision": {
+      "description": "Used for Scene Frame Verification (DUB-81) and the Hybrid Audio Judge (DUB-83).",
+      "offlineModels": "{{count}} offline models",
+      "search": "Search Decisions models",
+      "filters": "Filter Decisions models",
+      "audio": "Audio",
+      "image": "Image",
+      "audioAndImage": "Audio + Image",
+      "pricingHint": "USD per million input tokens",
+      "audioFallback": "The Hybrid Audio Judge needs an audio-capable Decisions model and falls back to Flash with this selection. Image-only models work for Scene Frame Verification.",
+      "noMatches": "No matching Decisions models.",
+      "customId": "Custom Decisions model ID",
+      "changeInAiModels": "Change in AI & Models"
+    },
     "stt": {
       "localBadge": "$0 · GPU/CPU",
       "openRouterBadge": "Multi-model",
@@ -506,7 +520,7 @@
       "decision-hybrid": "Decision Hybrid"
     },
     "decisionModel": "OpenRouter Decision Model",
-    "decisionModelResetHint": "Clear the field to restore the default model.",
+    "decisionModelResetHint": "Clear the field and save to restore the default model.",
     "sttEngines": {
       "faster-whisper": "Faster Whisper (Local)",
       "openrouter": "OpenRouter",

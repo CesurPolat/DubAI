@@ -195,7 +195,7 @@ export interface PipelineJobState {
 
 export type AiProvider = 'openai' | 'openrouter';
 
-export type { OpenRouterSttModelInfo } from '../../../../shared/studio-presets';
+export type { OpenRouterDecisionModelInfo, OpenRouterSttModelInfo } from '../../../../shared/studio-presets';
 
 export interface OpenRouterTtsModelInfo {
   id: string;

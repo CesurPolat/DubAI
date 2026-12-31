@@ -3,5 +3,5 @@ import type { StudioSettingsPanelComponent } from './studio-settings-panel.compo
 
 export const STUDIO_TAB_CONTROLS = new InjectionToken<Pick<StudioSettingsPanelComponent,
   'settings' | 'isSaving' | 'isFieldModified' | 'updateField' | 'onNumericChange' | 'onEnterBlur' |
-  'uvrModel' | 'uvrModels' | 'uvrModelChange' | 'openAiModels' | 'openEmotionSettings'
+  'uvrModel' | 'uvrModels' | 'uvrModelChange' | 'openAiModels' | 'openEmotionSettings' | 'openDecisionSettings'
 >>('Studio tab controls');

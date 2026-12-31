@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { FALLBACK_OPENROUTER_DECISION_MODELS } from '../../shared/studio-presets';
 import { RateLimitError } from '../modules/ai/ai.types';
 import {
   buildAudioStatePart, buildImageStatePart, DEFAULT_OPENROUTER_DECISION_MODEL,
@@ -8,6 +9,7 @@ import {
 } from '../modules/ai/decision-client.service';
 import { ConfigService, DEFAULT_STUDIO_SETTINGS, STUDIO_PRESETS } from '../services/config.service';
 import { llmTraceService, type LlmTraceRecordInput } from '../services/llm-trace.service';
+import { SetupService } from '../services/setup.service';
 import { usageLedger, type RecordUsageInput } from '../services/usage-ledger.service';
 
 const options: DecisionCallOptions = {
@@ -192,6 +194,42 @@ test('discovers Decisions models and falls back when the catalog is unavailable'
   assert.deepEqual(await fetchOpenRouterDecisionModels('sk-or-test'), ['other/decision']);
   available = false;
   assert.deepEqual(await fetchOpenRouterDecisionModels(), [DEFAULT_OPENROUTER_DECISION_MODEL]);
+});
+
+test('loads all Decisions modalities and prices, caches the live catalog, and falls back offline', async (t) => {
+  const setup = Object.create(SetupService.prototype) as SetupService;
+  let online = false;
+  const fetchCatalog = t.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.equal(url, 'https://openrouter.ai/api/v1/models?output_modalities=decisions');
+    if (!online) throw new TypeError('network unavailable');
+    return Response.json({ data: [
+      { id: '~example/vision-latest', name: 'Vision Latest', architecture: { input_modalities: ['text', 'image'] }, pricing: { prompt: '0.000000021' } },
+      { id: ' example/text ', architecture: { input_modalities: ['text'] }, pricing: { prompt: 0 } },
+      { id: 'example/vision:free', name: 'Vision Free', architecture: { input_modalities: ['image'] } },
+      { id: 'example/omni', name: 'A Omni', architecture: { input_modalities: ['image', 'audio'] } },
+      { id: DEFAULT_OPENROUTER_DECISION_MODEL, name: 'Gemini Decision 2', architecture: { input_modalities: ['text', 'image', 'audio', 'video'] }, pricing: { prompt: '0.0000001' } },
+      { id: '~example/vision-latest', name: 'Duplicate' },
+      { id: '   ' },
+      null
+    ] });
+  });
+
+  assert.deepEqual(await setup.getOpenRouterDecisionModels(), FALLBACK_OPENROUTER_DECISION_MODELS);
+  online = true;
+  const [live, concurrent] = await Promise.all([setup.getOpenRouterDecisionModels(true), setup.getOpenRouterDecisionModels()]);
+  assert.equal(live, concurrent);
+  assert.deepEqual(live, [
+    { id: DEFAULT_OPENROUTER_DECISION_MODEL, name: 'Gemini Decision 2', provider: 'google', supportsAudio: true, supportsImage: true, supportsVideo: true, isFree: false, pricingLabel: '$0.10/M' },
+    { id: 'example/omni', name: 'A Omni', provider: 'example', supportsAudio: true, supportsImage: true, supportsVideo: false, isFree: false },
+    { id: 'example/text', name: 'example/text', provider: 'example', supportsAudio: false, supportsImage: false, supportsVideo: false, isFree: true },
+    { id: 'example/vision:free', name: 'Vision Free', provider: 'example', supportsAudio: false, supportsImage: true, supportsVideo: false, isFree: true },
+    { id: '~example/vision-latest', name: 'Vision Latest', provider: 'example', supportsAudio: false, supportsImage: true, supportsVideo: false, isFree: false, pricingLabel: '$0.021/M' }
+  ]);
+  online = false;
+  assert.equal(await setup.getOpenRouterDecisionModels(), live);
+  assert.equal(fetchCatalog.mock.callCount(), 2);
+  assert.deepEqual(await setup.getOpenRouterDecisionModels(true), FALLBACK_OPENROUTER_DECISION_MODELS);
+  assert.equal(fetchCatalog.mock.callCount(), 3);
 });
 
 test('normalizes Decisions settings and applies opt-in Studio preset modes', (t) => {

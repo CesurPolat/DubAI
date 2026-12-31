@@ -3,7 +3,11 @@ import { exec, execFile, spawn } from 'child_process';
 import { beginDependencyProgress, type DependencyId } from './dependency-progress';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FALLBACK_OPENROUTER_STT_MODELS, type OpenRouterSttModelInfo } from '../../shared/studio-presets';
+import {
+  DEFAULT_OPENROUTER_DECISION_MODEL, FALLBACK_OPENROUTER_DECISION_MODELS, FALLBACK_OPENROUTER_STT_MODELS,
+  getOpenRouterDecisionModelProvider, type OpenRouterDecisionModelInfo, type OpenRouterSttModelInfo
+} from '../../shared/studio-presets';
+import { fetchOpenRouterDecisionCatalog } from '../modules/ai/decision-client.service';
 import {
   AiProvider,
   ConfigService,
@@ -116,6 +120,50 @@ const TTS_CATALOG_TTL_MS = 10 * 60 * 1000;
 
 let cachedSttModels: { fetchedAt: number; models: OpenRouterSttModelInfo[] } | undefined;
 const STT_CATALOG_TTL_MS = 10 * 60 * 1000;
+
+let cachedDecisionModels: { fetchedAt: number; models: OpenRouterDecisionModelInfo[] } | undefined;
+let pendingDecisionModels: Promise<OpenRouterDecisionModelInfo[]> | undefined;
+const DECISION_CATALOG_TTL_MS = 10 * 60 * 1000;
+
+async function loadOpenRouterDecisionModels(): Promise<OpenRouterDecisionModelInfo[]> {
+  const catalog = await fetchOpenRouterDecisionCatalog(undefined, undefined, 5_000);
+  const models = new Map<string, OpenRouterDecisionModelInfo>();
+  for (const model of catalog) {
+    const id = model.id.trim();
+    if (models.has(id)) continue;
+    const modalities = model.architecture?.input_modalities;
+    const inputs = Array.isArray(modalities) ? modalities : [];
+    const rawPrompt = model.pricing?.prompt;
+    const promptPrice = typeof rawPrompt === 'number' || (typeof rawPrompt === 'string' && rawPrompt.trim())
+      ? Number(rawPrompt) : NaN;
+    const pricePerMillion = promptPrice * 1_000_000;
+    const isFree = id.toLowerCase().endsWith(':free') || promptPrice === 0;
+    const pricingLabel = !isFree && pricePerMillion > 0 && Number.isFinite(pricePerMillion)
+      ? `$${pricePerMillion.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}/M`
+      : undefined;
+    models.set(id, {
+      id,
+      name: (typeof model.name === 'string' && model.name.trim()) || id,
+      provider: getOpenRouterDecisionModelProvider(id),
+      supportsImage: inputs.includes('image'),
+      supportsAudio: inputs.includes('audio'),
+      supportsVideo: inputs.includes('video'),
+      isFree,
+      ...(pricingLabel ? { pricingLabel } : {})
+    });
+  }
+  if (!models.size) {
+    cachedDecisionModels = undefined;
+    return [...FALLBACK_OPENROUTER_DECISION_MODELS];
+  }
+  const priority = (model: OpenRouterDecisionModelInfo) =>
+    model.id === DEFAULT_OPENROUTER_DECISION_MODEL ? 2 : Number(model.supportsAudio && model.supportsImage);
+  const sorted = [...models.values()].sort((a, b) =>
+    priority(b) - priority(a) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+  );
+  cachedDecisionModels = { fetchedAt: Date.now(), models: sorted };
+  return sorted;
+}
 
 interface OpenRouterSttCatalogEntry {
   id: string;
@@ -670,6 +718,15 @@ export class SetupService {
 
   async getOpenRouterTtsModels(forceRefresh = false): Promise<OpenRouterTtsModelInfo[]> {
     return fetchOpenRouterTtsCatalog(forceRefresh);
+  }
+
+  async getOpenRouterDecisionModels(forceRefresh = false): Promise<OpenRouterDecisionModelInfo[]> {
+    if (pendingDecisionModels) return pendingDecisionModels;
+    if (!forceRefresh && cachedDecisionModels && Date.now() - cachedDecisionModels.fetchedAt < DECISION_CATALOG_TTL_MS) {
+      return cachedDecisionModels.models;
+    }
+    pendingDecisionModels = loadOpenRouterDecisionModels().finally(() => { pendingDecisionModels = undefined; });
+    return pendingDecisionModels;
   }
 
   async getOpenRouterSttModels(forceRefresh = false): Promise<OpenRouterSttModelInfo[]> {

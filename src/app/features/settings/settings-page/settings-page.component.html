@@ -13,6 +13,12 @@
   (feedback)="showFeedback($event)"
   (errorFeedback)="showError($event)"
 />
+<app-settings-decision-section #decisionSection hidden
+  [dubbing]="studioSettings()?.dubbing"
+  [visible]="activeSection() === 'ai'"
+  [busy]="studioSettingsBusy() || sttSection.isSavingStt()"
+  [saveModel]="saveDecisionModel"
+/>
 <app-settings-translation-rules #translationRules hidden
   (feedback)="showFeedback($event)"
   (errorFeedback)="showError($event)"
@@ -739,6 +745,7 @@
           </div>
         </section>
       }
+      <ng-container [ngTemplateOutlet]="decisionSection.content" />
       }
 
       <!-- Studio Flow & Fine-Tuning Settings (kept mounted for instant tab switching) -->
@@ -750,6 +757,7 @@
           (openGeneral)="activeSection.set('general')"
           (openAiModels)="openSttSettings()"
           (openEmotionSettings)="jumpToSetting(emotionTarget)"
+          (openDecisionSettings)="jumpToSetting(decisionTarget)"
           [uvrModel]="config()?.uvrModel"
           [uvrModels]="uvrModels()"
           (uvrModelChange)="saveUvrModel($event)"

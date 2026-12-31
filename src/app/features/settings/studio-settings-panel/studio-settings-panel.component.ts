@@ -117,6 +117,7 @@ export class StudioSettingsPanelComponent {
   readonly openGeneral = output<void>();
   readonly openAiModels = output<void>();
   readonly openEmotionSettings = output<void>();
+  readonly openDecisionSettings = output<void>();
   readonly feedback = output<string>();
   readonly errorFeedback = output<string>();
 

@@ -274,8 +274,17 @@ export async function requestOpenRouterDecision(options: DecisionCallOptions): P
   return result;
 }
 
-export async function fetchOpenRouterDecisionModels(apiKey?: string, signal?: AbortSignal): Promise<string[]> {
-  const timeout = AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
+interface OpenRouterDecisionCatalogEntry {
+  id: string;
+  name?: unknown;
+  architecture?: { input_modalities?: unknown };
+  pricing?: { prompt?: unknown };
+}
+
+export async function fetchOpenRouterDecisionCatalog(
+  apiKey?: string, signal?: AbortSignal, timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<OpenRouterDecisionCatalogEntry[]> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
     const response = await fetch(`${OPENROUTER_API}/models?output_modalities=decisions`, {
       headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
@@ -284,15 +293,19 @@ export async function fetchOpenRouterDecisionModels(apiKey?: string, signal?: Ab
     if (response.ok) {
       const payload: unknown = await response.json();
       if (isRecord(payload) && Array.isArray(payload['data'])) {
-        const ids = payload['data'].flatMap((model: unknown) => {
-          const id = isRecord(model) ? model['id'] : undefined;
-          return typeof id === 'string' && id.trim() ? [id] : [];
+        return payload['data'].flatMap((model: unknown) => {
+          if (!isRecord(model) || typeof model['id'] !== 'string' || !model['id'].trim()) return [];
+          return [{ ...model, id: model['id'] }];
         });
-        if (ids.length) return Array.from(new Set(ids));
       }
     }
   } catch {
     signal?.throwIfAborted();
   }
-  return [DEFAULT_OPENROUTER_DECISION_MODEL];
+  return [];
+}
+
+export async function fetchOpenRouterDecisionModels(apiKey?: string, signal?: AbortSignal): Promise<string[]> {
+  const catalog = await fetchOpenRouterDecisionCatalog(apiKey, signal);
+  return catalog.length ? [...new Set(catalog.map(({ id }) => id))] : [DEFAULT_OPENROUTER_DECISION_MODEL];
 }

@@ -1,4 +1,4 @@
-import type { OpenRouterSttModelInfo } from '../shared/studio-presets';
+import type { OpenRouterDecisionModelInfo, OpenRouterSttModelInfo } from '../shared/studio-presets';
 import type { StemPreviewRequest, StemPreviewSources } from './modules/dubbing/stem-preview.service';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { DependencyProgress } from './services/dependency-progress';
@@ -106,6 +106,7 @@ export interface IAPIs {
   InstallLocalSer: () => Promise<{ ok: boolean; message: string }>;
   GetOpenRouterTtsModels: (forceRefresh?: boolean) => Promise<OpenRouterTtsModelInfo[]>;
   GetOpenRouterSttModels: (forceRefresh?: boolean) => Promise<OpenRouterSttModelInfo[]>;
+  GetOpenRouterDecisionModels: (forceRefresh?: boolean) => Promise<OpenRouterDecisionModelInfo[]>;
   GetOpenRouterLlmModels: (forceRefresh?: boolean) => Promise<OpenRouterLlmModelInfo[]>;
   GetSystemStatus: (forceRefresh?: boolean) => Promise<SystemStatusSummary>;
   SetupChecker: () => Promise<SetupStatus>;
@@ -272,6 +273,8 @@ const APIs: IAPIs = {
     ipcRenderer.invoke('getOpenRouterTtsModels', forceRefresh),
   GetOpenRouterSttModels: (forceRefresh?: boolean) =>
     ipcRenderer.invoke('setup:openrouter-stt-models', forceRefresh),
+  GetOpenRouterDecisionModels: (forceRefresh?: boolean) =>
+    ipcRenderer.invoke('setup:openrouter-decision-models', forceRefresh),
   GetOpenRouterLlmModels: (forceRefresh?: boolean) =>
     ipcRenderer.invoke('getOpenRouterLlmModels', forceRefresh),
   GetSystemStatus: (forceRefresh?: boolean) =>

@@ -31,6 +31,12 @@
           <div>
             <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.sceneFrameVerification' | translate }}</div>
             <div class="text-[11px] text-slate-400">{{ 'studioSettings.sceneFrameVerificationDescription' | translate }}</div>
+            @if (studio.settings().speaker.sceneFrameVerification !== 'off') {
+              <button type="button" (click)="studio.openDecisionSettings.emit()"
+                      class="mt-1.5 cursor-pointer rounded-lg border border-violet-400/25 bg-violet-500/10 px-2.5 py-1.5 text-[11px] font-medium text-violet-200 hover:bg-violet-500/20">
+                {{ 'settings.decision.changeInAiModels' | translate }}
+              </button>
+            }
           </div>
           <div role="group" [attr.aria-label]="'studioSettings.sceneFrameVerification' | translate"
                class="flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.08] bg-black/40 p-1">

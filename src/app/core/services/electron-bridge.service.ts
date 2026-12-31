@@ -1,7 +1,10 @@
 import { Injectable } from '@angular/core';
 import type { DependencyProgress } from '../../../../electron/services/dependency-progress';
 import type { StemPreviewRequest, StemPreviewSources } from '../../../../electron/modules/dubbing/stem-preview.service';
-import { DEFAULT_EMOTION_SETTINGS, DEFAULT_OPENROUTER_DECISION_MODEL, DEFAULT_STT_SETTINGS, FALLBACK_OPENROUTER_STT_MODELS, resetStudioSection } from '../../../../shared/studio-presets';
+import {
+  DEFAULT_EMOTION_SETTINGS, DEFAULT_OPENROUTER_DECISION_MODEL, DEFAULT_STT_SETTINGS,
+  FALLBACK_OPENROUTER_DECISION_MODELS, FALLBACK_OPENROUTER_STT_MODELS, resetStudioSection
+} from '../../../../shared/studio-presets';
 import type {
   PartialStudioSettings,
   StudioSettings,
@@ -81,6 +84,7 @@ import type {
   AiProvider,
   AppConfigSummary,
   MediaProbeResult,
+  OpenRouterDecisionModelInfo,
   OpenRouterLlmModelInfo,
   OpenRouterTaskModels,
   OpenRouterSttModelInfo,
@@ -226,6 +230,17 @@ export class ElectronBridgeService {
       return window.API.GetOpenRouterTtsModels(forceRefresh);
     }
     return [];
+  }
+
+  async getOpenRouterDecisionModels(forceRefresh = false): Promise<OpenRouterDecisionModelInfo[]> {
+    if (this.isElectron && typeof window.API.GetOpenRouterDecisionModels === 'function') {
+      try {
+        return await window.API.GetOpenRouterDecisionModels(forceRefresh);
+      } catch {
+        // Model IDs remain available when the IPC call fails.
+      }
+    }
+    return [...FALLBACK_OPENROUTER_DECISION_MODELS];
   }
 
   async getOpenRouterSttModels(forceRefresh = false): Promise<OpenRouterSttModelInfo[]> {

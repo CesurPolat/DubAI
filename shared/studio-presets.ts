@@ -9,6 +9,32 @@ export const AUDIO_JUDGE_MODES = ['audio-llm', 'decision-hybrid'] as const;
 export const SCENE_FRAME_VERIFICATION_MODES = ['off', 'on-demand', 'decision-hybrid'] as const;
 export const DEFAULT_OPENROUTER_DECISION_MODEL = 'google/gemini-decision-2';
 
+export interface OpenRouterDecisionModelInfo {
+  id: string;
+  name: string;
+  provider: string;
+  supportsImage: boolean;
+  supportsAudio: boolean;
+  supportsVideo: boolean;
+  isFree: boolean;
+  pricingLabel?: string;
+}
+
+export const FALLBACK_OPENROUTER_DECISION_MODELS: readonly OpenRouterDecisionModelInfo[] = [
+  { id: DEFAULT_OPENROUTER_DECISION_MODEL, name: 'Gemini Decision 2', provider: 'google', supportsImage: true, supportsAudio: true, supportsVideo: true, isFree: false, pricingLabel: '$0.10/M' },
+  { id: 'cloudflare/clef-omni', name: 'Clef Omni', provider: 'cloudflare', supportsImage: true, supportsAudio: true, supportsVideo: true, isFree: false },
+  { id: 'heygen/heygen-decision-1-turbo', name: 'HeyGen Decision 1 Turbo', provider: 'heygen', supportsImage: true, supportsAudio: true, supportsVideo: true, isFree: false },
+  { id: 'openai/gpt-6-luna-decisions', name: 'GPT-6 Luna Decisions', provider: 'openai', supportsImage: true, supportsAudio: false, supportsVideo: false, isFree: false },
+  { id: 'typesafe/jev-1.16', name: 'Jev 1.16', provider: 'typesafe', supportsImage: true, supportsAudio: false, supportsVideo: false, isFree: false },
+  { id: 'cloudflare/clef-2', name: 'Clef 2', provider: 'cloudflare', supportsImage: true, supportsAudio: false, supportsVideo: false, isFree: false },
+  { id: 'perplexity/pplx-decider-v1.3:free', name: 'PPLX Decider V1.3', provider: 'perplexity', supportsImage: true, supportsAudio: false, supportsVideo: false, isFree: true },
+  { id: 'perplexity/pplx-decider-flash-v1.3:free', name: 'PPLX Decider Flash V1.3', provider: 'perplexity', supportsImage: true, supportsAudio: false, supportsVideo: false, isFree: true }
+];
+
+export function getOpenRouterDecisionModelProvider(id: string): string {
+  return id.match(/^~?([^/]+)\//)?.[1] ?? 'other';
+}
+
 export type EmotionAnalysisMode = typeof EMOTION_ANALYSIS_MODES[number];
 export type EmotionEngine = typeof EMOTION_ENGINES[number];
 export type AudioJudgeMode = typeof AUDIO_JUDGE_MODES[number];

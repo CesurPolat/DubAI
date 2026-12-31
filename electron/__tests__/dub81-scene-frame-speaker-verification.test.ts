@@ -337,6 +337,55 @@ test('candidate selection respects mode, budget, genuine conflicts and stable na
   }), []);
 });
 
+test('retries image-only Decisions with the same scene frames, references and acoustic hints', async (t) => {
+  const directory = await tempFixture(t);
+  const refImagePath = join(directory, 'roxy.jpg');
+  await writeFile(refImagePath, Buffer.from('/9j/2Q==', 'base64'));
+  const line = detectedLine('audio-fallback', paul, 'onyx');
+  const segment = { ...shot, id: line.id, pitchHz: 250, audioGenderHint: 'female' as const, matchedSpeaker: roxy };
+  const model = 'perplexity/pplx-decider-v1.3:free';
+  const calls: DecisionCallOptions[] = [];
+  const options = {
+    line, segment, wikiCast, episodeBrief: brief, canonicalName, knownLines: [line],
+    neighbors: [{ ...segment, id: 'previous-line', text: 'Nearby dialogue.' }], sourceFilePath: 'scene.mp4',
+    getAudio: async () => pcm16leToWavBuffer(Buffer.alloc(2400)),
+    getReferenceImagePath: (name: string) => name === roxy ? refImagePath : undefined,
+    decisionModel: model
+  };
+  const result = await verifyLineSpeakerWithDecision2(options, {
+    captureFrames: syntheticFrames,
+    requestDecision: async (request) => {
+      calls.push(request);
+      if (calls.length === 1) throw new Error(`OpenRouter Decisions (${model}) HTTP 400: This endpoint does not support input_audio state items`);
+      return decisionResult(roxy, paul);
+    }
+  });
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].model, model);
+  assert.equal(calls[0].questions, calls[1].questions);
+  assert.ok(Array.isArray(calls[0].state) && Array.isArray(calls[1].state));
+  const firstState = calls[0].state;
+  const retriedState = calls[1].state;
+  assert.equal(firstState.filter((part) => typeof part !== 'string' && part.type === 'input_audio').length, 1);
+  assert.deepEqual(retriedState, [firstState[0], ...firstState.slice(3)]);
+  assert.equal(retriedState.filter((part) => typeof part !== 'string' && part.type === 'image_url').length, 4);
+  assert.match(String(retriedState[0]), /"pitchHz":250.*Nearby dialogue\./);
+  assert.equal(result.line.speaker, roxy);
+  assert.equal(result.record.status, 'verified');
+
+  const textOnly = t.mock.fn(async () => { throw new Error('OpenRouter Decisions HTTP 400: Images are not supported'); });
+  const unsupported = await verifyLineSpeakerWithDecision2(options, { captureFrames: syntheticFrames, requestDecision: textOnly });
+  assert.equal(unsupported.line, line);
+  assert.equal(unsupported.record.status, 'uncertain');
+  assert.equal(textOnly.mock.callCount(), 1);
+
+  const rejectsBoth = t.mock.fn(async () => { throw new Error('OpenRouter Decisions HTTP 400: Unsupported media type'); });
+  const rejected = await verifyLineSpeakerWithDecision2(options, { captureFrames: syntheticFrames, requestDecision: rejectsBoth });
+  assert.equal(rejected.record.status, 'uncertain');
+  assert.equal(rejectsBoth.mock.callCount(), 2);
+});
+
 test('missing video, ffmpeg failure, refusal, low confidence and tight margins keep the original assignment', async (t) => {
   const directory = await tempFixture(t);
   const badVideo = join(directory, 'invalid.mp4');

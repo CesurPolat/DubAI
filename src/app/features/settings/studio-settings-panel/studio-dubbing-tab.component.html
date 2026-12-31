@@ -150,25 +150,15 @@
             }
           </select>
         </label>
-        <div data-setting-id="decision-model" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-          <div>
-            <label for="studio-decision-model" class="text-xs font-medium text-slate-100">{{ 'studioSettings.decisionModel' | translate }}</label>
-            <p id="studio-decision-model-hint" class="text-[11px] text-slate-400">{{ 'studioSettings.decisionModelResetHint' | translate }}</p>
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+          <div class="min-w-0">
+            <p class="text-xs font-medium text-slate-100">{{ 'studioSettings.decisionModel' | translate }}</p>
+            <p class="break-all font-mono-code text-[11px] text-slate-400">{{ studio.settings().dubbing.openRouterDecisionModel }}</p>
           </div>
-          <input
-            #decisionModel
-            id="studio-decision-model"
-            type="text"
-            autocomplete="off"
-            spellcheck="false"
-            aria-describedby="studio-decision-model-hint"
-            [placeholder]="defaultDecisionModel"
-            [value]="studio.settings().dubbing.openRouterDecisionModel"
-            [disabled]="studio.isSaving()"
-            (change)="saveDecisionModel(decisionModel)"
-            (keydown.enter)="studio.onEnterBlur($event)"
-            class="w-64 max-w-full rounded-lg border border-white/10 bg-black/45 px-2.5 py-1 font-mono-code text-xs text-white outline-none focus:border-emerald-400/60"
-          />
+          <button type="button" (click)="studio.openDecisionSettings.emit()"
+                  class="cursor-pointer rounded-lg border border-violet-400/25 bg-violet-500/10 px-2.5 py-1.5 text-[11px] font-medium text-violet-200 hover:bg-violet-500/20">
+            {{ 'settings.decision.changeInAiModels' | translate }}
+          </button>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
           <div class="min-w-0">

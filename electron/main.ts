@@ -170,6 +170,10 @@ function createWindow() {
     setupService.getOpenRouterSttModels(Boolean(forceRefresh))
   );
   win.once('closed', () => ipcMain.removeHandler('setup:openrouter-stt-models'));
+  ipcMain.handle('setup:openrouter-decision-models', (_event, forceRefresh?: boolean) =>
+    setupService.getOpenRouterDecisionModels(Boolean(forceRefresh))
+  );
+  win.once('closed', () => ipcMain.removeHandler('setup:openrouter-decision-models'));
   usageLedger.attachWebContents(win.webContents);
   llmTraceService.attachWebContents(win.webContents);
   const webInstallationService = new WebInstallationService(win.webContents);
