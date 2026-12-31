@@ -86,6 +86,8 @@
       "tier1": "1. katman onayı",
       "tier2": "2. katman incelemesi",
       "repairs": "Onarım turu",
+      "sceneFrames": "Sahne kareleri: {{verified}} doğrulandı · {{corrected}} düzeltildi",
+      "decision2": "Decision 2: {{screened}} tarandı · {{fastAccepted}} hızlı onay · {{escalated}} Flash'a yönlendirildi",
       "judgeSample": "{{suspects}} şüpheli · {{samples}} örnekleme · {{deferred}} ertelenen",
       "listen": "Dinle",
       "audio": "Dublaj önizlemesi"

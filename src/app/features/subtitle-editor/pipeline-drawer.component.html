@@ -10,15 +10,15 @@
 
 @if (isOpen()) {
   <aside class="pipeline-drawer" role="region" aria-labelledby="pipeline-title">
-    <div class="drawer-layout">
-      <header class="drawer-header">
+    <div class="flex h-full flex-col">
+      <header class="drawer-header flex flex-wrap items-center justify-between gap-[.45rem]">
         <div>
           <h2 id="pipeline-title">{{ 'pipeline.title' | translate }}</h2>
           <span class="status" aria-live="polite">
             {{ ('pipeline.status.' + (checkpoint()?.status ?? 'idle')) | translate }}
           </span>
         </div>
-        <div class="actions">
+        <div class="flex flex-wrap items-center gap-[.45rem]">
           @if (canReset()) {
             <button type="button" class="secondary danger-subtle" (click)="reset()" [disabled]="busy()">
               {{ 'pipeline.reset' | translate }}
@@ -28,8 +28,8 @@
         </div>
       </header>
 
-      <div class="drawer-top">
-        <section class="controls">
+      <div class="drawer-top grid gap-[.55rem]">
+        <section class="flex flex-wrap items-center justify-between gap-[.45rem]">
           <label>
             {{ 'pipeline.mode.label' | translate }}
             <select [ngModel]="mode()" (ngModelChange)="selectMode($event)" [disabled]="!canStart() || busy()">
@@ -37,7 +37,7 @@
               <option value="stepped">{{ 'pipeline.mode.stepped' | translate }}</option>
             </select>
           </label>
-          <div class="actions">
+          <div class="flex flex-wrap items-center gap-[.45rem]">
             @if (canStart()) {
               <button type="button" class="primary" (click)="start()" [disabled]="busy() || referenceBusy() || store.jobState().running || !hasLines()">
                 {{ 'pipeline.start' | translate }}
@@ -54,7 +54,7 @@
           </div>
         </section>
 
-        <ol class="stage-list" [attr.aria-label]="'pipeline.stages' | translate">
+        <ol class="stage-list m-0 grid list-none grid-cols-5 gap-1 p-0" [attr.aria-label]="'pipeline.stages' | translate">
           @for (stage of stages; track stage; let index = $index) {
             <li [class.done]="index < stageIndex()" [class.current]="index === stageIndex()"
                 [attr.aria-current]="index === stageIndex() ? 'step' : null">
@@ -64,12 +64,12 @@
         </ol>
 
         @if (liveProgress(); as prog) {
-          <div class="progress-wrap" [class.active]="prog.active">
-            <div class="progress-head">
-              <span class="progress-detail">{{ prog.detail }}</span>
+          <div class="grid gap-[.28rem]">
+            <div class="flex justify-between gap-2 text-[.74rem]">
+              <span class="truncate text-[#cbd5e1]">{{ prog.detail }}</span>
               <strong class="progress-pct">{{ prog.percent }}%</strong>
             </div>
-            <div class="progress-track">
+            <div class="h-[.4rem] overflow-hidden rounded-full bg-[#1e293b]">
               <div class="progress-fill" [style.width.%]="prog.percent"></div>
             </div>
           </div>
@@ -88,7 +88,7 @@
           <p class="notice error break-words" role="alert">{{ stageError }}</p>
         }
 
-        <nav class="drawer-tabs" role="tablist">
+        <nav class="drawer-tabs grid grid-cols-4 gap-[.3rem]" role="tablist">
           <button type="button" role="tab" [class.active]="activeTab() === 'recon'" (click)="activeTab.set('recon')">
             {{ 'pipeline.tabs.recon' | translate }}
           </button>
@@ -107,7 +107,7 @@
         </nav>
       </div>
 
-      <div class="drawer-body">
+      <div class="grid flex-1 content-start gap-[.7rem] overflow-y-auto px-4 pt-[.85rem] pb-5">
         <!-- TAB 1: RECON & TOOL TRACE -->
         @if (activeTab() === 'recon') {
           @if (checkpoint()?.episodeBrief; as brief) {
@@ -166,7 +166,7 @@
               }
             </section>
           } @else {
-            <p class="muted empty-hint">{{ 'pipeline.review.emptyRecon' | translate }}</p>
+            <p class="muted px-2 py-5 text-center">{{ 'pipeline.review.emptyRecon' | translate }}</p>
           }
         }
 
@@ -184,7 +184,7 @@
               @if (referenceError(); as key) {
                 <p class="text-xs text-rose-200" role="alert">{{ key | translate }}</p>
               }
-              <audio #referenceAudio hidden preload="none" (ended)="stopReferencePlayback()"></audio>
+              <audio #referenceAudio class="h-[2.2rem] w-full" hidden preload="none" (ended)="stopReferencePlayback()"></audio>
               @for (ref of speakerReferences(); track ref.speakerKey) {
                 <section class="rounded-md border border-slate-700 bg-slate-950 p-2">
                   <div class="flex flex-wrap items-center gap-2">
@@ -244,18 +244,25 @@
 
           @if (checkpoint()?.combinedSummary; as combined) {
             <section class="card">
-              <dl class="metrics">
+              <dl class="metrics mt-[.4rem] grid grid-cols-3 gap-2">
                 <div><dt>{{ 'pipeline.review.lines' | translate }}</dt><dd>{{ combined.totalSegments }}</dd></div>
                 <div><dt>{{ 'pipeline.review.speakerChanges' | translate }}</dt><dd>{{ combined.speakerChangedCount }}</dd></div>
                 <div><dt>{{ 'pipeline.review.delta' | translate }}</dt><dd>{{ combined.deltaRetranslatedCount }}</dd></div>
               </dl>
+              @if ((combined.frameVerifiedCount ?? 0) > 0 || (combined.frameCorrectedCount ?? 0) > 0) {
+                <div class="mt-2">
+                  <span class="pill">{{ 'pipeline.review.sceneFrames' | translate : {
+                    verified: combined.frameVerifiedCount ?? 0, corrected: combined.frameCorrectedCount ?? 0
+                  } }}</span>
+                </div>
+              }
             </section>
           }
 
           @if (speakerStats().length) {
             <section class="card">
               <h3>{{ 'pipeline.review.speakerDist' | translate }}</h3>
-              <div class="chip-row">
+              <div class="mt-[.38rem] flex flex-wrap gap-[.28rem]">
                 <button type="button" class="chip" [class.active]="selectedSpeaker() === 'all'" (click)="selectedSpeaker.set('all')">
                   {{ 'pipeline.filter.all' | translate }} ({{ store.activeProject().segments.length }})
                 </button>
@@ -271,7 +278,7 @@
 
           <section class="card">
             <div class="filter-bar">
-              <div class="chip-row">
+              <div class="mt-[.38rem] flex flex-wrap gap-[.28rem]">
                 <button type="button" class="chip" [class.active]="lineFilter() === 'all'" (click)="lineFilter.set('all')">
                   {{ 'pipeline.filter.all' | translate }}
                 </button>
@@ -285,16 +292,16 @@
                   {{ 'pipeline.filter.tight' | translate }}
                 </button>
               </div>
-              <input type="search" class="search-input" [ngModel]="lineSearch()" (ngModelChange)="lineSearch.set($event)"
+              <input type="search" class="search-input mt-[.45rem] w-full" [ngModel]="lineSearch()" (ngModelChange)="lineSearch.set($event)"
                      [placeholder]="'pipeline.filter.searchPlaceholder' | translate" />
             </div>
 
-            <p class="muted count-row">{{ inspectedLines().length }} / {{ store.activeProject().segments.length }}</p>
+            <p class="muted">{{ inspectedLines().length }} / {{ store.activeProject().segments.length }}</p>
 
             <ul class="line-list">
               @for (line of inspectedLines().slice(0, 120); track line.id) {
                 <li class="line-item" [class.tight]="line.isTight" [class.changed]="line.isChanged">
-                  <div class="line-head">
+                  <div class="flex flex-wrap items-center justify-between gap-[.45rem]">
                     <div>
                       <strong>#{{ line.num }}</strong>
                       <span class="spk-tag">{{ line.speaker }}</span>
@@ -309,7 +316,7 @@
                   <p class="en-line">{{ line.originalText }}</p>
                   <p class="tr-line">{{ line.translatedText || '—' }}</p>
                   @if (line.speakerReason || line.speakingStyle) {
-                    <p class="muted reason-line">
+                    <p class="muted mt-[.2rem] italic">
                       @if (line.speakingStyle) { <span>{{ line.speakingStyle }}</span> }
                       @if (line.speakingStyle && line.speakerReason) { · }
                       @if (line.speakerReason) { <span>{{ line.speakerReason }}</span> }
@@ -325,7 +332,7 @@
         @if (activeTab() === 'dub') {
           <section class="card">
             <h3>{{ 'pipeline.stage.dub' | translate }}</h3>
-            <dl class="metrics">
+            <dl class="metrics mt-[.4rem] grid grid-cols-3 gap-2">
               <div><dt>{{ 'pipeline.review.dubbed' | translate }}</dt><dd>{{ dubStats().dubbed }}</dd></div>
               <div><dt>{{ 'pipeline.filter.original' | translate }}</dt><dd>{{ dubStats().original }}</dd></div>
               <div><dt>{{ 'pipeline.reason.clipped' | translate }}</dt><dd>{{ dubStats().clipped }}</dd></div>
@@ -333,7 +340,7 @@
           </section>
 
           @if (dubUrl(); as url) {
-            <audio #dubAudio controls preload="metadata" [src]="url"
+            <audio #dubAudio class="h-[2.2rem] w-full" controls preload="metadata" [src]="url"
                    [attr.aria-label]="'pipeline.review.audio' | translate"
                    (timeupdate)="stopAtClipEnd(dubAudio)"></audio>
           }
@@ -341,7 +348,7 @@
           @if (checkpoint()?.judgeReport; as report) {
             <section class="card">
               <h3>{{ 'pipeline.review.judge' | translate }}</h3>
-              <dl class="metrics">
+              <dl class="metrics mt-[.4rem] grid grid-cols-3 gap-2">
                 <div><dt>{{ 'pipeline.review.tier1' | translate }}</dt><dd>{{ report.tier1Passed }}</dd></div>
                 <div><dt>{{ 'pipeline.review.tier2' | translate }}</dt><dd>{{ report.advice.length }}</dd></div>
                 <div><dt>{{ 'pipeline.review.repairs' | translate }}</dt><dd>{{ report.repairRounds }}</dd></div>
@@ -349,12 +356,21 @@
               <p class="muted">{{ 'pipeline.review.judgeSample' | translate : {
                 suspects: report.selectedSuspectCount, samples: report.spotCheckCount, deferred: report.deferredSuspects.length
               } }}</p>
+              @if (report.audioJudgeMode === 'decision-hybrid' || (report.decisionScreenedCount ?? 0) > 0) {
+                <div class="mt-2">
+                  <span class="pill">{{ 'pipeline.review.decision2' | translate : {
+                    screened: report.decisionScreenedCount ?? 0,
+                    fastAccepted: report.decisionFastAcceptedCount ?? 0,
+                    escalated: report.escalatedToAudioLlmCount ?? 0
+                  } }}</span>
+                </div>
+              }
               @if (report.repairFailure) { <p class="notice error">{{ report.repairFailure }}</p> }
               @if (report.selected.length) {
                 <ul>
                   @for (clip of report.selected; track clip.groupId; let index = $index) {
                     <li>
-                      <div class="line-head">
+                      <div class="flex flex-wrap items-center justify-between gap-[.45rem]">
                         <div>
                           <strong>{{ lineLabel(clip.segmentIds) }}</strong>
                           <span class="muted"> · {{ clip.start | number : '1.1-1' }}–{{ clip.end | number : '1.1-1' }} s</span>
@@ -392,7 +408,7 @@
               }
             </section>
           } @else {
-            <p class="muted empty-hint">{{ 'pipeline.review.emptyJudge' | translate }}</p>
+            <p class="muted px-2 py-5 text-center">{{ 'pipeline.review.emptyJudge' | translate }}</p>
           }
         }
 
@@ -401,9 +417,9 @@
           <section class="card">
             <h3>{{ 'pipeline.tabs.log' | translate }}</h3>
             @if (reversedLog().length) {
-              <ul class="log-list">
+              <ul>
                 @for (entry of reversedLog(); track $index) {
-                  <li>
+                  <li class="flex flex-wrap items-baseline gap-[.35rem] text-[.75rem]">
                     <span class="muted log-time">{{ formatClock(entry.ts) }}</span>
                     <span class="pill">{{ ('pipeline.stage.' + entry.stage) | translate }}</span>
                     <span>{{ entry.message }}</span>
@@ -442,7 +458,7 @@
             @if (!canApproveNotes()) {
               <p class="muted">{{ 'pipeline.notes.requiresSeries' | translate }}</p>
             }
-            <div class="actions">
+            <div class="mt-[.55rem] flex flex-wrap items-center gap-[.45rem]">
               <button type="button" class="primary" [disabled]="busy() || !canApproveNotes()"
                       (click)="resolveNote(entry.id, 'approve')">{{ 'pipeline.notes.approve' | translate }}</button>
               <button type="button" class="secondary" [disabled]="busy()"
@@ -456,10 +472,10 @@
           <section class="card feedback">
             <label>
               {{ 'pipeline.feedback.label' | translate }}
-              <textarea [ngModel]="feedback()" (ngModelChange)="feedback.set($event)" rows="2" maxlength="1000"
+              <textarea class="mt-[.35rem] block w-full resize-y" [ngModel]="feedback()" (ngModelChange)="feedback.set($event)" rows="2" maxlength="1000"
                         [placeholder]="'pipeline.feedback.placeholder' | translate"></textarea>
             </label>
-            <div class="actions">
+            <div class="mt-[.55rem] flex flex-wrap items-center gap-[.45rem]">
               <button type="button" class="secondary" [disabled]="busy() || !feedback().trim()"
                       (click)="submitFeedback(false)">{{ 'pipeline.feedback.add' | translate }}</button>
               <button type="button" class="primary" [disabled]="busy() || referenceBusy() || store.jobState().running || !feedback().trim()"

@@ -86,6 +86,8 @@
       "tier1": "Tier 1 passes",
       "tier2": "Tier 2 reviews",
       "repairs": "Repair rounds",
+      "sceneFrames": "Scene frames: {{verified}} verified · {{corrected}} corrected",
+      "decision2": "Decision 2: {{screened}} screened · {{fastAccepted}} fast accepted · {{escalated}} escalated to Flash",
       "judgeSample": "{{suspects}} flagged · {{samples}} spot checks · {{deferred}} deferred",
       "listen": "Listen",
       "audio": "Dub preview"
