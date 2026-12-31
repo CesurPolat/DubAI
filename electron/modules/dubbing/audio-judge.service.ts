@@ -13,7 +13,8 @@ import {
 } from '../ai/decision-client.service';
 import { validateAsciiKey } from '../ai/llm-client.service';
 import { writeTextAtomically } from '../atomic-file';
-import { readDubMixManifest, type DubMixGroup, type PartialDubOptions } from './audio-mix.service';
+import type { DubMixGroup, PartialDubOptions } from './audio-mix.service';
+import { readDubMixManifest } from './dub-mix-manifest';
 import type { DubFitInfo, PartialDubRequest, PartialDubResult } from './dubbing.types';
 import {
   DEFAULT_OPENROUTER_EMOTION_MODEL, extractSegmentPcmMap, pcm16leToWavBuffer
@@ -73,7 +74,7 @@ export interface AudioJudgeCandidate {
   segmentIds: string[];
   start: number;
   end: number;
-  reasons: Array<typeof TRIAGE_REASONS[number] | 'full-scan'>;
+  reasons: Array<typeof TRIAGE_REASONS[number] | 'full-scan' | 'high-tempo' | 'trimmed'>;
 }
 
 export interface AudioJudgeTriage {
@@ -257,7 +258,7 @@ function parseAdvice(content: string, clip: AudioJudgeCandidate): AudioJudgeAdvi
   };
 }
 
-interface ClipJudgeOptions {
+export interface ClipJudgeOptions {
   clip: AudioJudgeCandidate;
   dubAudio?: ClipAudio;
   sourceAudio?: ClipAudio;
@@ -269,7 +270,7 @@ interface ClipJudgeOptions {
   signal?: AbortSignal;
 }
 
-const DECISION_AUDIO_QUESTIONS = {
+export const DECISION_AUDIO_QUESTIONS = {
   has_cut_ending: {
     type: 'noul',
     instructions: 'Does Audio 1 cut off or truncate the final syllable or word?'
@@ -306,7 +307,9 @@ const DECISION_AUDIO_QUESTIONS = {
   }
 } satisfies DecisionCallOptions['questions'];
 
-function decisionEscalationReason(screening: DecisionAudioScreening): string | undefined {
+export function evaluateDecisionAudioScreening(
+  screening: DecisionAudioScreening, thresholds = CALIBRATED_DECISION_AUDIO_THRESHOLDS
+): string | undefined {
   const { refused, verdict, confidence, hasCutEnding, hasForeignLeak, hasOverlapClash, voiceMatchScore, emotionMatchScore } = screening;
   if (refused) return 'Decision model refused one or more answers.';
   if (!verdict || hasCutEnding === undefined || hasForeignLeak === undefined ||
@@ -316,7 +319,6 @@ function decisionEscalationReason(screening: DecisionAudioScreening): string | u
   if (verdict === 'shorten_retry') return 'Listen for cut or rushed words and provide a shorter translation if appropriate.';
   if (verdict === 'adjust_style') return 'Listen for delivery or emotion mismatch and provide a TTS style cue if appropriate.';
   if (verdict === 'needs_human') return 'Decision model could not identify a clear action.';
-  const thresholds = CALIBRATED_DECISION_AUDIO_THRESHOLDS;
   if (confidence < (verdict === 'accept' ? thresholds.acceptConfidenceMin : 0.75)) {
     return 'Decision verdict confidence was below threshold.';
   }
@@ -328,7 +330,9 @@ function decisionEscalationReason(screening: DecisionAudioScreening): string | u
   return undefined;
 }
 
-export async function judgeClipWithDecisionModel(options: ClipJudgeOptions): Promise<DecisionAudioScreening> {
+export async function judgeClipWithDecisionModel(
+  options: ClipJudgeOptions & { throwOnUnsupportedAudio?: boolean }
+): Promise<DecisionAudioScreening> {
   const { clip, dubAudio, sourceAudio, signal } = options;
   signal?.throwIfAborted();
   const unavailable = { verdict: undefined, confidence: 0, costUsd: 0 };
@@ -370,10 +374,11 @@ export async function judgeClipWithDecisionModel(options: ClipJudgeOptions): Pro
         : estimateLlmCostUsd(result.model, usage?.input_tokens ?? 0, usage?.output_tokens ?? 0).costUsd,
       refused: Object.values(answers ?? {}).some((item) => item?.type === 'refusal')
     };
-    const escalateReason = result.truncated ? 'Decision model returned a truncated response.' : decisionEscalationReason(screening);
+    const escalateReason = result.truncated ? 'Decision model returned a truncated response.' : evaluateDecisionAudioScreening(screening);
     return { ...screening, ...(escalateReason && { escalateReason }) };
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
+    if (options.throwOnUnsupportedAudio && rejectsDecisionAudio(error)) throw error;
     return { ...unavailable, escalateReason: 'OpenRouter Decisions request or response failed.' };
   }
 }
@@ -543,7 +548,7 @@ const FULL_SCAN_THRESHOLDS = {
   has_voice_glitch: 0.45
 };
 
-function rejectsFullScanAudio(error: unknown): boolean {
+export function rejectsDecisionAudio(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const match = /\bHTTP (400|415)\b:?\s*([\s\S]*)/i.exec(error.message);
   if (!match) return false;
@@ -601,7 +606,7 @@ export async function scanFullDubTrackWithDecision2(options: FullScanOptions): P
               return !answer || answer.probability >= threshold;
             })) flagged.add(index);
       } catch (error) {
-        if (rejectsFullScanAudio(error)) unsupported.abort();
+        if (rejectsDecisionAudio(error)) unsupported.abort();
         else flagged.add(index);
       }
     }
@@ -758,8 +763,11 @@ export async function runTwoTierAudioJudge(
   };
   const groups = readDubMixManifest(request.dubTrackPath).filter((group) =>
     !group.segmentIds.every((id) => isKeepOriginalText(segmentsById.get(id)?.translatedText)));
+  const feedbackIds = new Set(request.feedbackSegmentIds);
+  const scanGroups = groups.filter((group) =>
+    !group.judgeAccepted || group.segmentIds.some((id) => feedbackIds.has(id)));
   const fullScan = audioJudgeMode === 'decision-full-scan'
-    ? await scanFullDubTrackWithDecision2({ ...request, groups, signal }) : undefined;
+    ? await scanFullDubTrackWithDecision2({ ...request, groups: scanGroups, signal }) : undefined;
   const triage = selectClipsForAudioJudge(groups, fitBySegmentId, {
     maxSuspectClips: hybrid ? budgetLimit(request.maxSuspectClips, 80) : request.maxSuspectClips,
     randomSpotCheckCount: hybrid ? budgetLimit(request.randomSpotCheckCount, 12) : request.randomSpotCheckCount,

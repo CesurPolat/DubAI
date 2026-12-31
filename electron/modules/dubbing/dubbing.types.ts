@@ -122,6 +122,8 @@ export interface SynthesizeDubRequest {
   projectId: string;
   projectName?: string;
   sourceFilePath?: string;
+  vocalPath?: string;
+  instrumentalPath?: string;
   targetLang?: string;
   segments: Array<{
     id: string;
@@ -151,6 +153,22 @@ export interface PreviewSpeakerRefsRequest {
   segments: Array<Omit<SynthesizeDubRequest['segments'][number], 'voice'>>;
 }
 
+export interface DubSegmentUpdate {
+  id: string;
+  translatedText?: string;
+  speakingStyle?: string;
+  volume?: number;
+}
+
+export interface InlineAudioJudgeSummary {
+  screenedCount: number;
+  fastAcceptedCount: number;
+  repairedCount: number;
+  overlapIslandsChecked: number;
+  overlapIslandsAdjusted: number;
+  skippedUnsupportedAudio?: boolean;
+}
+
 export interface SynthesizeDubResult {
   dubTrackPath: string;
   synthesizedIds: string[];
@@ -158,6 +176,8 @@ export interface SynthesizeDubResult {
   backgroundDuckCount?: number;
   snappedCount?: number;
   fitBySegmentId?: Record<string, DubFitInfo>;
+  segmentUpdates?: DubSegmentUpdate[];
+  inlineJudgeSummary?: InlineAudioJudgeSummary;
 }
 
 export interface PartialDubRequest {

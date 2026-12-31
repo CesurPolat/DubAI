@@ -338,6 +338,7 @@ export class WorkspaceStoreService {
     const { output, projectId, runId } = state;
     if (!output) return;
     const lines = new Map(output.lines.map((line) => [line.id, line]));
+    const dubUpdates = new Map(output.dub?.segmentUpdates?.map((update) => [update.id, update]));
     const dubbed = new Set(output.dub?.synthesizedIds);
     const project = this.projects().find(({ id }) => id === projectId);
     const applied = project?.appliedPipelineOutput;
@@ -362,7 +363,7 @@ export class WorkspaceStoreService {
         } : {}),
         ...(uvr?.vocalPath ? { vocalPath: uvr.vocalPath, vocalUrl: this.bridge.getMediaUrl(uvr.vocalPath) } : {})
       }) : item.mediaAssets,
-      segments: output.lines.length > 0 || timings.size > 0 ? item.segments.map((segment) => {
+      segments: output.lines.length > 0 || timings.size > 0 || dubUpdates.size > 0 ? item.segments.map((segment) => {
         const timing = timings.get(segment.id);
         const aligned = timing ? {
           ...segment,
@@ -372,10 +373,11 @@ export class WorkspaceStoreService {
           end: timing.end
         } : segment;
         const line = lines.get(segment.id);
-        if (!line) return aligned;
+        const dubUpdate = dubUpdates.get(segment.id);
+        if (!line) return dubUpdate ? { ...aligned, ...dubUpdate } : aligned;
         const hasDub = dubbed.has(segment.id);
         return {
-          ...aligned, ...line, status: hasDub ? 'dubbed' : 'translated',
+          ...aligned, ...line, ...dubUpdate, status: hasDub ? 'dubbed' : 'translated',
           dubFit: hasDub ? output.dub?.fitBySegmentId?.[segment.id] : undefined
         };
       }) : item.segments
@@ -1736,12 +1738,15 @@ export class WorkspaceStoreService {
           projectName: project.name,
           targetLang: project.targetLang,
           sourceFilePath: media?.localFilePath,
+          vocalPath: media?.vocalPath,
+          instrumentalPath: media?.instrumentalPath,
           duration: this.duration(),
           segments: dubTargets
         });
 
         const dubbedSet = new Set(res.synthesizedIds);
         const fitMap = res.fitBySegmentId || {};
+        const dubUpdates = new Map(res.segmentUpdates?.map((update) => [update.id, update]));
         const activeId = project.id;
         this.projects.update((list) =>
           list.map((p) => {
@@ -1749,11 +1754,13 @@ export class WorkspaceStoreService {
             return {
               ...p,
               updatedAt: 'Az önce',
-              segments: p.segments.map((s) =>
-                dubbedSet.has(s.id)
-                  ? { ...s, status: 'dubbed', ...(fitMap[s.id] ? { dubFit: fitMap[s.id] } : {}) }
-                  : s
-              )
+              segments: p.segments.map((s) => {
+                const update = dubUpdates.get(s.id);
+                const segment = update ? { ...s, ...update } : s;
+                return dubbedSet.has(s.id)
+                  ? { ...segment, status: 'dubbed', ...(fitMap[s.id] ? { dubFit: fitMap[s.id] } : {}) }
+                  : segment;
+              })
             };
           })
         );

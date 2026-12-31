@@ -35,6 +35,7 @@ export interface StartUnifiedPipelineRequest extends Omit<CombinedEpisodeRequest
   duration: number;
   mediaId?: string;
   existingDubTrackPath?: string;
+  instrumentalPath?: string;
 }
 
 export interface PipelineStageProgress {
@@ -442,14 +443,29 @@ export class PipelineOrchestratorService {
           activityLog: this.appendLog(state, 'dub', `Dublaj başlatıldı (${output?.lines.length ?? 0} satır)`)
         });
         const dub = await this.deps.runDub(this.dubRequest(state));
+        const updates = new Map(dub.segmentUpdates?.map((update) => [update.id, update]));
+        let activityLog = this.appendLog(state, 'dub', `Dublaj tamamlandı: ${dub.synthesizedIds.length} klip sentezlendi`);
+        const summary = dub.inlineJudgeSummary;
+        if (summary) {
+          activityLog = this.appendLog({ ...state, activityLog }, 'dub',
+            `Sentez içi ses hakemi · ${summary.screenedCount} tarandı · ${summary.fastAcceptedCount} hızlı onay · ${summary.repairedCount} onarım · ${summary.overlapIslandsChecked} çakışma grubu, ${summary.overlapIslandsAdjusted} ayar` +
+              (summary.skippedUnsupportedAudio ? ' · model ses girdisini desteklemiyor' : ''));
+        }
         return {
           stageProgress: { percent: 100, current: dub.synthesizedIds.length, total: output?.lines.length ?? dub.synthesizedIds.length, detail: `${dub.synthesizedIds.length} satır seslendirildi`, subStage: 'dub' },
-          activityLog: this.appendLog(state, 'dub', `Dublaj tamamlandı: ${dub.synthesizedIds.length} klip sentezlendi`),
-          output: { ...output!, revision: output!.revision + 1, dub }
+          activityLog,
+          output: {
+            ...output!, revision: output!.revision + 1, dub,
+            lines: updates.size ? output!.lines.map((line) => {
+              const update = updates.get(line.id);
+              return update ? { ...line, ...update } : line;
+            }) : output!.lines
+          }
         };
       }
       case 'judge': {
         const { dub } = output!;
+        const { segmentUpdates: _appliedUpdates, ...dubOutput } = dub!;
         this.save(state, {
           stageProgress: { percent: 10, detail: '1. Katman yerel tarama + 2. Katman Ses Hakemi çalışıyor...', subStage: 'judge' },
           activityLog: this.appendLog(state, 'judge', '2 Katmanlı Ses Hakemi başlatıldı')
@@ -457,7 +473,7 @@ export class PipelineOrchestratorService {
         const judgeReport = await this.deps.runJudge({
           ...this.dubRequest(state), dubTrackPath: state.judgeReport?.dubTrackPath ?? dub!.dubTrackPath,
           fitBySegmentId: state.judgeReport?.fitBySegmentId ?? dub!.fitBySegmentId,
-          vocalPath: request.vocalPath, autoRepair: true, userFeedbackNotes: modelFeedback,
+          vocalPath: output?.uvr?.vocalPath ?? request.vocalPath, autoRepair: true, userFeedbackNotes: modelFeedback,
           feedbackSegmentIds: [...feedbackSegmentIds]
         }, (done, total) => {
           const safeTotal = Math.max(1, total);
@@ -484,7 +500,9 @@ export class PipelineOrchestratorService {
                 speakingStyle: update.speakingStyle ?? line.speakingStyle
               } : line;
             }),
-            dub: { ...dub!, dubTrackPath: judgeReport.dubTrackPath, fitBySegmentId: judgeReport.fitBySegmentId }
+            dub: {
+              ...dubOutput, dubTrackPath: judgeReport.dubTrackPath, fitBySegmentId: judgeReport.fitBySegmentId
+            }
           }
         };
       }
@@ -532,6 +550,8 @@ export class PipelineOrchestratorService {
     const byId = new Map(request.segments.map((segment) => [segment.id, segment]));
     return {
       projectId, projectName, sourceFilePath, targetLang, duration, existingDubTrackPath,
+      vocalPath: output?.uvr?.vocalPath ?? request.vocalPath,
+      instrumentalPath: output?.uvr?.instrumentalPath ?? request.instrumentalPath,
       segments: output!.lines.map((line) => {
         const { start, end, text, originalText } = byId.get(line.id)!;
         return { ...line, start, end, originalText: originalText || text };

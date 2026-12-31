@@ -321,7 +321,7 @@ export class PipelineDrawerComponent {
         projectId: project.id, projectName: project.name, seriesId: project.seriesId,
         episodeKey: project.episodeKey, sourceLang: project.sourceLang, targetLang: project.targetLang,
         mediaId: media?.id, sourceFilePath: media?.localFilePath, vocalPath: media?.vocalPath,
-        existingDubTrackPath: media?.dubTrackPath, duration, mode,
+        existingDubTrackPath: media?.dubTrackPath, instrumentalPath: media?.instrumentalPath, duration, mode,
         segments: project.segments.map(({
           id, start, end, originalText, translatedText, speaker, speakerReason, prosodyHint, audioEmotion
         }) => ({
