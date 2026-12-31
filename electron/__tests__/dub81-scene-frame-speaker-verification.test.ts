@@ -13,7 +13,8 @@ import { runEpisodeRecon, type EpisodeBrief, type EpisodeReconChatRequest } from
 import { PipelineOrchestratorService } from '../modules/dubbing/pipeline-orchestrator.service';
 import { pcm16leToWavBuffer } from '../modules/dubbing/prosody-emotion.service';
 import {
-  selectUncertainLinesForFrameVerification, verifyLineSpeakerWithDecision2,
+  selectUncertainGroupsForFrameVerification, selectUncertainLinesForFrameVerification,
+  verifyGroupSpeakerWithDecision2, verifyLineSpeakerWithDecision2,
   type SceneSpeakerVerifierDeps, type SceneVerificationCast
 } from '../modules/dubbing/scene-speaker-verifier.service';
 import { captureSceneFrames, type CaptureSceneFramesOptions } from '../modules/dubbing/video-frame-capture.service';
@@ -165,16 +166,20 @@ function detectedLine(id: string, speaker: string, voice: string, reason = 'Dial
   return { id, speaker, voice, speakerReason: reason, speakingStyle: 'Speak naturally.', translatedText: 'Bu bir test repliğidir.' };
 }
 
-function decisionResult(speaker: string, runnerUp: string, settings: { offscreen?: number; confidence?: number; probability?: number } = {}): DecisionResponse {
-  const { offscreen = 0.06, confidence = 0.94, probability = 0.9 } = settings;
+function decisionResult(speaker: string, runnerUp: string, settings: {
+  offscreen?: number; confidence?: number; probability?: number; sameSpeaker?: number | 'refusal';
+} = {}): DecisionResponse {
+  const { offscreen = 0.06, confidence = 0.94, probability = 0.9, sameSpeaker } = settings;
   return { model: 'google/gemini-decision-2', answers: {
     is_offscreen_or_narration: { type: 'noul', noul: offscreen },
     visible_matches_speaker: { type: 'noul', noul: offscreen >= 0.65 ? 0.1 : 0.93 },
-    speaker: { type: 'choice', choice: speaker, confidence, probabilities: { [speaker]: probability, [runnerUp]: 1 - probability } }
+    speaker: { type: 'choice', choice: speaker, confidence, probabilities: { [speaker]: probability, [runnerUp]: 1 - probability } },
+    ...(sameSpeaker !== undefined && { all_lines_same_speaker: sameSpeaker === 'refusal'
+      ? { type: 'refusal' as const } : { type: 'noul' as const, noul: sameSpeaker } })
   } };
 }
 
-test('Combined ep11 fixture corrects opening voices and the apology, protects Paul’s letter, and refreshes translations', async (t) => {
+test('Combined ep11 verifies the five-line apology in one Decisions call, corrects opening voices, and protects Paul’s letter', async (t) => {
   const directory = await tempFixture(t);
   const sourceFilePath = join(directory, 'ep11.mp4');
   const referencePath = join(directory, 'roxy.jpg');
@@ -189,10 +194,11 @@ test('Combined ep11 fixture corrects opening voices and the apology, protects Pa
   const segments = Array.from({ length: 210 }, (_, index) => {
     const n = index + 1;
     const start = n >= 201 ? 1071 + (n - 201) * 3 : n < 35 ? 27 + n * 4 : 163 + (n - 35) * 5;
-    return { id: `subtitle-${n}`, start, end: start + 2.5, text: n >= 201 && n <= 205 ? 'I am sorry about earlier.' : 'This is dialogue.' };
+    return { id: `subtitle-${n}`, start, end: start + (n === 203 ? 3 : 2.5),
+      text: n >= 201 && n <= 205 ? 'I am sorry about earlier.' : 'This is dialogue.' };
   });
   const analyzed = new Map<string, CombinedLineResult>();
-  const hints = new Map<string, Pick<CombinedBatchItem, 'pitchHz' | 'audioGenderHint' | 'matchedSpeaker'>>();
+  const hints = new Map<string, Pick<CombinedBatchItem, 'pitchHz' | 'audioGenderHint' | 'matchedSpeaker' | 'clusterId'>>();
   for (const { id } of segments) {
     const n = Number(id.split('-').at(-1));
     if (n >= 2 && n <= 5) {
@@ -206,7 +212,7 @@ test('Combined ep11 fixture corrects opening voices and the apology, protects Pa
       hints.set(id, { pitchHz: 122, audioGenderHint: 'male', matchedSpeaker: paul });
     } else if (n >= 201 && n <= 205) {
       analyzed.set(id, detectedLine(id, eris, 'shimmer', 'An apology in the exchange.'));
-      hints.set(id, { pitchHz: 224, audioGenderHint: 'female', matchedSpeaker: child });
+      hints.set(id, { pitchHz: 224, audioGenderHint: 'female', matchedSpeaker: child, clusterId: 'apology' });
     } else if (n === 210) {
       analyzed.set(id, detectedLine(id, adult, 'echo'));
       hints.set(id, { pitchHz: 121, audioGenderHint: 'male' });
@@ -218,6 +224,7 @@ test('Combined ep11 fixture corrects opening voices and the apology, protects Pa
   const deltaCalls: string[] = [];
   const decisions: DecisionCallOptions[] = [];
   const captured: number[][] = [];
+  const audioIds: string[] = [];
   const ctx = {
     cleanSubtitleText: (text: string) => text, beginJob: () => new AbortController(), endJob: () => {},
     waitIfPaused: async () => {}, emitProgress: () => {}, runWithRateLimitRetry: (fn: () => unknown) => fn(),
@@ -242,14 +249,19 @@ test('Combined ep11 fixture corrects opening voices and the apology, protects Pa
   } as unknown as Pick<DiarizationService, 'prepareEpisodeAcoustics'>;
   const pipeline = new CombinedPipelineService(ctx, diarization, {
     captureFrames: async (options) => { captured.push([...options.timestampsSec]); return syntheticFrames(options); },
-    extractAudio: async (items) => new Map(items.map(({ id }) => [id, pcm16leToWavBuffer(Buffer.alloc(2400))])),
+    extractAudio: async (items) => new Map(items.map(({ id }) => {
+      audioIds.push(id);
+      return [id, pcm16leToWavBuffer(Buffer.alloc(2400))];
+    })),
     requestDecision: async (options) => {
       decisions.push(options);
       const id = options.segmentIds?.[0] ?? '';
       const n = Number(id.split('-').at(-1));
       const target = n === 12 ? eris : n <= 5 ? roxy : n === 8 ? elinalise : child;
+      const isGroup = (options.segmentIds?.length ?? 0) > 1;
       assert.equal(options.model, 'google/gemini-decision-2');
-      assert.deepEqual(Object.keys(options.questions), ['is_offscreen_or_narration', 'visible_matches_speaker', 'speaker']);
+      assert.deepEqual(Object.keys(options.questions), ['is_offscreen_or_narration', 'visible_matches_speaker', 'speaker',
+        ...(isGroup ? ['all_lines_same_speaker'] : [])]);
       const question = options.questions['speaker'];
       assert.equal(question.type, 'choice');
       assert.ok(question.criteria[target]);
@@ -261,15 +273,17 @@ test('Combined ep11 fixture corrects opening voices and the apology, protects Pa
       assert.ok(refLabel >= 0);
       assert.deepEqual(options.state[refLabel + 1], { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/2Q==', detail: 'low' } });
       const previous = analyzed.get(id)!.speaker;
-      return decisionResult(target, previous, { offscreen: n === 12 ? 0.96 : 0.04 });
+      return decisionResult(target, previous, { offscreen: n === 12 ? 0.96 : 0.04, sameSpeaker: isGroup ? 0.97 : undefined });
     }
   });
-  const request = { sourceFilePath, sourceLang: 'ja', targetLang: 'tr', seriesId: 'test-series', episodeBrief: brief,
+  const apologyScene = { startSec: 1070, endSec: 1086, title: 'Apology', presentCharacters: [eris, child] };
+  const request = { sourceFilePath, sourceLang: 'ja', targetLang: 'tr', seriesId: 'test-series',
+    episodeBrief: { ...brief, scenes: [apologyScene] },
     userFeedbackNotes: ['Recheck #12 against the frames.'], segments };
   const off = await pipeline.runCombinedAnalyzeAndTranslate(request);
   assert.equal(off.frameVerificationTrace, undefined);
   assert.deepEqual(captured, []);
-  assert.deepEqual(decisions, []);
+  assert.equal(decisions.length, 0);
   assert.deepEqual(deltaCalls, []);
   assert.deepEqual(off.lines.slice(1, 5).map(({ speaker }) => speaker), [paul, paul, eris, paul]);
   assert.equal(off.lines[7].speaker, child);
@@ -277,7 +291,20 @@ test('Combined ep11 fixture corrects opening voices and the apology, protects Pa
 
   mode = 'decision-hybrid';
   const on = await pipeline.runCombinedAnalyzeAndTranslate(request);
-  assert.equal(captured.length, 11);
+  assert.equal(captured.length, 6);
+  assert.equal(decisions.length, 6);
+  const apologyIds = [201, 202, 203, 204, 205].map((n) => `subtitle-${n}`);
+  const [apologyDecision, ...extraApologyDecisions] = decisions.filter(({ segmentIds }) => segmentIds?.some((id) => apologyIds.includes(id)));
+  assert.deepEqual(extraApologyDecisions, []);
+  assert.deepEqual(apologyDecision.segmentIds, apologyIds);
+  assert.deepEqual(audioIds.filter((id) => apologyIds.includes(id)), ['subtitle-203']);
+  assert.ok(Array.isArray(apologyDecision.state));
+  const apologyState = JSON.parse(String(apologyDecision.state[0]));
+  assert.equal(apologyState.scene.title, 'Apology');
+  assert.deepEqual(apologyState.targetLines.map(({ id, startSec, endSec, text, currentSpeaker }: Record<string, unknown>) =>
+    ({ id, startSec, endSec, text, currentSpeaker })), segments.slice(200, 205).map(({ id, start, end, text }) =>
+    ({ id, startSec: start, endSec: end, text, currentSpeaker: eris })));
+  assert.ok(apologyState.nearbyDialogue.length > 0);
   assert.deepEqual(on.lines.slice(1, 5).map(({ speaker, voice }) => [speaker, voice]), Array.from({ length: 4 }, () => [roxy, 'nova']));
   assert.equal(on.lines[7].speaker, elinalise);
   assert.equal(on.lines[7].voice, 'coral');
@@ -286,7 +313,7 @@ test('Combined ep11 fixture corrects opening voices and the apology, protects Pa
   const trace = new Map(on.frameVerificationTrace?.map((record) => [record.segmentId, record]));
   assert.equal(trace.size, 11);
   const lineTwo = trace.get('subtitle-2')!;
-  assert.deepEqual(lineTwo.timestampsSec, [35.1, 36.25, 37.4]);
+  assert.deepEqual(lineTwo.timestampsSec, [35.1, 40.25, 41.4]);
   assert.equal(lineTwo.previousSpeaker, paul);
   assert.equal(lineTwo.verifiedSpeaker, roxy);
   assert.equal(lineTwo.changed, true);
@@ -295,12 +322,17 @@ test('Combined ep11 fixture corrects opening voices and the apology, protects Pa
   assert.equal(trace.get('subtitle-12')?.isOffscreenOrNarration, 0.96);
   assert.equal(trace.get('subtitle-12')?.changed, false);
   assert.match(trace.get('subtitle-12')?.reason ?? '', /mektup/);
+  for (const id of apologyIds) {
+    assert.deepEqual(trace.get(id), { segmentId: id, timestampsSec: [1071.1, 1078.5, 1085.4], previousSpeaker: eris,
+      verifiedSpeaker: child, changed: true, isOffscreenOrNarration: 0.04, confidence: 0.94,
+      probabilities: { [child]: 0.9, [eris]: 1 - 0.9 }, reason: `Sahne karesi doğrulaması: ${child}.`, status: 'verified' });
+  }
   assert.deepEqual(deltaCalls, [2, 3, 4, 5, 8, 201, 202, 203, 204, 205].map((n) => `subtitle-${n}`));
   assert.deepEqual(on.speakerChangedIds, deltaCalls);
 
   const missing = await pipeline.runCombinedAnalyzeAndTranslate({ ...request, sourceFilePath: join(directory, 'missing.mp4') });
   assert.equal(missing.frameVerificationTrace, undefined);
-  assert.equal(captured.length, 11);
+  assert.equal(captured.length, 6);
 
   const orchestrator = new PipelineOrchestratorService({
     projectDirectory: () => directory, runRecon: async () => brief,
@@ -335,6 +367,107 @@ test('candidate selection respects mode, budget, genuine conflicts and stable na
     segments: segments.map((segment) => ({ ...segment, clusterId: 's', pitchHz: 122 })),
     clusterSpeakers: new Map([['s', eris]])
   }), []);
+});
+
+test('group selection caps candidates and group size, then ranks by the highest uncertainty', () => {
+  const segments = Array.from({ length: 50 }, (_, i) => ({ id: `line-${i}`, start: i * 2, end: i * 2 + 1,
+    text: 'Dialogue.', audioGenderHint: 'female' as const }));
+  const lines = segments.map(({ id }) => detectedLine(id, paul, 'onyx'));
+  const options = { episodeBrief: brief, lines, segments, canonicalName, sourceFilePath: 'test.mp4', mode: 'decision-hybrid' as const };
+  const groups = selectUncertainGroupsForFrameVerification(options);
+  assert.deepEqual(groups.map((group) => group.segments.length), [5, 5, 5, 5, 5, 5, 5, 5, 5, 3]);
+  assert.deepEqual(groups.flatMap((group) => group.segments.map(({ id }) => id)), segments.slice(0, 48).map(({ id }) => id));
+
+  const spaced = segments.map((segment, i) => ({ ...segment, start: i * 8, end: i * 8 + 1 }));
+  assert.deepEqual(selectUncertainGroupsForFrameVerification({ ...options, segments: spaced, feedbackNotes: ['Check #50.'] })
+    .map((group) => group.segments[0].id), ['line-49', ...segments.slice(0, 11).map(({ id }) => id)]);
+  assert.deepEqual(selectUncertainGroupsForFrameVerification({ ...options, segments: [...spaced].reverse(), feedbackNotes: ['Check #2.'] })
+    .map((group) => group.segments[0].id), ['line-48', ...segments.slice(0, 11).map(({ id }) => id)]);
+});
+
+test('group selection respects scenes, intervening speakers, acoustic identity and protected narration', () => {
+  const left = { ...shot, id: 'left', start: 10, end: 11 };
+  const right = { ...shot, id: 'right', start: 12, end: 13 };
+  const lines = [detectedLine(left.id, paul, 'onyx'), detectedLine(right.id, 'Paul', 'onyx')];
+  const options = { episodeBrief: brief, lines, segments: [left, right], canonicalName, sourceFilePath: 'test.mp4',
+    mode: 'on-demand' as const, feedbackNotes: ['[subtitle ID: left] [subtitle ID: right]'] };
+  const sizes = (overrides: Partial<typeof options> = {}) => selectUncertainGroupsForFrameVerification({ ...options, ...overrides })
+    .map(({ segments }) => segments.length);
+  assert.deepEqual(sizes(), [2]);
+  assert.deepEqual(sizes({ segments: [left, { ...right, start: 15, end: 16 }] }), [1, 1]);
+  assert.deepEqual(sizes({ episodeBrief: { ...brief, scenes: [
+    { startSec: 9, endSec: 11, title: 'Scene A', presentCharacters: [paul] },
+    { startSec: 12, endSec: 13, title: 'Scene B', presentCharacters: [paul] }
+  ] } }), [1, 1]);
+  const clustered = (segment: typeof left, clusterId = 'cam-1'): CombinedBatchItem => ({ ...segment, clusterId });
+  assert.deepEqual(sizes({ segments: [clustered(left), clustered(right, 'cam-2')] }), [1, 1]);
+  const unclustered = (segment: typeof left, audioGenderHint: 'female' | 'male'): CombinedBatchItem => ({ ...segment, audioGenderHint });
+  assert.deepEqual(sizes({ segments: [unclustered(left, 'male'), unclustered(right, 'female')] }), [1, 1]);
+  assert.deepEqual(sizes({ segments: [clustered(left), clustered(right)],
+    lines: [lines[0], detectedLine(right.id, paul, 'onyx', 'Paul reads his letter in voice-over.')] }), [1, 1]);
+
+  const intervening = { ...shot, id: 'intervening', start: 11, end: 11.4 };
+  const interrupted = { segments: [clustered(left), clustered(intervening), clustered(right)],
+    lines: [...lines, detectedLine(intervening.id, eris, 'shimmer')] };
+  assert.deepEqual(sizes(interrupted), [1, 1]);
+  assert.deepEqual(sizes({ ...interrupted, segments: [clustered(left), clustered(intervening), clustered({ ...right, start: 11.5 })] }), [2]);
+});
+
+test('mixed, missing or refused same-speaker answers leave every group assignment intact', async () => {
+  const lines = [detectedLine('a', paul, 'onyx'), detectedLine('b', eris, 'shimmer')];
+  const targets = lines.map((line, i) => ({ line, segment: { ...shot, id: line.id, start: 15 + i * 2, end: 17 + i * 2, clusterId: 'cam-1' } }));
+  const options = { targets, audioSegmentId: 'a', wikiCast, episodeBrief: brief, canonicalName, knownLines: lines,
+    neighbors: [], sourceFilePath: 'scene.mp4' };
+  for (const sameSpeaker of [0.30, undefined, 'refusal'] as const) {
+    const result = await verifyGroupSpeakerWithDecision2(options, { captureFrames: syntheticFrames,
+      requestDecision: async () => decisionResult(roxy, paul, { sameSpeaker }) });
+    assert.deepEqual(result.map(({ line }) => line), lines);
+    assert.ok(result.every(({ line, record }) => record.status === 'uncertain' && !record.changed && record.verifiedSpeaker === line.speaker &&
+      record.reason === 'Grup içinde konuşmacı değişimi olasılığı nedeniyle toplu güncelleme atlandı.'));
+  }
+  const letterTargets = targets.map(({ line, segment }, i) => ({
+    line: { ...line, speaker: i === 0 ? roxy : paul, voice: i === 0 ? 'nova' : 'onyx',
+      speakerReason: 'The speaker reads a letter in voice-over.' }, segment
+  }));
+  const narrated = await verifyGroupSpeakerWithDecision2({ ...options, targets: letterTargets }, { captureFrames: syntheticFrames,
+    requestDecision: async () => decisionResult(roxy, paul, { sameSpeaker: 0.95, offscreen: 0.65 }) });
+  assert.deepEqual(narrated.map(({ line }) => line), letterTargets.map(({ line }) => line));
+  assert.ok(narrated.every(({ record }) => record.status === 'uncertain' && !record.changed && record.reason.includes('mektup')));
+});
+
+test('multi-line verification retries with the same image evidence when Decisions rejects audio', async (t) => {
+  const directory = await tempFixture(t);
+  const refImagePath = join(directory, 'roxy.jpg');
+  await writeFile(refImagePath, Buffer.from('/9j/2Q==', 'base64'));
+  const lines = [detectedLine('a', paul, 'onyx'), detectedLine('b', roxy, 'shimmer')];
+  const targets = lines.map((line, i) => ({ line, segment: { ...shot, id: line.id, start: 15 + i * 2, end: 17 + i * 2 } }));
+  const requests: DecisionCallOptions[] = [];
+  const getAudio = t.mock.fn(async () => pcm16leToWavBuffer(Buffer.alloc(2400)));
+  const results = await verifyGroupSpeakerWithDecision2({
+    targets, audioSegmentId: 'a', wikiCast, episodeBrief: brief, canonicalName, knownLines: lines,
+    neighbors: [], sourceFilePath: 'scene.mp4', getAudio,
+    getReferenceImagePath: (name) => name === roxy ? refImagePath : undefined,
+    decisionModel: 'perplexity/pplx-decider-v1.3:free'
+  }, {
+    captureFrames: syntheticFrames,
+    requestDecision: async (request) => {
+      requests.push(request);
+      if (requests.length === 1) throw new Error('OpenRouter Decisions HTTP 400: This endpoint does not support input_audio state items');
+      return decisionResult(roxy, paul, { sameSpeaker: 0.65 });
+    }
+  });
+  assert.equal(getAudio.mock.callCount(), 1);
+  assert.equal(requests.length, 2);
+  const [first, retried] = requests;
+  assert.ok(Array.isArray(first.state) && Array.isArray(retried.state));
+  assert.equal(first.state.filter((part) => typeof part !== 'string' && part.type === 'input_audio').length, 1);
+  assert.deepEqual(retried.state, [first.state[0], ...first.state.slice(3)]);
+  assert.equal(retried.state.filter((part) => typeof part !== 'string' && part.type === 'image_url').length, 4);
+  assert.deepEqual(retried.segmentIds, ['a', 'b']);
+  assert.equal(retried.questions, first.questions);
+  assert.ok(results.every(({ line, record }) => line.speaker === roxy && line.voice === 'nova' &&
+    record.status === 'verified' && line.speakerReason.endsWith(record.reason)));
+  assert.deepEqual(results.map(({ record }) => record.changed), [true, false]);
 });
 
 test('retries image-only Decisions with the same scene frames, references and acoustic hints', async (t) => {

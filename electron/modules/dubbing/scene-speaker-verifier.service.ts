@@ -30,6 +30,11 @@ type SceneSegment = CombinedBatchItem & { speaker?: string };
 type Identity = (name: string) => string;
 
 const MAX_LINES = 12;
+const MAX_GROUP_CANDIDATE_LINES = 48;
+const MAX_GROUPS = 12;
+const MAX_LINES_PER_GROUP = 5;
+const MAX_GROUP_GAP_SEC = 3.5;
+const MAX_INTERVENING_GAP_SEC = 0.5;
 const UNKNOWN_SPEAKER = /^(?:unknown(?: speaker)?|uncertain|unidentified|bilinmiyor|belirsiz|\?)$/i;
 const HEDGED_REASON = /\b(?:maybe|possibly|probably|likely|uncertain|unclear|guess|ambiguous|muhtemelen|belki|olabilir|belirsiz|sanırım|tahmin\w*)\b/iu;
 const NARRATION_REASON = /\b(?:letter|narrat\w*|off[- ]?screen|voice[- ]?over|inner (?:voice|monologue)|internal monologue|mektup\w*|mektub\w*|anlatıcı\p{L}*|dış ses|dışarıdan ses|iç ses|iç monolog)(?!\p{L})/iu;
@@ -89,7 +94,7 @@ interface SelectionOptions {
   maxLines?: number;
 }
 
-export function selectUncertainLinesForFrameVerification(options: SelectionOptions): SceneSegment[] {
+function rankUncertainLines(options: SelectionOptions) {
   const { mode, sourceFilePath, lines, segments, episodeBrief, canonicalName, clusterSpeakers } = options;
   if (!sourceFilePath || (mode !== 'decision-hybrid' && mode !== 'on-demand')) return [];
   const subtitleIds = options.subtitleIds ?? segments.map(({ id }) => id);
@@ -149,8 +154,80 @@ export function selectUncertainLinesForFrameVerification(options: SelectionOptio
       (sceneUncertainty ? 4 : 0) + (shortExchange ? 4 : 0) + (unknown && sceneUncertainty ? 2 : 0);
     return score ? [{ segment, score, index }] : [];
   });
+  return ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+}
+
+export function selectUncertainLinesForFrameVerification(options: SelectionOptions): SceneSegment[] {
   const limit = Math.max(0, Math.min(MAX_LINES, options.maxLines ?? MAX_LINES));
-  return ranked.sort((a, b) => b.score - a.score || a.index - b.index).slice(0, limit).map(({ segment }) => segment);
+  return rankUncertainLines(options).slice(0, limit).map(({ segment }) => segment);
+}
+
+interface VerificationTarget {
+  line: CombinedLineResult;
+  segment: SceneSegment;
+}
+
+function compatibleTargets(a: VerificationTarget, b: VerificationTarget, canonicalName: Identity): boolean {
+  if (NARRATION_REASON.test(a.line.speakerReason) !== NARRATION_REASON.test(b.line.speakerReason)) return false;
+  const left = a.segment;
+  const right = b.segment;
+  if (left.clusterId && right.clusterId) return left.clusterId === right.clusterId;
+  if ([a.line.speaker, b.line.speaker].some((name) => !name.trim() || UNKNOWN_SPEAKER.test(name.trim()))) return false;
+  const leftGender = left.audioGenderHint;
+  const rightGender = right.audioGenderHint;
+  const genderConflict = leftGender && rightGender && leftGender !== 'uncertain' && rightGender !== 'uncertain' && leftGender !== rightGender;
+  return !genderConflict && !identitiesConflict(a.line.speaker, b.line.speaker, canonicalName);
+}
+
+function groupLinesForFrameVerification(options: SelectionOptions, scores: ReadonlyMap<string, number>) {
+  const { lines, segments, episodeBrief, canonicalName } = options;
+  const linesById = new Map(lines.map((line) => [line.id, line]));
+  const timeline = segments.map((segment) => ({
+    segment, line: linesById.get(segment.id), scene: activeScene(episodeBrief, segment.start)
+  }));
+  const groups: { targets: VerificationTarget[]; score: number; index: number }[] = [];
+  let previousIndex = -1;
+  for (const [index, { segment, line, scene }] of timeline.entries()) {
+    const score = scores.get(segment.id);
+    if (score === undefined || !line) continue;
+    const target = { line, segment };
+    const group = groups.at(-1);
+    const previous = timeline[previousIndex];
+    const gap = segment.start - (previous?.segment.end ?? -Infinity);
+    if (group && group.targets.length < MAX_LINES_PER_GROUP && gap <= MAX_GROUP_GAP_SEC && previous.scene === scene &&
+        group.targets.every((member) => compatibleTargets(member, target, canonicalName)) &&
+        timeline.slice(previousIndex + 1, index).every((entry) => {
+          if (!entry.line || entry.scene !== scene || isNonDialogueMetaLine(entry.segment) || isNonDialogueMetaLine(entry.line)) return false;
+          if (!compatibleTargets({ segment: entry.segment, line: entry.line }, target, canonicalName)) return false;
+          const sameSpeaker = !identitiesConflict(entry.line.speaker, line.speaker, canonicalName) &&
+            !identitiesConflict(entry.line.speaker, group.targets.at(-1)!.line.speaker, canonicalName);
+          return sameSpeaker || (Math.abs(gap) <= MAX_INTERVENING_GAP_SEC && !!segment.clusterId &&
+            segment.clusterId === previous.segment.clusterId && segment.clusterId === entry.segment.clusterId);
+        })) {
+      group.targets.push(target);
+      group.score = Math.max(group.score, score);
+    } else {
+      groups.push({ targets: [target], score, index });
+    }
+    previousIndex = index;
+  }
+  return groups;
+}
+
+export function selectUncertainGroupsForFrameVerification(options: Omit<SelectionOptions, 'maxLines'>) {
+  const timelineOptions = { ...options, segments: [...options.segments].sort((a, b) => a.start - b.start),
+    subtitleIds: options.subtitleIds ?? options.segments.map(({ id }) => id) };
+  const scores = new Map(rankUncertainLines(timelineOptions).slice(0, MAX_GROUP_CANDIDATE_LINES)
+    .map(({ segment, score }) => [segment.id, score]));
+  if (!scores.size) return [];
+  const groups = groupLinesForFrameVerification(timelineOptions, scores);
+  return groups.sort((a, b) => b.score - a.score || a.index - b.index).slice(0, MAX_GROUPS).map(({ targets }) => {
+    let audioSegment = targets[0].segment;
+    for (const { segment } of targets) {
+      if (segment.end - segment.start > audioSegment.end - audioSegment.start) audioSegment = segment;
+    }
+    return { segments: targets.map(({ segment }) => segment), audioSegment };
+  });
 }
 
 export async function extractSceneVerificationAudio(
@@ -181,9 +258,7 @@ export interface SceneSpeakerVerifierDeps {
   extractAudio?: typeof extractSceneVerificationAudio;
 }
 
-interface VerificationOptions {
-  line: CombinedLineResult;
-  segment: SceneSegment;
+interface VerificationContext {
   episodeBrief: EpisodeBrief;
   wikiCast: readonly SceneVerificationCast[];
   canonicalName: Identity;
@@ -198,15 +273,18 @@ interface VerificationOptions {
   projectName?: string;
 }
 
-function buildCandidates(options: VerificationOptions) {
-  const { line, segment, episodeBrief, wikiCast, canonicalName, knownLines, neighbors } = options;
+interface VerificationOptions extends VerificationTarget, VerificationContext {}
+
+function buildCandidates(options: VerificationOptions, targets: readonly VerificationTarget[]) {
+  const { segment, episodeBrief, wikiCast, canonicalName, knownLines, neighbors } = options;
   const identity = (name: string) => sceneSpeakerIdentity(name, canonicalName);
   const key = (name: string) => identity(name).base.toLowerCase();
   const cast = new Map(wikiCast.map((character) => [key(character.name), character]));
   const scene = activeScene(episodeBrief, segment.start);
   const visible = new Set(scene?.presentCharacters.map(key));
   const characterNotes = new Map(episodeBrief.characters.map((character) => [key(character.canonicalName), character]));
-  const context = [segment.text, ...neighbors.map(({ text }) => text)].join(' ').toLowerCase();
+  const context = [...targets.map(({ segment }) => segment.text), ...neighbors.map(({ text }) => text)].join(' ').toLowerCase();
+  const currentSpeakers = new Set(targets.map(({ line }) => identity(line.speaker).name));
   const rankedWiki = wikiCast.map((character) => ({ character, score:
     (visible.has(key(character.name)) ? 8 : 0) +
     (characterNotes.has(key(character.name)) ? 3 : 0) +
@@ -222,12 +300,14 @@ function buildCandidates(options: VerificationOptions) {
     const criteria = [
       age ?? entry?.ageGroup, entry?.gender, entry?.aliases.length ? `Aliases: ${entry.aliases.slice(0, 5).join(', ')}` : '',
       entry?.personality, entry?.speechStyle, notes?.speakingNotes,
-      name === identity(line.speaker).name ? 'Current speaker assignment; verify independently.' : ''
+      currentSpeakers.has(name) ? 'Current speaker assignment; verify independently.' : ''
     ].filter(Boolean).join(' | ').slice(0, 420);
     if (!candidates.has(name.toLowerCase())) candidates.set(name.toLowerCase(), { name, base, age, cast: entry, criteria: criteria || name });
   };
-  add(line.speaker);
-  if (segment.matchedSpeaker) add(segment.matchedSpeaker);
+  for (const target of targets) {
+    add(target.line.speaker);
+    if (target.segment.matchedSpeaker) add(target.segment.matchedSpeaker);
+  }
   for (const name of scene?.presentCharacters ?? []) add(name);
   for (const { canonicalName: name, voiceAgeMode } of episodeBrief.characters) {
     add(name);
@@ -240,7 +320,7 @@ function buildCandidates(options: VerificationOptions) {
   for (const { speaker } of knownLines) {
     if (identity(speaker).age && candidates.has(key(speaker))) add(speaker);
   }
-  const referenceNames = [...new Set([line.speaker, ...(scene?.presentCharacters ?? []), ...rankedWiki]
+  const referenceNames = [...new Set([...targets.map(({ line }) => line.speaker), ...(scene?.presentCharacters ?? []), ...rankedWiki]
     .map((name) => identity(name).base).filter((name) => name && !UNKNOWN_SPEAKER.test(name)))];
   return { candidates: [...candidates.values()].slice(0, 240), scene,
     referenceCandidates: referenceNames.map((name) => ({ name, path: cast.get(key(name))?.refImagePath })) };
@@ -291,6 +371,18 @@ function lineTimestamps({ start, end }: SceneSegment): number[] {
   return normalizeFrameTimestamps(end - safeStart < 0.8 ? [mid] : [safeStart + 0.1, mid, end - 0.1], 3);
 }
 
+function groupTimestamps(targets: readonly VerificationTarget[]): number[] {
+  if (targets.some(({ segment }) => !lineTimestamps(segment).length)) return [];
+  const first = targets[0].segment;
+  const middle = targets[Math.floor(targets.length / 2)].segment;
+  const last = targets[targets.length - 1].segment;
+  const midpoint = ({ start, end }: SceneSegment) => (Math.max(0, start) + end) / 2;
+  return normalizeFrameTimestamps([
+    Math.min(Math.max(0, first.start) + 0.1, midpoint(first)), midpoint(middle),
+    Math.max(last.end - 0.1, midpoint(last))
+  ], 3).sort((a, b) => a - b);
+}
+
 function rejectsAudioInput(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const match = /\bHTTP (400|415)\b:?\s*([\s\S]*)/i.exec(error.message);
@@ -305,14 +397,43 @@ function rejectsAudioInput(error: unknown): boolean {
 export async function verifyLineSpeakerWithDecision2(
   options: VerificationOptions, deps: SceneSpeakerVerifierDeps = {}
 ): Promise<{ line: CombinedLineResult; record: FrameVerificationRecord }> {
-  const { line, segment, episodeBrief, neighbors, sourceFilePath, canonicalName, signal } = options;
-  const record: FrameVerificationRecord = {
-    segmentId: line.id, timestampsSec: [], previousSpeaker: line.speaker, verifiedSpeaker: line.speaker,
-    changed: false, reason: '', status: 'uncertain'
+  const [result] = await verifyTargetsWithDecision2(options, [options], deps);
+  return result;
+}
+
+interface GroupVerificationOptions extends VerificationContext {
+  targets: readonly VerificationTarget[];
+  audioSegmentId: string;
+}
+
+export async function verifyGroupSpeakerWithDecision2(options: GroupVerificationOptions, deps: SceneSpeakerVerifierDeps = {}) {
+  const { targets, audioSegmentId, ...context } = options;
+  if (!targets.length) return [];
+  const anchor = { ...context, ...targets[0] };
+  if (targets.length === 1) return [await verifyLineSpeakerWithDecision2(anchor, deps)];
+  return verifyTargetsWithDecision2(anchor, targets, deps, audioSegmentId);
+}
+
+function buildTargetState({ line, segment }: VerificationTarget) {
+  return {
+    id: line.id, text: segment.text, startSec: segment.start, endSec: segment.end,
+    currentSpeaker: line.speaker, currentReason: line.speakerReason.slice(0, 400),
+    originalAudioHints: { pitchHz: segment.pitchHz, gender: segment.audioGenderHint, voiceprint: segment.matchedSpeaker }
   };
-  const uncertain = (reason: string) => ({ line, record: { ...record, reason } });
+}
+
+async function verifyTargetsWithDecision2(
+  options: VerificationOptions, targets: readonly VerificationTarget[], deps: SceneSpeakerVerifierDeps, audioSegmentId?: string
+) {
+  const { segment, episodeBrief, neighbors, sourceFilePath, canonicalName, signal } = options;
+  const isGroup = targets.length > 1;
+  const evidence: Pick<FrameVerificationRecord, 'timestampsSec' | 'isOffscreenOrNarration' | 'confidence' | 'probabilities'> = { timestampsSec: [] };
+  const uncertain = (reason: string) => targets.map(({ line }): { line: CombinedLineResult; record: FrameVerificationRecord } => ({
+    line, record: { ...evidence, segmentId: line.id, previousSpeaker: line.speaker, verifiedSpeaker: line.speaker,
+      changed: false, reason, status: 'uncertain' }
+  }));
   signal?.throwIfAborted();
-  const timestampsSec = lineTimestamps(segment);
+  const timestampsSec = isGroup ? groupTimestamps(targets) : lineTimestamps(segment);
   if (!timestampsSec.length) return uncertain('Geçerli sahne zamanı bulunamadı.');
   try {
     const frames = (await (deps.captureFrames ?? captureSceneFramesForAnalysis)({
@@ -320,15 +441,14 @@ export async function verifyLineSpeakerWithDecision2(
     })).slice(0, 3);
     signal?.throwIfAborted();
     if (!frames.length) return uncertain('Sahne karesi alınamadı.');
-    record.timestampsSec = frames.map(({ timestampSec }) => timestampSec);
+    evidence.timestampsSec = frames.map(({ timestampSec }) => timestampSec);
 
     let audio: Buffer | undefined;
     try { audio = await options.getAudio?.(); } catch { signal?.throwIfAborted(); }
-    const { candidates, scene, referenceCandidates } = buildCandidates(options);
+    const { candidates, scene, referenceCandidates } = buildCandidates(options, targets);
+    const { currentSpeaker, currentReason, originalAudioHints, ...targetLine } = buildTargetState(options);
     const state: DecisionStatePart[] = [JSON.stringify({
-      targetLine: { id: line.id, text: segment.text, startSec: segment.start, endSec: segment.end },
-      currentSpeaker: line.speaker, currentReason: line.speakerReason.slice(0, 400),
-      originalAudioHints: { pitchHz: segment.pitchHz, gender: segment.audioGenderHint, voiceprint: segment.matchedSpeaker },
+      ...(isGroup ? { targetLines: targets.map(buildTargetState) } : { targetLine, currentSpeaker, currentReason, originalAudioHints }),
       nearbyDialogue: neighbors.map(({ start, text, speaker }) => ({ start, text: text.slice(0, 180), speaker })),
       scene, episodeSummary: episodeBrief.episodeSummary.slice(0, 1000),
       userFeedback: episodeBrief.userFeedbackNotes.slice(0, 8).map((note) => note.slice(0, 260))
@@ -358,23 +478,26 @@ export async function verifyLineSpeakerWithDecision2(
     const requestDecision = deps.requestDecision ?? requestOpenRouterDecision;
     const request: DecisionCallOptions = {
       model: options.decisionModel?.trim() || DEFAULT_OPENROUTER_DECISION_MODEL, state, signal,
-      projectId: options.projectId, projectName: options.projectName, segmentIds: [line.id],
+      projectId: options.projectId, projectName: options.projectName, segmentIds: targets.map(({ line }) => line.id),
       questions: {
         is_offscreen_or_narration: { type: 'noul',
-          instructions: 'Is the target line off-screen, voice-over, inner monologue, letter reading, or a reaction shot where the visible person is not necessarily speaking?' },
+          instructions: `Is ${isGroup ? 'any target line' : 'the target line'} off-screen, voice-over, inner monologue, letter reading, or a reaction shot where the visible person is not necessarily speaking?` },
         visible_matches_speaker: { type: 'noul',
-          instructions: 'Is the primary person shown speaking in the episode frames the speaker of the target line?' },
+          instructions: `Is the primary person shown speaking in the episode frames the speaker of ${isGroup ? 'all target lines' : 'the target line'}?` },
         speaker: { type: 'choice', criteria,
-          instructions: 'Identify who actually speaks the target line. Weigh the dialogue context, acoustic hints, episode frames and original audio when provided. ' +
+          instructions: `Identify who actually speaks ${isGroup ? 'all target lines' : 'the target line'}. Weigh the dialogue context, acoustic hints, episode frames and original audio when provided. ` +
             'A visible person is not necessarily the speaker. Never replace a narrator or letter reader because another character is shown. ' +
-            'For a child or adult voice of the same character, choose the corresponding age variant when supported. Choose unknown when the evidence is insufficient.' }
+            'For a child or adult voice of the same character, choose the corresponding age variant when supported. Choose unknown when the evidence is insufficient.' },
+        ...(isGroup && { all_lines_same_speaker: { type: 'noul' as const,
+          instructions: 'Are all target lines in this group spoken by the same speaker?' } })
       }
     };
     let usedAudio = Boolean(audioPart);
     let response: DecisionResponse;
     try {
       response = await requestDecision(audioPart
-        ? { ...request, state: [state[0], 'Original voice from the target line:', audioPart, ...state.slice(1)] }
+        ? { ...request, state: [state[0], isGroup ? `Original voice from target line ${audioSegmentId}:` : 'Original voice from the target line:',
+          audioPart, ...state.slice(1)] }
         : request);
     } catch (error) {
       signal?.throwIfAborted();
@@ -390,9 +513,12 @@ export async function verifyLineSpeakerWithDecision2(
     const topProbability = choice && probabilities && Object.hasOwn(probabilities, choice.choice)
       ? probabilities[choice.choice] : undefined;
     const confidence = choice?.confidence ?? topProbability;
-    record.isOffscreenOrNarration = offscreen?.probability;
-    record.confidence = confidence;
-    record.probabilities = probabilities;
+    evidence.isOffscreenOrNarration = offscreen?.probability;
+    evidence.confidence = confidence;
+    evidence.probabilities = probabilities;
+    if (isGroup && (readNoulAnswer(response.answers, 'all_lines_same_speaker')?.probability ?? 0) < 0.65) {
+      return uncertain('Grup içinde konuşmacı değişimi olasılığı nedeniyle toplu güncelleme atlandı.');
+    }
     const selected = candidates.find(({ name }) => name === choice?.choice);
     const runnerUp = Math.max(0, ...Object.entries(probabilities ?? {}).filter(([name]) => name !== choice?.choice).map(([, value]) => value));
     if (response.truncated || !offscreen || !visible || !selected || topProbability === undefined ||
@@ -401,25 +527,38 @@ export async function verifyLineSpeakerWithDecision2(
       return uncertain('Karar konuşmacıyı yeterli güvenle doğrulamadı.');
     }
 
-    const current = sceneSpeakerIdentity(line.speaker, canonicalName);
-    const changed = current.base.toLowerCase() !== selected.base.toLowerCase() ||
-      Boolean(selected.age && current.age !== selected.age);
     const sameSpeaker = (a: string, b: string) => !identitiesConflict(a, b, canonicalName);
-    const matchesCurrentVoiceprint = !!segment.matchedSpeaker && sameSpeaker(line.speaker, segment.matchedSpeaker);
-    const hasNarratorEvidence = NARRATION_REASON.test(line.speakerReason) || matchesCurrentVoiceprint || acousticAgreement(line, segment);
-    if (changed && offscreen.probability >= 0.65 && hasNarratorEvidence) {
-      const supportsChosenVoice = usedAudio && segment.matchedSpeaker && sameSpeaker(selected.name, segment.matchedSpeaker);
+    const checkedTargets = targets.map(({ line, segment }) => {
+      const current = sceneSpeakerIdentity(line.speaker, canonicalName);
+      const changed = current.base.toLowerCase() !== selected.base.toLowerCase() ||
+        Boolean((isGroup || selected.age) && current.age !== selected.age);
+      return { line, segment, changed };
+    });
+    const protectNarrator = ({ line, segment, changed }: typeof checkedTargets[number]) => {
+      if (!changed || offscreen.probability < 0.65) return false;
+      const matchesCurrentVoiceprint = !!segment.matchedSpeaker && sameSpeaker(line.speaker, segment.matchedSpeaker);
+      const hasNarratorEvidence = NARRATION_REASON.test(line.speakerReason) || matchesCurrentVoiceprint || acousticAgreement(line, segment);
+      if (!hasNarratorEvidence) return false;
+      const supportsChosenVoice = usedAudio && (!isGroup || audioSegmentId === segment.id) &&
+        segment.matchedSpeaker && sameSpeaker(selected.name, segment.matchedSpeaker);
       const supportsChosenContext = neighbors.some(({ speaker }) => speaker && sameSpeaker(selected.name, speaker));
-      if (confidence < 0.85 || !supportsChosenVoice || !supportsChosenContext || matchesCurrentVoiceprint) {
-        return uncertain('Dış ses, iç monolog veya mektup olasılığı nedeniyle mevcut konuşmacı korundu.');
-      }
-    }
-    const rationale = changed ? `Sahne karesi doğrulaması: ${selected.name}.` : 'Sahne karesiyle konuşmacı doğrulandı.';
-    return {
-      line: changed ? { ...line, speaker: selected.name, voice: canonicalVoice(options, selected),
-        speakerReason: [line.speakerReason.trim(), rationale].filter(Boolean).join(' ') } : line,
-      record: { ...record, verifiedSpeaker: changed ? selected.name : line.speaker, changed, reason: rationale, status: 'verified' }
+      return confidence < 0.85 || !supportsChosenVoice || !supportsChosenContext || matchesCurrentVoiceprint;
     };
+    if (checkedTargets.some(protectNarrator)) {
+      return uncertain('Dış ses, iç monolog veya mektup olasılığı nedeniyle mevcut konuşmacı korundu.');
+    }
+    const rationale = checkedTargets.some(({ changed }) => changed) ? `Sahne karesi doğrulaması: ${selected.name}.`
+      : 'Sahne karesiyle konuşmacı doğrulandı.';
+    const voice = isGroup || checkedTargets[0].changed ? canonicalVoice(options, selected) : undefined;
+    return checkedTargets.map(({ line, changed }): { line: CombinedLineResult; record: FrameVerificationRecord } => {
+      const verifiedSpeaker = isGroup || changed ? selected.name : line.speaker;
+      return {
+        line: voice === undefined ? line : { ...line, speaker: verifiedSpeaker, voice,
+          speakerReason: [line.speakerReason.trim(), rationale].filter(Boolean).join(' ') },
+        record: { ...evidence, segmentId: line.id, previousSpeaker: line.speaker, verifiedSpeaker, changed,
+          reason: rationale, status: 'verified' }
+      };
+    });
   } catch {
     signal?.throwIfAborted();
     return uncertain('Sahne doğrulaması tamamlanamadı.');
