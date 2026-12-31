@@ -342,6 +342,15 @@ export class LlmClientService {
     const cfg = this.getTranslationConfig(stage === 'combined' ? 'translate' : 'analyze');
     const startedAt = Date.now();
     const { projectId, projectName } = this.getUsageContext();
+    const userMessages = messages.filter((message) => message.role === 'user');
+    const hasImages = userMessages.some(({ content }) => Array.isArray(content));
+    const redactImageData = (value: string) => hasImages
+      ? value.replace(/data:image\/[^\s"';,]+;base64,[A-Za-z0-9+/=]*/gi, '[image data omitted]')
+      : value;
+    const tracePayload = hasImages
+      ? userMessages.map(({ content }) => typeof content === 'string' ? content
+        : content.map((part) => part.type === 'text' ? part.text : '[image omitted]').join('\n')).join('\n')
+      : userMessages[0]?.content;
     const trace = {
       ...traceContext,
       projectId: projectId || '_global',
@@ -352,7 +361,7 @@ export class LlmClientService {
       segmentIds,
       batchSize: segmentIds.length,
       systemPrompt: messages.find((m) => m.role === 'system')?.content ?? undefined,
-      userPayload: messages.find((m) => m.role === 'user')?.content ?? undefined
+      userPayload: typeof tracePayload === 'string' ? redactImageData(tracePayload) : undefined
     };
     const response = await fetch(cfg.endpoint, {
       method: 'POST',
@@ -374,7 +383,7 @@ export class LlmClientService {
 
     if (!response.ok) {
       const detail = await response.text().catch(() => response.statusText);
-      const error = `${cfg.provider} (${response.status}): ${detail.slice(0, 500)}`;
+      const error = `${cfg.provider} (${response.status}): ${redactImageData(detail).slice(0, 500)}`;
       llmTraceService.record({ ...trace, error, latencyMs: Date.now() - startedAt });
       if (response.status === 429) throw new RateLimitError(error, parseRetryAfterMs(response, detail));
       throw new Error(error);
@@ -386,13 +395,15 @@ export class LlmClientService {
       error?: { message?: string };
     };
     const message = data.choices?.[0]?.message;
-    const error = data.error?.message || (!message ? 'LLM yanıtı boş döndü.' : undefined);
+    const error = data.error?.message ? redactImageData(data.error.message)
+      : !message ? 'LLM yanıtı boş döndü.' : undefined;
+    const rawResponse = message?.tool_calls?.length ? JSON.stringify(message.tool_calls) : message?.content;
     const metrics = this.recordChatUsage(stage, cfg.provider, cfg.model, segmentIds.length, data.usage, { projectId, projectName });
     llmTraceService.record({
       ...trace,
       ...metrics,
       ...(error ? { error } : {}),
-      rawResponse: message?.tool_calls?.length ? JSON.stringify(message.tool_calls) : message?.content ?? undefined,
+      rawResponse: typeof rawResponse === 'string' ? redactImageData(rawResponse) : undefined,
       latencyMs: Date.now() - startedAt
     });
     if (error || !message) throw new Error(error);

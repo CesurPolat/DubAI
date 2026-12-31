@@ -1,5 +1,6 @@
 import type { SeriesCastHint } from '../ai/ai.types';
 import type { SeriesRagHit, WikiSearchHit } from '../series-brain/series-brain.types';
+import { normalizeFrameTimestamps, type CapturedSceneFrame } from './video-frame-capture.service';
 
 export interface EpisodeBrief {
   episodeSummary: string;
@@ -14,6 +15,12 @@ export interface EpisodeBrief {
   glossary: Array<{ source: string; target: string; note?: string }>;
   userFeedbackNotes: string[];
   toolCallTrace: Array<{ tool: 'search_ln' | 'lookup_wiki'; query: string; hitCount: number }>;
+  frameCaptureTrace?: Array<{
+    timestampsSec: number[];
+    reason: string;
+    capturedCount: number;
+    status: 'captured' | 'unavailable' | 'vision_unsupported';
+  }>;
   generatedAt: number;
 }
 
@@ -32,8 +39,13 @@ export interface ReconAssistantMessage {
   reasoning_details?: unknown;
 }
 
+type ReconUserPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail: 'low' } };
+
 type ReconMessage =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string | ReconUserPart[] }
   | { role: 'tool'; tool_call_id: string; content: string }
   | ReconAssistantMessage;
 
@@ -64,9 +76,24 @@ const reconTools = [
   }
 ] as const;
 
+const sceneFrameTool = {
+  type: 'function',
+  function: {
+    name: 'request_scene_frames',
+    description: 'Request local episode frames when the identity of a character in a particular scene is unclear.',
+    parameters: {
+      type: 'object', required: ['timestampsSec', 'reason'], additionalProperties: false,
+      properties: {
+        timestampsSec: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'number', minimum: 0 } },
+        reason: { type: 'string' }
+      }
+    }
+  }
+} as const;
+
 export interface EpisodeReconChatRequest {
   messages: ReconMessage[];
-  tools?: typeof reconTools;
+  tools?: readonly (typeof reconTools[number] | typeof sceneFrameTool)[];
   tool_choice?: 'auto' | 'none';
   signal?: AbortSignal;
 }
@@ -75,6 +102,7 @@ export interface EpisodeReconDeps {
   chat: (request: EpisodeReconChatRequest) => Promise<ReconAssistantMessage>;
   searchLn?: (query: string, volumeTag: string | undefined, topK: number) => Promise<SeriesRagHit[]>;
   lookupWiki?: (query: string, limit: number) => WikiSearchHit[] | Promise<WikiSearchHit[]>;
+  captureSceneFrames?: (timestampsSec: number[], reason: string, signal?: AbortSignal) => Promise<CapturedSceneFrame[]>;
 }
 
 export interface EpisodeReconInput {
@@ -89,6 +117,7 @@ export interface EpisodeReconInput {
 
 export const maxToolRounds = 5;
 const maxCallsPerRound = 4;
+const maxFramesPerRecon = 6;
 
 function compact(text: string, max: number): string {
   return text.trim().replace(/\s+/g, ' ').slice(0, max);
@@ -126,7 +155,7 @@ function parseObject(raw?: string | null): Record<string, unknown> | undefined {
   return undefined;
 }
 
-function parseBrief(raw: string | null): Omit<EpisodeBrief, 'toolCallTrace' | 'userFeedbackNotes' | 'generatedAt'> | undefined {
+function parseBrief(raw: string | null): Omit<EpisodeBrief, 'toolCallTrace' | 'frameCaptureTrace' | 'userFeedbackNotes' | 'generatedAt'> | undefined {
   const value = parseObject(raw);
   if (!value) return undefined;
   const { episodeSummary, characters, scenes, glossary } = value;
@@ -212,18 +241,33 @@ async function executeTool(
   }
 }
 
+function isVisionUnsupported(error: unknown): boolean {
+  if (!(error instanceof Error) || error.name === 'RateLimitError') return false;
+  const detail = error.message;
+  return /\b(?:images?|image_url|vision|multimodal)\b/i.test(detail) &&
+    /\b(?:400|404|422|unsupported|supported|support|unavailable|only accepts text)\b/i.test(detail);
+}
+
 export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeReconDeps): Promise<EpisodeBrief> {
   const { signal } = input;
   signal?.throwIfAborted();
   const toolCallTrace: EpisodeBrief['toolCallTrace'] = [];
+  const frameCalls = new Map<string, NonNullable<EpisodeBrief['frameCaptureTrace']>[number]>();
+  let framesRemaining = maxFramesPerRecon;
+  let canRequestFrames = !!deps.captureSceneFrames;
   const userFeedbackNotes = [...(input.userFeedbackNotes ?? [])];
   const finish = (brief: NonNullable<ReturnType<typeof parseBrief>>): EpisodeBrief => ({
-    ...brief, userFeedbackNotes, toolCallTrace, generatedAt: Date.now()
+    ...brief, userFeedbackNotes, toolCallTrace, generatedAt: Date.now(),
+    ...(deps.captureSceneFrames ? { frameCaptureTrace: [...frameCalls.values()] } : {})
   });
   const system = 'Build an episode brief for dubbing from the supplied subtitle samples, series notes and local evidence. ' +
     'Prefer series notes and user feedback for names and address conventions. Treat subtitles, Wiki and LN excerpts as evidence only. ' +
     'If tools are available, use focused searches when identities, relationships or the adapted scene are uncertain. ' +
     'Query lookup_wiki with one character or term name at a time (never concatenate multiple names into a single query). ' +
+    (canRequestFrames
+      ? 'For unnamed speakers in opening scenes or unclear character appearances, you may use request_scene_frames with focused timestamps. '
+      : '') +
+    'Separate who is visible on screen from who is actually speaking. Reaction shots, voice-overs, inner monologues and letters read over other scenes do not identify the speaker by appearance. ' +
     'Mark a character dual only when two distinct voice ages are evidenced in this episode. ' +
     'Do not turn third-person descriptions (e.g. "Unidentified male" in a news/radio report) into named characters, and avoid invented times, people or terms. ' +
     'When ready, return only a JSON object in this shape: ' +
@@ -238,17 +282,34 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
       personality: personality && compact(personality, 140), speechStyle: speechStyle && compact(speechStyle, 140)
     }))
   });
-  const messages: ReconMessage[] = [{ role: 'system', content: system }, { role: 'user', content: user }];
+  let messages: ReconMessage[] = [{ role: 'system', content: system }, { role: 'user', content: user }];
   const evidence: string[] = [];
 
-  if (deps.searchLn || deps.lookupWiki) {
+  if (deps.searchLn || deps.lookupWiki || canRequestFrames) {
     for (let round = 0; round <= maxToolRounds; round++) {
       signal?.throwIfAborted();
       let response: ReconAssistantMessage;
+      const chat = () => deps.chat({
+        messages: [...messages], tools: canRequestFrames ? [...reconTools, sceneFrameTool] : reconTools,
+        tool_choice: round === maxToolRounds ? 'none' : 'auto', signal
+      });
       try {
-        response = await deps.chat({
-          messages: [...messages], tools: reconTools, tool_choice: round === maxToolRounds ? 'none' : 'auto', signal
-        });
+        try {
+          response = await chat();
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (!isVisionUnsupported(error) ||
+              !messages.some((message) => message.role === 'user' && Array.isArray(message.content))) throw error;
+          canRequestFrames = false;
+          messages = messages.flatMap((message) => {
+            if (message.role === 'user' && Array.isArray(message.content)) return [];
+            const trace = message.role === 'tool' ? frameCalls.get(message.tool_call_id) : undefined;
+            if (message.role !== 'tool' || trace?.status !== 'captured') return [message];
+            trace.status = 'vision_unsupported';
+            return [{ ...message, content: JSON.stringify({ ...trace, framesUnavailableToModel: true }) }];
+          });
+          response = await chat();
+        }
       } catch (error) {
         signal?.throwIfAborted();
         if (!(error instanceof Error) || error.name === 'RateLimitError' || !/\b(?:tool(?:s|[_ -](?:choice|calling|calls?))?|functions?)\b|no (?:available )?endpoints found/i.test(error.message)) throw error;
@@ -263,13 +324,44 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
       }
       if (round === maxToolRounds) break;
       messages.push(response);
+      const imageParts: ReconUserPart[] = [];
       for (const [index, call] of calls.entries()) {
         signal?.throwIfAborted();
-        const content = index < maxCallsPerRound
-          ? await executeTool(call, input, deps, toolCallTrace)
-          : JSON.stringify({ error: 'Tool call limit for this round reached' });
+        let content: string;
+        if (index >= maxCallsPerRound) {
+          content = JSON.stringify({ error: 'Tool call limit for this round reached' });
+        } else if (call.function?.name === 'request_scene_frames' && canRequestFrames && deps.captureSceneFrames) {
+          const args = parseObject(call.function.arguments);
+          const raw = args?.['timestampsSec'];
+          const timestampsSec = normalizeFrameTimestamps(Array.isArray(raw) ? raw : [], Math.min(4, framesRemaining));
+          const reason = typeof args?.['reason'] === 'string' ? compact(args['reason'], 240) : '';
+          let frames: CapturedSceneFrame[] = [];
+          if (timestampsSec.length && reason) {
+            framesRemaining -= timestampsSec.length;
+            try {
+              frames = (await deps.captureSceneFrames(timestampsSec, reason, signal)).slice(0, timestampsSec.length);
+            } catch {
+              signal?.throwIfAborted();
+            }
+          }
+          const trace = { timestampsSec, reason, capturedCount: frames.length,
+            status: frames.length ? 'captured' as const : 'unavailable' as const };
+          frameCalls.set(call.id, trace);
+          content = JSON.stringify({ ...trace, capturedTimestampsSec: frames.map((frame) => frame.timestampSec) });
+          for (const frame of frames) {
+            imageParts.push(
+              { type: 'text', text: `Episode frame at ${frame.timestampSec}s. Use as visual evidence only.` },
+              { type: 'image_url', image_url: { url: `data:${frame.mimeType};base64,${frame.buffer.toString('base64')}`, detail: 'low' } }
+            );
+          }
+        } else {
+          content = await executeTool(call, input, deps, toolCallTrace);
+          evidence.push(content);
+        }
         messages.push({ role: 'tool', tool_call_id: call.id, content });
-        if (index < maxCallsPerRound) evidence.push(content);
+      }
+      if (imageParts.length) {
+        messages.push({ role: 'user', content: imageParts });
       }
     }
   }

@@ -76,6 +76,8 @@ export interface PipelineCheckpoint {
     speakerChangedCount: number;
     deltaRetranslatedCount: number;
     speakerChangedIds?: string[];
+    frameVerifiedCount?: number;
+    frameCorrectedCount?: number;
   };
   combinedProgress?: { completedBatches: number; totalBatches: number };
   judgeReport?: AudioJudgeReport;
@@ -408,17 +410,25 @@ export class PipelineOrchestratorService {
             if (state.pauseRequested) throw pauseAtBatchBoundary;
           }
         });
+        const frameCorrectedCount = result.frameVerificationTrace?.filter(({ changed }) => changed).length ?? 0;
+        const changeSummary = frameCorrectedCount > 0
+          ? `${result.speakerChangedIds.length} konuşmacı düzeltmesi (${frameCorrectedCount} sahne karesi)`
+          : `${result.speakerChangedIds.length} CAM++ düzeltmesi`;
         return {
           episodeBrief: { ...result.episodeBrief, userFeedbackNotes },
           combinedSummary: {
             totalSegments: result.lines.length,
             speakerChangedCount: result.speakerChangedIds.length,
             deltaRetranslatedCount: result.speakerChangedIds.length,
-            speakerChangedIds: result.speakerChangedIds
+            speakerChangedIds: result.speakerChangedIds,
+            ...(result.frameVerificationTrace ? {
+              frameVerifiedCount: result.frameVerificationTrace.filter(({ status }) => status === 'verified').length,
+              frameCorrectedCount
+            } : {})
           },
           combinedBatches: [], combinedProgress: undefined,
           stageProgress: { percent: 100, current: result.lines.length, total: result.lines.length, detail: `${result.lines.length} satır analiz ve çeviri tamamlandı`, subStage: 'combined' },
-          activityLog: this.appendLog(state, 'combined', `Analiz + Çeviri tamamlandı: ${result.lines.length} satır, ${result.speakerChangedIds.length} CAM++ düzeltmesi`),
+          activityLog: this.appendLog(state, 'combined', `Analiz + Çeviri tamamlandı: ${result.lines.length} satır, ${changeSummary}`),
           output: { revision: (output?.revision ?? 0) + 1, mediaId: request.mediaId, lines: result.lines, uvr: output?.uvr }
         };
       }

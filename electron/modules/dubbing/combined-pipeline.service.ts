@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { ConfigService } from '../../services/config.service';
 import { FEMALE_VOICE_SET } from '../../services/voice-catalog';
 import {
@@ -23,7 +24,16 @@ import {
 import type { DubbingContext } from './dubbing-context';
 import type { AnalyzeCharactersRequest } from './dubbing.types';
 import { formatEpisodeBriefForPrompt, runEpisodeRecon, type EpisodeBrief } from './episode-recon.service';
+import {
+  extractSceneVerificationAudio,
+  sceneSpeakerIdentity,
+  selectUncertainLinesForFrameVerification,
+  verifyLineSpeakerWithDecision2,
+  type FrameVerificationRecord,
+  type SceneSpeakerVerifierDeps
+} from './scene-speaker-verifier.service';
 import { runPostTranslationQualityGate } from './translation.service';
+import { captureSceneFramesForAnalysis } from './video-frame-capture.service';
 
 export interface CombinedEpisodeRequest extends AnalyzeCharactersRequest {
   segments: Array<AnalyzeCharactersRequest['segments'][number] & Pick<CombinedBatchItem, 'spokenDurationSec' | 'continuesNext'>>;
@@ -51,6 +61,7 @@ export interface CombinedEpisodeResult {
   episodeBrief: EpisodeBrief;
   lines: CombinedLineResult[];
   speakerChangedIds: string[];
+  frameVerificationTrace?: FrameVerificationRecord[];
 }
 
 type DeltaItem = TranslationInputItem & { translatedText: string };
@@ -63,28 +74,10 @@ type TranslateWithContext = (
 const COMBINED_BATCH_SIZE = 28;
 const DELTA_BATCH_SIZE = 12;
 
-function parseSpeakerIdentity(name: string, canonicalName?: (value: string) => string): { base: string; age?: 'child' | 'adult' } {
-  const cleaned = name.trim().replace(/\s+/g, ' ');
-  const prefix = /^(child|adult)\s+(.+)$/i.exec(cleaned);
-  const suffix = !prefix ? /^(.+?)\s*\(\s*(child|adult|çocuk|cocuk|yetişkin|yetiskin)\s*\)$/i.exec(cleaned) : null;
-  let age: 'child' | 'adult' | undefined;
-  let stripped = cleaned;
-  if (prefix) {
-    age = prefix[1].toLowerCase() === 'child' ? 'child' : 'adult';
-    stripped = prefix[2].trim();
-  } else if (suffix) {
-    const rawAge = suffix[2].toLowerCase();
-    age = rawAge === 'child' || rawAge === 'çocuk' || rawAge === 'cocuk' ? 'child' : 'adult';
-    stripped = suffix[1].trim();
-  }
-  const resolved = canonicalName ? canonicalName(stripped || cleaned) : (stripped || cleaned);
-  return { base: resolved.trim().toLowerCase(), age };
-}
-
-function isMaterialSpeakerChange(before: string, after: string, canonicalName?: (value: string) => string): boolean {
-  const prev = parseSpeakerIdentity(before, canonicalName);
-  const next = parseSpeakerIdentity(after, canonicalName);
-  if (prev.base !== next.base) return true;
+function isMaterialSpeakerChange(before: string, after: string, canonicalName = (name: string) => name): boolean {
+  const prev = sceneSpeakerIdentity(before, canonicalName);
+  const next = sceneSpeakerIdentity(after, canonicalName);
+  if (prev.base.toLowerCase() !== next.base.toLowerCase()) return true;
   if (prev.age && prev.age !== next.age) return true;
   return false;
 }
@@ -167,7 +160,8 @@ function waitForBatchFeedback(
 export class CombinedPipelineService {
   constructor(
     private readonly ctx: DubbingContext,
-    private readonly diarization: Pick<DiarizationService, 'prepareEpisodeAcoustics'>
+    private readonly diarization: Pick<DiarizationService, 'prepareEpisodeAcoustics'>,
+    private readonly sceneVerifierDeps: SceneSpeakerVerifierDeps = {}
   ) {}
 
   private cleanSegments(segments: CombinedEpisodeRequest['segments']): CombinedEpisodeRequest['segments'] {
@@ -199,7 +193,9 @@ export class CombinedPipelineService {
     signal: AbortSignal
   ): Promise<EpisodeBrief> {
     const brain = this.ctx.seriesBrainService;
-    const { seriesId } = req;
+    const { seriesId, sourceFilePath } = req;
+    const capture = ConfigService.getStudioSettings().speaker.sceneFrameVerification !== 'off' &&
+      sourceFilePath && existsSync(sourceFilePath);
     this.ctx.emitProgress('combined', 'Bölüm keşfi hazırlanıyor...', 2);
     return runEpisodeRecon({
       segments: req.segments, episodeKey: req.episodeKey, volumeTag: req.volumeTag, signal,
@@ -209,6 +205,12 @@ export class CombinedPipelineService {
     }, {
       chat: (request) => this.ctx.runWithRateLimitRetry(
         () => this.ctx.gptService.requestEpisodeReconChat(request), 'combined', 2, signal),
+      ...(capture ? {
+        captureSceneFrames: (timestampsSec, _reason, captureSignal) =>
+          (this.sceneVerifierDeps.captureFrames ?? captureSceneFramesForAnalysis)({
+            videoPath: sourceFilePath, timestampsSec, maxWidth: 640, signal: captureSignal
+          })
+      } : {}),
       ...(brain && seriesId ? {
         searchLn: (query, volumeTag, topK) => brain.queryRag(seriesId, query, topK, volumeTag, signal),
         lookupWiki: (query, limit) => brain.searchWiki(seriesId, query, 'all', limit)
@@ -321,12 +323,18 @@ export class CombinedPipelineService {
         const acoustic = diarization?.segments[item.id];
         return [item.id, { ...item, matchedVoice: item.matchedSpeaker ? acoustic?.matchedVoice : undefined }] as const;
       }));
+      const episodeBrief: EpisodeBrief = { ...brief, userFeedbackNotes: [...feedback] };
+      const frameMode = studio.speaker.sceneFrameVerification;
+      const videoPath = req.sourceFilePath;
+      const canVerifyFrames = (frameMode === 'decision-hybrid' || frameMode === 'on-demand') &&
+        videoPath && existsSync(videoPath);
+      const votes = new Map(enriched.map((item) => [item.id, {
+        ...item, clusterId: diarization?.segments[item.id]?.clusterId
+      }] as const));
+      const winners = diarization?.clusters.length && (studio.speaker.camMode === 'full' || canVerifyFrames)
+        ? collectPureClusterWinners(lines, votes) : new Map<string, never>();
       let harmonized = lines;
       if (diarization?.clusters.length && studio.speaker.camMode === 'full') {
-        const votes = new Map(enriched.map((item) => [item.id, {
-          ...item, clusterId: diarization.segments[item.id]?.clusterId
-        }] as const));
-        const winners = collectPureClusterWinners(lines, votes);
         const identities = new Map([...winners].map(([clusterId, { winner }]) => [
           clusterId, {
             name: winner.name, voice: winner.voice,
@@ -339,8 +347,71 @@ export class CombinedPipelineService {
           true, canonicalName
         );
       }
-      const finalized = finalizeEpisodeSpeakers(harmonized, cast, speakerMeta, true);
-      const episodeBrief: EpisodeBrief = { ...brief, userFeedbackNotes: [...feedback] };
+      let frameVerificationTrace: FrameVerificationRecord[] | undefined;
+      const frameCorrections = new Map<string, CombinedLineResult>();
+      if (canVerifyFrames) {
+        frameVerificationTrace = [];
+        const acoustics = enriched.map((item) => ({
+          ...item, clusterId: item.clusterId ?? diarization?.segments[item.id]?.clusterId ?? undefined
+        }));
+        const selected = selectUncertainLinesForFrameVerification({
+          mode: frameMode, lines, segments: acoustics, episodeBrief, canonicalName,
+          sourceFilePath: videoPath, feedbackNotes: [...feedback], subtitleIds: req.segments.map(({ id }) => id),
+          clusterSpeakers: new Map([...winners].map(([id, { winner }]) => [id, winner.name]))
+        });
+        const harmonizedById = new Map(harmonized.map((line) => [line.id, line]));
+        const referencePaths = new Map<string, string | undefined>();
+        const getReferenceImagePath = brain && seriesId ? (name: string) => {
+          if (!referencePaths.has(name)) {
+            const match = brain.searchWiki(seriesId, name, 'character', 3)
+              .find(({ title }) => title.toLowerCase() === name.toLowerCase());
+            referencePaths.set(name, match?.refImagePath);
+          }
+          return referencePaths.get(name);
+        } : undefined;
+        let audio: Promise<Map<string, Buffer>> | undefined;
+        if (selected.length) {
+          this.ctx.emitProgress('combined', `${selected.length} repliğin konuşmacısı sahne kareleriyle doğrulanıyor...`, 87);
+        }
+        for (const segment of selected) {
+          await wait();
+          const line = harmonizedById.get(segment.id)!;
+          const index = enrichedById.get(segment.id)!.index;
+          const neighbors = enriched.slice(Math.max(0, index - 2), index + 3)
+            .filter(({ id }) => id !== segment.id)
+            .map((item) => ({ ...item, speaker: harmonizedById.get(item.id)?.speaker }));
+          const result = await verifyLineSpeakerWithDecision2({
+            line, segment, episodeBrief, wikiCast, canonicalName, sourceFilePath: videoPath,
+            knownLines: harmonized, neighbors, getReferenceImagePath, signal,
+            decisionModel: studio.dubbing.openRouterDecisionModel,
+            projectId: req.projectId, projectName: req.projectName,
+            getAudio: async () => {
+              audio ??= (this.sceneVerifierDeps.extractAudio ?? extractSceneVerificationAudio)(
+                selected, videoPath, req.vocalPath, signal);
+              return (await audio).get(segment.id);
+            }
+          }, this.sceneVerifierDeps);
+          frameVerificationTrace.push(result.record);
+          if (result.record.changed) frameCorrections.set(line.id, result.line);
+        }
+        if (frameCorrections.size) harmonized = harmonized.map((line) => frameCorrections.get(line.id) ?? line);
+      }
+      let finalized = finalizeEpisodeSpeakers(harmonized, cast, speakerMeta, true);
+      if (frameCorrections.size) {
+        // A verified age label can be sparse in this episode. Keep the evidence-backed label after cleanup.
+        const verifiedAges = new Set([...frameCorrections.values()]
+          .map(({ speaker }) => sceneSpeakerIdentity(speaker, canonicalName))
+          .filter(({ age }) => !!age).map(({ name }) => name.toLowerCase()));
+        finalized = finalized.map((line, index) => {
+          const original = sceneSpeakerIdentity(harmonized[index].speaker, canonicalName);
+          return verifiedAges.has(original.name.toLowerCase()) ? { ...line, speaker: original.name } : line;
+        });
+        const verifiedVoices = new Map(finalized.flatMap(({ id, speaker }) => {
+          const correction = frameCorrections.get(id);
+          return correction ? [[speaker.toLowerCase(), correction.voice] as const] : [];
+        }));
+        finalized = finalized.map((line) => ({ ...line, voice: verifiedVoices.get(line.speaker.toLowerCase()) ?? line.voice }));
+      }
       const episodeBriefPrompt = formatEpisodeBriefForPrompt(episodeBrief);
       const translate: TranslateWithContext = async (items, context, retrySignal) => {
         await wait();
@@ -378,7 +449,10 @@ export class CombinedPipelineService {
 
       signal.throwIfAborted();
       this.ctx.emitProgress('combined', `${output.length} replik analiz edildi ve çevrildi.`, 100);
-      return { episodeBrief, lines: output, speakerChangedIds: [...refreshed.keys()] };
+      return {
+        episodeBrief, lines: output, speakerChangedIds: [...refreshed.keys()],
+        ...(frameVerificationTrace ? { frameVerificationTrace } : {})
+      };
     } finally {
       this.ctx.endJob(controller);
     }

@@ -5,6 +5,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import { app } from 'electron';
 import { ConfigService } from '../../../services/config.service';
+import { captureSceneFrames, extractVideoFrameWithFfmpeg, normalizeFrameTimestamps } from '../../dubbing/video-frame-capture.service';
 import type { McpTool, McpToolArguments, McpToolHandlerContext } from '../mcp.types';
 
 export const frameCaptureTools: McpTool[] = [
@@ -144,50 +145,6 @@ function runProcess(
   });
 }
 
-async function extractFrameWithFfmpeg(
-  inputUrlOrPath: string,
-  timestampSec: number,
-  outPath: string,
-  maxWidth = 1280,
-  referer?: string
-): Promise<void> {
-  const safeSec = Math.max(0, Number.isFinite(timestampSec) ? timestampSec : 0);
-  const ffArgs: string[] = ['-hide_banner', '-loglevel', 'error', '-y'];
-  if (/^https?:\/\//i.test(inputUrlOrPath)) {
-    ffArgs.push(
-      '-extension_picky',
-      '0',
-      '-reconnect',
-      '1',
-      '-reconnect_streamed',
-      '1',
-      '-reconnect_delay_max',
-      '3'
-    );
-    if (referer) {
-      ffArgs.push('-referer', referer);
-    }
-  }
-  ffArgs.push(
-    '-ss',
-    safeSec.toFixed(3),
-    '-i',
-    inputUrlOrPath,
-    '-frames:v',
-    '1',
-    '-vf',
-    `scale='min(${Math.max(320, Math.min(1920, Math.round(maxWidth)))},iw)':-2`,
-    '-q:v',
-    '2',
-    outPath
-  );
-
-  const res = await runProcess('ffmpeg', ffArgs, { timeoutMs: 40000 });
-  if (res.code !== 0 || !fs.existsSync(outPath)) {
-    throw new Error(`ffmpeg kare yakalayamadı (${safeSec}s): ${res.stderr.trim().slice(0, 260) || 'çıktı oluşmadı'}`);
-  }
-}
-
 async function toolCaptureVideoFrames(context: McpToolHandlerContext, args: McpToolArguments): Promise<unknown> {
   let videoPath = typeof args['videoPath'] === 'string' ? args['videoPath'].trim() : '';
   const maxWidth = Number(args['maxWidth']) || 1280;
@@ -231,26 +188,16 @@ async function toolCaptureVideoFrames(context: McpToolHandlerContext, args: McpT
   }
 
   const capped = targets.slice(0, 10);
-  const outDir = getCapturesDir();
-  const baseSlug = path
-    .basename(videoPath, path.extname(videoPath))
-    .replace(/[^a-zA-Z0-9_-]/g, '_')
-    .slice(0, 32);
-
-  const frames: Array<{ timestampSec: number; segmentId?: string; path: string }> = [];
-  for (const t of capped) {
-    const stamp = `${Math.round(t.timestampSec * 10)}ds`;
-    const outPath = path.join(
-      outDir,
-      `vid_${baseSlug}_${stamp}_${crypto.randomBytes(3).toString('hex')}.jpg`
-    );
-    await extractFrameWithFfmpeg(videoPath, t.timestampSec, outPath, maxWidth);
-    frames.push({
-      timestampSec: t.timestampSec,
-      ...(t.segmentId ? { segmentId: t.segmentId } : {}),
-      path: outPath
-    });
-  }
+  const captured = await captureSceneFrames({
+    videoPath, timestampsSec: capped.map(({ timestampSec }) => timestampSec), maxWidth, outDir: getCapturesDir()
+  });
+  if (!captured.length) throw new Error('ffmpeg istenen zamanlarda video karesi yakalayamadı.');
+  const pathsByTimestamp = new Map(captured.map(({ timestampSec, path }) => [timestampSec, path]));
+  const frames = capped.flatMap(({ timestampSec, segmentId }) => {
+    const [normalized] = normalizeFrameTimestamps([timestampSec], 1);
+    const capturedPath = pathsByTimestamp.get(normalized);
+    return capturedPath ? [{ timestampSec, ...(segmentId ? { segmentId } : {}), path: capturedPath }] : [];
+  });
 
   return {
     source: videoPath,
@@ -330,7 +277,7 @@ async function toolCaptureAnicliFrames(args: McpToolArguments): Promise<unknown>
       outDir,
       `anicli_${slug}_ep${safeEp}_${stamp}_${crypto.randomBytes(3).toString('hex')}.jpg`
     );
-    await extractFrameWithFfmpeg(streamUrl, sec, outPath, maxWidth, referer);
+    await extractVideoFrameWithFfmpeg(streamUrl, sec, outPath, maxWidth, referer);
     frames.push({ timestampSec: sec, path: outPath });
   }
 
