@@ -1,4 +1,4 @@
-import { Component, ElementRef, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { DecimalPipe, PercentPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TranslatePipe } from '@ngx-translate/core';
@@ -32,6 +32,7 @@ export class PipelineDrawerComponent {
   private readonly selectedMode = signal<PipelineMode>('stepped');
   private lastAutoStage = '';
 
+  readonly showTrigger = input(true);
   readonly supported = this.bridge.supportsUnifiedPipeline;
   readonly isOpen = signal(false);
   readonly activeTab = signal<DrawerTab>('recon');
@@ -199,6 +200,11 @@ export class PipelineDrawerComponent {
     });
   }
 
+  toggle(): void {
+    if (this.isOpen()) this.close();
+    else this.open();
+  }
+
   open(): void {
     this.selectedMode.set(this.checkpoint()?.mode ?? 'stepped');
     this.feedback.set('');
@@ -326,8 +332,7 @@ export class PipelineDrawerComponent {
     });
   }
 
-  pause(): void {
-    const projectId = this.store.activeProjectId();
+  pause(projectId = this.store.activeProjectId()): void {
     void this.perform(() => this.bridge.pauseUnifiedPipeline(projectId));
   }
 

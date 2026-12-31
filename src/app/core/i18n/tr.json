@@ -1155,6 +1155,21 @@
     "missingDub": "Dublaj henüz üretilmedi — Türkçe ses dalgası dublaj sonrası görünür"
   },
   "topbar": {
+    "toolbox": {
+      "title": "Araç Kutusu",
+      "tools": "Tekil İşlemler",
+      "uvr": "UVR Vokal Ayır / Yenile",
+      "snap": "Vokal SRT Hizala",
+      "dub": "Sadece Dublaj Üret",
+      "mcp": "MCP Sunucusu",
+      "mcpActive": "MCP Aktif · {{count}} araç",
+      "copy": "Kopyala"
+    },
+    "pipelineBadge": {
+      "waiting_review": "İncele",
+      "paused": "Duraklatıldı",
+      "error": "Hata"
+    },
     "dubbing": "Dublaj",
     "mangaStudio": "Manga Renklendirme Stüdyosu",
     "manga": "Manga",
@@ -1219,7 +1234,7 @@
     "contextReady": "Ortak LN bağlamı hazır: {{episode}} · ~{{tokens}} token ({{mode}})",
     "contextHint": "Wiki bölüm eşleşmesi ve ortak Light Novel bağlamı (Otomatik / Bölüm Seç / Kapalı)",
     "mcpRunning": "MCP sunucusu aktif ({{count}} araç). URL’yi kopyalamak için tıklayın: {{url}}",
-    "mcpOff": "MCP sunucusu kapalı",
+    "mcpOff": "MCP Kapalı",
     "copied": "Kopyalandı",
     "languages": {
       "en": "İngilizce (EN)",
@@ -1231,7 +1246,7 @@
     },
     "analyzeEstimate": "2. Adım · Ses & Karakter Analizi Maliyet Tahmini",
     "translateEstimate": "3. Adım · Çeviri Maliyet Tahmini",
-    "dubEstimate": "4. Adım · Dublaj Maliyet Tahmini",
+    "dubEstimate": "Dublaj Maliyet Tahmini",
     "pricingDetails": {
       "free": "Ücretsiz",
       "tts": "${{price}} / 1M karakter ({{source}})",

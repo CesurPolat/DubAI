@@ -237,19 +237,54 @@
     </div>
   </div>
 
-  <!-- CENTER: Active Job Progress OR 4-Step Dubbing Workflow Stepper -->
-  <div class="flex items-center gap-2">
-    @if (store.jobState().running) {
-      <div class="flex items-center gap-2 bg-sky-500/12 border border-sky-400/30 rounded-lg px-3 py-1">
+  <div class="flex flex-1 min-w-0 justify-center">
+    <app-pipeline-drawer #pipelineDrawer [showTrigger]="false"></app-pipeline-drawer>
+    @if (livePipeline(); as live) {
+      @let stageLabel = ('pipeline.stage.' + live.stage) | translate;
+      @let detail = live.detail && !live.detail.startsWith(stageLabel) ? stageLabel + ' · ' + live.detail : stageLabel;
+      <div class="flex min-w-0 items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/12 pr-1.5">
+        <button
+          type="button"
+          (click)="openRunningPipeline(pipelineDrawer, live.projectId)"
+          [attr.aria-expanded]="pipelineDrawer.isOpen()"
+          [title]="live.projectName + ' · ' + detail"
+          class="flex min-w-0 cursor-pointer items-center gap-2 rounded-l-lg px-2 py-1 text-left hover:bg-sky-400/10"
+        >
+          <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-sky-400 motion-safe:animate-pulse"></span>
+          <span class="min-w-0 leading-tight">
+            <span class="block truncate text-xs font-semibold text-sky-100">{{ live.projectName }}</span>
+            <span class="block max-w-72 truncate text-[10px] text-sky-200/80">{{ detail }}</span>
+          </span>
+          <span aria-hidden="true" class="hidden h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-white/10 lg:block">
+            <span class="block h-full bg-sky-400 transition-all duration-200" [style.width.%]="live.percent"></span>
+          </span>
+          <span class="shrink-0 font-mono-code text-[11px] text-sky-300">{{ live.percent }}%</span>
+        </button>
+        <button
+          type="button"
+          (click)="pipelineDrawer.pause(live.projectId)"
+          [disabled]="pipelineDrawer.busy() || live.pauseRequested"
+          [title]="(live.pauseRequested ? 'pipeline.pausing' : 'pipeline.pause') | translate"
+          [attr.aria-label]="'pipeline.pause' | translate"
+          class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/30 disabled:cursor-default disabled:opacity-50"
+        >
+          <ng-icon name="matPause" class="text-xs"></ng-icon>
+          <span class="hidden lg:inline">{{ 'pipeline.pause' | translate }}</span>
+        </button>
+      </div>
+    } @else if (store.jobState().running) {
+      <div class="flex min-w-0 items-center gap-2 bg-sky-500/12 border border-sky-400/30 rounded-lg px-3 py-1">
         <span class="w-2 h-2 rounded-full bg-sky-400 animate-pulse shrink-0"></span>
-        <span class="text-xs text-sky-100 font-medium truncate max-w-52" [title]="store.jobState().label">
-          {{ store.jobState().label }}
+        <span class="min-w-0 leading-tight">
+          <span class="block truncate text-xs font-semibold text-sky-100">{{ jobProjectName() }}</span>
+          <span class="block truncate max-w-52 text-[10px] text-sky-200/80" [title]="store.jobState().label">
+            {{ store.jobState().label }}
+          </span>
         </span>
-        <div class="w-16 h-1.5 bg-white/10 rounded-full overflow-hidden shrink-0">
+        <div class="hidden lg:block w-16 h-1.5 bg-white/10 rounded-full overflow-hidden shrink-0">
           <div class="h-full bg-sky-400 transition-all duration-200" [style.width.%]="store.jobState().progress"></div>
         </div>
         <span class="font-mono-code text-[11px] text-sky-300 shrink-0">{{ store.jobState().progress }}%</span>
-        @if (!store.runningUnifiedPipeline()) {
         <button
           (click)="store.togglePauseActiveJob()"
           class="ml-0.5 flex items-center gap-0.5 px-2 py-0.5 rounded border text-[11px] font-medium transition cursor-pointer shrink-0"
@@ -267,219 +302,245 @@
         >
           <ng-icon name="matClose" class="text-xs"></ng-icon>
         </button>
-        }
       </div>
-    } @else {
-      <div class="relative">
-        <div class="flex items-center bg-white/[0.03] border border-white/[0.07] rounded-lg p-0.5 gap-0.5">
-          <button
-            (click)="store.runStudioAction('uvr')"
-            class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-            [title]="'topbar.uvrHint' | translate"
-          >
-            <span
-              class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
-              [ngClass]="isUvrReady() ? 'bg-emerald-500/25 text-emerald-300' : 'bg-cyan-500/20 text-cyan-300'"
-            >
-              @if (isUvrReady()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 1 }
+    } @else if (pipelineDrawer.supported) {
+      @let status = pipelineDrawer.checkpoint()?.status ?? 'idle';
+      @let activeStageIndex = pipelineDrawer.stageIndex();
+      <button
+        type="button"
+        (click)="pipelineDrawer.toggle()"
+        [attr.aria-expanded]="pipelineDrawer.isOpen()"
+        [title]="('pipeline.title' | translate) + ' · ' + (('pipeline.status.' + status) | translate)"
+        class="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.04] px-2 py-1.5 text-xs hover:border-sky-400/30 hover:bg-sky-400/10"
+      >
+        <span aria-hidden="true" class="size-1.5 shrink-0 rounded-full"
+          [ngClass]="{
+            'bg-slate-500': status === 'idle',
+            'bg-sky-400 motion-safe:animate-pulse': status === 'running',
+            'bg-amber-400': status === 'waiting_review' || status === 'paused',
+            'bg-emerald-400': status === 'completed',
+            'bg-rose-400': status === 'error'
+          }"></span>
+        <span class="sr-only">{{ 'pipeline.title' | translate }} · {{ ('pipeline.status.' + status) | translate }}</span>
+        <span class="flex min-w-0 items-center gap-0.5 overflow-hidden">
+          @for (stage of pipelineDrawer.stages; track stage; let index = $index) {
+            @if (!$first) { <span aria-hidden="true" class="text-slate-500">›</span> }
+            <span class="flex min-w-0 items-center gap-0.5 rounded px-1 py-0.5"
+              [ngClass]="index < activeStageIndex ? 'text-emerald-300' : index === activeStageIndex ? 'bg-sky-400/15 text-sky-200' : 'text-slate-400'"
+              [attr.aria-current]="index === activeStageIndex ? 'step' : null">
+              @if (index < activeStageIndex) {
+                <ng-icon name="matCheck" aria-hidden="true" class="hidden shrink-0 text-xs xl:inline-block"></ng-icon>
+              }
+              <span class="truncate">{{ ('pipeline.stage.' + stage) | translate }}</span>
             </span>
-            <span class="hidden lg:inline">{{ 'topbar.uvr' | translate }}</span>
-          </button>
-
-          <span class="text-slate-700 text-[10px]">›</span>
-
-          <button
-            (click)="openCostConfirm('analyze', $event)"
-            class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-            [ngClass]="pendingCostAction() === 'analyze' ? 'bg-amber-500/20 text-white' : ''"
-            [title]="'topbar.voicesHint' | translate"
-          >
-            <span
-              class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
-              [ngClass]="hasSpeakersAnalyzed() ? 'bg-emerald-500/25 text-emerald-300' : 'bg-amber-500/20 text-amber-300'"
-            >
-              @if (hasSpeakersAnalyzed()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 2 }
-            </span>
-            <span class="hidden lg:inline">{{ 'topbar.voices' | translate }}</span>
-          </button>
-
-          <span class="text-slate-700 text-[10px]">›</span>
-
-          <button
-            (click)="openCostConfirm('translate', $event)"
-            class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-            [ngClass]="pendingCostAction() === 'translate' ? 'bg-violet-500/20 text-white' : ''"
-            [title]="'topbar.translateHint' | translate"
-          >
-            <span
-              class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
-              [ngClass]="isTranslatedComplete() ? 'bg-emerald-500/25 text-emerald-300' : 'bg-violet-500/20 text-violet-300'"
-            >
-              @if (isTranslatedComplete()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 3 }
-            </span>
-            <span class="hidden lg:inline">{{ 'topbar.translate' | translate }}</span>
-          </button>
-
-          <span class="text-slate-700 text-[10px]">›</span>
-
-          <button
-            (click)="openCostConfirm('dub', $event)"
-            class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-200 hover:text-white hover:bg-emerald-500/15 transition cursor-pointer"
-            [ngClass]="pendingCostAction() === 'dub' ? 'bg-emerald-500/25 text-white' : ''"
-            [title]="'topbar.dubHint' | translate"
-          >
-            <span
-              class="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center"
-              [ngClass]="isDubReady() ? 'bg-emerald-500/30 text-emerald-300' : 'bg-emerald-500/20 text-emerald-300'"
-            >
-              @if (isDubReady()) { <ng-icon name="matCheck" class="text-[11px]"></ng-icon> } @else { 4 }
-            </span>
-            <span class="hidden lg:inline">{{ 'topbar.dubbing' | translate }}</span>
-          </button>
-        </div>
-
-        @if (pendingCostAction(); as actionMode) {
-          <div
-            (click)="$event.stopPropagation()"
-            class="absolute left-1/2 -translate-x-1/2 top-full mt-2 w-[340px] rounded-xl bg-[#0e1424]/98 border border-white/15 shadow-2xl shadow-black/70 p-3.5 z-50 backdrop-blur-md"
-          >
-            <div class="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
-              <span class="text-xs font-semibold text-slate-100">{{ actionTitle(actionMode) }}</span>
-              <button
-                (click)="closeCostConfirm()"
-                class="text-slate-400 hover:text-white p-0.5 rounded transition cursor-pointer"
-                [title]="'topbar.close' | translate"
-              >
-                <ng-icon name="matClose" class="text-sm"></ng-icon>
-              </button>
-            </div>
-
-            @if (costEstimateLoading()) {
-              <div class="py-5 text-center text-xs text-slate-400">
-                {{ 'topbar.estimating' | translate }}
-              </div>
-            } @else if (costEstimate(); as est) {
-              <div class="mt-2.5 space-y-2 text-xs">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-slate-400">{{ 'topbar.model' | translate }}</span>
-                  <span class="font-mono text-[11px] text-slate-200 truncate max-w-[215px]" [title]="est.model">
-                    {{ est.model }}
-                  </span>
-                </div>
-
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-slate-400">{{ 'topbar.pricing' | translate }}</span>
-                  <span class="text-[11px] text-slate-300">{{ estimatePriceLabel(est) }}</span>
-                </div>
-
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-slate-400">{{ 'topbar.scope' | translate }}</span>
-                  <span class="text-slate-200 text-right">
-                    <strong>{{ est.billableSegments }}</strong> {{ 'topbar.newLines' | translate }}
-                    @if (est.mode === 'dub') {
-                      {{ 'topbar.characters' | translate : { count: (est.billableChars | number) } }}
-                    } @else {
-                      {{ 'topbar.tokens' | translate : { count: (((est.estimatedPromptTokens + est.estimatedCompletionTokens) / 1000) | number:'1.1-1') } }}
-                    }
-                  </span>
-                </div>
-
-                @if (est.cachedSegments > 0) {
-                  <div class="flex items-center justify-between gap-2 text-[11px]">
-                    <span class="text-slate-400">{{ 'topbar.cache' | translate }}</span>
-                    <span class="text-emerald-300 font-medium">{{ 'topbar.cachedLines' | translate : { count: est.cachedSegments } }}</span>
-                  </div>
-                }
-
-                <div class="mt-2 pt-2 border-t border-white/[0.08] flex items-baseline justify-between">
-                  <span class="text-slate-300 font-medium">{{ 'topbar.estimate' | translate }}</span>
-                  <div class="text-right">
-                    @if (est.isFree || (est.mode === 'dub' && est.billableSegments === 0)) {
-                      <span class="text-sm font-bold text-emerald-300">{{ 'topbar.free' | translate }}</span>
-                    } @else {
-                      <span
-                        class="text-sm font-bold font-mono"
-                        [ngClass]="est.insufficientCredits ? 'text-rose-300' : 'text-amber-300'"
-                      >
-                        ~{{ formatEstimateUsd(est.estimatedCostUsd) }}
-                      </span>
-                      @if (est.billableSegments > 0) {
-                        <span class="block text-[10px] text-slate-400 font-mono">
-                          {{ 'topbar.costPerLine' | translate : { cost: formatEstimateUsd(est.costPerUnitUsd) } }}
-                        </span>
-                      }
-                    }
-                  </div>
-                </div>
-
-                @if (est.remainingCreditsUsd !== null) {
-                  <div class="flex items-center justify-between text-[11px]">
-                    <span class="text-slate-400">{{ 'topbar.balance' | translate }}</span>
-                    <span
-                      class="font-mono font-medium"
-                      [ngClass]="est.insufficientCredits ? 'text-rose-300' : 'text-emerald-300'"
-                    >
-                      ${{ est.remainingCreditsUsd.toFixed(3) }}
-                    </span>
-                  </div>
-                }
-
-                @if (estimateWarning(est); as warning) {
-                  <div class="rounded-lg bg-amber-500/12 border border-amber-400/25 px-2.5 py-1.5 text-[11px] text-amber-200 leading-snug">
-                    {{ warning }}
-                  </div>
-                }
-              </div>
-            } @else {
-              <div class="py-3 text-xs text-slate-400">
-                {{ 'topbar.estimateUnavailable' | translate }}
-              </div>
-            }
-
-            <div class="mt-3 pt-2.5 border-t border-white/[0.08] flex items-center justify-end gap-2">
-              <button
-                (click)="closeCostConfirm()"
-                class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
-              >
-                {{ 'topbar.cancel' | translate }}
-              </button>
-              <button
-                (click)="confirmCostAction($event)"
-                [disabled]="costEstimateLoading()"
-                class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/35 transition cursor-pointer disabled:opacity-50"
-              >
-                {{ 'topbar.start' | translate }}
-              </button>
-            </div>
-          </div>
+          }
+        </span>
+        @if (status === 'waiting_review' || status === 'paused' || status === 'error') {
+          <span class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+            [ngClass]="status === 'error' ? 'bg-rose-400/15 text-rose-200' : 'bg-amber-400/15 text-amber-200'">
+            {{ ('topbar.pipelineBadge.' + status) | translate }}
+          </span>
         }
-      </div>
+      </button>
     }
   </div>
 
-  <!-- RIGHT: Usage Pill + MCP Pill + Export Menu + Settings -->
   <div class="flex items-center gap-1.5 shrink-0">
-    <app-pipeline-drawer></app-pipeline-drawer>
+    <div class="relative">
+      <button
+        type="button"
+        (click)="toggleToolboxMenu($event)"
+        [attr.aria-expanded]="toolboxMenuOpen()"
+        [attr.aria-label]="'topbar.toolbox.title' | translate"
+        [title]="'topbar.toolbox.title' | translate"
+        class="relative flex cursor-pointer items-center rounded-lg p-1.5 text-slate-400 transition hover:bg-white/[0.07] hover:text-white"
+      >
+        <ng-icon name="matBuild" class="text-lg"></ng-icon>
+        @if (mcpStatus()?.running) {
+          <span aria-hidden="true" class="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-emerald-400 ring-2 ring-[#0d1322]"></span>
+        }
+      </button>
+
+      @if (toolboxMenuOpen()) {
+        @let mcp = mcpStatus();
+        <div (click)="$event.stopPropagation()"
+          class="absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-white/[0.12] bg-[#111829] p-2 shadow-2xl shadow-black/60">
+          <section [attr.aria-label]="'topbar.toolbox.tools' | translate">
+            <h2 class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              {{ 'topbar.toolbox.tools' | translate }}
+            </h2>
+            <button
+              type="button"
+              (click)="toolboxMenuOpen.set(false); store.runStudioAction('uvr')"
+              [disabled]="maintenanceDisabled()"
+              class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-white/[0.07] disabled:cursor-default disabled:opacity-50"
+            >
+              <ng-icon name="matGraphicEq" class="text-sm text-sky-300"></ng-icon>
+              {{ 'topbar.toolbox.uvr' | translate }}
+              @if (isUvrReady()) {
+                <span class="ml-auto rounded bg-emerald-400/15 px-1.5 text-[10px] text-emerald-200">{{ 'pipeline.status.idle' | translate }}</span>
+              }
+            </button>
+            <button
+              type="button"
+              (click)="snapVocalSubtitles()"
+              [disabled]="maintenanceDisabled() || !canSnap()"
+              class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-white/[0.07] disabled:cursor-default disabled:opacity-50"
+            >
+              <ng-icon name="matSubtitles" class="text-sm text-sky-300"></ng-icon>
+              {{ 'topbar.toolbox.snap' | translate }}
+            </button>
+            <button
+              type="button"
+              (click)="openCostConfirm('dub', $event)"
+              [disabled]="maintenanceDisabled()"
+              class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-white/[0.07] disabled:cursor-default disabled:opacity-50"
+            >
+              <ng-icon name="matRecordVoiceOver" class="text-sm text-sky-300"></ng-icon>
+              {{ 'topbar.toolbox.dub' | translate }}
+            </button>
+          </section>
+          <section class="mt-1.5 border-t border-white/[0.08] px-2 pt-2 pb-1" [attr.aria-label]="'topbar.toolbox.mcp' | translate">
+            <h2 class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              {{ 'topbar.toolbox.mcp' | translate }}
+            </h2>
+            <div class="mt-1.5 flex items-center gap-1.5 text-xs text-slate-200">
+              <span aria-hidden="true" class="size-1.5 rounded-full" [ngClass]="mcp?.running ? 'bg-emerald-400' : 'bg-slate-500'"></span>
+              {{ mcp?.running ? ('topbar.toolbox.mcpActive' | translate : { count: mcp?.toolCount }) : ('topbar.mcpOff' | translate) }}
+            </div>
+            @if (mcp?.url) {
+              <div class="mt-1 flex items-center gap-2">
+                <span class="min-w-0 flex-1 break-all font-mono text-[10px] text-slate-400">{{ mcp?.url }}</span>
+                <button type="button" (click)="copyMcpUrl()"
+                  class="shrink-0 cursor-pointer rounded-md border border-white/10 px-1.5 py-0.5 text-[11px] text-sky-200 hover:bg-white/[0.07]">
+                  {{ mcpCopied() ? (('topbar.copied' | translate) + ' ✓') : ('topbar.toolbox.copy' | translate) }}
+                </button>
+              </div>
+            }
+          </section>
+        </div>
+      }
+
+      @if (pendingCostAction(); as actionMode) {
+        <div
+          (click)="$event.stopPropagation()"
+          class="absolute right-0 top-full mt-2 w-[340px] rounded-xl bg-[#0e1424]/98 border border-white/15 shadow-2xl shadow-black/70 p-3.5 z-50 backdrop-blur-md"
+        >
+          <div class="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+            <span class="text-xs font-semibold text-slate-100">{{ actionTitle(actionMode) }}</span>
+            <button
+              (click)="closeCostConfirm()"
+              class="text-slate-400 hover:text-white p-0.5 rounded transition cursor-pointer"
+              [title]="'topbar.close' | translate"
+            >
+              <ng-icon name="matClose" class="text-sm"></ng-icon>
+            </button>
+          </div>
+
+          @if (costEstimateLoading()) {
+            <div class="py-5 text-center text-xs text-slate-400">
+              {{ 'topbar.estimating' | translate }}
+            </div>
+          } @else if (costEstimate(); as est) {
+            <div class="mt-2.5 space-y-2 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-slate-400">{{ 'topbar.model' | translate }}</span>
+                <span class="font-mono text-[11px] text-slate-200 truncate max-w-[215px]" [title]="est.model">
+                  {{ est.model }}
+                </span>
+              </div>
+
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-slate-400">{{ 'topbar.pricing' | translate }}</span>
+                <span class="text-[11px] text-slate-300">{{ estimatePriceLabel(est) }}</span>
+              </div>
+
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-slate-400">{{ 'topbar.scope' | translate }}</span>
+                <span class="text-slate-200 text-right">
+                  <strong>{{ est.billableSegments }}</strong> {{ 'topbar.newLines' | translate }}
+                  @if (est.mode === 'dub') {
+                    {{ 'topbar.characters' | translate : { count: (est.billableChars | number) } }}
+                  } @else {
+                    {{ 'topbar.tokens' | translate : { count: (((est.estimatedPromptTokens + est.estimatedCompletionTokens) / 1000) | number:'1.1-1') } }}
+                  }
+                </span>
+              </div>
+
+              @if (est.cachedSegments > 0) {
+                <div class="flex items-center justify-between gap-2 text-[11px]">
+                  <span class="text-slate-400">{{ 'topbar.cache' | translate }}</span>
+                  <span class="text-emerald-300 font-medium">{{ 'topbar.cachedLines' | translate : { count: est.cachedSegments } }}</span>
+                </div>
+              }
+
+              <div class="mt-2 pt-2 border-t border-white/[0.08] flex items-baseline justify-between">
+                <span class="text-slate-300 font-medium">{{ 'topbar.estimate' | translate }}</span>
+                <div class="text-right">
+                  @if (est.isFree || (est.mode === 'dub' && est.billableSegments === 0)) {
+                    <span class="text-sm font-bold text-emerald-300">{{ 'topbar.free' | translate }}</span>
+                  } @else {
+                    <span
+                      class="text-sm font-bold font-mono"
+                      [ngClass]="est.insufficientCredits ? 'text-rose-300' : 'text-amber-300'"
+                    >
+                      ~{{ formatEstimateUsd(est.estimatedCostUsd) }}
+                    </span>
+                    @if (est.billableSegments > 0) {
+                      <span class="block text-[10px] text-slate-400 font-mono">
+                        {{ 'topbar.costPerLine' | translate : { cost: formatEstimateUsd(est.costPerUnitUsd) } }}
+                      </span>
+                    }
+                  }
+                </div>
+              </div>
+
+              @if (est.remainingCreditsUsd !== null) {
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="text-slate-400">{{ 'topbar.balance' | translate }}</span>
+                  <span
+                    class="font-mono font-medium"
+                    [ngClass]="est.insufficientCredits ? 'text-rose-300' : 'text-emerald-300'"
+                  >
+                    ${{ est.remainingCreditsUsd.toFixed(3) }}
+                  </span>
+                </div>
+              }
+
+              @if (estimateWarning(est); as warning) {
+                <div class="rounded-lg bg-amber-500/12 border border-amber-400/25 px-2.5 py-1.5 text-[11px] text-amber-200 leading-snug">
+                  {{ warning }}
+                </div>
+              }
+            </div>
+          } @else {
+            <div class="py-3 text-xs text-slate-400">
+              {{ 'topbar.estimateUnavailable' | translate }}
+            </div>
+          }
+
+          <div class="mt-3 pt-2.5 border-t border-white/[0.08] flex items-center justify-end gap-2">
+            <button
+              (click)="closeCostConfirm()"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.07] transition cursor-pointer"
+            >
+              {{ 'topbar.cancel' | translate }}
+            </button>
+            <button
+              (click)="confirmCostAction($event)"
+              [disabled]="costEstimateLoading() || maintenanceDisabled()"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/35 transition cursor-pointer disabled:opacity-50"
+            >
+              {{ 'topbar.start' | translate }}
+            </button>
+          </div>
+        </div>
+      }
+    </div>
     <app-usage-pill
       [projectId]="store.activeProject().id"
       [projectName]="store.activeProject().name"
     ></app-usage-pill>
-
-    @if (mcpStatus(); as mcp) {
-      <button
-        (click)="copyMcpUrl()"
-        class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer"
-        [ngClass]="mcp.running
-          ? 'bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-200 border-emerald-400/25'
-          : 'bg-rose-500/15 text-rose-200 border-rose-400/30'"
-        [title]="mcp.running ? ('topbar.mcpRunning' | translate : { count: mcp.toolCount, url: mcp.url }) : ('topbar.mcpOff' | translate)"
-      >
-        <span class="w-1.5 h-1.5 rounded-full" [ngClass]="mcp.running ? 'bg-emerald-400' : 'bg-rose-400'"></span>
-        <span class="hidden xl:inline font-mono text-[11px]">
-          {{ mcpCopied() ? ('topbar.copied' | translate) : ('MCP :' + mcp.port) }}
-        </span>
-      </button>
-    }
 
     <!-- Unified Export Dropdown -->
     <div class="relative">

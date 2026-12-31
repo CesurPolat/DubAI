@@ -7,7 +7,7 @@ import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matAdd,
-  matAutoAwesome,
+  matBuild,
   matCheck,
   matClose,
   matDelete,
@@ -23,7 +23,6 @@ import {
   matRecordVoiceOver,
   matSettings,
   matSubtitles,
-  matTranslate,
   matUploadFile
 } from '@ng-icons/material-icons/baseline';
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
@@ -46,7 +45,7 @@ import type {
   providers: [
     provideIcons({
       matAdd,
-      matAutoAwesome,
+      matBuild,
       matCheck,
       matClose,
       matDelete,
@@ -62,7 +61,6 @@ import type {
       matRecordVoiceOver,
       matSettings,
       matSubtitles,
-      matTranslate,
       matUploadFile
     })
   ],
@@ -79,6 +77,7 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
   readonly mcpStatus = signal<McpServerStatus | null>(null);
   readonly mcpCopied = signal<boolean>(false);
   readonly projectMenuOpen = signal<boolean>(false);
+  readonly toolboxMenuOpen = signal(false);
   readonly exportMenuOpen = signal<boolean>(false);
   readonly creatingProject = signal<boolean>(false);
   readonly renamingProjectId = signal<string | null>(null);
@@ -119,23 +118,54 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
     return this.seriesBrain.seriesList().find((s) => s.id === sid)?.name ?? null;
   });
 
-  readonly isTranslatedComplete = computed(() => {
-    const stats = this.store.completionStats();
-    return stats.total > 0 && stats.translated >= stats.total;
-  });
-
-  readonly hasSpeakersAnalyzed = computed(() => {
-    const segs = this.store.activeProject().segments;
-    return segs.some((s) => s.speaker && s.speaker !== 'Bilinmiyor' && s.speaker !== 'Konuşmacı 1');
-  });
-
   readonly isUvrReady = computed(() => Boolean(this.store.activeMedia()?.instrumentalUrl));
+  readonly maintenanceDisabled = computed(() =>
+    this.store.jobState().running || Boolean(this.store.runningUnifiedPipeline()) || this.snapping()
+  );
+  readonly canSnap = computed(() =>
+    Boolean(this.store.activeMedia()?.vocalPath) && this.store.activeProject().segments.length > 0
+  );
+  readonly livePipeline = computed(() => {
+    const pipeline = this.store.runningUnifiedPipeline();
+    if (!pipeline) return null;
 
-  readonly isDubReady = computed(() => {
-    const stats = this.store.completionStats();
-    return stats.total > 0 && stats.dubbed > 0;
+    const job = this.store.jobState();
+    const progress = pipeline.stageProgress;
+    const percent = job.running && job.projectId === pipeline.projectId ? job.progress : progress?.percent ?? job.progress;
+    return {
+      projectId: pipeline.projectId,
+      projectName: this.projectName(pipeline.projectId),
+      stage: pipeline.uvrStatus === 'running' ? 'uvr' : pipeline.currentStage,
+      detail: progress?.detail || (job.running ? job.label : ''),
+      percent: Math.max(0, Math.min(100, Math.round(percent))),
+      pauseRequested: pipeline.pauseRequested
+    };
   });
+  readonly jobProjectName = computed(() => this.projectName(this.store.jobState().projectId));
 
+  private readonly snapping = signal(false);
+
+  private projectName(projectId?: string): string {
+    return this.store.projects().find((project) => project.id === projectId)?.name ?? this.store.activeProject().name;
+  }
+
+  openRunningPipeline(drawer: PipelineDrawerComponent, projectId: string): void {
+    if (this.store.activeProjectId() !== projectId) this.selectProject(projectId);
+    drawer.open();
+  }
+
+  async snapVocalSubtitles(): Promise<void> {
+    if (this.maintenanceDisabled() || !this.canSnap()) return;
+    this.toolboxMenuOpen.set(false);
+    this.snapping.set(true);
+    try {
+      await this.store.snapSegmentsToVocal();
+    } finally {
+      this.snapping.set(false);
+    }
+  }
+
+  private costRequestId = 0;
   private unsubMcpStatus?: () => void;
 
   ngOnInit(): void {
@@ -156,6 +186,7 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
   onDocumentClick(): void {
     if (this.projectMenuOpen()) this.projectMenuOpen.set(false);
     if (this.exportMenuOpen()) this.exportMenuOpen.set(false);
+    if (this.toolboxMenuOpen()) this.toolboxMenuOpen.set(false);
     if (this.pendingCostAction()) this.closeCostConfirm();
   }
 
@@ -163,6 +194,7 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
   onEscape(): void {
     this.projectMenuOpen.set(false);
     this.exportMenuOpen.set(false);
+    this.toolboxMenuOpen.set(false);
     this.creatingProject.set(false);
     this.renamingProjectId.set(null);
     this.closeCostConfirm();
@@ -171,13 +203,25 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
   toggleProjectMenu(event: Event): void {
     event.stopPropagation();
     this.exportMenuOpen.set(false);
+    this.toolboxMenuOpen.set(false);
+    this.closeCostConfirm();
     this.projectMenuOpen.set(!this.projectMenuOpen());
   }
 
   toggleExportMenu(event: Event): void {
     event.stopPropagation();
     this.projectMenuOpen.set(false);
+    this.toolboxMenuOpen.set(false);
+    this.closeCostConfirm();
     this.exportMenuOpen.set(!this.exportMenuOpen());
+  }
+
+  toggleToolboxMenu(event: Event): void {
+    event.stopPropagation();
+    this.projectMenuOpen.set(false);
+    this.exportMenuOpen.set(false);
+    this.closeCostConfirm();
+    this.toolboxMenuOpen.update((open) => !open);
   }
 
   selectProject(projectId: string): void {
@@ -240,6 +284,9 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
     this.projectMenuOpen.set(false);
     this.exportMenuOpen.set(false);
 
+    this.toolboxMenuOpen.set(false);
+    if (this.maintenanceDisabled()) return;
+
     if (this.pendingCostAction() === mode) {
       this.closeCostConfirm();
       return;
@@ -251,6 +298,7 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
       return;
     }
 
+    const requestId = ++this.costRequestId;
     this.pendingCostAction.set(mode);
     this.costEstimate.set(null);
     this.costEstimateLoading.set(true);
@@ -273,21 +321,22 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
           speakingStyle: s.speakingStyle
         }))
       });
-      if (this.pendingCostAction() === mode) {
+      if (this.costRequestId === requestId) {
         this.costEstimate.set(est);
       }
     } catch {
-      if (this.pendingCostAction() === mode) {
+      if (this.costRequestId === requestId) {
         this.costEstimate.set(null);
       }
     } finally {
-      if (this.pendingCostAction() === mode) {
+      if (this.costRequestId === requestId) {
         this.costEstimateLoading.set(false);
       }
     }
   }
 
   closeCostConfirm(): void {
+    this.costRequestId++;
     this.pendingCostAction.set(null);
     this.costEstimate.set(null);
     this.costEstimateLoading.set(false);
@@ -297,7 +346,7 @@ export class StudioTopbarComponent implements OnInit, OnDestroy {
     event.stopPropagation();
     const mode = this.pendingCostAction();
     this.closeCostConfirm();
-    if (mode) {
+    if (mode && !this.maintenanceDisabled()) {
       void this.store.runStudioAction(mode);
     }
   }

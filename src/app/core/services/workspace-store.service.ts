@@ -246,9 +246,11 @@ export class WorkspaceStoreService {
     this.bridge.onPipelineUpdated((state) => this.zone.run(() => this.acceptPipelineCheckpoint(state)));
     this.bridge.onPipelineProgress((evt) => {
       this.zone.run(() => {
-        const unifiedActive = Boolean(this.runningUnifiedPipeline());
+        const pipeline = this.runningUnifiedPipeline();
+        const job = this.jobState();
         this.jobState.set({
-          running: unifiedActive || evt.progress < 100 || Boolean(evt.paused),
+          projectId: pipeline?.projectId ?? (job.running ? job.projectId : undefined) ?? this.activeProjectId(),
+          running: Boolean(pipeline) || evt.progress < 100 || Boolean(evt.paused),
           label: this.pipelineProgressLabel(evt.stage, evt.label, evt.paused),
           progress: evt.progress,
           paused: Boolean(evt.paused)
@@ -324,6 +326,7 @@ export class WorkspaceStoreService {
           ? Math.round(100 * state.combinedProgress.completedBatches / state.combinedProgress.totalBatches)
           : (prevJob.running ? prevJob.progress : 0));
       this.jobState.set({
+        projectId: state.projectId,
         running: true,
         label: state.stageProgress?.detail || this.i18n.instant(`pipeline.stage.${state.currentStage}`),
         progress: nextProgress
@@ -762,7 +765,7 @@ export class WorkspaceStoreService {
     }
 
     const activeId = this.activeProjectId();
-    this.jobState.set({ running: true, label: this.i18n.instant('studio.feedback.inspectMedia'), progress: 10 });
+    this.jobState.set({ projectId: activeId, running: true, label: this.i18n.instant('studio.feedback.inspectMedia'), progress: 10 });
 
     try {
       const probe = await this.bridge.inspectMedia(filePath);
@@ -844,7 +847,7 @@ export class WorkspaceStoreService {
     if (!media?.localFilePath) return;
 
     this.errorMessage.set('');
-    this.jobState.set({ running: true, label: this.i18n.instant('studio.feedback.extractTrack'), progress: 25 });
+    this.jobState.set({ projectId: this.activeProjectId(), running: true, label: this.i18n.instant('studio.feedback.extractTrack'), progress: 25 });
     try {
       const segments = await this.bridge.extractSubtitleTrack(media.localFilePath, streamIndex);
       this.replaceActiveSegments(segments);
@@ -884,7 +887,7 @@ export class WorkspaceStoreService {
     this.activeTranscription = transcription;
     this.errorMessage.set('');
     this.statusMessage.set('');
-    this.jobState.set({ running: true, label: this.i18n.instant('studio.progress.stt'), progress: 5 });
+    this.jobState.set({ projectId: project.id, running: true, label: this.i18n.instant('studio.progress.stt'), progress: 5 });
     try {
       const { segments, detectedLanguage } = await this.bridge.transcribeMediaToSubtitles({
         mediaPath: media.localFilePath, vocalPath: media.vocalPath, sourceLang: 'auto'
@@ -1503,6 +1506,7 @@ export class WorkspaceStoreService {
       }
 
       this.jobState.set({
+        projectId: project.id,
         running: true,
         label: this.i18n.instant('studio.feedback.uvrRunning'),
         progress: 5,
@@ -1556,6 +1560,7 @@ export class WorkspaceStoreService {
         const autoVocalSnap = studioSettings ? studioSettings.uvr.autoVocalSnap : true;
         if (autoVocalSnap && res.vocalPath && project.segments.length > 0) {
           this.jobState.set({
+            projectId: project.id,
             running: true,
             label: this.i18n.instant('studio.feedback.uvrAligning'),
             progress: 96,
@@ -1613,6 +1618,7 @@ export class WorkspaceStoreService {
       }
 
       this.jobState.set({
+        projectId: project.id,
         running: true,
         label: this.i18n.instant('studio.feedback.analyzing'),
         progress: 5,
@@ -1647,6 +1653,7 @@ export class WorkspaceStoreService {
       const targets = pending.length > 0 ? pending : project.segments;
 
       this.jobState.set({
+        projectId: project.id,
         running: true,
         label: this.i18n.instant('studio.feedback.translating'),
         progress: 5,
@@ -1715,6 +1722,7 @@ export class WorkspaceStoreService {
       }
 
       this.jobState.set({
+        projectId: project.id,
         running: true,
         label: this.i18n.instant('studio.feedback.dubbing'),
         progress: 5,
@@ -1815,6 +1823,7 @@ export class WorkspaceStoreService {
         : this.i18n.instant('studio.feedback.dubbingSelected', { count: validTargets.length });
 
     this.jobState.set({
+      projectId: project.id,
       running: true,
       label,
       progress: 10,
@@ -1929,6 +1938,7 @@ export class WorkspaceStoreService {
 
     this.errorMessage.set('');
     this.jobState.set({
+      projectId: project.id,
       running: true,
       label: this.i18n.instant('studio.feedback.shortening', { count: clipped.length }),
       progress: 5,
@@ -2144,7 +2154,7 @@ export class WorkspaceStoreService {
       return;
     }
 
-    this.jobState.set({ running: true, label: this.i18n.instant('studio.feedback.exportingVideo'), progress: 5 });
+    this.jobState.set({ projectId: this.activeProjectId(), running: true, label: this.i18n.instant('studio.feedback.exportingVideo'), progress: 5 });
     try {
       const outPath = await this.bridge.exportDubbedVideo({
         projectId: this.activeProject().id,

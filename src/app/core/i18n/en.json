@@ -1155,6 +1155,21 @@
     "missingDub": "Generate the dub to see its waveform."
   },
   "topbar": {
+    "toolbox": {
+      "title": "Toolbox",
+      "tools": "Single-Step Tools",
+      "uvr": "Separate / Refresh UVR Vocals",
+      "snap": "Align Vocal SRT",
+      "dub": "Generate Dub Only",
+      "mcp": "MCP Server",
+      "mcpActive": "MCP Active · {{count}} tools",
+      "copy": "Copy"
+    },
+    "pipelineBadge": {
+      "waiting_review": "Review",
+      "paused": "Paused",
+      "error": "Error"
+    },
     "dubbing": "Dub",
     "mangaStudio": "Manga Colorization Studio",
     "manga": "Manga",
@@ -1219,7 +1234,7 @@
     "contextReady": "Shared LN context ready: {{episode}} · ~{{tokens}} tokens ({{mode}})",
     "contextHint": "Wiki episode matching and shared light novel context (Auto / Select Episode / Off)",
     "mcpRunning": "MCP server active ({{count}} tools). Click to copy URL: {{url}}",
-    "mcpOff": "MCP server off",
+    "mcpOff": "MCP Off",
     "copied": "Copied",
     "languages": {
       "en": "English (EN)",
@@ -1231,7 +1246,7 @@
     },
     "analyzeEstimate": "Step 2 · Voice & Character Analysis Cost Estimate",
     "translateEstimate": "Step 3 · Translation Cost Estimate",
-    "dubEstimate": "Step 4 · Dubbing Cost Estimate",
+    "dubEstimate": "Dubbing Cost Estimate",
     "pricingDetails": {
       "free": "Free",
       "tts": "${{price}} / 1M chars ({{source}})",

@@ -187,6 +187,7 @@ export interface StudioProject {
 }
 
 export interface PipelineJobState {
+  projectId?: string;
   running: boolean;
   label: string;
   progress: number; // 0 - 100

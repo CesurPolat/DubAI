@@ -1,5 +1,5 @@
-@if (supported) {
-  <button type="button" class="pipeline-trigger" (click)="isOpen() ? close() : open()" [attr.aria-expanded]="isOpen()">
+@if (supported && showTrigger()) {
+  <button type="button" class="pipeline-trigger" (click)="toggle()" [attr.aria-expanded]="isOpen()">
     <span class="pipeline-dot" [class.running]="checkpoint()?.status === 'running'"></span>
     {{ 'pipeline.title' | translate }}
     @if (checkpoint()?.status === 'running' && liveProgress(); as prog) {
