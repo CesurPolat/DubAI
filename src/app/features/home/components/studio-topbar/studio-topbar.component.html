@@ -306,40 +306,37 @@
     } @else if (pipelineDrawer.supported) {
       @let status = pipelineDrawer.checkpoint()?.status ?? 'idle';
       @let activeStageIndex = pipelineDrawer.stageIndex();
+      @let activeStage = activeStageIndex >= 0 && activeStageIndex < pipelineDrawer.stages.length
+        ? pipelineDrawer.stages[activeStageIndex]
+        : null;
       <button
         type="button"
         (click)="pipelineDrawer.toggle()"
         [attr.aria-expanded]="pipelineDrawer.isOpen()"
         [title]="('pipeline.title' | translate) + ' · ' + (('pipeline.status.' + status) | translate)"
-        class="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.04] px-2 py-1.5 text-xs hover:border-sky-400/30 hover:bg-sky-400/10"
+        class="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-white/[0.09] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-400/35 hover:bg-sky-400/10 hover:text-white"
       >
         <span aria-hidden="true" class="size-1.5 shrink-0 rounded-full"
           [ngClass]="{
-            'bg-slate-500': status === 'idle',
+            'bg-slate-400': status === 'idle',
             'bg-sky-400 motion-safe:animate-pulse': status === 'running',
             'bg-amber-400': status === 'waiting_review' || status === 'paused',
             'bg-emerald-400': status === 'completed',
             'bg-rose-400': status === 'error'
           }"></span>
-        <span class="sr-only">{{ 'pipeline.title' | translate }} · {{ ('pipeline.status.' + status) | translate }}</span>
-        <span class="flex min-w-0 items-center gap-0.5 overflow-hidden">
-          @for (stage of pipelineDrawer.stages; track stage; let index = $index) {
-            @if (!$first) { <span aria-hidden="true" class="text-slate-500">›</span> }
-            <span class="flex min-w-0 items-center gap-0.5 rounded px-1 py-0.5"
-              [ngClass]="index < activeStageIndex ? 'text-emerald-300' : index === activeStageIndex ? 'bg-sky-400/15 text-sky-200' : 'text-slate-400'"
-              [attr.aria-current]="index === activeStageIndex ? 'step' : null">
-              @if (index < activeStageIndex) {
-                <ng-icon name="matCheck" aria-hidden="true" class="hidden shrink-0 text-xs xl:inline-block"></ng-icon>
-              }
-              <span class="truncate">{{ ('pipeline.stage.' + stage) | translate }}</span>
+        @if (status === 'completed') {
+          <ng-icon name="matCheck" aria-hidden="true" class="shrink-0 text-sm text-emerald-300"></ng-icon>
+          <span class="truncate text-emerald-200">{{ 'pipeline.status.completed' | translate }}</span>
+        } @else if (activeStage) {
+          <span class="truncate text-sky-100" aria-current="step">{{ ('pipeline.stage.' + activeStage) | translate }}</span>
+          @if (status === 'waiting_review' || status === 'paused' || status === 'error') {
+            <span class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              [ngClass]="status === 'error' ? 'bg-rose-400/15 text-rose-200' : 'bg-amber-400/15 text-amber-200'">
+              {{ ('topbar.pipelineBadge.' + status) | translate }}
             </span>
           }
-        </span>
-        @if (status === 'waiting_review' || status === 'paused' || status === 'error') {
-          <span class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
-            [ngClass]="status === 'error' ? 'bg-rose-400/15 text-rose-200' : 'bg-amber-400/15 text-amber-200'">
-            {{ ('topbar.pipelineBadge.' + status) | translate }}
-          </span>
+        } @else {
+          <span class="truncate">{{ 'pipeline.title' | translate }}</span>
         }
       </button>
     }

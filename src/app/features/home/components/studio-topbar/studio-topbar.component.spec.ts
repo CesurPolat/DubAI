@@ -91,28 +91,38 @@ describe('DUB-88 Studio topbar', () => {
     fixture.detectChanges();
   });
 
-  it('shows the five Pipeline stages and review status without the legacy Analyze and Translate buttons', () => {
+  it('shows only the active Pipeline step and status without a long stepper or legacy buttons', () => {
+    const idle = button('Unified Pipeline v2 · Ready');
+    expect(idle.textContent?.trim()).toBe('Unified Pipeline v2');
+    expect(idle.textContent).not.toContain('UVR');
+
     pipeline.set({ ...checkpoint, projectId: 'visible', status: 'waiting_review' });
     fixture.detectChanges();
 
-    const stages = button('Unified Pipeline v2 · Ready for review');
-    for (const label of ['UVR', 'Recon', 'Analysis + Translation', 'Dubbing', 'Audio Judge']) {
-      expect(stages.textContent).toContain(label);
+    const active = button('Unified Pipeline v2 · Ready for review');
+    expect(active.querySelector('[aria-current="step"]')?.textContent).toContain('Analysis + Translation');
+    expect(active.textContent?.trim()).toMatch(/Review$/);
+    for (const hidden of ['UVR', 'Recon', 'Dubbing', 'Audio Judge']) {
+      expect(active.textContent).not.toContain(hidden);
     }
-    expect(stages.querySelector('[aria-current="step"]')?.textContent).toContain('Analysis + Translation');
-    expect(stages.textContent?.trim()).toMatch(/Review$/);
     expect(host.querySelector('.pipeline-trigger')).toBeNull();
     expect(Array.from(host.querySelectorAll('button')).some((element) =>
       element.title.startsWith('Step 2:') || element.title.startsWith('Step 3:') ||
       ['Voices', 'Translate'].includes(element.textContent?.trim() ?? '')
     )).toBeFalse();
 
-    stages.click();
+    active.click();
     fixture.detectChanges();
     expect(host.querySelector('.pipeline-drawer')).not.toBeNull();
-    stages.click();
+    active.click();
     fixture.detectChanges();
     expect(host.querySelector('.pipeline-drawer')).toBeNull();
+
+    pipeline.set({ ...checkpoint, projectId: 'visible', currentStage: 'completed', status: 'completed' });
+    fixture.detectChanges();
+    const done = button('Unified Pipeline v2 · Completed');
+    expect(done.textContent?.trim()).toBe('Completed');
+    expect(done.textContent).not.toContain('UVR');
   });
 
   it('shows live progress for the running episode and targets it when opening or pausing', fakeAsync(() => {
