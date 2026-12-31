@@ -136,13 +136,15 @@
         </label>
         <label data-setting-id="audio-judge-mode" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
           <span>
-            <span class="block text-xs font-medium text-slate-100">{{ 'studioSettings.audioJudgeMode' | translate }}</span>
-            <span class="block text-[11px] text-slate-400">{{ 'studioSettings.audioJudgeModeDescription' | translate }}</span>
+            <span id="studio-audio-judge-mode-label" class="block text-xs font-medium text-slate-100">{{ 'studioSettings.audioJudgeMode' | translate }}</span>
+            <span id="studio-audio-judge-mode-description" class="block text-[11px] text-slate-400">{{ 'studioSettings.audioJudgeModeDescription' | translate }}</span>
           </span>
           <select
             [ngModel]="studio.settings().dubbing.audioJudgeMode"
             (ngModelChange)="studio.updateField('dubbing', 'audioJudgeMode', $event, 'studioSettings.audioJudgeMode')"
             [disabled]="studio.isSaving()"
+            aria-labelledby="studio-audio-judge-mode-label"
+            aria-describedby="studio-audio-judge-mode-description"
             class="rounded-md border border-white/[0.1] bg-[#0f1524] px-2 py-1 text-xs text-slate-100"
           >
             @for (mode of audioJudgeModes; track mode) {

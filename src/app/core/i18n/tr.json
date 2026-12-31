@@ -167,7 +167,7 @@
       "image": "Görsel",
       "audioAndImage": "Ses + Görsel",
       "pricingHint": "Bir milyon girdi token’ı başına ABD doları",
-      "audioFallback": "Hibrit Ses Hakemi, ses destekleyen bir Decisions modeli gerektirir ve bu seçimle Flash modeline döner. Yalnızca görsel destekleyen modeller Sahne Karesi Doğrulaması için kullanılabilir.",
+      "audioFallback": "Decisions ses modları ses desteği gerektirir. Bu modelle seçili klipler Flash’a yönlendirilir ve tam bölüm taraması atlanır. Yalnızca görsel destekleyen modeller sahne karelerini doğrulayabilir.",
       "noMatches": "Aramaya uyan Decisions modeli yok.",
       "customId": "Özel Decisions model kimliği",
       "changeInAiModels": "AI & Modeller’de değiştir"
@@ -516,10 +516,11 @@
     },
     "sttEngine": "STT Motoru",
     "audioJudgeMode": "Ses Hakemi Modu",
-    "audioJudgeModeDescription": "Hibrit mod klipleri Decision ile tarar ve ek inceleme veya onarım gerekenleri ses modeline yönlendirir.",
+    "audioJudgeModeDescription": "Hibrit mod seçili klipleri tarar. %100 tarama, bölümdeki tüm diyalog aralıklarını kontrol eder ve işaretlenen klipleri incelemeye gönderir.",
     "audioJudgeModes": {
       "audio-llm": "Ses LLM’i",
-      "decision-hybrid": "Decision Hibrit"
+      "decision-hybrid": "Decision Hibrit",
+      "decision-full-scan": "Decision 2 %100 Tarama"
     },
     "decisionModel": "OpenRouter Decision Modeli",
     "decisionModelResetHint": "Varsayılan modele dönmek için alanı boş bırakıp kaydedin.",

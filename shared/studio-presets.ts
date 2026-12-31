@@ -5,7 +5,7 @@ export const STT_MODELS = ['tiny', 'base', 'small', 'medium', 'large-v3-turbo'] 
 export const ASR_VERIFICATION_MODES = ['off', 'smart', 'all'] as const;
 export const EMOTION_ANALYSIS_MODES = ['off', 'smart', 'all'] as const;
 export const EMOTION_ENGINES = ['openrouter-audio', 'local-ser'] as const;
-export const AUDIO_JUDGE_MODES = ['audio-llm', 'decision-hybrid'] as const;
+export const AUDIO_JUDGE_MODES = ['audio-llm', 'decision-hybrid', 'decision-full-scan'] as const;
 export const SCENE_FRAME_VERIFICATION_MODES = ['off', 'on-demand', 'decision-hybrid'] as const;
 export const DEFAULT_OPENROUTER_DECISION_MODEL = 'google/gemini-decision-2';
 

@@ -27,6 +27,15 @@ const TRIAGE_REASONS = [
   'clipped', 'voice-identity-drift', 'needs-review', 'fallback_anomalous'
 ] as const;
 
+export const CALIBRATED_DECISION_AUDIO_THRESHOLDS = Object.freeze({
+  acceptConfidenceMin: 0.50,
+  cutEndingMax: 0.20,
+  foreignLeakMax: 0.20,
+  overlapClashMax: 0.25,
+  voiceMatchMin: 2.50,
+  emotionMatchMin: 2.25
+});
+
 export type AudioJudgeVerdict = typeof VERDICTS[number];
 
 interface DecisionAudioMetrics {
@@ -64,7 +73,7 @@ export interface AudioJudgeCandidate {
   segmentIds: string[];
   start: number;
   end: number;
-  reasons: Array<typeof TRIAGE_REASONS[number]>;
+  reasons: Array<typeof TRIAGE_REASONS[number] | 'full-scan'>;
 }
 
 export interface AudioJudgeTriage {
@@ -135,6 +144,10 @@ export interface AudioJudgeReport extends AudioJudgeTriage {
   decisionScreenedCount?: number;
   decisionFastAcceptedCount?: number;
   escalatedToAudioLlmCount?: number;
+  fullScanWindowsCount?: number;
+  fullScanFlaggedWindowCount?: number;
+  fullScanAddedGroupIds?: string[];
+  fullScanSkippedUnsupportedAudio?: boolean;
 }
 
 type Regenerate = (request: PartialDubRequest, options: PartialDubOptions) => Promise<PartialDubResult>;
@@ -303,10 +316,14 @@ function decisionEscalationReason(screening: DecisionAudioScreening): string | u
   if (verdict === 'shorten_retry') return 'Listen for cut or rushed words and provide a shorter translation if appropriate.';
   if (verdict === 'adjust_style') return 'Listen for delivery or emotion mismatch and provide a TTS style cue if appropriate.';
   if (verdict === 'needs_human') return 'Decision model could not identify a clear action.';
-  if (confidence < (verdict === 'accept' ? 0.78 : 0.75)) return 'Decision verdict confidence was below threshold.';
+  const thresholds = CALIBRATED_DECISION_AUDIO_THRESHOLDS;
+  if (confidence < (verdict === 'accept' ? thresholds.acceptConfidenceMin : 0.75)) {
+    return 'Decision verdict confidence was below threshold.';
+  }
   if (verdict === 'accept' && (
-    hasCutEnding >= 0.35 || hasForeignLeak >= 0.35 || hasOverlapClash >= 0.45 ||
-    voiceMatchScore < 2.5 || emotionMatchScore < 2.0
+    hasCutEnding >= thresholds.cutEndingMax || hasForeignLeak >= thresholds.foreignLeakMax ||
+    hasOverlapClash >= thresholds.overlapClashMax || voiceMatchScore < thresholds.voiceMatchMin ||
+    emotionMatchScore < thresholds.emotionMatchMin
   )) return 'The accept verdict conflicts with the defect probabilities or match scores.';
   return undefined;
 }
@@ -447,7 +464,9 @@ export async function judgeClipWithAudioLlm(options: ClipJudgeOptions & {
 async function judgeClipWithHybrid(options: ClipJudgeOptions): Promise<AudioJudgeAdvice> {
   if (!options.dubAudio?.data.length) return humanAdvice(options.clip, 'Dublaj klibi okunamadı.');
   const screening = await judgeClipWithDecisionModel(options);
-  const { verdict, confidence, escalateReason, hasCutEnding, hasForeignLeak, hasOverlapClash, voiceMatchScore, emotionMatchScore } = screening;
+  const { verdict, confidence, hasCutEnding, hasForeignLeak, hasOverlapClash, voiceMatchScore, emotionMatchScore } = screening;
+  const escalateReason = screening.escalateReason ?? (verdict === 'accept' && options.clip.reasons.includes('full-scan')
+    ? 'The episode scan flagged this clip or nearby dialogue. Listen for defects around the line boundaries.' : undefined);
   const decisionMetrics = { hasCutEnding, hasForeignLeak, hasOverlapClash, voiceMatchScore, emotionMatchScore };
   if (escalateReason) {
     const advice = await judgeClipWithAudioLlm({ ...options, decisionHint: { verdict, confidence, escalateReason, ...decisionMetrics } });
@@ -460,6 +479,173 @@ async function judgeClipWithHybrid(options: ClipJudgeOptions): Promise<AudioJudg
     verdict: verdict!, confidence, source: 'decision', decisionMetrics,
     reason: `Decision 2: ${reason} Kesilme %${Math.round(hasCutEnding! * 100)}, yabancı dil %${Math.round(hasForeignLeak! * 100)}, çakışma %${Math.round(hasOverlapClash! * 100)}, ses ${voiceMatchScore!.toFixed(1)}/4, duygu ${emotionMatchScore!.toFixed(1)}/4.`
   };
+}
+
+interface FullScanWindow {
+  start: number;
+  end: number;
+  groupIds: string[];
+}
+
+/** Pass only active dub groups. Keep-original status is stored on subtitle lines. */
+export function buildFullScanWindows(
+  groups: readonly Pick<DubMixGroup, 'groupId' | 'playStart' | 'playEnd'>[],
+  duration: number, windowSec = 14, overlapSec = 1.5
+): FullScanWindow[] {
+  const step = windowSec - overlapSec;
+  if (!groups.length || !Number.isFinite(duration) || duration <= 0 ||
+      !Number.isFinite(step) || step <= 0 || overlapSec < 0) return [];
+
+  const windows: FullScanWindow[] = [];
+  for (let start = 0; start < duration; start += step) {
+    const end = Math.min(start + windowSec, duration);
+    const groupIds = groups.filter(({ playStart, playEnd }) =>
+      playEnd > playStart && playStart < end && playEnd > start).map(({ groupId }) => groupId);
+    if (groupIds.length) windows.push({ start, end, groupIds });
+    if (end === duration) break;
+  }
+  return windows;
+}
+
+interface FullScanOptions {
+  groups: readonly DubMixGroup[];
+  duration: number;
+  dubTrackPath: string;
+  vocalPath?: string;
+  targetLang?: string;
+  projectId?: string;
+  projectName?: string;
+  signal?: AbortSignal;
+}
+
+interface FullScanResult {
+  windowsScanned: number;
+  flaggedWindows: FullScanWindow[];
+  addedGroupIds: string[];
+  skippedUnsupportedAudio: boolean;
+}
+
+const FULL_SCAN_QUESTIONS = {
+  has_cut_ending: {
+    type: 'noul', instructions: 'Does any dubbed line end with a clipped word or syllable? Ignore cuts at the window boundaries.'
+  },
+  has_foreign_leak: DECISION_AUDIO_QUESTIONS.has_foreign_leak,
+  has_overlap_clash: DECISION_AUDIO_QUESTIONS.has_overlap_clash,
+  has_voice_glitch: {
+    type: 'noul', instructions: 'Does any dubbed line have a severely mismatched voice, distortion, or garbled speech?'
+  }
+} satisfies DecisionCallOptions['questions'];
+
+const FULL_SCAN_THRESHOLDS = {
+  has_cut_ending: CALIBRATED_DECISION_AUDIO_THRESHOLDS.cutEndingMax,
+  has_foreign_leak: CALIBRATED_DECISION_AUDIO_THRESHOLDS.foreignLeakMax,
+  has_overlap_clash: CALIBRATED_DECISION_AUDIO_THRESHOLDS.overlapClashMax,
+  has_voice_glitch: 0.45
+};
+
+function rejectsFullScanAudio(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const match = /\bHTTP (400|415)\b:?\s*([\s\S]*)/i.exec(error.message);
+  if (!match) return false;
+  const [, status, detail] = match;
+  return status === '415' || /unsupported media type/i.test(detail) || (
+    /\b(?:input[\s_-]+)?audio\b/i.test(detail) &&
+    /\b(?:unsupported|no endpoints?|no support|not (?:currently )?(?:support\w*|accept\w*|allow\w*|available)|cannot|can't|only\b[^.\n]{0,60}\b(?:support\w*|accept\w*|allow\w*)|capabilit\w*|modalit\w*)\b/i.test(detail)
+  );
+}
+
+export async function scanFullDubTrackWithDecision2(options: FullScanOptions): Promise<FullScanResult> {
+  const { dubTrackPath, vocalPath, groups, duration, signal } = options;
+  signal?.throwIfAborted();
+  const empty = { windowsScanned: 0, flaggedWindows: [], addedGroupIds: [], skippedUnsupportedAudio: false };
+  const windows = buildFullScanWindows(groups, duration);
+  if (!windows.length) return empty;
+
+  const byId = new Map(groups.map((group) => [group.groupId, group]));
+  const slices = windows.map(({ start, end }, index) => ({ id: String(index), start, end }));
+  const [dubPcm, sourcePcm] = await Promise.all([
+    extractSegmentPcmMap(dubTrackPath, slices, signal),
+    extractSegmentPcmMap(vocalPath ?? '', slices, signal)
+  ]);
+  signal?.throwIfAborted();
+  const model = ConfigService.getStudioSettings().dubbing.openRouterDecisionModel;
+  const unsupported = new AbortController();
+  const scanSignal = signal ? AbortSignal.any([signal, unsupported.signal]) : unsupported.signal;
+  const flagged = new Set<number>();
+  let nextWindow = 0;
+  let windowsScanned = 0;
+  async function scanWindows(): Promise<void> {
+    while (!scanSignal.aborted && nextWindow < windows.length) {
+      const index = nextWindow++;
+      const dub = dubPcm.get(String(index));
+      if (!dub?.length) {
+        flagged.add(index);
+        continue;
+      }
+      const source = sourcePcm.get(String(index));
+      const segmentIds = windows[index].groupIds.flatMap((id) => byId.get(id)!.segmentIds);
+      windowsScanned++;
+      try {
+        const { answers, truncated } = await requestOpenRouterDecision({
+          model, signal: scanSignal, questions: FULL_SCAN_QUESTIONS, usageOp: 'audio-judge', unitLabel: 'ses',
+          projectId: options.projectId, projectName: options.projectName, segmentIds,
+          state: [
+            `Scan Audio 1 for defects anywhere in this rendered ${options.targetLang || 'Turkish'} dub window.`,
+            buildAudioStatePart(pcm16leToWavBuffer(dub), 'wav'),
+            ...(source?.length ? ['Audio 2: Original vocal for reference.', buildAudioStatePart(pcm16leToWavBuffer(source), 'wav')] : [])
+          ]
+        });
+        if (truncated || Object.values(answers ?? {}).some((answer) => answer?.type === 'refusal') ||
+            Object.entries(FULL_SCAN_THRESHOLDS).some(([key, threshold]) => {
+              const answer = readNoulAnswer(answers, key);
+              return !answer || answer.probability >= threshold;
+            })) flagged.add(index);
+      } catch (error) {
+        if (rejectsFullScanAudio(error)) unsupported.abort();
+        else flagged.add(index);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, windows.length) }, scanWindows));
+  signal?.throwIfAborted();
+  if (unsupported.signal.aborted) return { ...empty, skippedUnsupportedAudio: true };
+  const flaggedWindows = windows.filter((_window, index) => flagged.has(index));
+  return {
+    windowsScanned, flaggedWindows, skippedUnsupportedAudio: false,
+    addedGroupIds: [...new Set(flaggedWindows.flatMap(({ groupIds }) => groupIds))]
+  };
+}
+
+function addFullScanCandidates(
+  triage: AudioJudgeTriage, groups: readonly DubMixGroup[], flaggedGroupIds: readonly string[]
+): string[] {
+  const selected = new Map(triage.selected.map((clip) => [clip.groupId, clip]));
+  const deferred = new Map(triage.deferredSuspects.map((clip) => [clip.groupId, clip]));
+  const flagged = new Set(flaggedGroupIds);
+  const added: string[] = [];
+  for (const group of groups) {
+    if (!flagged.has(group.groupId)) continue;
+    const clip = selected.get(group.groupId);
+    if (clip) {
+      if (!clip.reasons.length) {
+        triage.spotCheckCount--;
+        triage.selectedSuspectCount++;
+      }
+      clip.reasons.push('full-scan');
+      continue;
+    }
+    const deferredClip = deferred.get(group.groupId);
+    if (deferredClip) deferred.delete(group.groupId);
+    else triage.tier1Passed--;
+    triage.selected.push({
+      groupId: group.groupId, segmentIds: [...group.segmentIds], start: group.playStart, end: group.playEnd,
+      reasons: [...(deferredClip?.reasons ?? []), 'full-scan']
+    });
+    triage.selectedSuspectCount++;
+    added.push(group.groupId);
+  }
+  triage.deferredSuspects = [...deferred.values()];
+  return added;
 }
 
 export function planAudioJudgeRepairs(
@@ -564,7 +750,7 @@ export async function runTwoTierAudioJudge(
   signal?.throwIfAborted();
   const audioJudgeMode = request.audioJudgeMode ?? ConfigService.getStudioSettings().dubbing.audioJudgeMode
     ?? DEFAULT_STUDIO_SETTINGS.dubbing.audioJudgeMode;
-  const hybrid = audioJudgeMode === 'decision-hybrid';
+  const hybrid = audioJudgeMode !== 'audio-llm';
   const segmentsById = new Map(request.segments.map((segment) => [segment.id, segment]));
   const fitBySegmentId: Record<string, DubFitInfo> = {
     ...Object.fromEntries(request.segments.flatMap(({ id, dubFit }) => dubFit ? [[id, dubFit]] : [])),
@@ -572,12 +758,15 @@ export async function runTwoTierAudioJudge(
   };
   const groups = readDubMixManifest(request.dubTrackPath).filter((group) =>
     !group.segmentIds.every((id) => isKeepOriginalText(segmentsById.get(id)?.translatedText)));
+  const fullScan = audioJudgeMode === 'decision-full-scan'
+    ? await scanFullDubTrackWithDecision2({ ...request, groups, signal }) : undefined;
   const triage = selectClipsForAudioJudge(groups, fitBySegmentId, {
     maxSuspectClips: hybrid ? budgetLimit(request.maxSuspectClips, 80) : request.maxSuspectClips,
     randomSpotCheckCount: hybrid ? budgetLimit(request.randomSpotCheckCount, 12) : request.randomSpotCheckCount,
     feedbackSegmentIds: request.feedbackSegmentIds,
     sampleSeed: request.sampleSeed ?? request.projectId
   });
+  const fullScanAddedGroupIds = fullScan && addFullScanCandidates(triage, groups, fullScan.addedGroupIds);
   const linesFor = (clip: AudioJudgeCandidate) => clip.segmentIds.flatMap((id) => segmentsById.get(id) ?? []);
   const sourceWindows = triage.selected.flatMap((clip) => {
     const lines = linesFor(clip);
@@ -601,7 +790,7 @@ export async function runTwoTierAudioJudge(
       signal, targetLang: request.targetLang, projectId: request.projectId, projectName: request.projectName,
       userFeedbackNotes: request.userFeedbackNotes
     };
-    const item: AudioJudgeAdvice = hybrid ? await judgeClipWithHybrid(clipOptions) :
+    const item: AudioJudgeAdvice = hybrid && !fullScan?.skippedUnsupportedAudio ? await judgeClipWithHybrid(clipOptions) :
       { ...await judgeClipWithAudioLlm(clipOptions), source: 'audio-llm' };
     advice.push(item);
     await notifyClipJudged(item, { done: advice.length, total: triage.selected.length }, options);
@@ -636,6 +825,12 @@ export async function runTwoTierAudioJudge(
       (repairFailure || plan.segmentIds.some((id) => fitBySegmentId[id]?.needsReview))
       ? { ...plan, needsHuman: true } : plan),
     acceptedSegmentIds: [...acceptedSegmentIds], fitBySegmentId, audioJudgeMode,
+    ...(fullScan && {
+      fullScanWindowsCount: fullScan.windowsScanned,
+      fullScanFlaggedWindowCount: fullScan.flaggedWindows.length,
+      fullScanAddedGroupIds,
+      fullScanSkippedUnsupportedAudio: fullScan.skippedUnsupportedAudio
+    }),
     ...(hybrid && {
       decisionScreenedCount: advice.filter(({ source }) => source === 'decision' || source === 'decision+audio-llm').length,
       decisionFastAcceptedCount: advice.filter(({ source, verdict }) => source === 'decision' && verdict === 'accept').length,

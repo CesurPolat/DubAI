@@ -55,7 +55,7 @@
         </span>
       </button>
 
-      @if (active.supportsAudio === false && settings.audioJudgeMode === 'decision-hybrid') {
+      @if (active.supportsAudio === false && settings.audioJudgeMode !== 'audio-llm') {
         <p role="status" class="rounded-lg border border-amber-400/20 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
           {{ 'settings.decision.audioFallback' | translate }}
         </p>
