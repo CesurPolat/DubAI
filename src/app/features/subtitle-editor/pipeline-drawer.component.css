@@ -4,7 +4,6 @@
   border: 1px solid; border-radius: .5rem; padding: .38rem .65rem; font-weight: 600; cursor: pointer;
 }
 .pipeline-trigger { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; font-size: .6875rem; }
-.trigger-pct { padding: .05rem .35rem; border-radius: 999px; background: #164867; color: #e0f2fe; font-size: .65rem; }
 .pipeline-trigger, .primary { background: #0c3048; border-color: #286088; color: #c5e8ff; }
 .pipeline-trigger:hover, .primary:not(:disabled):hover { background: #164867; }
 .secondary { background: #182337; border-color: #31405a; color: #e2e8f0; }
@@ -12,9 +11,8 @@
 .danger-subtle { border-color: #6b2940; color: #fda4af; }
 .danger-subtle:not(:disabled):hover { background: #3c1b2b; }
 button:disabled, select:disabled { opacity: .5; cursor: default; }
-
-.pipeline-dot { width: .4rem; height: .4rem; background: #7dd3fc; border-radius: 50%; }
 .pipeline-dot.running { box-shadow: 0 0 .5rem #38bdf8; }
+
 
 .pipeline-drawer {
   position: fixed; inset: 0 0 0 auto; z-index: 45; box-sizing: border-box;
@@ -23,8 +21,6 @@ button:disabled, select:disabled { opacity: .5; cursor: default; }
   box-shadow: -1rem 0 3rem #0008; font-size: .8125rem; color-scheme: dark;
 }
 .drawer-top { padding: .7rem 1rem .6rem; border-bottom: 1px solid #29364d; background: #0c1322; }
-.drawer-header { padding: .75rem 1rem; border-bottom: 1px solid #29364d; }
-.drawer-header h2 { color: #f8fafc; font-size: .95rem; font-weight: 700; }
 .status, .verdict { color: #7dd3fc; font-weight: 600; }
 .muted { color: #a8b5c9; font-size: .73rem; }
 .notice { border-radius: .5rem; padding: .45rem .7rem; background: #152d45; }
@@ -65,6 +61,3 @@ select, textarea, .search-input {
 .pill { display: inline-block; padding: .08rem .35rem; border-radius: .3rem; background: #1e3a5f; color: #bae6fd; font-size: .66rem; font-weight: 600; margin-inline-end: .25rem; }
 .pill.warn { background: #4a3312; color: #fde68a; }
 .pill.danger { background: #4c1d2c; color: #fecdd3; }
-.spk-tag { margin: 0 .35rem; color: #7dd3fc; font-weight: 600; }
-.en-line { margin: .2rem 0 .1rem; color: #94a3b8; font-size: .74rem; }
-.tr-line { margin: 0; color: #f8fafc; font-size: .8rem; }

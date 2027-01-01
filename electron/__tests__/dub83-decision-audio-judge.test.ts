@@ -256,13 +256,15 @@ test('DUB-83 expands the hybrid default selection budget and honors explicit lim
   assert.equal(flashRequests.length, 0);
 });
 
-test('DUB-83 defaults to the existing Flash path and accepts a one-argument callback', async (t) => {
+test('DUB-90 explicit feedback uses Flash in Off mode and accepts a one-argument callback', async (t) => {
   const request = fixture(t, ['clip']);
-  const { decisionRequests, flashRequests } = mockRouter(t, [], [{ verdict: 'accept' }]);
+  const { decisionRequests, flashRequests } = mockRouter(t, [], [{ verdict: 'accept' }], 'off');
   const judged: string[] = [];
-  const report = await runTwoTierAudioJudge(request, { onClipJudged: (advice) => { judged.push(advice.groupId); } });
+  const report = await runTwoTierAudioJudge({
+    ...request, feedbackOnly: true, feedbackSegmentIds: ['clip'], maxSuspectClips: 0, randomSpotCheckCount: 0
+  }, { onClipJudged: (advice) => { judged.push(advice.groupId); } });
   assert.deepEqual(judged, ['clip']);
-  assert.equal(report.audioJudgeMode, 'audio-llm');
+  assert.equal(report.audioJudgeMode, 'off');
   assert.equal(report.advice[0].verdict, 'accept');
   assert.equal(report.advice[0].source, 'audio-llm');
   assert.equal(report.advice[0].decisionMetrics, undefined);
@@ -270,4 +272,34 @@ test('DUB-83 defaults to the existing Flash path and accepts a one-argument call
   assert.equal(flashRequests.length, 1);
   assert.equal(flashRequests[0].model, FLASH_MODEL);
   assert.doesNotMatch(flashRequests[0].messages[0].content[0].text!, /earlier audio screening/);
+});
+
+test('DUB-90 feedback repairs a requested line with zero scan budgets in Full Scan mode', async (t) => {
+  const request = fixture(t, ['target', 'unrelated', 'flagged']);
+  writeFileSync(request.dubTrackPath + '.mix-manifest.json', JSON.stringify([
+    { groupId: 'shared', segmentIds: ['target', 'unrelated'], playStart: 0, playEnd: 2, judgeAccepted: true },
+    { groupId: 'flagged', segmentIds: ['flagged'], playStart: 2, playEnd: 3, needsReview: true }
+  ]));
+  const { decisionRequests, flashRequests } = mockRouter(t, [], [
+    { verdict: 'adjust_style', suggestedStyle: 'Quiet', suggestedVolume: 0.65 }
+  ], 'decision-full-scan');
+  const report = await runTwoTierAudioJudge({
+    ...request, autoRepair: true, feedbackOnly: true, feedbackSegmentIds: ['target'],
+    maxSuspectClips: 0, randomSpotCheckCount: 0, userFeedbackNotes: ['#1 [subtitle ID: target]: quieter']
+  }, {}, async (input, options) => {
+    assert.deepEqual(input.targetSegmentIds, ['target']);
+    assert.equal(input.segments[0].speakingStyle, 'Quiet');
+    assert.equal(input.segments[0].volume, 0.65);
+    assert.equal(input.segments[1].volume, undefined);
+    assert.equal(input.includeReviewFlagged, false);
+    assert.equal(options.explicitTargetsOnly, true);
+    return { dubTrackPath: 'repaired.wav', synthesizedIds: ['target'], patchedExisting: true };
+  });
+  assert.equal(decisionRequests.length, 0);
+  assert.equal(flashRequests.length, 1);
+  assert.deepEqual(report.selected.map(({ groupId }) => groupId), ['shared']);
+  assert.equal(report.deferredSuspects.length, 0);
+  assert.equal(report.fullScanWindowsCount, undefined);
+  assert.equal(report.dubTrackPath, 'repaired.wav');
+  assert.deepEqual(report.appliedSegmentUpdates, [{ id: 'target', speakingStyle: 'Quiet', volume: 0.65 }]);
 });

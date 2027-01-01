@@ -27,13 +27,12 @@
       "recon": "Keşif",
       "combined": "Analiz + Çeviri",
       "dub": "Dublaj",
-      "judge": "Ses Hakemi",
       "completed": "Tamamlandı"
     },
     "tabs": {
       "recon": "Keşif",
       "combined": "Karakter & Çeviri",
-      "dub": "Dublaj & Hakem",
+      "dub": "Dublaj",
       "log": "Canlı Log"
     },
     "filter": {
@@ -71,7 +70,6 @@
       "dubbed": "Dublajlı",
       "jump": "Satıra Git",
       "emptyRecon": "Keşif (Recon) çalıştırıldığında bölüm özeti, karakterler ve araç çağrıları burada görünecek.",
-      "emptyJudge": "Dublaj sonrası 2 Katmanlı Ses Hakemi raporu burada görünecek.",
       "emptyLog": "Henüz işlem kaydı yok.",
       "characters": "Karakterler",
       "scenes": "Sahneler",
@@ -82,7 +80,11 @@
       "delta": "Çevirisi tazelenen",
       "batches": "Kaydedilen batch · {{completedBatches}} / {{totalBatches}}",
       "dubReady": "Dublaj hazır · {{count}} seslendirilen satır",
-      "judge": "Ses hakemi raporu",
+      "judge": "Geri bildirim onarım raporu",
+      "inlineJudge": "Sentez İçi Ses Hakemi",
+      "inlineClips": "{{screened}} klip tarandı · {{accepted}} hızlı onay · {{repaired}} onarım",
+      "inlineOverlap": "{{checked}} çakışma grubu kontrol edildi · {{adjusted}} ayarlandı",
+      "inlineUnsupported": "Decision modeli ses girdisini desteklemiyor. Sentez içi denetim atlandı.",
       "tier1": "1. katman onayı",
       "tier2": "2. katman incelemesi",
       "repairs": "Onarım turu",
@@ -98,6 +100,7 @@
     },
     "feedback": {
       "label": "Bölüm geri bildirimi",
+      "dubPlaceholder": "Satır numarasını ve istediğiniz değişikliği yazın. Örnek #12: daha yumuşak konuşsun.",
       "placeholder": "Bir satır, ses veya çeviri için düzeltmeyi yaz.",
       "add": "Geri Bildirim Ekle",
       "apply": "Uygula ve Devam Et",
@@ -167,7 +170,7 @@
       "image": "Görsel",
       "audioAndImage": "Ses + Görsel",
       "pricingHint": "Bir milyon girdi token’ı başına ABD doları",
-      "audioFallback": "Decisions ses modları ses desteği gerektirir. Bu modelle seçili klipler Flash’a yönlendirilir ve tam bölüm taraması atlanır. Yalnızca görsel destekleyen modeller sahne karelerini doğrulayabilir.",
+      "audioFallback": "Seçili Decision modeli ses girdisini desteklemiyor. Sentez içi denetim için ses destekleyen bir model seçin. Yalnızca görsel modellerle sahne kareleri doğrulanabilir.",
       "noMatches": "Aramaya uyan Decisions modeli yok.",
       "customId": "Özel Decisions model kimliği",
       "changeInAiModels": "AI & Modeller’de değiştir"
@@ -516,11 +519,11 @@
     },
     "sttEngine": "STT Motoru",
     "audioJudgeMode": "Ses Hakemi Modu",
-    "audioJudgeModeDescription": "Hibrit mod seçili klipleri tarar. %100 tarama, bölümdeki tüm diyalog aralıklarını kontrol eder ve işaretlenen klipleri incelemeye gönderir.",
+    "audioJudgeModeDescription": "Kapalı modda yalnızca yerel kontroller çalışır. Hibrit mod, dublaj sırasında seçili klipleri tarar. Tam Tarama, sentezlenen her diyalog klibini tarar.",
     "audioJudgeModes": {
-      "audio-llm": "Ses LLM’i",
+      "off": "Kapalı (yalnızca yerel kontroller)",
       "decision-hybrid": "Decision Hibrit",
-      "decision-full-scan": "Decision 2 %100 Tarama"
+      "decision-full-scan": "Decision Tam Tarama"
     },
     "decisionModel": "OpenRouter Decision Modeli",
     "decisionModelResetHint": "Varsayılan modele dönmek için alanı boş bırakıp kaydedin.",

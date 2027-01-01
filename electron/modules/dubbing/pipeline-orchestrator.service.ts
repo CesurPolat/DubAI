@@ -11,7 +11,7 @@ import type { SegmentTimingUpdate, SynthesizeDubRequest, SynthesizeDubResult } f
 import type { EpisodeBrief } from './episode-recon.service';
 
 export type PipelineMode = 'autopilot' | 'stepped';
-export type PipelineStage = 'recon' | 'combined' | 'dub' | 'judge' | 'completed';
+export type PipelineStage = 'recon' | 'combined' | 'dub' | 'completed';
 export type PipelineWorkStage = Exclude<PipelineStage, 'completed'>;
 export type PipelineStatus = 'idle' | 'running' | 'paused' | 'waiting_review' | 'completed' | 'error';
 export type SeriesNoteDecision = 'approve' | 'dismiss';
@@ -43,7 +43,7 @@ export interface PipelineStageProgress {
   detail: string;
   current?: number;
   total?: number;
-  subStage?: 'uvr' | 'recon' | 'cam' | 'combined' | 'delta' | 'dub' | 'judge';
+  subStage?: 'uvr' | 'recon' | 'cam' | 'combined' | 'delta' | 'dub';
 }
 
 export interface PipelineActivityEntry {
@@ -108,14 +108,14 @@ interface PipelineDependencies {
   runRecon(request: CombinedEpisodeRequest): Promise<EpisodeBrief>;
   runCombined(request: CombinedEpisodeRequest, options: CombinedPipelineOptions): Promise<CombinedEpisodeResult>;
   runDub(request: SynthesizeDubRequest): Promise<SynthesizeDubResult>;
-  runJudge(request: AudioJudgeRequest, onClipJudged?: (done: number, total: number) => void): Promise<AudioJudgeReport>;
+  runDubFeedbackRepair?(request: AudioJudgeRequest, onClipJudged?: (done: number, total: number) => void): Promise<AudioJudgeReport>;
   appendSeriesNote(projectId: string, note: string): void;
   onUpdated(state: PipelineCheckpoint): void;
   hasConflictingJob?: () => boolean;
 }
 
 const nextStage: Record<PipelineWorkStage, PipelineStage> = {
-  recon: 'combined', combined: 'dub', dub: 'judge', judge: 'completed'
+  recon: 'combined', combined: 'dub', dub: 'completed'
 };
 const pauseAtBatchBoundary = Symbol('pauseAtBatchBoundary');
 const MAX_FEEDBACK_LENGTH = 1000;
@@ -250,9 +250,29 @@ export class PipelineOrchestratorService {
     if (state.projectId !== projectId || state.request?.projectId !== projectId || !state.runId) {
       throw new Error('PIPELINE_INVALID_CHECKPOINT');
     }
-    if (state.status === 'running') {
-      this.save(state, { status: 'paused', pauseRequested: false });
+    const changes: Partial<StoredCheckpoint> = {};
+    if (String(state.currentStage) === 'judge') {
+      if (state.stageComplete || state.status === 'completed') {
+        Object.assign(changes, { currentStage: 'completed', status: 'completed', stageComplete: false, pauseRequested: false });
+      } else {
+        Object.assign(changes, { currentStage: 'dub', stageComplete: true });
+      }
     }
+    if (state.stageProgress && String(state.stageProgress.subStage) === 'judge') {
+      changes.stageProgress = { ...state.stageProgress, subStage: 'dub' };
+    }
+    if (state.activityLog?.some(({ stage }) => String(stage) === 'judge')) {
+      changes.activityLog = state.activityLog.map((entry) =>
+        String(entry.stage) === 'judge' ? { ...entry, stage: 'dub' } : entry);
+    }
+    if (state.feedbackHistory.some(({ stage }) => String(stage) === 'judge')) {
+      changes.feedbackHistory = state.feedbackHistory.map((entry) =>
+        String(entry.stage) === 'judge' ? { ...entry, stage: 'dub' } : entry);
+    }
+    if ((changes.status ?? state.status) === 'running') {
+      Object.assign(changes, { status: 'paused', pauseRequested: false });
+    }
+    if (Object.keys(changes).length) this.save(state, changes);
     return state;
   }
 
@@ -291,8 +311,9 @@ export class PipelineOrchestratorService {
     try {
       while (state.currentStage !== 'completed') {
         const stage = state.currentStage;
-        const hasNewFeedback = state.feedbackHistory.length > state.stageFeedbackCount;
-        const reviewAgain = hasNewFeedback && (stage === 'combined' || stage === 'judge');
+        const newFeedback = state.feedbackHistory.slice(state.stageFeedbackCount);
+        const hasNewFeedback = newFeedback.length > 0;
+        const reviewAgain = hasNewFeedback && (stage === 'combined' || stage === 'dub');
         if (state.stageComplete && !reviewAgain) {
           const currentStage = nextStage[stage];
           this.save(state, {
@@ -302,13 +323,17 @@ export class PipelineOrchestratorService {
           continue;
         }
         this.save(state, {
-          stageComplete: false, stageFeedbackCount: state.feedbackHistory.length,
-          ...(stage === 'dub' || stage === 'judge' ? { output: this.withProjectEdits(state) } : {}),
+          stageComplete: false,
+          ...(stage === 'dub' ? { output: this.withProjectEdits(state) } : { stageFeedbackCount: state.feedbackHistory.length }),
           ...(stage === 'combined' && hasNewFeedback ? { combinedBatches: [], combinedProgress: undefined } : {})
         });
-        const result = await this.runStage(state, stage);
+        const repair = this.deps.runDubFeedbackRepair;
+        const { output } = state;
+        const result = stage === 'dub' && hasNewFeedback && output?.dub && repair
+          ? await this.repairDubFeedback(state, output, output.dub, newFeedback, repair)
+          : await this.runStage(state, stage);
         const status = state.pauseRequested ? 'paused' : state.mode === 'stepped' ? 'waiting_review' : 'running';
-        this.save(state, { ...result, stageComplete: true, status, pauseRequested: false });
+        this.save(state, { ...result, stageComplete: true, stageFeedbackCount: state.feedbackHistory.length, status, pauseRequested: false });
         if (status !== 'running') return;
       }
     } catch (error) {
@@ -330,9 +355,8 @@ export class PipelineOrchestratorService {
     return next.length > 40 ? next.slice(-40) : next;
   }
 
-  private async runStage(state: StoredCheckpoint, stage: PipelineWorkStage): Promise<Partial<StoredCheckpoint>> {
-    const { request, episodeBrief, output } = state;
-    const userFeedbackNotes = [...new Set(state.feedbackHistory.map(({ text }) => text))];
+  private resolveFeedback(request: StartUnifiedPipelineRequest, feedback: PipelineFeedbackEntry[]) {
+    const userFeedbackNotes = [...new Set(feedback.map(({ text }) => text))];
     const feedbackSegmentIds = new Set<string>();
     const modelFeedback = [...userFeedbackNotes].reverse().map((note) => note.replace(lineReference, (match, hash, label, ordinal) => {
       const segment = request.segments[Number(hash ?? label ?? ordinal) - 1];
@@ -340,6 +364,12 @@ export class PipelineOrchestratorService {
       feedbackSegmentIds.add(segment.id);
       return `${match} [subtitle ID: ${segment.id}]`;
     }));
+    return { userFeedbackNotes, modelFeedback, feedbackSegmentIds: [...feedbackSegmentIds] };
+  }
+
+  private async runStage(state: StoredCheckpoint, stage: PipelineWorkStage): Promise<Partial<StoredCheckpoint>> {
+    const { request, episodeBrief, output } = state;
+    const { userFeedbackNotes, modelFeedback } = this.resolveFeedback(request, state.feedbackHistory);
     switch (stage) {
       case 'recon': {
         let uvrStatus = state.uvrStatus ?? (request.vocalPath ? 'cached' : 'skipped');
@@ -454,6 +484,7 @@ export class PipelineOrchestratorService {
         return {
           stageProgress: { percent: 100, current: dub.synthesizedIds.length, total: output?.lines.length ?? dub.synthesizedIds.length, detail: `${dub.synthesizedIds.length} satır seslendirildi`, subStage: 'dub' },
           activityLog,
+          judgeReport: undefined,
           output: {
             ...output!, revision: output!.revision + 1, dub,
             lines: updates.size ? output!.lines.map((line) => {
@@ -463,50 +494,57 @@ export class PipelineOrchestratorService {
           }
         };
       }
-      case 'judge': {
-        const { dub } = output!;
-        const { segmentUpdates: _appliedUpdates, ...dubOutput } = dub!;
-        this.save(state, {
-          stageProgress: { percent: 10, detail: '1. Katman yerel tarama + 2. Katman Ses Hakemi çalışıyor...', subStage: 'judge' },
-          activityLog: this.appendLog(state, 'judge', '2 Katmanlı Ses Hakemi başlatıldı')
-        });
-        const judgeReport = await this.deps.runJudge({
-          ...this.dubRequest(state), dubTrackPath: state.judgeReport?.dubTrackPath ?? dub!.dubTrackPath,
-          fitBySegmentId: state.judgeReport?.fitBySegmentId ?? dub!.fitBySegmentId,
-          vocalPath: output?.uvr?.vocalPath ?? request.vocalPath, autoRepair: true, userFeedbackNotes: modelFeedback,
-          feedbackSegmentIds: [...feedbackSegmentIds]
-        }, (done, total) => {
-          const safeTotal = Math.max(1, total);
-          this.save(state, {
-            stageProgress: {
-              percent: Math.min(95, Math.round((done / safeTotal) * 85) + 10),
-              current: done, total: safeTotal,
-              detail: `Ses Hakemi klip ${done}/${safeTotal} dinleniyor`,
-              subStage: 'judge'
-            }
-          });
-        });
-        const updates = new Map(judgeReport.appliedSegmentUpdates.map((update) => [update.id, update]));
-        return {
-          judgeReport,
-          stageProgress: { percent: 100, current: judgeReport.advice.length, total: judgeReport.selected.length, detail: `Ses Hakemi bitti · ${judgeReport.tier1Passed} temiz, ${judgeReport.advice.length} dinlendi`, subStage: 'judge' },
-          activityLog: this.appendLog(state, 'judge', `Ses Hakemi tamamlandı: ${judgeReport.tier1Passed} 1. katman onay, ${judgeReport.advice.length} 2. katman inceleme, ${judgeReport.repairRounds} onarım`),
-          output: {
-            ...output!, revision: output!.revision + 1,
-            lines: output!.lines.map((line) => {
-              const update = updates.get(line.id);
-              return update ? {
-                ...line, translatedText: update.translatedText ?? line.translatedText,
-                speakingStyle: update.speakingStyle ?? line.speakingStyle
-              } : line;
-            }),
-            dub: {
-              ...dubOutput, dubTrackPath: judgeReport.dubTrackPath, fitBySegmentId: judgeReport.fitBySegmentId
-            }
-          }
-        };
-      }
     }
+  }
+
+  private async repairDubFeedback(
+    state: StoredCheckpoint,
+    output: NonNullable<StoredCheckpoint['output']>,
+    dub: SynthesizeDubResult,
+    feedback: PipelineFeedbackEntry[],
+    repair: NonNullable<PipelineDependencies['runDubFeedbackRepair']>
+  ): Promise<Partial<StoredCheckpoint>> {
+    const { modelFeedback, feedbackSegmentIds } = this.resolveFeedback(state.request, feedback);
+    this.save(state, {
+      stageProgress: { percent: 10, detail: 'Geri bildirim için hedefli dublaj onarımı çalışıyor...', subStage: 'dub' },
+      activityLog: this.appendLog(state, 'dub', 'Hedefli dublaj onarımı başlatıldı')
+    });
+    const judgeReport = await repair({
+      ...this.dubRequest(state), dubTrackPath: dub.dubTrackPath, fitBySegmentId: dub.fitBySegmentId,
+      autoRepair: true, userFeedbackNotes: modelFeedback, feedbackSegmentIds,
+      feedbackOnly: true, maxSuspectClips: 0, randomSpotCheckCount: 0
+    }, (done, total) => {
+      this.save(state, {
+        stageProgress: {
+          percent: Math.min(95, Math.round((done / Math.max(1, total)) * 85) + 10),
+          current: done, total, detail: `Hedefli onarım için klip ${done}/${total} dinleniyor`, subStage: 'dub'
+        }
+      });
+    });
+    const updates = new Map(judgeReport.appliedSegmentUpdates.map((update) => [update.id, update]));
+    // Inline updates are already reflected in the lines and may have since been edited in the renderer.
+    const { segmentUpdates: _appliedUpdates, ...dubOutput } = dub;
+    const detail = `Hedefli dublaj incelemesi tamamlandı · ${judgeReport.advice.length} klip, ${updates.size} satır onarıldı`;
+    return {
+      judgeReport,
+      stageProgress: { percent: 100, current: judgeReport.advice.length, total: judgeReport.selected.length, detail, subStage: 'dub' },
+      activityLog: this.appendLog(state, 'dub', detail),
+      output: {
+        ...output, revision: output.revision + 1,
+        lines: output.lines.map((line) => {
+          const update = updates.get(line.id);
+          if (!update) return line;
+          const { translatedText, speakingStyle, volume } = update;
+          return {
+            ...line,
+            ...(translatedText !== undefined && { translatedText }),
+            ...(speakingStyle !== undefined && { speakingStyle }),
+            ...(volume !== undefined && { volume })
+          };
+        }),
+        dub: { ...dubOutput, dubTrackPath: judgeReport.dubTrackPath, fitBySegmentId: judgeReport.fitBySegmentId }
+      }
+    };
   }
 
   private withProjectEdits({ projectId, runId, output }: StoredCheckpoint): PipelineCheckpoint['output'] {

@@ -352,7 +352,7 @@ test('Combined ep11 retries the live low-continuity opening and apology individu
   const orchestrator = new PipelineOrchestratorService({
     projectDirectory: () => directory, runRecon: async () => brief,
     runCombined: async () => on, runDub: async () => assert.fail('Stepped mode should wait for review'),
-    runJudge: async () => assert.fail('Stepped mode should wait for review'),
+    runDubFeedbackRepair: async () => assert.fail('Stepped mode should wait for review'),
     appendSeriesNote: () => assert.fail('Unexpected series note'), onUpdated: () => {}
   });
   orchestrator.startUnifiedPipeline({ ...request, projectId: 'ep11', mode: 'stepped', duration: 1200 });

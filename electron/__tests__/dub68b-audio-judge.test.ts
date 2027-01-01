@@ -28,7 +28,7 @@ function mockOpenRouter(t: TestContext, responses: Array<Partial<AudioJudgeAdvic
   t.mock.method(ConfigService, 'get', () => 'sk-or-test');
   t.mock.method(ConfigService, 'getStudioSettings', () => ({
     ...DEFAULT_STUDIO_SETTINGS,
-    dubbing: { ...DEFAULT_STUDIO_SETTINGS.dubbing, voiceConsistencyCheck: false, openRouterAudioModel: model }
+    dubbing: { ...DEFAULT_STUDIO_SETTINGS.dubbing, voiceConsistencyCheck: false, openRouterAudioModel: model, audioJudgeMode: 'off' }
   }));
   t.mock.method(usageLedger, 'record', (entry: RecordUsageInput) => ledger.push(entry));
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {

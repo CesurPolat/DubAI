@@ -27,13 +27,12 @@
       "recon": "Recon",
       "combined": "Analysis + Translation",
       "dub": "Dubbing",
-      "judge": "Audio Judge",
       "completed": "Completed"
     },
     "tabs": {
       "recon": "Recon",
       "combined": "Cast & Script",
-      "dub": "Dub & Judge",
+      "dub": "Dub",
       "log": "Live Log"
     },
     "filter": {
@@ -71,7 +70,6 @@
       "dubbed": "Dubbed",
       "jump": "Go to line",
       "emptyRecon": "Run Recon to inspect the episode summary, cast, scenes, and tool calls here.",
-      "emptyJudge": "Run Dub & Audio Judge to inspect the 2-tier quality report here.",
       "emptyLog": "No activity logged yet.",
       "characters": "Characters",
       "scenes": "Scenes",
@@ -82,7 +80,11 @@
       "delta": "Retranslated",
       "batches": "Batches saved · {{completedBatches}} / {{totalBatches}}",
       "dubReady": "Dub ready · {{count}} recorded lines",
-      "judge": "Audio judge report",
+      "judge": "Feedback repair report",
+      "inlineJudge": "Inline Audio Judge",
+      "inlineClips": "{{screened}} clips screened · {{accepted}} fast accepted · {{repaired}} repaired",
+      "inlineOverlap": "{{checked}} overlap groups checked · {{adjusted}} adjusted",
+      "inlineUnsupported": "The Decisions model does not support audio. Inline judging was skipped.",
       "tier1": "Tier 1 passes",
       "tier2": "Tier 2 reviews",
       "repairs": "Repair rounds",
@@ -98,6 +100,7 @@
     },
     "feedback": {
       "label": "Episode feedback",
+      "dubPlaceholder": "Include the line number and the change you want, e.g. #12: speak more softly.",
       "placeholder": "Describe a correction to a line, a voice, or a translation.",
       "add": "Add feedback",
       "apply": "Apply & resume",
@@ -167,7 +170,7 @@
       "image": "Image",
       "audioAndImage": "Audio + Image",
       "pricingHint": "USD per million input tokens",
-      "audioFallback": "The Decisions audio modes require audio support. With this model, selected clips go to Flash and the full-episode scan is skipped. Image-only models can still verify scene frames.",
+      "audioFallback": "The selected Decisions model does not support audio. Choose an audio-capable model to enable inline judging. Image-only models can still verify scene frames.",
       "noMatches": "No matching Decisions models.",
       "customId": "Custom Decisions model ID",
       "changeInAiModels": "Change in AI & Models"
@@ -516,11 +519,11 @@
     },
     "sttEngine": "STT Engine",
     "audioJudgeMode": "Audio Judge Mode",
-    "audioJudgeModeDescription": "Hybrid mode screens selected clips. Full Scan checks every dialogue window in the episode and sends flagged clips for review.",
+    "audioJudgeModeDescription": "Off runs local checks only. Hybrid screens selected clips during dubbing. Full Scan screens every synthesized dialogue clip.",
     "audioJudgeModes": {
-      "audio-llm": "Audio LLM",
-      "decision-hybrid": "Decision Hybrid",
-      "decision-full-scan": "Decision 2 Full Scan"
+      "off": "Off (local checks only)",
+      "decision-hybrid": "Decisions Hybrid",
+      "decision-full-scan": "Decisions Full Scan"
     },
     "decisionModel": "OpenRouter Decision Model",
     "decisionModelResetHint": "Clear the field and save to restore the default model.",

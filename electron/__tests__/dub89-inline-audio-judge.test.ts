@@ -6,7 +6,7 @@ import test, { type TestContext } from 'node:test';
 import type { AudioJudgeMode } from '../../shared/studio-presets';
 import type { DecisionRequest, DecisionResponse } from '../modules/ai/decision-client.service';
 import type { TtsReferenceEntry } from '../modules/ai/ai.types';
-import { runTwoTierAudioJudge, type AudioJudgeReport, type AudioJudgeVerdict } from '../modules/dubbing/audio-judge.service';
+import { runTwoTierAudioJudge, type AudioJudgeVerdict } from '../modules/dubbing/audio-judge.service';
 import { AudioMixService, readDubMixManifest, type AudioMixDeps } from '../modules/dubbing/audio-mix.service';
 import type { DubbingContext } from '../modules/dubbing/dubbing-context';
 import { execFilePromise, type DubFitInfo, type SynthesizeDubRequest } from '../modules/dubbing/dubbing.types';
@@ -175,18 +175,18 @@ test('DUB-89 gates hybrid judging on flags, the continuity anchor or the slot', 
     { slotDurationSec: 1.799 }
   ];
   for (const option of flagged) {
-    assert.equal(shouldInlineJudgeClip({ ...base, ...option, audioJudgeMode: 'audio-llm' }), false);
+    assert.equal(shouldInlineJudgeClip({ ...base, ...option, audioJudgeMode: 'off' }), false);
     assert.equal(shouldInlineJudgeClip({ ...base, ...option, audioJudgeMode: 'decision-hybrid' }), true);
   }
   assert.equal(shouldInlineJudgeClip({ ...base, audioJudgeMode: 'decision-hybrid' }), false);
   assert.equal(shouldInlineJudgeClip({ ...base, audioJudgeMode: 'decision-full-scan' }), true);
-  for (const audioJudgeMode of ['audio-llm', 'decision-hybrid', 'decision-full-scan'] as const) {
+  for (const audioJudgeMode of ['off', 'decision-hybrid', 'decision-full-scan'] as const) {
     assert.equal(shouldInlineJudgeClip({ ...base, audioJudgeMode, translatedText: '[ORİJİNAL]', continuityAnchor: true }), false);
   }
 });
 
-test('DUB-89 keeps the existing continuity path in audio-llm mode without inline calls', async (t) => {
-  studio(t, 'audio-llm', true);
+test('DUB-89 keeps the existing continuity path in Off mode without inline calls', async (t) => {
+  studio(t, 'off', true);
   const fixture = mixFixture(t);
   let requests = 0;
   router(t, () => { requests++; return decision(); });
@@ -419,7 +419,7 @@ test('DUB-89 measures an overlap island with the instrumental bed and rechecks o
   assert.equal(readdirSync(dir).some((name) => name.startsWith('temp_overlap_island_')), false);
 });
 
-test('DUB-89 checkpoints inline updates and passes the rendered fields to Stage 5', async (t) => {
+test('DUB-89 checkpoints inline updates and the summary when Dub completes', async (t) => {
   const dir = folder(t);
   const brief = {
     episodeSummary: '', characters: [], scenes: [], glossary: [], userFeedbackNotes: [], toolCallTrace: [], generatedAt: 1
@@ -429,13 +429,7 @@ test('DUB-89 checkpoints inline updates and passes the rendered fields to Stage 
   const summary = {
     screenedCount: 5, fastAcceptedCount: 3, repairedCount: 1, overlapIslandsChecked: 1, overlapIslandsAdjusted: 1
   };
-  const judged = Promise.withResolvers<void>();
-  let judgeLines: Line[] = [];
-  const judge: AudioJudgeReport = {
-    dubTrackPath: 'dub.mp3', autoRepair: true, tier1Passed: 1, selectedSuspectCount: 0, spotCheckCount: 0,
-    selected: [], deferredSuspects: [], advice: [], repairs: [], repairRounds: 0, acceptedSegmentIds: [],
-    fitBySegmentId: {}, appliedSegmentUpdates: []
-  };
+  const finished = Promise.withResolvers<void>();
   const service = new PipelineOrchestratorService({
     projectDirectory: () => dir, runRecon: async () => brief,
     runCombined: async () => ({ episodeBrief: brief, lines: [original], speakerChangedIds: [] }),
@@ -443,19 +437,20 @@ test('DUB-89 checkpoints inline updates and passes the rendered fields to Stage 
       dubTrackPath: 'dub.mp3', synthesizedIds: [original.id], inlineJudgeSummary: summary,
       segmentUpdates: [{ id: original.id, translatedText: updated.translatedText, speakingStyle: updated.speakingStyle, volume: updated.volume }]
     }),
-    runJudge: async ({ segments }) => { judgeLines = segments; return judge; },
-    onUpdated: (state) => { if (state.status === 'completed' || state.status === 'error') judged.resolve(); },
+    runDubFeedbackRepair: async () => assert.fail('Autopilot should complete after Dub'),
+    onUpdated: (state) => { if (state.status === 'completed' || state.status === 'error') finished.resolve(); },
     appendSeriesNote: () => {}
   });
   service.startUnifiedPipeline({
     projectId: 'ep11', duration: 2, mode: 'autopilot', sourceLang: 'en', targetLang: 'tr',
     segments: [{ id: original.id, start: 0, end: 2, text: 'I will never forget this.' }]
   });
-  await judged.promise;
+  await finished.promise;
   const state = service.getPipelineState('ep11');
   assert.equal(state?.status, 'completed', state?.error);
   assert.deepEqual(state?.output?.lines, [updated]);
-  assert.deepEqual(judgeLines, [{ ...updated, start: 0, end: 2, originalText: 'I will never forget this.' }]);
+  assert.deepEqual(state?.output?.dub?.inlineJudgeSummary, summary);
+  assert.equal(state?.judgeReport, undefined);
   assert.ok(state?.activityLog?.some(({ message }) => message.includes('5 tarandı · 3 hızlı onay · 1 onarım · 1 çakışma grubu, 1 ayar')));
   const stored = JSON.parse(readFileSync(join(dir, 'pipeline-checkpoint.json'), 'utf8'));
   assert.deepEqual(stored.output.lines, [updated]);

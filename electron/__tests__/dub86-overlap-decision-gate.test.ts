@@ -141,7 +141,7 @@ test('an API error, timeout, or any refusal preserves all deterministic volumes'
 });
 
 test('Combined applies the enabled gate and persists the adjustment count in the pipeline checkpoint', async (t) => {
-  let audioJudgeMode: 'audio-llm' | 'decision-hybrid' = 'audio-llm';
+  let audioJudgeMode: 'off' | 'decision-hybrid' = 'off';
   let mode: 'off' | 'on-demand' = 'off';
   let autoDuckOverlap = true;
   t.mock.method(ConfigService, 'getStudioSettings', () => ({
@@ -185,7 +185,7 @@ test('Combined applies the enabled gate and persists the adjustment count in the
   assert.ok(enabled.overlapDecisionAdjustedCount && enabled.overlapDecisionAdjustedCount > 0);
 
   mode = 'on-demand';
-  audioJudgeMode = 'audio-llm';
+  audioJudgeMode = 'off';
   assert.equal((await pipeline.runCombinedAnalyzeAndTranslate(request)).overlapDecisionAdjustedCount, enabled.overlapDecisionAdjustedCount);
   assert.equal(requestDecision.mock.callCount(), 2);
 
@@ -193,7 +193,7 @@ test('Combined applies the enabled gate and persists the adjustment count in the
   t.after(() => rm(directory, { recursive: true, force: true }));
   const orchestrator = new PipelineOrchestratorService({
     projectDirectory: () => directory, runRecon: async () => episodeBrief, runCombined: async () => enabled,
-    runDub: async () => assert.fail('Stepped mode waits for review'), runJudge: async () => assert.fail('Stepped mode waits for review'),
+    runDub: async () => assert.fail('Stepped mode waits for review'), runDubFeedbackRepair: async () => assert.fail('Stepped mode waits for review'),
     appendSeriesNote: () => assert.fail('Unexpected series note'), onUpdated: () => {}
   });
   orchestrator.startUnifiedPipeline({ ...request, projectId: 'ep11', mode: 'stepped', duration: 120 });

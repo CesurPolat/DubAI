@@ -109,14 +109,20 @@ test('get_studio_settings exposes normalized UVR and STT settings without creden
 test('get_pipeline_state returns a compact checkpoint with opt-in brief and last 25 activity entries', () => {
   const { context, invoke } = fixture();
   const state: PipelineCheckpoint = {
-    projectId: 'episode', runId: 'run', status: 'waiting_review', mode: 'stepped', currentStage: 'judge',
-    pauseRequested: false, uvrStatus: 'done', stageProgress: { percent: 100, detail: 'Judged' },
+    projectId: 'episode', runId: 'run', status: 'waiting_review', mode: 'stepped', currentStage: 'dub',
+    pauseRequested: false, uvrStatus: 'done', stageProgress: { percent: 100, detail: 'Dubbed' },
     combinedSummary: { totalSegments: 3, speakerChangedCount: 1, deltaRetranslatedCount: 1 },
     feedbackHistory: [], updatedAt: 100,
-    activityLog: Array.from({ length: 30 }, (_, ts) => ({ ts, stage: 'judge', message: `Entry ${ts}` })),
+    activityLog: Array.from({ length: 30 }, (_, ts) => ({ ts, stage: 'dub', message: `Entry ${ts}` })),
     episodeBrief: {
       episodeSummary: 'Brief', characters: [], scenes: [], glossary: [],
       userFeedbackNotes: [], toolCallTrace: [], generatedAt: 1
+    },
+    output: {
+      revision: 2, lines: [], dub: {
+        dubTrackPath: 'dub.wav', synthesizedIds: ['b'],
+        inlineJudgeSummary: { screenedCount: 3, fastAcceptedCount: 2, repairedCount: 1, overlapIslandsChecked: 1, overlapIslandsAdjusted: 0 }
+      }
     },
     judgeReport: {
       acceptedSegmentIds: ['b'], repairs: [], repairRounds: 1, repairFailure: 'Failed',
@@ -126,6 +132,7 @@ test('get_pipeline_state returns a compact checkpoint with opt-in brief and last
   };
   Object.assign(context.dubbingService, { pipeline: { getPipelineState: () => state } });
   const summary = JSON.parse(JSON.stringify(invoke('get_pipeline_state')));
+  assert.deepEqual(summary.inlineJudgeSummary, state.output?.dub?.inlineJudgeSummary);
   assert.deepEqual(summary.judgeReport, { acceptedCount: 1, repairCount: 0, repairRounds: 1, repairFailure: 'Failed' });
   assert.equal(summary.status, 'waiting_review');
   assert.equal(summary.uvrStatus, 'done');
@@ -177,14 +184,16 @@ test('control_pipeline starts from active media, resumes, pauses, forwards feedb
     ['Hello', 'Goodbye', 'Evet']);
   const paused = JSON.parse(JSON.stringify(invoke('control_pipeline', { action: 'pause' })));
   assert.equal(paused.pauseRequested, true);
-  invoke('control_pipeline', { action: 'feedback', feedbackText: 'Softer delivery', feedbackStage: 'recon' });
+  invoke('control_pipeline', { action: 'feedback', feedbackText: '#2: softer delivery', feedbackStage: 'dub' });
+  assert.throws(() => invoke('control_pipeline', { action: 'feedback', feedbackText: '#2', feedbackStage: 'judge' }),
+    /feedbackStage must be recon, combined, or dub/);
   invoke('control_pipeline', { action: 'resume' });
   assert.throws(() => invoke('control_pipeline', { projectId: 'missing', action: 'reset' }), /Project not found/);
   assert.deepEqual(invoke('control_pipeline', { action: 'reset' }), {
     projectId: 'episode', status: 'idle', currentStage: null
   });
   assert.deepEqual(calls, [
-    ['pause', 'episode'], ['feedback', 'episode', { text: 'Softer delivery', stage: 'recon' }],
+    ['pause', 'episode'], ['feedback', 'episode', { text: '#2: softer delivery', stage: 'dub' }],
     ['resume', 'episode'], ['reset', 'episode']
   ]);
 });

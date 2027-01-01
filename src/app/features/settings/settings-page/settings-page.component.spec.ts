@@ -61,7 +61,7 @@ describe('SettingsPageComponent search', () => {
     const vision = FALLBACK_OPENROUTER_DECISION_MODELS.find((model) => model.id === 'perplexity/pplx-decider-v1.3:free')!;
     const textOnly = { ...vision, id: 'levanto/sage2', name: 'Sage 2', provider: 'levanto', supportsImage: false, isFree: false };
     const catalog = spyOn(bridge, 'getOpenRouterDecisionModels').and.resolveTo([omni, vision, textOnly]);
-    await bridge.setStudioSettings({ dubbing: { audioJudgeMode: 'decision-hybrid' } });
+    expect((await bridge.getStudioSettings()).dubbing.audioJudgeMode).toBe('decision-hybrid');
     const fixture = TestBed.createComponent(SettingsPageComponent);
     const page = fixture.componentInstance;
     spyOn(page as unknown as { showFeedback(message: string): void }, 'showFeedback').and.stub();
@@ -75,7 +75,16 @@ describe('SettingsPageComponent search', () => {
 
     page.jumpToSetting(SETTINGS_SEARCH_ENTRIES.find((item) => item.id === 'audio-judge-mode')!);
     await render();
-    host.querySelector('[data-setting-id="audio-judge-mode"]')!.nextElementSibling!.querySelector('button')!.click();
+    const modeSetting = host.querySelector('[data-setting-id="audio-judge-mode"]')!;
+    const modeSelect = modeSetting.querySelector('select')!;
+    expect(Array.from(modeSelect.options, ({ value }) => value)).toEqual(['off', 'decision-hybrid', 'decision-full-scan']);
+    for (const mode of ['off', 'decision-full-scan', 'decision-hybrid']) {
+      modeSelect.value = mode;
+      modeSelect.dispatchEvent(new Event('change'));
+      await render();
+      expect((await bridge.getStudioSettings()).dubbing.audioJudgeMode).toBe(mode);
+    }
+    modeSetting.nextElementSibling!.querySelector('button')!.click();
     await render();
     const section = host.querySelector<HTMLElement>('[data-setting-id="decision-model"]')!;
     expect(page.activeSection()).toBe('ai');

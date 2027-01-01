@@ -498,7 +498,7 @@ export class ElectronBridgeService {
         voiceConsistencyCheck: true,
         ...DEFAULT_STT_SETTINGS,
         openRouterDecisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,
-        audioJudgeMode: 'audio-llm',
+        audioJudgeMode: 'decision-hybrid',
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
         adjacentFadeMs: 140,

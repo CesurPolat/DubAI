@@ -4,7 +4,7 @@ import type { McpTool, McpToolArguments, McpToolHandlerContext, WorkspaceProject
 
 const projectIdProperty = { type: 'string', description: 'Optional project ID. Defaults to the active project.' };
 const pipelineModes = ['stepped', 'autopilot'];
-const feedbackStages = ['recon', 'combined', 'dub', 'judge'];
+const feedbackStages = ['recon', 'combined', 'dub'];
 
 export const pipelineStudioTools: McpTool[] = [
   {
@@ -15,7 +15,7 @@ export const pipelineStudioTools: McpTool[] = [
   },
   {
     name: 'get_pipeline_state',
-    description: 'Inspect Pipeline v2 progress, UVR status, and judge results for a project.',
+    description: 'Inspect Pipeline v2 progress, UVR status, inline audio judging, and feedback repair results for a project.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -39,7 +39,7 @@ export const pipelineStudioTools: McpTool[] = [
         action: { type: 'string', enum: ['start', 'resume', 'pause', 'reset', 'feedback'] },
         mode: { type: 'string', enum: pipelineModes, default: 'stepped' },
         feedbackText: { type: 'string', description: 'Required when action is feedback.' },
-        feedbackStage: { type: 'string', enum: feedbackStages, description: 'Defaults to the current stage.' }
+        feedbackStage: { type: 'string', enum: feedbackStages, description: 'Defaults to the current stage. For Dub feedback, include subtitle line numbers such as #12.' }
       },
       required: ['action']
     },
@@ -135,6 +135,7 @@ function summarizePipeline(projectId: string, state: PipelineCheckpoint | null, 
   const { status, mode, currentStage, pauseRequested, uvrStatus, stageProgress, combinedSummary, judgeReport, error } = state;
   return {
     projectId, status, mode, currentStage, pauseRequested, uvrStatus, stageProgress, combinedSummary, error,
+    inlineJudgeSummary: state.output?.dub?.inlineJudgeSummary,
     judgeReport: judgeReport && {
       acceptedCount: judgeReport.acceptedSegmentIds.length,
       repairCount: judgeReport.repairs.length,
@@ -192,8 +193,8 @@ function controlPipeline(context: McpToolHandlerContext, args: McpToolArguments)
       const text = args['feedbackText'];
       const stage = args['feedbackStage'] ?? pipeline.getPipelineState(project.id)?.currentStage;
       if (typeof text !== 'string' || !text.trim()) throw new Error('feedbackText is required.');
-      if (stage !== 'recon' && stage !== 'combined' && stage !== 'dub' && stage !== 'judge') {
-        throw new Error('feedbackStage must be recon, combined, dub, or judge.');
+      if (stage !== 'recon' && stage !== 'combined' && stage !== 'dub') {
+        throw new Error('feedbackStage must be recon, combined, or dub.');
       }
       pipeline.submitPipelineFeedback(project.id, { text, stage });
       break;

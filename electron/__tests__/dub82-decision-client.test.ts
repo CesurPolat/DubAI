@@ -238,7 +238,7 @@ test('normalizes Decisions settings and applies opt-in Studio preset modes', (t)
   t.mock.method(ConfigService, 'set', (_key: string, value: unknown) => { saved = value; });
   assert.deepEqual(ConfigService.getStudioSettings(), DEFAULT_STUDIO_SETTINGS);
   assert.equal(DEFAULT_STUDIO_SETTINGS.speaker.sceneFrameVerification, 'off');
-  assert.equal(DEFAULT_STUDIO_SETTINGS.dubbing.audioJudgeMode, 'audio-llm');
+  assert.equal(DEFAULT_STUDIO_SETTINGS.dubbing.audioJudgeMode, 'decision-hybrid');
   assert.equal(DEFAULT_STUDIO_SETTINGS.dubbing.openRouterDecisionModel, 'google/gemini-decision-2');
   saved = { speaker: { sceneFrameVerification: 'invalid' }, dubbing: { audioJudgeMode: 'invalid', openRouterDecisionModel: '   ' } };
   assert.deepEqual(ConfigService.getStudioSettings(), DEFAULT_STUDIO_SETTINGS);
@@ -251,5 +251,7 @@ test('normalizes Decisions settings and applies opt-in Studio preset modes', (t)
   assert.equal(studio.dubbing.openRouterDecisionModel, 'custom/model');
   const balanced = ConfigService.setStudioSettings(STUDIO_PRESETS.balanced);
   assert.equal(balanced.speaker.sceneFrameVerification, 'off');
-  assert.equal(balanced.dubbing.audioJudgeMode, 'audio-llm');
+  assert.equal(balanced.dubbing.audioJudgeMode, 'decision-hybrid');
+  const fast = ConfigService.setStudioSettings(STUDIO_PRESETS.fast);
+  assert.equal(fast.dubbing.audioJudgeMode, 'off');
 });

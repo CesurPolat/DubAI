@@ -152,7 +152,7 @@ for (const mode of ['full', 'partial'] as const) {
     const dir = tempDir(t);
     const studio = {
       ...DEFAULT_STUDIO_SETTINGS,
-      dubbing: { ...DEFAULT_STUDIO_SETTINGS.dubbing, voiceConsistencyCheck: true, asrVerification: 'off' as const }
+      dubbing: { ...DEFAULT_STUDIO_SETTINGS.dubbing, voiceConsistencyCheck: true, asrVerification: 'off' as const, audioJudgeMode: 'off' as const }
     };
     t.mock.method(ConfigService, 'getStudioSettings', () => studio);
     const clipsByPath = new Map<string, string>();

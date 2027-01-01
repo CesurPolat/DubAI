@@ -1,9 +1,9 @@
 @if (supported && showTrigger()) {
   <button type="button" class="pipeline-trigger" (click)="toggle()" [attr.aria-expanded]="isOpen()">
-    <span class="pipeline-dot" [class.running]="checkpoint()?.status === 'running'"></span>
+    <span class="pipeline-dot h-[.4rem] w-[.4rem] rounded-full bg-[#7dd3fc]" [class.running]="checkpoint()?.status === 'running'"></span>
     {{ 'pipeline.title' | translate }}
     @if (checkpoint()?.status === 'running' && liveProgress(); as prog) {
-      <span class="trigger-pct">{{ prog.percent }}%</span>
+      <span class="rounded-full bg-[#164867] px-[.35rem] py-[.05rem] text-[.65rem] text-[#e0f2fe]">{{ prog.percent }}%</span>
     }
   </button>
 }
@@ -11,9 +11,9 @@
 @if (isOpen()) {
   <aside class="pipeline-drawer" role="region" aria-labelledby="pipeline-title">
     <div class="flex h-full flex-col">
-      <header class="drawer-header flex flex-wrap items-center justify-between gap-[.45rem]">
+      <header class="flex flex-wrap items-center justify-between gap-[.45rem] border-b border-[#29364d] px-4 py-3">
         <div>
-          <h2 id="pipeline-title">{{ 'pipeline.title' | translate }}</h2>
+          <h2 class="text-[.95rem] font-bold text-[#f8fafc]" id="pipeline-title">{{ 'pipeline.title' | translate }}</h2>
           <span class="status" aria-live="polite">
             {{ ('pipeline.status.' + (checkpoint()?.status ?? 'idle')) | translate }}
           </span>
@@ -54,7 +54,7 @@
           </div>
         </section>
 
-        <ol class="stage-list m-0 grid list-none grid-cols-5 gap-1 p-0" [attr.aria-label]="'pipeline.stages' | translate">
+        <ol class="stage-list m-0 grid list-none grid-cols-4 gap-1 p-0" [attr.aria-label]="'pipeline.stages' | translate">
           @for (stage of stages; track stage; let index = $index) {
             <li [class.done]="index < stageIndex()" [class.current]="index === stageIndex()"
                 [attr.aria-current]="index === stageIndex() ? 'step' : null">
@@ -304,7 +304,7 @@
                   <div class="flex flex-wrap items-center justify-between gap-[.45rem]">
                     <div>
                       <strong>#{{ line.num }}</strong>
-                      <span class="spk-tag">{{ line.speaker }}</span>
+                      <span class="mx-[.35rem] font-semibold text-[#7dd3fc]">{{ line.speaker }}</span>
                       @if (line.voice) { <span class="muted">{{ line.voice }}</span> }
                       @if (line.isChanged) { <span class="pill warn">CAM++</span> }
                       @if (line.isTight) { <span class="pill danger">{{ line.cps | number : '1.0-0' }} krk/sn</span> }
@@ -313,8 +313,8 @@
                       {{ 'pipeline.review.jump' | translate }} ↗
                     </button>
                   </div>
-                  <p class="en-line">{{ line.originalText }}</p>
-                  <p class="tr-line">{{ line.translatedText || '—' }}</p>
+                  <p class="mt-[.2rem] mb-[.1rem] text-[.74rem] text-[#94a3b8]">{{ line.originalText }}</p>
+                  <p class="m-0 text-[.8rem] text-[#f8fafc]">{{ line.translatedText || '—' }}</p>
                   @if (line.speakerReason || line.speakingStyle) {
                     <p class="muted mt-[.2rem] italic">
                       @if (line.speakingStyle) { <span>{{ line.speakingStyle }}</span> }
@@ -328,7 +328,7 @@
           </section>
         }
 
-        <!-- TAB 3: DUB & AUDIO JUDGE -->
+        <!-- TAB 3: DUB -->
         @if (activeTab() === 'dub') {
           <section class="card">
             <h3>{{ 'pipeline.stage.dub' | translate }}</h3>
@@ -343,6 +343,21 @@
             <audio #dubAudio class="h-[2.2rem] w-full" controls preload="metadata" [src]="url"
                    [attr.aria-label]="'pipeline.review.audio' | translate"
                    (timeupdate)="stopAtClipEnd(dubAudio)"></audio>
+          }
+
+          @if (checkpoint()?.output?.dub?.inlineJudgeSummary; as summary) {
+            <section class="card">
+              <h3>{{ 'pipeline.review.inlineJudge' | translate }}</h3>
+              <p class="muted">{{ 'pipeline.review.inlineClips' | translate : {
+                screened: summary.screenedCount, accepted: summary.fastAcceptedCount, repaired: summary.repairedCount
+              } }}</p>
+              <p class="muted">{{ 'pipeline.review.inlineOverlap' | translate : {
+                checked: summary.overlapIslandsChecked, adjusted: summary.overlapIslandsAdjusted
+              } }}</p>
+              @if (summary.skippedUnsupportedAudio) {
+                <p class="muted">{{ 'pipeline.review.inlineUnsupported' | translate }}</p>
+              }
+            </section>
           }
 
           @if (checkpoint()?.judgeReport; as report) {
@@ -407,8 +422,6 @@
                 </ul>
               }
             </section>
-          } @else {
-            <p class="muted px-2 py-5 text-center">{{ 'pipeline.review.emptyJudge' | translate }}</p>
           }
         }
 
@@ -473,7 +486,7 @@
             <label>
               {{ 'pipeline.feedback.label' | translate }}
               <textarea class="mt-[.35rem] block w-full resize-y" [ngModel]="feedback()" (ngModelChange)="feedback.set($event)" rows="2" maxlength="1000"
-                        [placeholder]="'pipeline.feedback.placeholder' | translate"></textarea>
+                        [placeholder]="(checkpoint()?.currentStage === 'dub' ? 'pipeline.feedback.dubPlaceholder' : 'pipeline.feedback.placeholder') | translate"></textarea>
             </label>
             <div class="mt-[.55rem] flex flex-wrap items-center gap-[.45rem]">
               <button type="button" class="secondary" [disabled]="busy() || !feedback().trim()"

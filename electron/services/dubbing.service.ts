@@ -156,15 +156,11 @@ export class DubbingService {
       runRecon: (request) => this.runEpisodeRecon(request),
       runCombined: (request, options) => this.runCombinedAnalyzeAndTranslate(request, options),
       runDub: (request) => this.synthesizeDub(request),
-      runJudge: (request, onClipJudged) => {
-        let judged = 0;
-        return this.runAudioJudge(request, onClipJudged
-          ? { onClipJudged: (_advice, progress) => {
-            judged = progress?.done ?? judged + 1;
-            return onClipJudged(judged, progress?.total ?? Math.max(28, judged));
-          } }
-          : undefined);
-      },
+      runDubFeedbackRepair: (request, onClipJudged) => this.runAudioJudge(request, {
+        onClipJudged: (_advice, progress) => {
+          if (progress) onClipJudged?.(progress.done, progress.total);
+        }
+      }),
       appendSeriesNote: (projectId, note) => {
         const project = JSON.parse(readFileSync(join(projectDirectory(projectId), 'project.json'), 'utf8'));
         if (!seriesBrainService || project.id !== projectId || typeof project.seriesId !== 'string' || !project.seriesId.trim()) {

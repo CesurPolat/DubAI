@@ -55,11 +55,16 @@ function windowResponse(overrides: DecisionResponse['answers'] = {}, truncated =
   return Response.json({ model: MODEL, truncated, answers: { ...answers, ...overrides } });
 }
 
-test('DUB-87 persists the opt-in setting through normal config normalization', (t) => {
+test('DUB-90 migrates legacy audio LLM config and persists the current modes', (t) => {
   let saved: unknown;
   t.mock.method(ConfigService, 'get', () => saved);
   t.mock.method(ConfigService, 'set', (_key: string, value: unknown) => { saved = value; });
-  assert.equal(ConfigService.getStudioSettings().dubbing.audioJudgeMode, 'audio-llm');
+  assert.equal(ConfigService.getStudioSettings().dubbing.audioJudgeMode, 'decision-hybrid');
+  saved = { dubbing: { audioJudgeMode: 'audio-llm', ttsRefClipCount: 2 } };
+  assert.equal(ConfigService.getStudioSettings().dubbing.audioJudgeMode, 'decision-hybrid');
+  assert.equal(ConfigService.getStudioSettings().dubbing.ttsRefClipCount, 2);
+  ConfigService.setStudioSettings({ dubbing: { audioJudgeMode: 'off' } });
+  assert.equal(ConfigService.getStudioSettings().dubbing.audioJudgeMode, 'off');
   ConfigService.setStudioSettings({ dubbing: { audioJudgeMode: 'decision-full-scan' } });
   assert.equal(ConfigService.getStudioSettings().dubbing.audioJudgeMode, 'decision-full-scan');
 });

@@ -78,7 +78,7 @@ describe('DUB-88 Studio topbar', () => {
         { provide: UsageStoreService, useValue: { setProjectContext: () => {} } },
         { provide: ElectronBridgeService, useValue: {
           supportsUnifiedPipeline: true, mcpGetStatus: async () => mcp, onMcpStatus: () => () => {},
-          pauseUnifiedPipeline, getUnifiedPipelineState, estimateStudioActionCost
+          pauseUnifiedPipeline, getUnifiedPipelineState, estimateStudioActionCost, getMediaUrl: () => ''
         } }
       ]
     }).overrideComponent(UsagePillComponent, { set: { template: '', imports: [] } }).compileComponents();
@@ -102,7 +102,7 @@ describe('DUB-88 Studio topbar', () => {
     const active = button('Unified Pipeline v2 · Ready for review');
     expect(active.querySelector('[aria-current="step"]')?.textContent).toContain('Analysis + Translation');
     expect(active.textContent?.trim()).toMatch(/Review$/);
-    for (const hidden of ['UVR', 'Recon', 'Dubbing', 'Audio Judge']) {
+    for (const hidden of ['UVR', 'Recon', 'Dubbing']) {
       expect(active.textContent).not.toContain(hidden);
     }
     expect(host.querySelector('.pipeline-trigger')).toBeNull();
@@ -123,6 +123,33 @@ describe('DUB-88 Studio topbar', () => {
     const done = button('Unified Pipeline v2 · Completed');
     expect(done.textContent?.trim()).toBe('Completed');
     expect(done.textContent).not.toContain('UVR');
+  });
+
+  it('shows inline judging in the fourth stage during Dub review', () => {
+    pipeline.set({
+      ...checkpoint, projectId: 'visible', currentStage: 'dub', status: 'waiting_review',
+      output: { revision: 2, lines: [], dub: {
+        dubTrackPath: 'dub.mp3', synthesizedIds: [], inlineJudgeSummary: {
+          screenedCount: 7, fastAcceptedCount: 4, repairedCount: 2,
+          overlapIslandsChecked: 3, overlapIslandsAdjusted: 1, skippedUnsupportedAudio: true
+        }
+      } }
+    });
+    fixture.detectChanges();
+
+    const review = button('Unified Pipeline v2 · Ready for review');
+    expect(review.querySelector('[aria-current="step"]')?.textContent).toContain('Dubbing');
+    review.click();
+    fixture.detectChanges();
+    const drawer = host.querySelector('.pipeline-drawer')!;
+    expect(Array.from(drawer.querySelectorAll('.stage-list li'), (stage) => stage.textContent?.trim()))
+      .toEqual(['UVR', 'Recon', 'Analysis + Translation', 'Dubbing']);
+    expect(drawer.querySelector('[role="tab"].active')?.textContent?.trim()).toBe('Dub');
+    expect(drawer.textContent).toContain('Inline Audio Judge');
+    expect(drawer.textContent).toContain('7 clips screened · 4 fast accepted · 2 repaired');
+    expect(drawer.textContent).toContain('3 overlap groups checked · 1 adjusted');
+    expect(drawer.textContent).toContain('Inline judging was skipped.');
+    expect(drawer.textContent).not.toContain('Feedback repair report');
   });
 
   it('shows live progress for the running episode and targets it when opening or pausing', fakeAsync(() => {

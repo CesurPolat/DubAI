@@ -26,7 +26,7 @@ const brief: EpisodeBrief = {
 const judgeReport: AudioJudgeReport = {
   dubTrackPath: 'repaired.mp3', autoRepair: true, tier1Passed: 1, selectedSuspectCount: 1, spotCheckCount: 0,
   selected: [], deferredSuspects: [], advice: [], repairs: [], repairRounds: 1,
-  acceptedSegmentIds: [], fitBySegmentId: {}, appliedSegmentUpdates: [{ id: firstLine.id, translatedText: 'Selam' }]
+  acceptedSegmentIds: [], fitBySegmentId: {}, appliedSegmentUpdates: [{ id: firstLine.id, translatedText: 'Selam', speakingStyle: 'Soft', volume: 0.7 }]
 };
 
 function request(mode: PipelineMode, seriesId?: string) {
@@ -56,8 +56,8 @@ function fixture(t: TestContext, overrides: Partial<Dependencies> = {}) {
       assert.equal(input.segments[0].translatedText, firstLine.translatedText);
       return { dubTrackPath: 'dub.mp3', synthesizedIds: [firstLine.id, secondLine.id] };
     },
-    runJudge: async (input) => {
-      calls.push('judge');
+    runDubFeedbackRepair: async (input) => {
+      calls.push('feedback-repair');
       assert.equal(input.dubTrackPath, 'dub.mp3');
       assert.equal(input.autoRepair, true);
       return judgeReport;
@@ -96,7 +96,7 @@ test('DUB-79 reloads saved edits by id at both review boundaries, including afte
       assert.deepEqual(segments[0], { ...expected, originalText: 'Hello', start: 0, end: 1 });
       return { dubTrackPath: 'dub.mp3', synthesizedIds: [firstLine.id] };
     },
-    runJudge: async ({ segments }) => {
+    runDubFeedbackRepair: async ({ segments }) => {
       assert.equal(segments[0].voice, 'echo');
       assert.equal(segments[0].translatedText, edit.translatedText);
       return judgeReport;
@@ -113,9 +113,12 @@ test('DUB-79 reloads saved edits by id at both review boundaries, including afte
   const dub = await waitForStatus(resumed, 'waiting_review');
   assert.deepEqual(dub.output?.lines, [expected, secondLine]);
   save(dub, 'echo');
+  resumed.submitPipelineFeedback(projectId, { stage: 'dub', text: '#1 daha yumuşak olsun.' });
   resumed.resumePipeline(projectId);
-  const judge = await waitForStatus(resumed, 'waiting_review');
-  assert.deepEqual(judge.output?.lines[0], { ...expected, voice: 'echo', translatedText: 'Selam' });
+  const repaired = await waitForStatus(resumed, 'waiting_review');
+  assert.deepEqual(repaired.output?.lines[0], {
+    ...expected, voice: 'echo', translatedText: 'Selam', speakingStyle: 'Soft', volume: 0.7
+  });
 });
 
 for (const mismatch of ['run', 'revision', 'media']) {
@@ -136,14 +139,14 @@ for (const mismatch of ['run', 'revision', 'media']) {
   });
 }
 
-test('DUB-68C stepped runs all four stages with durable review boundaries', async (t) => {
+test('DUB-68C stepped runs Recon, Combined and Dub with durable review boundaries', async (t) => {
   const { service, create, calls, updates, directory } = fixture(t);
   assert.equal(service.getPipelineState(projectId), null);
   service.startUnifiedPipeline(request('stepped'));
   const file = join(directory, 'pipeline-checkpoint.json');
 
   let current = service;
-  for (const stage of ['recon', 'combined', 'dub', 'judge']) {
+  for (const stage of ['recon', 'combined', 'dub']) {
     const state = await waitForStatus(current, 'waiting_review');
     assert.equal(state.currentStage, stage);
     const stored = JSON.parse(readFileSync(file, 'utf8'));
@@ -156,16 +159,100 @@ test('DUB-68C stepped runs all four stages with durable review boundaries', asyn
     current.resumePipeline(projectId);
   }
   const final = await waitForStatus(current, 'completed');
-  assert.deepEqual(calls, ['recon', 'combined', 'dub', 'judge']);
+  assert.deepEqual(calls, ['recon', 'combined', 'dub']);
   assert.deepEqual(final.combinedSummary, { totalSegments: 2, speakerChangedCount: 1, deltaRetranslatedCount: 1, speakerChangedIds: ['line-b'] });
   assert.ok((final.activityLog?.length ?? 0) >= 4);
-  assert.equal(final.output?.dub?.dubTrackPath, 'repaired.mp3');
-  assert.equal(final.output?.lines[0].translatedText, 'Selam');
-  assert.deepEqual(final.judgeReport, judgeReport);
-  assert.equal(updates.filter(({ status }) => status === 'waiting_review').length, 4);
+  assert.equal(final.output?.dub?.dubTrackPath, 'dub.mp3');
+  assert.deepEqual(final.output?.lines, [firstLine, secondLine]);
+  assert.equal(final.judgeReport, undefined);
+  assert.equal(updates.filter(({ status }) => status === 'waiting_review').length, 3);
   assert.deepEqual(readdirSync(directory), ['pipeline-checkpoint.json']);
   assert.equal(current.resetPipeline(projectId), true);
   assert.equal(current.getPipelineState(projectId), null);
+});
+
+test('DUB-90 autopilot runs UVR, Recon, Combined and Dub and completes directly', async (t) => {
+  const { service, calls, updates } = fixture(t, {
+    ensureUvr: async () => {
+      calls.push('uvr');
+      return { vocalPath: 'voice.mp3' };
+    }
+  });
+  service.startUnifiedPipeline({ ...request('autopilot'), sourceFilePath: 'episode.mkv' });
+  const final = await waitForStatus(service, 'completed');
+  assert.deepEqual(calls, ['uvr', 'recon', 'combined', 'dub']);
+  assert.deepEqual([...new Set(updates.map(({ currentStage }) => currentStage))], ['recon', 'combined', 'dub', 'completed']);
+  assert.equal(final.uvrStatus, 'done');
+  assert.equal(final.stageProgress?.subStage, 'dub');
+  assert.equal(final.judgeReport, undefined);
+});
+
+test('DUB-90 repairs only newly requested lines after Dub and can retry without a full re-dub', async (t) => {
+  const { service, calls } = fixture(t, {
+    runDubFeedbackRepair: async (input) => {
+      calls.push('feedback-repair');
+      assert.deepEqual(input.feedbackSegmentIds, ['line-a']);
+      assert.deepEqual(input.userFeedbackNotes, ['#1 [subtitle ID: line-a] daha yumuşak olsun.']);
+      assert.equal(input.dubTrackPath, 'dub.mp3');
+      assert.equal(input.feedbackOnly, true);
+      assert.equal(input.maxSuspectClips, 0);
+      assert.equal(input.randomSpotCheckCount, 0);
+      assert.equal(input.autoRepair, true);
+      if (calls.filter((call) => call === 'feedback-repair').length === 1) throw new Error('Temporary repair failure');
+      return judgeReport;
+    }
+  });
+  await reviewCombined(service);
+  service.submitPipelineFeedback(projectId, { stage: 'combined', text: '#2 daha kısa olsun.' });
+  service.resumePipeline(projectId);
+  await waitForStatus(service, 'waiting_review');
+  service.resumePipeline(projectId);
+  const dub = await waitForStatus(service, 'waiting_review');
+  service.submitPipelineFeedback(projectId, { stage: 'dub', text: '#1 daha yumuşak olsun.' });
+
+  service.resumePipeline(projectId);
+  assert.equal((await waitForStatus(service, 'error')).currentStage, 'dub');
+  service.resumePipeline(projectId);
+  const repaired = await waitForStatus(service, 'waiting_review');
+  assert.equal(repaired.currentStage, 'dub');
+  assert.equal(repaired.output?.revision, dub.output!.revision + 1);
+  assert.equal(repaired.output?.dub?.dubTrackPath, 'repaired.mp3');
+  assert.deepEqual(repaired.output?.lines, [
+    { ...firstLine, translatedText: 'Selam', speakingStyle: 'Soft', volume: 0.7 }, secondLine
+  ]);
+  assert.deepEqual(repaired.judgeReport, judgeReport);
+  service.resumePipeline(projectId);
+  await waitForStatus(service, 'completed');
+  assert.deepEqual(calls, ['recon', 'combined', 'combined', 'dub', 'feedback-repair', 'feedback-repair']);
+});
+
+test('DUB-90 migrates unfinished and completed legacy Judge checkpoints on read', async (t) => {
+  const { service, create, directory, calls } = fixture(t);
+  await reviewCombined(service);
+  service.resumePipeline(projectId);
+  await waitForStatus(service, 'waiting_review');
+  const file = join(directory, 'pipeline-checkpoint.json');
+  const dub = JSON.parse(readFileSync(file, 'utf8'));
+  for (const [status, stageComplete] of [['running', false], ['waiting_review', true], ['completed', false]] as const) {
+    writeFileSync(file, JSON.stringify({
+      ...dub, currentStage: 'judge', status, stageComplete,
+      stageProgress: { ...dub.stageProgress, subStage: 'judge' },
+      activityLog: [{ ts: 1, stage: 'judge', message: 'Old judge log' }],
+      judgeReport
+    }));
+    const reopened = create();
+    const migrated = reopened.getPipelineState(projectId);
+    const finished = stageComplete || status === 'completed';
+    assert.equal(migrated?.currentStage, finished ? 'completed' : 'dub');
+    assert.equal(migrated?.status, finished ? 'completed' : 'paused');
+    assert.equal(migrated?.stageProgress?.subStage, 'dub');
+    assert.equal(migrated?.activityLog?.[0].stage, 'dub');
+    assert.deepEqual(migrated?.judgeReport, judgeReport);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).stageComplete, !finished);
+    reopened.resumePipeline(projectId);
+    await waitForStatus(reopened, 'completed');
+  }
+  assert.deepEqual(calls, ['recon', 'combined', 'dub']);
 });
 
 test('DUB-73 persists UVR timing updates before recon and carries them into Combined', async (t) => {
@@ -208,7 +295,7 @@ test('DUB-68C autopilot pauses at a stage boundary and resumes after reopening',
   const reopened = create();
   reopened.resumePipeline(projectId);
   await waitForStatus(reopened, 'completed');
-  assert.deepEqual(calls, ['combined', 'dub', 'judge']);
+  assert.deepEqual(calls, ['combined', 'dub']);
 });
 
 test('DUB-68C restores a running checkpoint as paused after an interrupted app session', async (t) => {

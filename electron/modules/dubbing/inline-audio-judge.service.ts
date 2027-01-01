@@ -50,7 +50,7 @@ export function shouldInlineJudgeClip(options: JudgeFit & {
   continuityAnchor?: boolean;
 }): boolean {
   const { audioJudgeMode, translatedText, slotDurationSec, continuityAnchor } = options;
-  if (audioJudgeMode === 'audio-llm' || isKeepOriginalText(translatedText)) return false;
+  if (audioJudgeMode === 'off' || isKeepOriginalText(translatedText)) return false;
   return audioJudgeMode === 'decision-full-scan' || Boolean(continuityAnchor) ||
     slotDurationSec < 1.8 || localReasons(options).length > 0;
 }
@@ -181,6 +181,7 @@ export class InlineAudioJudgeJob {
 
   private async inspect<TClip extends JudgeClip>(group: InspectGroup<TClip>, recheck: boolean): Promise<ClipInspection[]> {
     const { audioJudgeMode, vocalPath } = this.options;
+    if (audioJudgeMode === 'off') return [];
     const results: ClipInspection[] = [];
     for (const [index, clip] of group.clips.entries()) {
       if (this.signal.aborted) break;

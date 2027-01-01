@@ -469,7 +469,7 @@ export class CombinedPipelineService {
         enriched, studio.speaker
       );
       const overlapDecision = studio.speaker.autoDuckOverlap &&
-        (frameMode !== 'off' || studio.dubbing.audioJudgeMode !== 'audio-llm')
+        (frameMode !== 'off' || studio.dubbing.audioJudgeMode !== 'off')
         ? await applyOverlapDecisionGate({
           lines: standardVolumes, segments: enriched, episodeSummary: episodeBrief.episodeSummary, signal,
           overlapDuckLevel: studio.speaker.overlapDuckLevel, decisionModel: studio.dubbing.openRouterDecisionModel,

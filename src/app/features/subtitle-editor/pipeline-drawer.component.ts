@@ -56,7 +56,7 @@ export class PipelineDrawerComponent {
     const failure = this.referenceFailure();
     return failure?.scope === this.referenceScope() ? failure.key : '';
   });
-  readonly stages = ['uvr', 'recon', 'combined', 'dub', 'judge'] as const;
+  readonly stages = ['uvr', 'recon', 'combined', 'dub'] as const;
   readonly formatTime = formatSrtTimestamp;
 
   readonly stageIndex = computed(() => {
@@ -190,7 +190,7 @@ export class PipelineDrawerComponent {
       this.lastAutoStage = stage;
       if (stage === 'recon') this.activeTab.set('recon');
       else if (stage === 'combined') this.activeTab.set('combined');
-      else if (stage === 'dub' || stage === 'judge' || stage === 'completed') this.activeTab.set('dub');
+      else if (stage === 'dub' || stage === 'completed') this.activeTab.set('dub');
     });
     effect((onCleanup) => {
       this.referenceScope();

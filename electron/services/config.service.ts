@@ -299,7 +299,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
         voiceConsistencyCheck: true,
         ...DEFAULT_STT_SETTINGS,
         openRouterDecisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,
-        audioJudgeMode: 'audio-llm',
+        audioJudgeMode: 'decision-hybrid',
         sendRefTranscriptText: true,
         maxTtsSpeed: 1.42,
         adjacentFadeMs: 140,
@@ -332,6 +332,8 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
     const translation = raw?.translation ?? {};
     const dubbing = raw?.dubbing ?? {};
     const def = DEFAULT_STUDIO_SETTINGS;
+    const savedJudgeMode: unknown = dubbing.audioJudgeMode;
+    const audioJudgeMode = savedJudgeMode === 'audio-llm' ? 'decision-hybrid' : savedJudgeMode;
 
     return {
         uvr: {
@@ -397,7 +399,7 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
                 : {}),
             openRouterDecisionModel: (typeof dubbing.openRouterDecisionModel === 'string' && dubbing.openRouterDecisionModel.trim())
                 || def.dubbing.openRouterDecisionModel,
-            audioJudgeMode: coerceEnum(dubbing.audioJudgeMode, AUDIO_JUDGE_MODES, def.dubbing.audioJudgeMode),
+            audioJudgeMode: coerceEnum(audioJudgeMode, AUDIO_JUDGE_MODES, def.dubbing.audioJudgeMode),
             sendRefTranscriptText: coerceBoolean(dubbing.sendRefTranscriptText, def.dubbing.sendRefTranscriptText),
             maxTtsSpeed: clampNumber(dubbing.maxTtsSpeed, def.dubbing.maxTtsSpeed, 1.0, 1.8),
             adjacentFadeMs: clampNumber(dubbing.adjacentFadeMs, def.dubbing.adjacentFadeMs, 0, 300, true),

@@ -1048,9 +1048,9 @@ export class AudioMixService {
       const uvrVocalPath = this.deps.findCachedUvrVocalPath(req.projectId);
       const cleanVocalPath =
         uvrVocalPath && fs.existsSync(uvrVocalPath) ? uvrVocalPath : undefined;
-      const judgeMode = studio.dubbing.audioJudgeMode ?? 'audio-llm';
+      const judgeMode = studio.dubbing.audioJudgeMode ?? 'decision-hybrid';
       const judgeVocalPath = req.vocalPath && fs.existsSync(req.vocalPath) ? req.vocalPath : cleanVocalPath;
-      if (judgeMode !== 'audio-llm') {
+      if (judgeMode !== 'off') {
         inlineJudge = new InlineAudioJudgeJob({
           audioJudgeMode: judgeMode, vocalPath: judgeVocalPath, signal,
           projectId: req.projectId, projectName: req.projectName, targetLang: req.targetLang

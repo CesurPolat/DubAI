@@ -137,7 +137,7 @@ function integrationFixture(t: TestContext) {
   const checkpointPath = path.join(dir, 'dub-checkpoint.json');
   const studio = {
     ...DEFAULT_STUDIO_SETTINGS,
-    dubbing: { ...DEFAULT_STUDIO_SETTINGS.dubbing, voiceConsistencyCheck: false, asrVerification: 'off' as const }
+    dubbing: { ...DEFAULT_STUDIO_SETTINGS.dubbing, voiceConsistencyCheck: false, asrVerification: 'off' as const, audioJudgeMode: 'off' as const }
   };
   t.mock.method(ConfigService, 'getStudioSettings', () => studio);
   const context = {
