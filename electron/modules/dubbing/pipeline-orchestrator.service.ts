@@ -584,10 +584,10 @@ export class PipelineOrchestratorService {
   }
 
   private dubRequest({ request, output }: StoredCheckpoint): SynthesizeDubRequest {
-    const { projectId, projectName, sourceFilePath, targetLang, duration, existingDubTrackPath } = request;
+    const { projectId, projectName, seriesId, sourceFilePath, targetLang, duration, existingDubTrackPath } = request;
     const byId = new Map(request.segments.map((segment) => [segment.id, segment]));
     return {
-      projectId, projectName, sourceFilePath, targetLang, duration, existingDubTrackPath,
+      projectId, projectName, seriesId, sourceFilePath, targetLang, duration, existingDubTrackPath,
       vocalPath: output?.uvr?.vocalPath ?? request.vocalPath,
       instrumentalPath: output?.uvr?.instrumentalPath ?? request.instrumentalPath,
       segments: output!.lines.map((line) => {

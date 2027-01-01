@@ -96,6 +96,7 @@ interface AudioJudgeBudget {
 type JudgeSegment = PartialDubRequest['segments'][number] & { dubFit?: DubFitInfo };
 
 export interface AudioJudgeRequest extends AudioJudgeBudget {
+  seriesId?: string;
   projectId: string;
   projectName?: string;
   dubTrackPath: string;
@@ -709,7 +710,7 @@ export async function executeAudioJudgeRepairs(
   const byId = new Map(updates.map((update) => [update.id, update]));
   try {
     const result = await regenerate({
-      projectId: request.projectId, projectName: request.projectName, sourceFilePath: request.sourceFilePath,
+      projectId: request.projectId, projectName: request.projectName, seriesId: request.seriesId, sourceFilePath: request.sourceFilePath,
       targetLang: request.targetLang, duration: request.duration, existingDubTrackPath: request.dubTrackPath,
       targetSegmentIds: [...byId.keys()], includeReviewFlagged: false, forceRegenerate: true,
       segments: request.segments.map((segment) => {

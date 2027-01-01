@@ -184,7 +184,18 @@ function createWindow() {
   );
   win.once('closed', () => ipcMain.removeHandler('dubbing:transcribe-media'));
   const pipeline = dubbingService.pipeline;
-  const pipelineHandlers = {
+  const dubbingHandlers = {
+    'dubbing:list-voiceprints': (_event: Electron.IpcMainInvokeEvent, filter?: Parameters<DubbingService['listVoiceprints']>[0]) =>
+      dubbingService.listVoiceprints(filter),
+    'dubbing:delete-voiceprint': (_event: Electron.IpcMainInvokeEvent, key: Parameters<DubbingService['deleteVoiceprint']>[0]) =>
+      dubbingService.deleteVoiceprint(key),
+    'dubbing:list-series-golden-refs': (_event: Electron.IpcMainInvokeEvent, seriesId: string) =>
+      dubbingService.listSeriesGoldenRefs(seriesId),
+    'dubbing:promote-series-golden-ref': (
+      _event: Electron.IpcMainInvokeEvent, request: Parameters<DubbingService['promoteSeriesGoldenRef']>[0]
+    ) => dubbingService.promoteSeriesGoldenRef(request),
+    'dubbing:delete-series-golden-ref': (_event: Electron.IpcMainInvokeEvent, seriesId: string, speakerKey: string) =>
+      dubbingService.deleteSeriesGoldenRef(seriesId, speakerKey),
     'dubbing:pipeline-start': (_event: Electron.IpcMainInvokeEvent, request: StartUnifiedPipelineRequest) =>
       pipeline.startUnifiedPipeline(request),
     'dubbing:pipeline-pause': (_event: Electron.IpcMainInvokeEvent, projectId: string) =>
@@ -201,9 +212,9 @@ function createWindow() {
     'dubbing:pipeline-reset': (_event: Electron.IpcMainInvokeEvent, projectId: string) =>
       pipeline.resetPipeline(projectId)
   };
-  for (const [channel, handler] of Object.entries(pipelineHandlers)) ipcMain.handle(channel, handler);
+  for (const [channel, handler] of Object.entries(dubbingHandlers)) ipcMain.handle(channel, handler);
   win.once('closed', () => {
-    for (const channel of Object.keys(pipelineHandlers)) ipcMain.removeHandler(channel);
+    for (const channel of Object.keys(dubbingHandlers)) ipcMain.removeHandler(channel);
   });
   const mangaService = new MangaService(win.webContents, seriesBrainService);
   mcpServerService = new McpServerService(

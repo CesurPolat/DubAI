@@ -23,6 +23,11 @@ import type {
   PartialDubRequest,
   PartialDubResult,
   PreviewSpeakerRefsRequest,
+  PromoteSeriesGoldenRefRequest,
+  SeriesGoldenRefEntry,
+  VoiceprintEntry,
+  VoiceprintFilter,
+  VoiceprintKey,
   SpeakerReferenceBankSnapshot,
   PipelineCheckpoint,
   PipelineFeedbackInput,
@@ -375,6 +380,26 @@ export class ElectronBridgeService {
     return window.API.TranslateSegments(req);
   }
 
+  listVoiceprints(filter?: VoiceprintFilter): Promise<VoiceprintEntry[]> {
+    return window.API.ListVoiceprints(filter);
+  }
+
+  deleteVoiceprint(key: VoiceprintKey): Promise<boolean> {
+    return window.API.DeleteVoiceprint(key);
+  }
+
+  listSeriesGoldenRefs(seriesId: string): Promise<SeriesGoldenRefEntry[]> {
+    return window.API.ListSeriesGoldenRefs(seriesId);
+  }
+
+  promoteSeriesGoldenRef(request: PromoteSeriesGoldenRefRequest): Promise<SeriesGoldenRefEntry> {
+    return window.API.PromoteSeriesGoldenRef(request);
+  }
+
+  deleteSeriesGoldenRef(seriesId: string, speakerKey: string): Promise<boolean> {
+    return window.API.DeleteSeriesGoldenRef(seriesId, speakerKey);
+  }
+
   previewSpeakerReferenceBank(req: PreviewSpeakerRefsRequest): Promise<SpeakerReferenceBankSnapshot[]> {
     return window.API.PreviewSpeakerRefs(req);
   }
@@ -492,7 +517,7 @@ export class ElectronBridgeService {
       dubbing: {
         ttsRefSource: 'uvr-vocal',
         ttsRefClipCount: 3,
-        ttsRefMode: 'fixed',
+        ttsRefScope: 'project',        ttsRefMode: 'fixed',
         sendInstructionsWithRef: true,
         autoForceInstructionsShortRef: true,
         voiceConsistencyCheck: true,

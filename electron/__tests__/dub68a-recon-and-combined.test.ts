@@ -206,6 +206,7 @@ function fixture(options: {
     }
   } as unknown as DubbingContext;
   const diarization = {
+    saveClusterVoiceprints: () => {},
     prepareEpisodeAcoustics: async (_req: CombinedEpisodeRequest, segments: CombinedEpisodeRequest['segments']) => ({
       diarization: options.acoustics ? {
         segments: options.acoustics,
@@ -213,7 +214,7 @@ function fixture(options: {
       } : null,
       enriched: segments.map((item) => ({ ...item, ...options.acoustics?.[item.id] }))
     })
-  } as unknown as Pick<DiarizationService, 'prepareEpisodeAcoustics'>;
+  } as unknown as Pick<DiarizationService, 'prepareEpisodeAcoustics' | 'saveClusterVoiceprints'>;
   return { pipeline: new CombinedPipelineService(ctx, diarization), combinedCalls, translationCalls,
     reconCalls: () => reconCalls, jobEnded: () => jobEnded };
 }

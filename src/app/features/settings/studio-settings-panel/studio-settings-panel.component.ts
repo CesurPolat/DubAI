@@ -63,7 +63,7 @@ const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   dubbing: {
     ttsRefSource: 'uvr-vocal',
     ttsRefClipCount: 3,
-    ttsRefMode: 'fixed',
+    ttsRefScope: 'project',    ttsRefMode: 'fixed',
     sendInstructionsWithRef: true,
     autoForceInstructionsShortRef: true,
     voiceConsistencyCheck: true,

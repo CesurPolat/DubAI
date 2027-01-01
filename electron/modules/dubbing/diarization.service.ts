@@ -15,7 +15,8 @@ import type {
 } from '../../services/voice-calibration.service';
 import { FEMALE_VOICE_SET, MALE_VOICE_SET } from '../../services/voice-catalog';
 import { FULL_WIKI_CHAPTER_CONFIDENCE } from '../series-brain/episode-context.service';
-import type { DubbingContext } from './dubbing-context';
+import { writeTextAtomically } from '../atomic-file';
+import { resolveVoiceprintsPath, type DubbingContext } from './dubbing-context';
 import { isNonDialogueMetaLine, type NonDialogueMetaFields } from './non-dialogue-meta';
 import {
   findOverlappingSegmentGroups,
@@ -31,7 +32,10 @@ import type {
   VoiceVectorRequest
 } from './dubbing.types';
 
+import { isVoiceprintName } from './speaker-labels';
+
 export { isNonDialogueMetaLine } from './non-dialogue-meta';
+export { isVoiceprintName } from './speaker-labels';
 
 export interface DiarizationDeps {
   overlapSeparation: OverlapSeparationService;
@@ -80,18 +84,18 @@ interface Voiceprint {
   samples: number;
 }
 
-export function isVoiceprintName(name: unknown): name is string {
-  if (typeof name !== 'string' || !name.trim() || isNonDialogueMetaLine({ speaker: name })) return false;
-  const label = name.trim();
-  return !(
-    /^spk(?:[_\s-]|$)/i.test(label) ||
-    /^(speaker|unknown|bilinmeyen|anlat[ıi]c[ıi]|narrator|crowd|chorus|koro|background)(?:[\s_-]|\d+$|$)/i.test(label) ||
-    /^(male|female|man|woman|boy|girl|child)(?:[\s_-]+(?:teenager|teen|adult|elder|old|young|voice|speaker|extra|student|villager|guard|soldier|maid|servant|noble|kid|person|character|1|2|3|4|5|6|7|8|9)|\s*\d*)$/i.test(
-      label
-    ) ||
-    /^(konu[şs]mac[ıi]|erkek|kad[ıi]n|[çc]ocuk(?:\s+erkek|\s+k[ıi]z)?|k[ıi]z(?:\s+[çc]ocuk)?|o[ğg]lan|adam|gen[çc]|k[öo]yl[üu]|muhaf[ıi]z|asker|hizmet[çc]i|[öo][ğg]renci|soylu|fig[üu]ran|guard|soldier|villager|noble|extra)\s*\d*$/i.test(label) ||
-    /\s+\d+$/.test(label)
-  );
+export interface VoiceprintFilter {
+  seriesId?: string;
+  projectId?: string;
+}
+
+export interface VoiceprintKey extends VoiceprintFilter {
+  speakerName: string;
+  scope?: 'project' | 'series';
+}
+
+export interface VoiceprintEntry extends Voiceprint, VoiceprintFilter {
+  scope: 'project' | 'series';
 }
 
 const MIN_CLUSTER_PURITY = 0.65;
@@ -966,11 +970,14 @@ export class DiarizationService {
     mode: StudioSettings['speaker']['overlapSeparation']
   ): string {
     const { scope, episodeCharacters, seriesCast } = options;
+    const file = scope === 'off' ? null : this.ctx.getVoiceprintsPath(req.seriesId, req.projectId, scope);
+    const stored = file ? fs.statSync(file, { throwIfNoEntry: false }) : undefined;
     return JSON.stringify([
       scope, req.seriesId, req.projectId, mode,
       req.segments.map((s) => [s.id, s.start, s.end, mode === 'mossformer2' ? s.speaker : null, isNonDialogueMetaLine(s)]),
       episodeCharacters?.map((c) => c.name),
-      seriesCast?.map((c) => [c.name, c.aliases])
+      seriesCast?.map((c) => [c.name, c.aliases]),
+      ...(stored ? [[stored.size, stored.mtimeMs]] : [])
     ]);
   }
 
@@ -1374,9 +1381,44 @@ export class DiarizationService {
     return byName;
   }
 
-  private saveClusterVoiceprints(
+  listVoiceprints(filter: VoiceprintFilter = {}): VoiceprintEntry[] {
+    const root = this.ctx.getVideosRoot();
+    const work = path.join(root, '.dubai-work');
+    const directories = (dir: string) => fs.existsSync(dir)
+      ? fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+      : [];
+    const read = (scope: VoiceprintEntry['scope'], seriesId?: string, projectId?: string) => {
+      const file = resolveVoiceprintsPath(root, seriesId, projectId, scope);
+      return file ? [...this.readVoiceprints(file).values()].map((entry) => ({
+        ...entry, scope, ...(seriesId ? { seriesId } : {}), ...(projectId ? { projectId } : {})
+      })) : [];
+    };
+    const { seriesId, projectId } = filter;
+    if (seriesId || projectId) {
+      return [...(seriesId ? read('series', seriesId) : []), ...(projectId ? read('project', undefined, projectId) : [])];
+    }
+    return [
+      ...read('project'),
+      ...directories(path.join(work, 'projects')).flatMap((id) => read('project', undefined, id)),
+      ...directories(path.join(work, '_series_brain')).flatMap((id) => read('series', id))
+    ];
+  }
+
+  deleteVoiceprint({ speakerName, scope, seriesId, projectId }: VoiceprintKey): boolean {
+    const target = scope ?? (projectId ? 'project' : seriesId ? 'series' : 'project');
+    if (target === 'series' && !seriesId?.trim()) return false;
+    const file = resolveVoiceprintsPath(this.ctx.getVideosRoot(),
+      target === 'series' ? seriesId : undefined, target === 'project' ? projectId : undefined, target);
+    if (!file) return false;
+    const entries = this.readVoiceprints(file);
+    if (!entries.delete(speakerName.trim().toLowerCase())) return false;
+    writeTextAtomically(file, JSON.stringify([...entries.values()], null, 2));
+    return true;
+  }
+
+  saveClusterVoiceprints(
     clusters: Array<{ clusterId: string; voiceprintSampleCount: number; voiceprintCentroid: number[] }>,
-    clusterIdentity: Map<string, { name: string; voice: string; gender: 'female' | 'male' }>,
+    clusterIdentity: ReadonlyMap<string, ClusterIdentity>,
     seriesId: string | undefined,
     projectId: string | undefined,
     scope: VoiceprintScope
@@ -1386,12 +1428,14 @@ export class DiarizationService {
       const vpPath = this.ctx.getVoiceprintsPath(seriesId, projectId, scope);
       if (!vpPath) return;
       const byName = this.readVoiceprints(vpPath);
+      let changed = false;
       for (const c of clusters) {
         const { voiceprintCentroid: centroid, voiceprintSampleCount: count } = c;
-        if (!centroid.length || count < 2) continue;
+        if (!centroid.length || !centroid.every(Number.isFinite) || count < 2) continue;
         const id = clusterIdentity.get(c.clusterId);
         if (!id || !isVoiceprintName(id.name)) continue;
 
+        changed = true;
         const key = id.name.toLowerCase();
         const prev = byName.get(key);
         if (prev && prev.embedding.length === centroid.length) {
@@ -1416,9 +1460,7 @@ export class DiarizationService {
         }
       }
 
-      if (byName.size || fs.existsSync(vpPath)) {
-        fs.writeFileSync(vpPath, JSON.stringify(Array.from(byName.values()), null, 2), 'utf-8');
-      }
+      if (changed) writeTextAtomically(vpPath, JSON.stringify([...byName.values()], null, 2));
     } catch {
       // Ignore voiceprint persistence errors
     }

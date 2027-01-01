@@ -160,6 +160,7 @@ test('Combined applies the enabled gate and persists the adjustment count in the
   } as unknown as DubbingContext;
   const requestDecision = t.mock.fn(async (request: DecisionCallOptions) => priorityResponse(request));
   const pipeline = new CombinedPipelineService(ctx, {
+    saveClusterVoiceprints: () => {},
     prepareEpisodeAcoustics: async (_request, input) => ({
       diarization: null,
       enriched: input.map((segment) => ({

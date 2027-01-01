@@ -267,6 +267,7 @@ export class PipelineDrawerComponent {
       await save?.();
       const bank = await this.bridge.previewSpeakerReferenceBank({
         projectId: project.id,
+        seriesId: project.seriesId,
         segments: project.segments,
         sourceFilePath: media?.localFilePath,
         vocalPath: media?.vocalPath

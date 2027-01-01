@@ -1,5 +1,8 @@
 import type { PartialStudioSettings, StudioSettings, StudioSettingsSection } from '../electron/services/config.service';
 
+export const REFERENCE_SCOPES = ['project', 'series', 'off'] as const;
+export type ReferenceScope = typeof REFERENCE_SCOPES[number];
+
 export const STT_ENGINES = ['faster-whisper', 'openrouter', 'openai-whisper'] as const;
 export const STT_MODELS = ['tiny', 'base', 'small', 'medium', 'large-v3-turbo'] as const;
 export const ASR_VERIFICATION_MODES = ['off', 'smart', 'all'] as const;
@@ -95,7 +98,7 @@ export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
     speaker: { camMode: 'hint-only', voiceprintScope: 'project', overlapSeparation: 'off', sceneFrameVerification: 'off' },
     diarization: { includeSpeakerReason: false },
     dubbing: {
-      ttsRefMode: 'fixed', ttsRefClipCount: 2, voiceConsistencyCheck: false,
+      ttsRefScope: 'project', ttsRefMode: 'fixed', ttsRefClipCount: 2, voiceConsistencyCheck: false,
       autoForceInstructionsShortRef: true, llmTraceMode: 'summary', audioJudgeMode: 'off'
     }
   },
@@ -105,7 +108,7 @@ export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
     speaker: { camMode: 'full', voiceprintScope: 'project', overlapSeparation: 'off', sceneFrameVerification: 'off' },
     diarization: { includeSpeakerReason: true },
     dubbing: {
-      ttsRefMode: 'fixed', ttsRefClipCount: 3, voiceConsistencyCheck: true,
+      ttsRefScope: 'project', ttsRefMode: 'fixed', ttsRefClipCount: 3, voiceConsistencyCheck: true,
       autoForceInstructionsShortRef: true, llmTraceMode: 'full', audioJudgeMode: 'decision-hybrid'
     }
   },
@@ -118,7 +121,7 @@ export const STUDIO_PRESETS: Record<StudioPresetId, PartialStudioSettings> = {
     speaker: { camMode: 'full', voiceprintScope: 'series', overlapSeparation: 'mossformer2', sceneFrameVerification: 'decision-hybrid' },
     diarization: { includeSpeakerReason: true },
     dubbing: {
-      ttsRefMode: 'continuity-3ref', ttsRefClipCount: 3, voiceConsistencyCheck: true,
+      ttsRefScope: 'series', ttsRefMode: 'continuity-3ref', ttsRefClipCount: 3, voiceConsistencyCheck: true,
       asrVerification: 'smart', autoForceInstructionsShortRef: true, llmTraceMode: 'full', audioJudgeMode: 'decision-hybrid'
     }
   }

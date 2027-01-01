@@ -24,8 +24,10 @@ import {
 import type { DubbingContext } from './dubbing-context';
 import type { AnalyzeCharactersRequest } from './dubbing.types';
 import { formatEpisodeBriefForPrompt, runEpisodeRecon, type EpisodeBrief } from './episode-recon.service';
+import { isNonDialogueMetaLine } from './non-dialogue-meta';
 import { applyOverlapDecisionGate } from './overlap-decision-gate.service';
 import {
+  acousticConflict,
   detectOpeningVisualCast,
   extractSceneVerificationAudio,
   sceneSpeakerIdentity,
@@ -34,6 +36,7 @@ import {
   type FrameVerificationRecord,
   type SceneSpeakerVerifierDeps
 } from './scene-speaker-verifier.service';
+import { isGenericSpeakerLabel, isVoiceprintName } from './speaker-labels';
 import { runPostTranslationQualityGate } from './translation.service';
 import { captureSceneFramesForAnalysis } from './video-frame-capture.service';
 
@@ -163,7 +166,7 @@ function waitForBatchFeedback(
 export class CombinedPipelineService {
   constructor(
     private readonly ctx: DubbingContext,
-    private readonly diarization: Pick<DiarizationService, 'prepareEpisodeAcoustics'>,
+    private readonly diarization: Pick<DiarizationService, 'prepareEpisodeAcoustics' | 'saveClusterVoiceprints'>,
     private readonly sceneVerifierDeps: SceneSpeakerVerifierDeps = {}
   ) {}
 
@@ -342,7 +345,8 @@ export class CombinedPipelineService {
       const canVerifyFrames = (frameMode === 'decision-hybrid' || frameMode === 'on-demand') &&
         videoPath && existsSync(videoPath);
       const votes = new Map(enriched.map((item) => [item.id, {
-        ...item, clusterId: diarization?.segments[item.id]?.clusterId
+        ...item, clusterId: diarization?.segments[item.id]?.clusterId,
+        voiceprintEligible: diarization?.segments[item.id]?.voiceprintEligible
       }] as const));
       const winners = diarization?.clusters.length && (studio.speaker.camMode === 'full' || canVerifyFrames)
         ? collectPureClusterWinners(lines, votes) : new Map<string, never>();
@@ -363,6 +367,7 @@ export class CombinedPipelineService {
       let frameVerificationTrace: FrameVerificationRecord[] | undefined;
       const frameUpdates = new Map<string, CombinedLineResult>();
       if (canVerifyFrames) {
+        const verifiedLines = new Map<string, CombinedLineResult>();
         frameVerificationTrace = [];
         const acoustics = enriched.map((item) => ({
           ...item, clusterId: item.clusterId ?? diarization?.segments[item.id]?.clusterId ?? undefined
@@ -413,10 +418,44 @@ export class CombinedPipelineService {
           }, this.sceneVerifierDeps);
           for (const { line, record } of results) {
             frameVerificationTrace.push(record);
+            if (record.status === 'verified') verifiedLines.set(line.id, line);
             if (line !== harmonizedById.get(line.id)) frameUpdates.set(line.id, line);
           }
         }
-        if (frameUpdates.size) harmonized = harmonized.map((line) => frameUpdates.get(line.id) ?? line);
+        const verifiedByCluster = new Map<string, Map<string, CombinedLineResult>>();
+        for (const line of verifiedLines.values()) {
+          const segment = votes.get(line.id);
+          const cid = segment?.clusterId;
+          if (!cid || !isVoiceprintName(line.speaker) || acousticConflict(line, segment)) continue;
+          const identities = verifiedByCluster.get(cid) ?? new Map<string, CombinedLineResult>();
+          identities.set(sceneSpeakerIdentity(line.speaker, canonicalName).name.toLowerCase(), line);
+          verifiedByCluster.set(cid, identities);
+        }
+        const medians = new Map(diarization?.clusters.map(({ clusterId, medianPitchHz }) => [clusterId, medianPitchHz]));
+        harmonized = harmonized.map((line) => {
+          const direct = frameUpdates.get(line.id);
+          if (direct) return direct;
+          if (verifiedLines.has(line.id) || !isGenericSpeakerLabel(beforeSpeakers.get(line.id) ?? line.speaker) ||
+              isNonDialogueMetaLine(line)) return line;
+          const segment = votes.get(line.id);
+          const clusterId = segment?.clusterId;
+          if (!clusterId || isNonDialogueMetaLine(segment)) return line;
+          const identities = verifiedByCluster.get(clusterId);
+          if (identities?.size !== 1) return line;
+          const [anchor] = identities.values();
+          const known = segment.matchedSpeaker;
+          if (known && isMaterialSpeakerChange(known, anchor.speaker, canonicalName)) return line;
+          const pitch = segment.pitchHz ?? 0;
+          const anchorSegment = votes.get(anchor.id);
+          const anchorGender = anchorSegment?.audioGenderHint;
+          const gender = segment.audioGenderHint;
+          if (gender && gender !== 'uncertain' && anchorGender && anchorGender !== 'uncertain' && gender !== anchorGender) return line;
+          const referencePitch = medians.get(clusterId) || anchorSegment?.pitchHz || 0;
+          if (acousticConflict(anchor, segment) ||
+              (pitch > 0 && referencePitch > 0 && Math.abs(pitch - referencePitch) >= 85)) return line;
+          return { ...line, speaker: anchor.speaker, voice: anchor.voice,
+            speakerReason: 'Sahne karesiyle doğrulanan konuşmacıyla aynı CAM++ kümesi.' };
+        });
       }
       let finalized = finalizeEpisodeSpeakers(harmonized, cast, speakerMeta, true);
       if (frameUpdates.size) {
@@ -478,6 +517,25 @@ export class CombinedPipelineService {
       const output = overlapDecision?.lines ?? standardVolumes;
 
       signal.throwIfAborted();
+      const scope = studio.speaker.voiceprintScope;
+      if (scope !== 'off' && (req.projectId || (scope === 'series' && seriesId)) && diarization?.clusters.length) {
+        const eligibleVotes = new Map(votes);
+        for (const line of finalized) {
+          const segment = votes.get(line.id);
+          if (segment?.voiceprintEligible && acousticConflict(line, segment)) {
+            eligibleVotes.set(line.id, { ...segment, voiceprintEligible: false });
+          }
+        }
+        const identities = new Map([...collectPureClusterWinners(finalized, eligibleVotes)]
+          .filter(([, { winner, canRegisterVoiceprint }]) => canRegisterVoiceprint && isVoiceprintName(winner.name))
+          .map(([clusterId, { winner }]) => [clusterId, {
+            name: winner.name, voice: winner.voice,
+            gender: FEMALE_VOICE_SET.has(winner.voice.toLowerCase()) ? 'female' as const : 'male' as const
+          }]));
+        if (identities.size) this.diarization.saveClusterVoiceprints(
+          diarization.clusters, identities, seriesId, req.projectId, scope
+        );
+      }
       this.ctx.emitProgress('combined', `${output.length} replik analiz edildi ve çevrildi.`, 100);
       return {
         episodeBrief, lines: output, speakerChangedIds: [...refreshed.keys()],

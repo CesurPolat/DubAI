@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -8,9 +9,11 @@ import type { DubbingContext } from './dubbing-context';
 import type { SeparatedSegmentClip } from './overlap-separation.service';
 import { execFilePromise, isKeepOriginalText, type PreviewSpeakerRefsRequest, type SynthesizeDubRequest } from './dubbing.types';
 import { isHighIntensityEmotion, resolveVoiceIdentityKey } from './scene-emotion.service';
+import { isVoiceprintName } from './speaker-labels';
 import { cosineSimilarity } from './voice-consistency.service';
 
 const REF_LOUDNESS_FILTER = 'highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11';
+const REFERENCE_PCM_ARGS = ['-ar', '24000', '-ac', '1', '-c:a', 'pcm_s16le'];
 const MIN_PEAK_DB = -16;
 
 export type RefEmotionBucket = 'neutral' | 'intense' | 'soft';
@@ -23,10 +26,32 @@ export interface SpeakerReferenceEntry {
   meanDb: number;
   maxDb: number;
   camCosine?: number;
+  inheritedFromSeries?: boolean;
   segmentId?: string;
   sampleText?: string;
   startSec?: number;
   endSec?: number;
+}
+
+export interface PromoteSeriesGoldenRefRequest {
+  seriesId: string;
+  projectId?: string;
+  speakerName: string;
+  sourcePath: string;
+  bucket?: RefEmotionBucket;
+  sampleText?: string;
+  pinned?: boolean;
+}
+
+export interface SeriesGoldenRefEntry {
+  speakerKey: string;
+  speakerName: string;
+  projectId?: string;
+  path: string;
+  bucket: RefEmotionBucket;
+  sampleText?: string;
+  pinned: boolean;
+  qualityScore?: number;
 }
 
 export interface SpeakerReferenceBankSnapshot {
@@ -42,6 +67,10 @@ type ReferenceAudioMetrics = Pick<SpeakerReferenceEntry, 'durationSec' | 'meanDb
 type CachedReferenceCandidate = ReferenceAudioMetrics & ReferenceProvenance & { bucket: RefEmotionBucket; textLen: number };
 type ReferenceSegment = Omit<SynthesizeDubRequest['segments'][number], 'id' | 'voice'> & { id?: string };
 type ReferenceBankOptions = {
+  seriesId?: string;
+  settings?: StudioSettings['dubbing'];
+  allowSeriesPromotion?: boolean;
+  signal?: AbortSignal;
   embedFile?: (filePath: string) => Promise<{ embedding: number[]; pitchHz?: number } | null>;
 };
 
@@ -128,6 +157,7 @@ export interface CleanDubReference {
 
 interface SegmentReferenceRequest {
   projectId: string;
+  seriesId?: string;
   sourceFilePath?: string;
   separatedSegmentClips?: ReadonlyMap<string, SeparatedSegmentClip>;
   timeline: SynthesizeDubRequest['segments'];
@@ -197,7 +227,129 @@ export function passesContinuityDriftGuard(
 export class TtsReferenceService {
   private readonly durationByPath = new Map<string, { stamp: string; duration: Promise<number | null> }>();
   private referenceBankBySpeaker = new Map<string, SpeakerReferenceEntry[]>();
-  constructor(private readonly ctx: Pick<DubbingContext, 'getProjectSubDir' | 'probeAudioDuration'>) {}
+  constructor(private readonly ctx: Pick<DubbingContext, 'getProjectSubDir' | 'probeAudioDuration'> &
+    Partial<Pick<DubbingContext, 'getVideosRoot'>>) {}
+
+  private seriesRefsDirectory(seriesId: string): string {
+    if (typeof seriesId !== 'string' || !/^[a-z0-9_-]+$/i.test(seriesId)) throw new Error('Invalid series ID');
+    const root = this.ctx.getVideosRoot?.() ?? ConfigService.getVideosDirectory();
+    if (!root) throw new Error('Videos directory is unavailable');
+    return path.join(root, 'series-refs', seriesId);
+  }
+
+  private readSeriesRefs(dir: string): SeriesGoldenRefEntry[] {
+    let stored: unknown;
+    try {
+      stored = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+    if (!Array.isArray(stored)) return [];
+    return stored.flatMap((entry: SeriesGoldenRefEntry | null) => {
+      if (!entry || !isVoiceprintName(entry.speakerName) ||
+          entry.speakerKey !== resolveVoiceIdentityKey(entry.speakerName) ||
+          typeof entry.path !== 'string' || !/^ref_[a-f0-9-]{36}[.]wav$/.test(entry.path)) return [];
+      const clipPath = path.join(dir, entry.path);
+      return fs.lstatSync(clipPath, { throwIfNoEntry: false })?.isFile() ? [{ ...entry, path: clipPath }] : [];
+    });
+  }
+
+  private writeSeriesRefs(dir: string, refs: SeriesGoldenRefEntry[]): void {
+    const entries = refs.map((entry) => ({ ...entry, path: path.basename(entry.path) }));
+    writeTextAtomically(path.join(dir, 'manifest.json'), JSON.stringify(entries, null, 2));
+  }
+
+  public listSeriesGoldenRefs(seriesId: string): SeriesGoldenRefEntry[] {
+    return this.readSeriesRefs(this.seriesRefsDirectory(seriesId));
+  }
+
+  private saveSeriesRef(dir: string, entry: SeriesGoldenRefEntry, auto = false): SeriesGoldenRefEntry {
+    const entries = this.readSeriesRefs(dir);
+    const previous = entries.find((candidate) => candidate.speakerKey === entry.speakerKey);
+    if (auto && previous && (previous.pinned || (previous.qualityScore ?? -Infinity) >= (entry.qualityScore ?? 0))) {
+      fs.rmSync(entry.path, { force: true });
+      return previous;
+    }
+    this.writeSeriesRefs(dir, [...entries.filter(({ speakerKey }) => speakerKey !== entry.speakerKey), entry]);
+    if (previous) this.removeSeriesRefFile(previous.path);
+    return entry;
+  }
+
+  private removeSeriesRefFile(filePath: string): void {
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch (error) {
+      console.warn('[Dubbing] Could not remove series reference audio', error);
+    }
+  }
+
+  private seriesRefEntry(dir: string, req: PromoteSeriesGoldenRefRequest): SeriesGoldenRefEntry {
+    const speakerName = req.speakerName?.trim();
+    if (!isVoiceprintName(speakerName)) throw new Error('Series references require a named speaker');
+    return {
+      speakerKey: resolveVoiceIdentityKey(speakerName), speakerName,
+      path: path.join(dir, 'ref_' + crypto.randomUUID() + '.wav'),
+      bucket: req.bucket ?? 'neutral', pinned: req.pinned ?? true,
+      ...(req.projectId ? { projectId: req.projectId } : {}),
+      ...(req.sampleText?.trim() ? { sampleText: req.sampleText.trim().slice(0, 160) } : {})
+    };
+  }
+
+  public promoteSeriesGoldenRef(req: PromoteSeriesGoldenRefRequest): SeriesGoldenRefEntry {
+    const dir = this.seriesRefsDirectory(req.seriesId);
+    const entry = this.seriesRefEntry(dir, req);
+    if (typeof req.sourcePath !== 'string' || !fs.statSync(req.sourcePath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('Series reference source must be an audio file');
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      execFileSync('ffmpeg', this.normalizeSeriesRefArgs(req.sourcePath, entry.path), { stdio: 'pipe', timeout: 30_000 });
+      if (fs.statSync(entry.path).size <= 78) throw new Error('Series reference source contains no audio');
+      return this.saveSeriesRef(dir, entry);
+    } catch (error) {
+      this.removeSeriesRefFile(entry.path);
+      throw error;
+    }
+  }
+
+  public deleteSeriesGoldenRef(seriesId: string, speakerKey: string): boolean {
+    const dir = this.seriesRefsDirectory(seriesId);
+    const entries = this.readSeriesRefs(dir);
+    const entry = entries.find((candidate) => candidate.speakerKey === speakerKey);
+    if (!entry) return false;
+    this.writeSeriesRefs(dir, entries.filter((candidate) => candidate !== entry));
+    this.removeSeriesRefFile(entry.path);
+    return true;
+  }
+
+  private normalizeSeriesRefArgs(sourcePath: string, targetPath: string): string[] {
+    return ['-nostdin', '-y', '-i', path.resolve(sourcePath), '-map', '0:a:0', '-vn', '-t', '9', '-af', REF_LOUDNESS_FILTER,
+      ...REFERENCE_PCM_ARGS, targetPath];
+  }
+
+  private async autoPromoteSeriesRef(
+    seriesId: string, projectId: string, speakerName: string, candidate: SpeakerReferenceEntry, signal?: AbortSignal
+  ): Promise<SeriesGoldenRefEntry | undefined> {
+    const dir = this.seriesRefsDirectory(seriesId);
+    const entry = {
+      ...this.seriesRefEntry(dir, { seriesId, projectId, speakerName, sourcePath: candidate.path,
+        sampleText: candidate.sampleText, pinned: false }),
+      qualityScore: candidate.qualityScore
+    };
+    try {
+      signal?.throwIfAborted();
+      fs.mkdirSync(dir, { recursive: true });
+      await execFilePromise('ffmpeg', this.normalizeSeriesRefArgs(candidate.path, entry.path), { signal, timeout: 30_000 });
+      signal?.throwIfAborted();
+      return this.saveSeriesRef(dir, entry, true);
+    } catch (error) {
+      this.removeSeriesRefFile(entry.path);
+      signal?.throwIfAborted();
+      console.warn('[Dubbing] Could not store series reference audio', error);
+      return undefined;
+    }
+  }
 
   public getSpeakerReferenceBank(speakerKey: string): SpeakerReferenceEntry[] {
     return (this.referenceBankBySpeaker.get(speakerKey) ?? []).map((entry) => ({ ...entry }));
@@ -246,7 +398,8 @@ export class TtsReferenceService {
     options?: ReferenceBankOptions
   ): Promise<SpeakerReferenceBankSnapshot[]> {
     const source = req.vocalPath && fs.existsSync(req.vocalPath) ? req.vocalPath : req.sourceFilePath;
-    const { bank, overridden } = await this.buildSpeakerReferenceBank(req.projectId, source, req.segments, 3, undefined, options);
+    const { bank, overridden } = await this.buildSpeakerReferenceBank(req.projectId, source, req.segments, 3, undefined,
+      { ...options, seriesId: req.seriesId, allowSeriesPromotion: false });
     const names = new Map<string, string>();
     for (const seg of req.segments) {
       const speaker = seg.speaker?.trim() || 'konuşmacı 1';
@@ -271,7 +424,8 @@ export class TtsReferenceService {
     fellBackFromPerLine: boolean;
     autoForceInstructions: boolean;
   }> {
-    const { maxRefs, fixedRefs, settings, previousDub } = request;
+    const { maxRefs, settings, previousDub } = request;
+    let { fixedRefs } = request;
     const selected: Array<string | CleanDubReference> = [];
     let usedOwnLineRef = false;
     const firstSegId = request.group.segmentIds[0];
@@ -279,6 +433,25 @@ export class TtsReferenceService {
     const bucket = classifyRefEmotionBucket(
       request.speakingStyle ?? firstSeg?.speakingStyle, request.text ?? firstSeg?.translatedText, firstSeg?.audioEmotion
     );
+    const seriesId = settings.ttsRefScope === 'series' && maxRefs > 0 && !request.isolateOwnLine
+      ? request.seriesId : undefined;
+    if (request.seriesId && fixedRefs.length) {
+      const seriesDir = this.seriesRefsDirectory(request.seriesId);
+      fixedRefs = fixedRefs.filter((ref) => path.dirname(ref) !== seriesDir);
+    }
+    const golden = seriesId && isVoiceprintName(request.speakerKey)
+      ? this.listSeriesGoldenRefs(seriesId).find(({ speakerKey }) => speakerKey === request.speakerKey)
+      : undefined;
+    if (golden) {
+      const refsDir = this.ctx.getProjectSubDir(request.projectId, 'refs');
+      const override = this.validSpeakerOverride(refsDir, request.speakerKey,
+        this.readSpeakerRefOverrides(request.projectId)[request.speakerKey]);
+      const local = fixedRefs;
+      fixedRefs = [...new Set([
+        ...(override ? [override] : []),
+        ...(golden.pinned || golden.bucket === 'neutral' ? [golden.path, ...local] : [...local, golden.path])
+      ])];
+    }
     const emotionalRef = bucket === 'neutral' ? undefined : this.referenceBankBySpeaker.get(request.speakerKey)
       ?.find((entry) => entry.bucket === bucket && entry.qualityScore >= 5 && fixedRefs.indexOf(entry.path) > 0)?.path;
     const identity = (emotionalRef
@@ -302,7 +475,7 @@ export class TtsReferenceService {
       } else if (settings.ttsRefMode === 'fixed') {
         selected.push(...identity);
       } else if (settings.ttsRefMode === 'per-line' || maxRefs === 1) {
-        if (pinIdentity || matchingRef) selected.push(identity[0]);
+        if (pinIdentity || matchingRef || golden?.pinned) selected.push(identity[0]);
         if (matchingRef) selected.push(matchingRef);
         const own = skipOwnLineForEcho || selected.length >= maxRefs
           ? undefined : await this.prepareSegmentReference(request, 2_000_000);
@@ -320,7 +493,9 @@ export class TtsReferenceService {
       }
     }
 
-    const refs = selected.map((ref) => typeof ref === 'string' ? ref : {
+    const selectedRefs = selected.map((ref) => ref === golden?.path && golden.sampleText
+      ? { path: golden.path, text: golden.sampleText, hash: path.basename(golden.path) } : ref);
+    const refs = selectedRefs.map((ref) => typeof ref === 'string' ? ref : {
       path: ref.path,
       ...(settings.sendRefTranscriptText && ref.text ? { text: ref.text } : {})
     });
@@ -333,7 +508,7 @@ export class TtsReferenceService {
       request.forceInstructions !== false &&
       ((pinIdentity && maxRefs === 1) || (settings.autoForceInstructionsShortRef &&
         ((shortestRefSec !== null && shortestRefSec < 2) || fellBackFromPerLine)));
-    const signatures = selected.map((ref) => typeof ref === 'string'
+    const signatures = selectedRefs.map((ref) => typeof ref === 'string'
       ? [path.basename(ref)]
       : [ref.hash, settings.sendRefTranscriptText ? ref.text : '']);
     const effectiveSendInstructions =
@@ -506,6 +681,10 @@ export class TtsReferenceService {
     const MIN_SHORT_REF_US = 800_000;
     const refsDir = this.ctx.getProjectSubDir(projectId, 'refs');
     const overrides = this.readSpeakerRefOverrides(projectId);
+    const dubSettings = options?.settings ?? ConfigService.getStudioSettings().dubbing;
+    const seriesId = dubSettings.ttsRefScope === 'series' ? options?.seriesId : undefined;
+    const seriesRefs = new Map(seriesId ? this.listSeriesGoldenRefs(seriesId).map((ref) => [ref.speakerKey, ref]) : []);
+    const names = new Map<string, string>();
     const bySpeaker = new Map<string, Array<{
       inputPath: string; startUs: number; durationUs: number; bucket: RefEmotionBucket; textLen: number; score: number;
       provenance: ReferenceProvenance;
@@ -533,6 +712,10 @@ export class TtsReferenceService {
         }
       }
       const key = resolveVoiceIdentityKey(seg.speaker?.trim() || 'konuşmacı 1', seg);
+      const name = seg.speaker?.trim();
+      if (seriesId && isVoiceprintName(name) && isVoiceprintName(key) && !names.has(key)) {
+        names.set(key, resolveVoiceIdentityKey(name) === key ? name : key);
+      }
       const arr = bySpeaker.get(key) ?? [];
       bySpeaker.set(key, arr);
       if (!inputPath || durationUs < MIN_SHORT_REF_US || isKeepOriginalText(seg.translatedText)) continue;
@@ -549,7 +732,6 @@ export class TtsReferenceService {
       arr.push({ inputPath, startUs, durationUs, bucket, textLen, score, provenance });
     }
 
-    const dubSettings = ConfigService.getStudioSettings().dubbing;
     const MIN_CLEAN_MEAN_DB = dubSettings.refMinVolumeDb;
     const normalizeRefLufs = dubSettings.normalizeRefLufs;
     const sourceSignatures = new Map<string, string>();
@@ -694,12 +876,28 @@ export class TtsReferenceService {
       const pinned = overridePath
         ? ranked.find((entry) => entry.path === overridePath) ?? await this.readPinnedReference(overridePath)
         : undefined;
+      const speakerName = names.get(speakerKey);
+      let golden = speakerName ? seriesRefs.get(speakerKey) : undefined;
+      if (seriesId && speakerName && options?.allowSeriesPromotion !== false && !golden?.pinned) {
+        const clean = ranked.find((entry) => entry.bucket === 'neutral' && entry.durationSec >= 2.5 &&
+          entry.durationSec <= 6 && !!entry.sampleText && entry.meanDb >= -26 && entry.maxDb >= -14 &&
+          (entry.camCosine === undefined || entry.camCosine >= 0.65));
+        if (clean && clean.qualityScore > (golden?.qualityScore ?? -Infinity)) {
+          golden = await this.autoPromoteSeriesRef(seriesId, projectId, speakerName, clean, options?.signal) ?? golden;
+        }
+      }
+      const inherited = golden ? {
+        ...await this.readPinnedReference(golden.path), bucket: golden.bucket, sampleText: golden.sampleText,
+        qualityScore: golden.qualityScore ?? 5, inheritedFromSeries: true
+      } : undefined;
+      const preferred = golden?.pinned || golden?.bucket === 'neutral' ? inherited : undefined;
       const core = ranked.find((entry) => entry.bucket === 'neutral') ?? ranked[0];
       const otherBuckets = (['intense', 'soft'] as const).filter((bucket) => bucket !== core?.bucket)
         .flatMap((bucket) => ranked.find((entry) => entry.bucket === bucket) ?? [])
         .sort((a, b) => b.qualityScore - a.qualityScore);
       const selected = [...new Set([
-        ...(pinned ? [pinned] : []), ...(core ? [core] : []), ...otherBuckets, ...ranked
+        ...(pinned ? [pinned] : []), ...(preferred ? [preferred] : []), ...(core ? [core] : []),
+        ...otherBuckets, ...ranked, ...(inherited ? [inherited] : [])
       ])].slice(0, maxRefsPerSpeaker);
       if (selected.length) bank.set(speakerKey, selected);
       if (pinned) overridden.add(speakerKey);

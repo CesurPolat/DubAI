@@ -1,3 +1,4 @@
+import { isVoiceprintName } from './speaker-labels';
 import type { SeriesCastHint } from '../ai/ai.types';
 import type { SeriesRagHit, WikiSearchHit } from '../series-brain/series-brain.types';
 import type { OpeningVisualCastHint } from './scene-speaker-verifier.service';
@@ -173,7 +174,7 @@ function parseBrief(raw: string | null): Omit<EpisodeBrief, 'toolCallTrace' | 'f
     episodeSummary: cleanField(episodeSummary, 1600),
     characters: characters.slice(0, 40).flatMap((row: Record<string, unknown> | null) => {
       const canonicalName = cleanField(row?.['canonicalName'], 100);
-      if (!row || !canonicalName) return [];
+      if (!row || !isVoiceprintName(canonicalName)) return [];
       return [{
         canonicalName,
         voiceAgeMode: row['voiceAgeMode'] === 'dual' ? 'dual' : 'single',
@@ -191,7 +192,7 @@ function parseBrief(raw: string | null): Omit<EpisodeBrief, 'toolCallTrace' | 'f
       return [{
         startSec, endSec, title,
         presentCharacters: Array.isArray(present)
-          ? present.slice(0, 15).map((name) => cleanField(name, 100)).filter(Boolean) : []
+          ? present.slice(0, 15).map((name) => cleanField(name, 100)).filter(isVoiceprintName) : []
       }];
     }),
     glossary: glossary.slice(0, 50).flatMap((row: Record<string, unknown> | null) => {
@@ -274,6 +275,8 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
       : '') +
     'Use visualCastHints to include characters visually spotted in opening frames even when unnamed in the subtitles. These hints establish possible visual presence only. ' +
     'Separate who is visible on screen from who is actually speaking. Reaction shots, voice-overs, inner monologues and letters read over other scenes do not identify the speaker by appearance. Keep off-screen narrators and letter readers (such as Paul reading his letter) distinct from visible characters. ' +
+    'For a known character reading a letter, narrating a voice-over, speaking on the phone, or speaking in a flashback, always use the canonical character name (e.g. Paul Greyrat). Put the delivery context in speakingNotes. Never invent a descriptive narrator name. ' +
+    'Only put named characters in characters and presentCharacters. Never include generic placeholders such as "Unidentified adventurers" or "Unidentified kidnappers" in either field. ' +
     'Mark a character dual only when two distinct voice ages are evidenced in this episode. ' +
     'Do not turn third-person descriptions (e.g. "Unidentified male" in a news/radio report) into named characters, and avoid invented times, people or terms. ' +
     'When ready, return only a JSON object in this shape: ' +

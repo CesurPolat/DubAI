@@ -17,7 +17,7 @@ import {
 } from '../modules/dubbing/combined-pipeline.service';
 import type { EpisodeBrief } from '../modules/dubbing/episode-recon.service';
 import { PipelineOrchestratorService } from '../modules/dubbing/pipeline-orchestrator.service';
-import { DiarizationService } from '../modules/dubbing/diarization.service';
+import { DiarizationService, type VoiceprintEntry, type VoiceprintFilter, type VoiceprintKey } from '../modules/dubbing/diarization.service';
 import { DubbingContext } from '../modules/dubbing/dubbing-context';
 import { requireSourceMedia } from '../modules/dubbing/source-media';
 import { OverlapSeparationService } from '../modules/dubbing/overlap-separation.service';
@@ -49,7 +49,9 @@ import type {
   VoiceVectorRequest
 } from '../modules/dubbing/dubbing.types';
 import { TranslationService } from '../modules/dubbing/translation.service';
-import { TtsReferenceService, type SpeakerReferenceBankSnapshot } from '../modules/dubbing/tts-reference.service';
+import {
+  TtsReferenceService, type PromoteSeriesGoldenRefRequest, type SeriesGoldenRefEntry, type SpeakerReferenceBankSnapshot
+} from '../modules/dubbing/tts-reference.service';
 import { PersistentCamVoiceWorker } from '../modules/dubbing/voice-consistency.service';
 import { UvrVocalService } from '../modules/dubbing/uvr-vocal.service';
 import { ConfigService } from './config.service';
@@ -62,7 +64,8 @@ import type {
 } from './voice-calibration.service';
 
 export * from '../modules/dubbing/dubbing.types';
-export type { SpeakerReferenceBankSnapshot } from '../modules/dubbing/tts-reference.service';
+export type { PromoteSeriesGoldenRefRequest, SeriesGoldenRefEntry, SpeakerReferenceBankSnapshot };
+export type { VoiceprintEntry, VoiceprintFilter, VoiceprintKey };
 export type {
   AudioJudgeAdvice,
   AudioJudgeReport,
@@ -213,6 +216,26 @@ export class DubbingService {
 
   setSpeakerRefOverride(projectId: string, speakerKey: string, clipPath: string | null): void {
     this.ttsReference.setSpeakerRefOverride(projectId, speakerKey, clipPath);
+  }
+
+  listVoiceprints(filter?: VoiceprintFilter): VoiceprintEntry[] {
+    return this.diarization.listVoiceprints(filter);
+  }
+
+  deleteVoiceprint(key: VoiceprintKey): boolean {
+    return this.diarization.deleteVoiceprint(key);
+  }
+
+  listSeriesGoldenRefs(seriesId: string): SeriesGoldenRefEntry[] {
+    return this.ttsReference.listSeriesGoldenRefs(seriesId);
+  }
+
+  promoteSeriesGoldenRef(request: PromoteSeriesGoldenRefRequest): SeriesGoldenRefEntry {
+    return this.ttsReference.promoteSeriesGoldenRef(request);
+  }
+
+  deleteSeriesGoldenRef(seriesId: string, speakerKey: string): boolean {
+    return this.ttsReference.deleteSeriesGoldenRef(seriesId, speakerKey);
   }
 
   private initListeners(): void {

@@ -428,6 +428,8 @@ export class LlmClientService {
       `Adapt ${LANG_NAMES[sourceLang] || sourceLang} into idiomatic spoken ${LANG_NAMES[targetLang] || targetLang}.`,
       'Use the canonical Wiki name and keep the same voice across batches. Extras may have a consistent descriptive name. ' +
         'Use Child/Adult prefixes (e.g. "Child Rudeus", "Adult Rudeus" — NEVER parenthesized suffixes like "Rudeus (Adult)") only for an evidenced dual-voice character. Keep title cards and song lyrics under OP or ED.',
+      'For a known character reading a letter, narrating a voice-over, speaking on the phone, or speaking in a flashback, always use the canonical character name (e.g. Paul Greyrat). Put delivery context in speakingStyle or speakerReason. Never invent a descriptive narrator name.',
+      'Generic extras such as "Unidentified adventurers" or "Unidentified kidnappers" belong only in individual speaker labels. Never treat them as EpisodeBrief characters or presentCharacters.',
       'Character presence, relationships and turn-taking outrank noisy voiceCluster or pitch clues. Never let a speaker address themself.',
       pitchGuidance,
       'Give scene-specific speakingStyle in English ONLY (never Turkish). Quiet means low measured volume. Use Whisper only with independent evidence of actual whispering.',
@@ -1121,6 +1123,7 @@ export class LlmClientService {
       `- MALE voices ONLY: "echo" (warm adult), "onyx" (deep/authoritative), "fable" (young/boy/expressive), "ash" (raspy/strong), "verse" (dynamic/youthful), "cedar" (grounded/mature). ` +
       `- NEVER assign a male voice to a female character, and NEVER assign a female voice to a male character! ` +
       `- DO NOT assume high "pitchHz" means female: boys and young male anime/cartoon characters often have high pitch (>=180Hz). Determine gender and age (adult vs child) primarily from dialogue context, names, family terms, and relationships; use "pitchHz" only as a secondary tone clue (e.g., deeper adult male vs younger boy). ` +
+      `Keep the canonical name of any known letter reader, voice-over narrator, phone caller or flashback speaker (e.g. Paul Greyrat). Never invent a descriptive narrator name. Describe the delivery in speakingStyle or speakerReason. Omit generic placeholders such as "Unidentified adventurers" and "Unidentified kidnappers" from characters and keep them only as per-line labels. ` +
       `Assign each distinct character a consistent name (actual character name if mentioned or inferred from Wiki/RAG, or "Kadın 1", "Erkek 1", "Doktor", etc. only for truly unnamed extras) and reuse the exact same speaker name and voice from knownCharacters. ` +
       (requestStyle
         ? (skipSpeakingStyle ? 'Include "speakingStyle" ONLY on lines marked "needsStyle": true. Omit it on other lines. ' : '') +

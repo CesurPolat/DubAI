@@ -15,6 +15,7 @@ import type { DubbingContext } from './dubbing-context';
 import type { OverlapSeparationService } from './overlap-separation.service';
 import { InlineAudioJudgeJob, type InlineRepair } from './inline-audio-judge.service';
 import { enrichSegmentsWithProsodyAndEmotion } from './prosody-emotion.service';
+import { isGenericSpeakerLabel } from './speaker-labels';
 import { deriveSceneEmotionFlow, isHighIntensityEmotion, resolveVoiceIdentityKey } from './scene-emotion.service';
 import { SttService, shouldRunAsrCheckForClip, type AsrAnomalyReason, type AsrClipVerifier } from './stt.service';
 import { passesContinuityDriftGuard, type CleanDubReference, type TtsReferenceService } from './tts-reference.service';
@@ -205,25 +206,6 @@ interface ClipAsrCheck {
 const cjkSpeechScript = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 const MIN_DUB_IDENTITY_DURATION_SEC = 1.4;
 const DUB_IDENTITY_MIN_COSINE = 0.38;
-const genericSpeakerRoles = new Set([
-  'speaker', 'spk', 'konusmaci', 'male', 'female', 'man', 'woman', 'boy', 'girl', 'child', 'adult',
-  'erkek', 'kadin', 'adam', 'cocuk', 'kiz', 'oglan', 'guard', 'soldier', 'villager', 'doctor',
-  'doktor', 'gorevli', 'gorevlisi', 'attendant', 'nurse', 'hemsire', 'muhafiz', 'asker', 'koylu', 'student',
-  'ogrenci', 'extra', 'figuran', 'servant', 'hizmetci', 'maid', 'noble', 'soylu', 'anlatici',
-  'narrator', 'crowd', 'kalabalik', 'karakter', 'character', 'op', 'ed', 'chorus', 'koro', 'background',
-  'spiker', 'spikeri', 'memur', 'memuru', 'polis', 'muhabir', 'sunucu', 'paramedik', 'paramedic',
-  'announcer', 'anchor', 'reporter', 'officer', 'worker', 'operator', 'operatoru'
-]);
-
-const genericRoleSuffixPattern = /(?:^|[\s_-])(gorevli(?:si)?|spiker(?:i)?|memur(?:u)?|polis|muhabir(?:i)?|sunucu(?:su)?|doktor(?:u)?|hemsire(?:si)?|asker(?:i)?|muhafiz(?:i)?|koylu(?:su)?|ogrenci(?:si)?|hizmetci(?:si)?|figuran|paramedik|paramedic|announcer|anchor|reporter|dispatcher|responder|rescuer|officer|worker|operator(?:u)?|guard|soldier|villager|attendant|servant|narrator|anlatici|crowd|kalabalik)(?:[\s_-]*\d+)?$/;
-
-function isGenericSpeakerLabel(speaker: string): boolean {
-  const key = speaker.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i');
-  return !key || /^(?:unknown|unidentified|bilinmeyen)(?:[\s_-]+.*|\d+)?$/.test(key) ||
-    genericSpeakerRoles.has(key.replace(/[\s_-]*\d+$/, '')) ||
-    genericRoleSuffixPattern.test(key);
-}
-
 export function shouldTreatOverlapAsSameSpeaker(
   a: Pick<ScheduleGroup, 'speaker' | 'clusterId' | 'start' | 'end'>,
   b: Pick<ScheduleGroup, 'speaker' | 'clusterId' | 'start' | 'end'>,
@@ -1110,7 +1092,7 @@ export class AudioMixService {
               req.segments,
               effectiveMaxRefs,
               separatedSegmentClips,
-              camWorker ? { embedFile: camWorker.embedFile.bind(camWorker) } : undefined
+              { seriesId: req.seriesId, settings: studio.dubbing, signal, embedFile: camWorker?.embedFile.bind(camWorker) }
             )
           : new Map<string, string[]>();
       const fallbackRefsByGender = this.collectFallbackReferences(req.segments, speakerRefMap);
@@ -1232,7 +1214,7 @@ export class AudioMixService {
           const rawEnd = Math.max(...segments.map((segment) => segment.end));
           const sourceGroup = { segmentIds: grp.segmentIds, start: rawStart, end: rawEnd };
           const referenceRequest = {
-            projectId: req.projectId, sourceFilePath: refSourcePath, timeline: enrichedTimeline,
+            projectId: req.projectId, seriesId: req.seriesId, sourceFilePath: refSourcePath, timeline: enrichedTimeline,
             group: isolateOwnLine ? sourceGroup : grp, speakerKey, fixedRefs, separatedSegmentClips, isolateOwnLine,
             fallbackRefs: isolateOwnLine ? fallbackRefsByGender.get(isFemaleVoice(grp.voice)) : undefined,
             previousDub: isolateOwnLine ? undefined : lastCleanTrDubRef.get(speakerKey), maxRefs: effectiveMaxRefs,
@@ -1623,7 +1605,7 @@ export class AudioMixService {
     const referenceOptions = {
       ...referenceRequest, forceInstructions: forceInst, speakingStyle, text,
       ...(repair.fixedRef ? {
-        isolateOwnLine: false, previousDub: undefined,
+        isolateOwnLine: false, previousDub: undefined, seriesId: undefined,
         fixedRefs: options.refMode === 'fixed' && fixedRefs.length > 1 ? fixedRefs.slice(1) : fixedRefs,
         settings: { ...referenceRequest.settings, ttsRefMode: 'fixed' as const }
       } : {})
@@ -1749,7 +1731,10 @@ export class AudioMixService {
       try {
         speakerRefMap = await this.deps.prepareSpeakerReferenceClips(
           req.projectId, refSourcePath, req.segments, effectiveMaxRefs, separatedSegmentClips,
-          camWorker ? { embedFile: camWorker.embedFile.bind(camWorker) } : undefined
+          {
+            seriesId: req.seriesId, settings: studio.dubbing, signal, allowSeriesPromotion: reportProgress,
+            embedFile: camWorker?.embedFile.bind(camWorker)
+          }
         );
       } finally {
         camWorker?.dispose();
@@ -1768,7 +1753,7 @@ export class AudioMixService {
       const forceInstructions = segments.some((segment) => segment.forceInstructions === true) ? true
         : segments.every((segment) => segment.forceInstructions === false) ? false : undefined;
       const request = {
-        projectId: req.projectId, sourceFilePath: refSourcePath, timeline: enrichedSegments,
+        projectId: req.projectId, seriesId: req.seriesId, sourceFilePath: refSourcePath, timeline: enrichedSegments,
         group: {
           segmentIds: segments.map((segment) => segment.id),
           start: Math.min(...segments.map((segment) => segment.start)),
@@ -2305,7 +2290,7 @@ export class AudioMixService {
 
   private resolveRetryLineRefs(request: Parameters<TtsReferenceService['resolveSegmentReferences']>[0]) {
     return this.deps.resolveSegmentReferences({
-      ...request, fixedRefs: [], previousDub: undefined, maxRefs: Math.min(1, request.maxRefs),
+      ...request, fixedRefs: [], previousDub: undefined, seriesId: undefined, maxRefs: Math.min(1, request.maxRefs),
       settings: { ...request.settings, ttsRefMode: 'per-line' }
     });
   }

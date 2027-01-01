@@ -8,6 +8,7 @@ import {
   readChoiceAnswer, readNoulAnswer, requestOpenRouterDecision, type DecisionCallOptions, type DecisionResponse, type DecisionStatePart
 } from '../ai/decision-client.service';
 import type { EpisodeBrief } from './episode-recon.service';
+import { UNKNOWN_SPEAKER } from './speaker-labels';
 import { isNonDialogueMetaLine, type NonDialogueMetaFields } from './non-dialogue-meta';
 import { extractSegmentPcmMap, pcm16leToWavBuffer } from './prosody-emotion.service';
 import { captureSceneFramesForAnalysis, normalizeFrameTimestamps } from './video-frame-capture.service';
@@ -41,7 +42,6 @@ const MAX_GROUPS = 12;
 const MAX_LINES_PER_GROUP = 5;
 const MAX_GROUP_GAP_SEC = 3.5;
 const MAX_INTERVENING_GAP_SEC = 0.5;
-const UNKNOWN_SPEAKER = /^(?:unknown(?: speaker)?|uncertain|unidentified|bilinmiyor|belirsiz|\?)$/i;
 const HEDGED_REASON = /\b(?:maybe|possibly|probably|likely|uncertain|unclear|guess|ambiguous|muhtemelen|belki|olabilir|belirsiz|sanırım|tahmin\w*)\b/iu;
 const NARRATION_REASON = /\b(?:letter|narrat\w*|off[- ]?screen|voice[- ]?over|inner (?:voice|monologue)|internal monologue|mektup\w*|mektub\w*|anlatıcı\p{L}*|dış ses|dışarıdan ses|iç ses|iç monolog)(?!\p{L})/iu;
 const APOLOGY = /\b(?:sorry|apologi[sz]\w*|forgive|gomen\w*|özür|kusura bakma|affet\w*)\b/iu;
@@ -71,7 +71,9 @@ function voiceGender(voice: string): 'female' | 'male' | undefined {
   return FEMALE_VOICE_SET.has(id) ? 'female' : MALE_VOICE_SET.has(id) ? 'male' : undefined;
 }
 
-function acousticConflict(line: CombinedLineResult, segment: SceneSegment): boolean {
+export function acousticConflict(
+  line: Pick<CombinedLineResult, 'speaker' | 'voice'>, segment: Pick<SceneSegment, 'pitchHz' | 'audioGenderHint'>
+): boolean {
   const pitch = segment.pitchHz ?? 0;
   const gender = voiceGender(line.voice);
   const child = /^child\b/i.test(line.speaker);

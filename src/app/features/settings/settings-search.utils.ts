@@ -87,6 +87,7 @@ const definitions: readonly SettingsSearchDefinition[] = [
   { id: 'analysis-batch', section: 'studio', tab: 'translation', titleKey: 'studioSettings.analysisBatchSize', keywords: 'batch batching toplu analiz' },
   { id: 'translation-temperature', section: 'studio', tab: 'translation', advanced: true, titleKey: 'studioSettings.translationTemperature', keywords: 'LLM creativity yaratıcılık determinism' },
   { id: 'reference-mode', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.ttsReferenceMode', keywords: 'voice cloning continuity ses klonlama referans modu' },
+  { id: 'reference-scope', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.ttsReferenceScope', keywords: 'golden reference series project memory altın referans seri proje kapsam' },
   { id: 'reference-count', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.referenceClipCount', keywords: 'voice cloning ses klonlama referans sayısı' },
   { id: 'voice-consistency', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.voiceConsistencyCheckCam', keywords: 'voice stability CAM++ ses kimliği kontrolü' },
   { id: 'asr-verification', section: 'studio', tab: 'dubbing', titleKey: 'studioSettings.asrVerification', keywords: 'speech recognition transcription dublaj denetimi doğrulama' },

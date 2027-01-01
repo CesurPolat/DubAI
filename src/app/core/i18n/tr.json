@@ -499,6 +499,13 @@
     "analysisBatchSize": "Analiz Paket Boyutu",
     "linesPerRequest1060": "İstek başına satır (10–60)",
     "voiceCloningReference": "Ses Klonlama (Ref)",
+    "ttsReferenceScope": "Referans Kapsamı",
+    "ttsReferenceScopeHint": "Seri seçeneği, adı bilinen karakterlerin ses referanslarını bölümler arasında paylaşır. Proje ve Kapalı seçenekleri mevcut projenin kliplerini kullanır.",
+    "referenceScopes": {
+      "project": "Proje",
+      "series": "Seri",
+      "off": "Kapalı"
+    },
     "ttsReferenceMode": "TTS Referans Modu",
     "usesTheLineSOwnVoiceFor": "En az 2 sn temiz satırda kendi sesi, kısa satırda sabit kimlik.",
     "originalVoiceIdentityPreviousCleanTurkishDub": "Orijinal kimlik · Önceki temiz TR dublaj (drift korumalı) · Satırın kendi sesi.",

@@ -34,6 +34,28 @@
           </div>
         </div>
 
+        <div data-setting-id="reference-scope" class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+          <div>
+            <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.ttsReferenceScope' | translate }}</div>
+            <div class="text-[11px] text-slate-400">{{ 'studioSettings.ttsReferenceScopeHint' | translate }}</div>
+          </div>
+          <div role="group" [attr.aria-label]="'studioSettings.ttsReferenceScope' | translate" class="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.08]">
+            @for (scope of referenceScopes; track scope) {
+              <button
+                type="button"
+                (click)="studio.updateField('dubbing', 'ttsRefScope', scope, 'studioSettings.ttsReferenceScope')"
+                [attr.aria-pressed]="studio.settings().dubbing.ttsRefScope === scope"
+                class="px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer"
+                [ngClass]="studio.settings().dubbing.ttsRefScope === scope
+                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+              >
+                {{ 'studioSettings.referenceScopes.' + scope | translate }}
+              </button>
+            }
+          </div>
+        </div>
+
         <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
           <div>
             <div class="text-xs font-medium text-slate-100">{{ 'studioSettings.referenceAudioSource' | translate }}</div>

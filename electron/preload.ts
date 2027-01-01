@@ -31,6 +31,11 @@ import {
   PartialDubRequest,
   PartialDubResult,
   PreviewSpeakerRefsRequest,
+  PromoteSeriesGoldenRefRequest,
+  SeriesGoldenRefEntry,
+  VoiceprintEntry,
+  VoiceprintFilter,
+  VoiceprintKey,
   SpeakerReferenceBankSnapshot,
   PipelineCheckpoint,
   PipelineFeedbackInput,
@@ -134,6 +139,11 @@ export interface IAPIs {
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => Promise<AnalyzedLineResult[]>;
   TranslateSegments: (req: TranslateRequest) => Promise<TranslatedSegmentDTO[]>;
   SynthesizeDub: (req: SynthesizeDubRequest) => Promise<SynthesizeDubResult>;
+  ListVoiceprints: (filter?: VoiceprintFilter) => Promise<VoiceprintEntry[]>;
+  DeleteVoiceprint: (key: VoiceprintKey) => Promise<boolean>;
+  ListSeriesGoldenRefs: (seriesId: string) => Promise<SeriesGoldenRefEntry[]>;
+  PromoteSeriesGoldenRef: (request: PromoteSeriesGoldenRefRequest) => Promise<SeriesGoldenRefEntry>;
+  DeleteSeriesGoldenRef: (seriesId: string, speakerKey: string) => Promise<boolean>;
   PreviewSpeakerRefs: (req: PreviewSpeakerRefsRequest) => Promise<SpeakerReferenceBankSnapshot[]>;
   SetSpeakerRefOverride: (projectId: string, speakerKey: string, clipPath: string | null) => Promise<void>;
   SynthesizePartialDub: (req: PartialDubRequest) => Promise<PartialDubResult>;
@@ -306,6 +316,11 @@ const APIs: IAPIs = {
   AnalyzeCharacters: (req: AnalyzeCharactersRequest) => ipcRenderer.invoke('analyzeCharacters', req),
   TranslateSegments: (req: TranslateRequest) => ipcRenderer.invoke('translateSegments', req),
   SynthesizeDub: (req: SynthesizeDubRequest) => ipcRenderer.invoke('synthesizeDub', req),
+  ListVoiceprints: (filter) => ipcRenderer.invoke('dubbing:list-voiceprints', filter),
+  DeleteVoiceprint: (key) => ipcRenderer.invoke('dubbing:delete-voiceprint', key),
+  ListSeriesGoldenRefs: (seriesId) => ipcRenderer.invoke('dubbing:list-series-golden-refs', seriesId),
+  PromoteSeriesGoldenRef: (request) => ipcRenderer.invoke('dubbing:promote-series-golden-ref', request),
+  DeleteSeriesGoldenRef: (seriesId, speakerKey) => ipcRenderer.invoke('dubbing:delete-series-golden-ref', seriesId, speakerKey),
   PreviewSpeakerRefs: (req) => ipcRenderer.invoke('dubbing:preview-speaker-refs', req),
   SetSpeakerRefOverride: (projectId, speakerKey, clipPath) =>
     ipcRenderer.invoke('dubbing:set-speaker-ref-override', projectId, speakerKey, clipPath),

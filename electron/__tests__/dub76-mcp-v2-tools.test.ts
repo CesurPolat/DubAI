@@ -209,7 +209,7 @@ test('speaker reference handlers preview the active media bank and pin or clear 
   Object.assign(context.dubbingService, {
     previewSpeakerReferenceBank: async (request: unknown) => {
       assert.deepEqual(request, {
-        projectId: 'episode', sourceFilePath: 'local.mp4', vocalPath: 'vocals.wav', segments: project.segments
+        projectId: 'episode', seriesId: project.seriesId, sourceFilePath: 'local.mp4', vocalPath: 'vocals.wav', segments: project.segments
       });
       return [{ ...speaker, candidates: [{ ...candidate, meanDb: -16, maxDb: -2 }] }];
     },

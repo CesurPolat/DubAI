@@ -54,6 +54,7 @@ export const pipelineStudioTools: McpTool[] = [
       const media = getActiveMedia(project);
       const bank = await context.dubbingService.previewSpeakerReferenceBank({
         projectId: project.id,
+        seriesId: project.seriesId,
         sourceFilePath: media?.localFilePath || media?.filePath,
         vocalPath: media?.vocalPath,
         segments: project.segments ?? []

@@ -221,7 +221,7 @@
                                 (click)="toggleReferencePlayback(candidate.path)">
                           {{ (playingReferencePath() === candidate.path ? 'pipeline.refs.stop' : 'pipeline.refs.play') | translate }}
                         </button>
-                        @if (candidate.path !== ref.primaryPath) {
+                        @if (candidate.path !== ref.primaryPath && !candidate.inheritedFromSeries) {
                           <button type="button" class="rounded border border-sky-700 px-2 py-0.5 text-xs text-sky-100 hover:bg-sky-950"
                                   [disabled]="referenceBusy() || busy() || store.jobState().running"
                                   (click)="changeSpeakerReference(ref.speakerKey, candidate.path)">

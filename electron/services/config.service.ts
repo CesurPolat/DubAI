@@ -7,6 +7,7 @@ import {
     DEFAULT_STT_SETTINGS,
     EMOTION_ANALYSIS_MODES,
     EMOTION_ENGINES,
+    REFERENCE_SCOPES,
     resetStudioSection,
     SCENE_FRAME_VERIFICATION_MODES,
     STT_ENGINES,
@@ -14,6 +15,7 @@ import {
     type AudioJudgeMode,
     type EmotionAnalysisMode,
     type EmotionEngine,
+    type ReferenceScope,
     type SceneFrameVerificationMode
 } from '../../shared/studio-presets';
 import type { AsrVerificationMode, SttEngine, SttModelSize } from '../modules/dubbing/stt.service';
@@ -177,6 +179,7 @@ export interface StudioRagSettings {
     clusterMinProbeVotes: number;
 }
 
+export type { ReferenceScope } from '../../shared/studio-presets';
 export type VoiceprintScope = 'project' | 'series' | 'off';
 
 export type OverlapSeparationMode = 'off' | 'mossformer2';
@@ -205,6 +208,7 @@ export interface StudioTranslationSettings {
 export interface StudioDubbingSettings {
     ttsRefSource: 'uvr-vocal' | 'original';
     ttsRefClipCount: number;
+    ttsRefScope: ReferenceScope;
     ttsRefMode: 'fixed' | 'per-line' | 'continuity-3ref';
     sendInstructionsWithRef: boolean;
     autoForceInstructionsShortRef: boolean;
@@ -293,6 +297,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     dubbing: {
         ttsRefSource: 'uvr-vocal',
         ttsRefClipCount: 3,
+        ttsRefScope: 'project',
         ttsRefMode: 'fixed',
         sendInstructionsWithRef: true,
         autoForceInstructionsShortRef: true,
@@ -384,6 +389,7 @@ function normalizeStudioSettings(raw?: PartialStudioSettings | null): StudioSett
         },
         dubbing: {
             ttsRefSource: coerceEnum(dubbing.ttsRefSource, ['uvr-vocal', 'original'] as const, def.dubbing.ttsRefSource),
+            ttsRefScope: coerceEnum(dubbing.ttsRefScope, REFERENCE_SCOPES, def.dubbing.ttsRefScope),
             ttsRefMode: coerceEnum(dubbing.ttsRefMode, ['fixed', 'per-line', 'continuity-3ref'] as const, def.dubbing.ttsRefMode),
             ttsRefClipCount: clampNumber(dubbing.ttsRefClipCount, def.dubbing.ttsRefClipCount, 1, 3, true),
             sendInstructionsWithRef: coerceBoolean(dubbing.sendInstructionsWithRef, def.dubbing.sendInstructionsWithRef),

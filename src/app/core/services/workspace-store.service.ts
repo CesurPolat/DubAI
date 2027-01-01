@@ -1735,6 +1735,7 @@ export class WorkspaceStoreService {
         const res = await this.bridge.synthesizeDub({
           existingDubTrackPath: media?.dubTrackPath,
           projectId: project.id,
+          seriesId: project.seriesId,
           projectName: project.name,
           targetLang: project.targetLang,
           sourceFilePath: media?.localFilePath,
@@ -1841,6 +1842,7 @@ export class WorkspaceStoreService {
       const media = this.activeMedia();
       const res = await this.bridge.synthesizePartialDub({
         projectId: project.id,
+        seriesId: project.seriesId,
         projectName: project.name,
         targetLang: project.targetLang,
         sourceFilePath: media?.localFilePath,

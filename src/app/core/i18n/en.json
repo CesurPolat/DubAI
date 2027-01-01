@@ -499,6 +499,13 @@
     "analysisBatchSize": "Analysis Batch Size",
     "linesPerRequest1060": "Lines per request (10–60)",
     "voiceCloningReference": "Voice Cloning (Reference)",
+    "ttsReferenceScope": "Reference Scope",
+    "ttsReferenceScopeHint": "Series shares voice references for named characters across episodes. Project and Off use clips from the current project.",
+    "referenceScopes": {
+      "project": "Project",
+      "series": "Series",
+      "off": "Off"
+    },
     "ttsReferenceMode": "TTS Reference Mode",
     "usesTheLineSOwnVoiceFor": "Uses the line’s own voice for clean lines of at least 2 seconds and a fixed voice identity for short lines.",
     "originalVoiceIdentityPreviousCleanTurkishDub": "Original voice identity · Previous clean Turkish dub (with drift protection) · Line’s own voice.",

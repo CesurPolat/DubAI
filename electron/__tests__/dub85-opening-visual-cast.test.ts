@@ -58,7 +58,10 @@ function pipelineFor(requestEpisodeReconChat: (request: EpisodeReconChatRequest)
       searchWiki: (_series: string, name: string) => [{ title: name, appearance: 'Visual cues', refImagePath: paths.get(name) }]
     }
   } as unknown as DubbingContext;
-  return new CombinedPipelineService(ctx, { prepareEpisodeAcoustics: async () => assert.fail('Recon has no acoustics step') },
+  return new CombinedPipelineService(ctx, {
+    prepareEpisodeAcoustics: async () => assert.fail('Recon has no acoustics step'),
+    saveClusterVoiceprints: () => assert.fail('Recon does not save voiceprints')
+  },
     { captureFrames, requestDecision });
 }
 

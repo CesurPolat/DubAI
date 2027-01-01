@@ -118,6 +118,7 @@ export interface DubFitInfo {
 }
 
 export interface SynthesizeDubRequest {
+  seriesId?: string;
   existingDubTrackPath?: string;
   projectId: string;
   projectName?: string;
@@ -147,6 +148,7 @@ export interface SynthesizeDubRequest {
 }
 
 export interface PreviewSpeakerRefsRequest {
+  seriesId?: string;
   projectId: string;
   sourceFilePath?: string;
   vocalPath?: string;
@@ -181,6 +183,7 @@ export interface SynthesizeDubResult {
 }
 
 export interface PartialDubRequest {
+  seriesId?: string;
   projectId: string;
   projectName?: string;
   sourceFilePath?: string;

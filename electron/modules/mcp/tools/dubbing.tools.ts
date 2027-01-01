@@ -494,6 +494,7 @@ async function toolRunPartialDub(context: McpToolHandlerContext, args: McpToolAr
 
   const result = await context.dubbingService.synthesizePartialDub({
     projectId: proj.id,
+    seriesId: proj.seriesId,
     sourceFilePath: activeMedia.filePath,
     targetLang: proj.targetLang,
     existingDubTrackPath: activeMedia.dubTrackPath,

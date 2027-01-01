@@ -243,10 +243,11 @@ test('Combined ep11 retries the live low-continuity opening and apology individu
     }
   } as unknown as DubbingContext;
   const diarization = {
+    saveClusterVoiceprints: () => {},
     prepareEpisodeAcoustics: async () => ({ diarization: null, enriched: segments.map((segment) => ({
       ...segment, ...hints.get(segment.id)
     })) })
-  } as unknown as Pick<DiarizationService, 'prepareEpisodeAcoustics'>;
+  } as unknown as Pick<DiarizationService, 'prepareEpisodeAcoustics' | 'saveClusterVoiceprints'>;
   const pipeline = new CombinedPipelineService(ctx, diarization, {
     captureFrames: async (options) => { captured.push([...options.timestampsSec]); return syntheticFrames(options); },
     extractAudio: async (items) => new Map(items.map(({ id }) => {
