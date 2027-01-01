@@ -700,6 +700,7 @@
       "clearThisProjectSRecords": "Bu projenin kayıtlarını sıfırla",
       "clearAllUsageRecords": "Tüm tüketim defterini sıfırla",
       "operations": {
+        "audio-judge": "Ses Hakemi",
         "decision": "OpenRouter Kararları",
         "translate": "Çeviri (LLM)",
         "analyze": "Karakter & Ton Analizi",

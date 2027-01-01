@@ -700,6 +700,7 @@
       "clearThisProjectSRecords": "Clear this project’s records",
       "clearAllUsageRecords": "Clear all usage records",
       "operations": {
+        "audio-judge": "Audio Judge",
         "decision": "OpenRouter Decisions",
         "translate": "Translation (LLM)",
         "analyze": "Character & Delivery Analysis",

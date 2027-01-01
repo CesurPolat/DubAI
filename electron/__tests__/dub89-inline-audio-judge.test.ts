@@ -11,7 +11,7 @@ import { AudioMixService, readDubMixManifest, type AudioMixDeps } from '../modul
 import type { DubbingContext } from '../modules/dubbing/dubbing-context';
 import { execFilePromise, type DubFitInfo, type SynthesizeDubRequest } from '../modules/dubbing/dubbing.types';
 import {
-  findOverlapIslands, shouldInlineJudgeClip, verifyOverlapIslandsWithTempMix
+  findOverlapIslands, InlineAudioJudgeJob, shouldInlineJudgeClip, verifyOverlapIslandsWithTempMix
 } from '../modules/dubbing/inline-audio-judge.service';
 import { PipelineOrchestratorService } from '../modules/dubbing/pipeline-orchestrator.service';
 import { pcm16leToWavBuffer } from '../modules/dubbing/prosody-emotion.service';
@@ -159,8 +159,8 @@ function mixFixture(t: TestContext, synth?: (text: string, n: number) => { durat
   };
 }
 
-test('DUB-89 gates hybrid judging on flags, the continuity anchor or the slot', () => {
-  const base = { translatedText: firstText, slotDurationSec: 1.8, fit };
+test('DUB-92 hybrid judging skips clean short clips and screens flagged clips and continuity anchors', () => {
+  const base = { translatedText: firstText, slotDurationSec: 1.799, fit };
   const flagged = [
     { fit: { ...fit, status: 'clipped' as const } },
     { fit: { ...fit, tempo: 1.251 } },
@@ -171,8 +171,7 @@ test('DUB-89 gates hybrid judging on flags, the continuity anchor or the slot', 
     { trace: { asrReason: 'foreign-language-leak' as const } },
     { trace: { acceptReason: 'fallback_anomalous' as const } },
     { trace: { asrCoverage: 0.779 } },
-    { continuityAnchor: true },
-    { slotDurationSec: 1.799 }
+    { continuityAnchor: true }
   ];
   for (const option of flagged) {
     assert.equal(shouldInlineJudgeClip({ ...base, ...option, audioJudgeMode: 'off' }), false);
@@ -266,6 +265,44 @@ for (const action of ['shorten_retry', 'change_ref_retry', 'adjust_style'] as co
     assert.equal(screens, 3, 'Stage 5 does not bill accepted clips again');
   });
 }
+
+test('DUB-92 shares the Flash limit across queued clips and still handles direct Decision 2 actions', async (t) => {
+  studio(t, 'decision-full-scan');
+  const filePath = join(folder(t), 'clip.wav');
+  wav(filePath, 1);
+  const job = new InlineAudioJudgeJob({ audioJudgeMode: 'decision-full-scan', maxFlashEscalations: 1 });
+  t.after(() => job.close());
+
+  let flashCalls = 0;
+  const screenings: AudioJudgeVerdict[] = ['shorten_retry', 'adjust_style', 'needs_human', 'accept', 'change_ref_retry', 'keep_original'];
+  router(t, (url) => {
+    if (url.endsWith('/decisions')) {
+      const verdict = screenings.shift();
+      assert.ok(verdict);
+      return decision(verdict);
+    }
+    assert.ok(url.endsWith('/chat/completions'));
+    flashCalls++;
+    return Response.json({ choices: [{ message: { content: '{"verdict":"accept","confidence":0.96,"reason":"Clean"}' } }] });
+  });
+
+  const group = (ids: string[]) => ({
+    clips: ids.map((id) => ({ segmentIds: [id], startMs: 0, fit: { ...fit } })),
+    lines: ids.map((id) => line(id, 0, firstText)),
+    render: async () => ({ filePath, durationSec: 1 })
+  });
+  const uncertain = (await Promise.all(['1', '2', '3'].map((id) => job.enqueue(group([id]))))).flat();
+  assert.equal(uncertain.filter(({ verdict }) => verdict.action === 'accept').length, 1);
+  assert.equal(uncertain.filter(({ verdict }) =>
+    verdict.action === 'needs_human' && verdict.reason.includes('çağrı sınırına')).length, 2);
+
+  const direct = await job.enqueue(group(['4', '5', '6']));
+  assert.deepEqual(direct.map(({ verdict }) => verdict.action), ['accept', 'change_ref_retry', 'needs_human']);
+  assert.deepEqual(direct[2].verdict, { action: 'needs_human', reason: 'Decision 2 orijinal sesi önerdi. İnsan onayı gerekiyor.' });
+  assert.equal(flashCalls, 1);
+  assert.equal(job.summary.screenedCount, 6);
+  assert.equal(job.summary.fastAcceptedCount, 1);
+});
 
 test('DUB-89 full scan queues three background calls and repairs before mixing', { timeout: 20000 }, async (t) => {
   studio(t, 'decision-full-scan');

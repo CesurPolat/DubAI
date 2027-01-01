@@ -49,10 +49,9 @@ export function shouldInlineJudgeClip(options: JudgeFit & {
   slotDurationSec: number;
   continuityAnchor?: boolean;
 }): boolean {
-  const { audioJudgeMode, translatedText, slotDurationSec, continuityAnchor } = options;
+  const { audioJudgeMode, translatedText, continuityAnchor } = options;
   if (audioJudgeMode === 'off' || isKeepOriginalText(translatedText)) return false;
-  return audioJudgeMode === 'decision-full-scan' || Boolean(continuityAnchor) ||
-    slotDurationSec < 1.8 || localReasons(options).length > 0;
+  return audioJudgeMode === 'decision-full-scan' || continuityAnchor === true || localReasons(options).length > 0;
 }
 
 type InlineVerdict =
@@ -63,7 +62,7 @@ type InlineVerdict =
   | { unsupportedAudio: true };
 
 export async function evaluateInlineDubClip(
-  options: ClipJudgeOptions, onFastAccept?: () => void
+  options: ClipJudgeOptions, onFastAccept?: () => void, reserveFlashEscalation?: () => boolean
 ): Promise<InlineVerdict> {
   try {
     const screening = await judgeClipWithDecisionModel({ ...options, throwOnUnsupportedAudio: true });
@@ -79,6 +78,9 @@ export async function evaluateInlineDubClip(
       if (verdict === 'keep_original') {
         return { action: 'needs_human', reason: 'Decision 2 orijinal sesi önerdi. İnsan onayı gerekiyor.' };
       }
+    }
+    if (options.dubAudio?.data.length && reserveFlashEscalation?.() === false) {
+      return { action: 'needs_human', reason: 'Bölümün ses hakemi çağrı sınırına ulaşıldı.' };
     }
     const advice = await judgeClipWithAudioLlm({
       ...options, decisionHint: { ...screening, escalateReason: escalateReason ?? 'Decision 2 did not identify a clear action.' }
@@ -139,10 +141,23 @@ export class InlineAudioJudgeJob {
   private readonly signal: AbortSignal;
   private readonly queue: Array<() => void> = [];
   private readonly pending = new Set<Promise<ClipInspection[]>>();
+  private readonly maxFlashEscalations: number;
+  private flashEscalations = 0;
   private running = 0;
 
-  constructor(private readonly options: JudgeContext & { audioJudgeMode: AudioJudgeMode; vocalPath?: string }) {
+  constructor(private readonly options: JudgeContext & {
+    audioJudgeMode: AudioJudgeMode;
+    vocalPath?: string;
+    maxFlashEscalations?: number;
+  }) {
+    this.maxFlashEscalations = options.maxFlashEscalations ?? 20;
     this.signal = options.signal ? AbortSignal.any([options.signal, this.controller.signal]) : this.controller.signal;
+  }
+
+  private reserveFlashEscalation(): boolean {
+    if (this.flashEscalations >= this.maxFlashEscalations) return false;
+    this.flashEscalations++;
+    return true;
   }
 
   get segmentUpdates(): DubSegmentUpdate[] {
@@ -206,7 +221,7 @@ export class InlineAudioJudgeJob {
           clip: { groupId: clip.segmentIds[0], segmentIds: clip.segmentIds, start, end: start + rendered.durationSec, reasons: localReasons(clip) },
           lines: lines.map(({ id, translatedText, originalText, speaker, speakingStyle }) =>
             ({ id, translatedText, originalText, speaker, speakingStyle }))
-        }, recheck ? undefined : () => { this.summary.fastAcceptedCount++; });
+        }, recheck ? undefined : () => { this.summary.fastAcceptedCount++; }, () => this.reserveFlashEscalation());
         if (!recheck) this.summary.screenedCount++;
         if ('unsupportedAudio' in verdict) {
           this.summary.skippedUnsupportedAudio = true;

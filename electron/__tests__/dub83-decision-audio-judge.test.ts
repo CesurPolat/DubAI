@@ -45,7 +45,11 @@ function mockRouter(
   const repairs = [...audioLlm];
   const requests: Array<{ url: string; init: RequestInit }> = [];
   const decisionRequests: DecisionRequest[] = [];
-  const flashRequests: Array<{ model: string; messages: Array<{ content: Array<{ text?: string }> }> }> = [];
+  const flashRequests: Array<{
+    model: string;
+    reasoning?: { enabled: boolean };
+    messages: Array<{ content: Array<{ text?: string }> }>;
+  }> = [];
   const usage: RecordUsageInput[] = [];
   t.mock.method(ConfigService, 'get', () => 'sk-or-test');
   t.mock.method(ConfigService, 'getStudioSettings', () => ({
@@ -148,14 +152,19 @@ test('DUB-83 sends one Decisions request with plain strings, inline WAV and all 
 
 test('DUB-83 accepts clean audio and routes high-confidence reference and original actions without Flash', async (t) => {
   assert.deepEqual(CALIBRATED_DECISION_AUDIO_THRESHOLDS, {
-    acceptConfidenceMin: 0.50, cutEndingMax: 0.20, foreignLeakMax: 0.20,
-    overlapClashMax: 0.25, voiceMatchMin: 2.50, emotionMatchMin: 2.25
+    acceptConfidenceMin: 0.45, cutEndingMax: 0.30, foreignLeakMax: 0.20,
+    overlapClashMax: 0.25, voiceMatchMin: 1.75, emotionMatchMin: 1.90
   });
   const request = fixture(t, ['ref', 'original', 'clean'], 1);
   const { decisionRequests, flashRequests } = mockRouter(t, [
     decision('change_ref_retry', { verdict: { type: 'choice', choice: 'change_ref_retry', confidence: 0.75 } }),
     decision('keep_original', { verdict: { type: 'choice', choice: 'keep_original', confidence: 0.75 } }),
-    decision('accept', { verdict: { type: 'choice', choice: 'accept', probabilities: { accept: 0.507 } } })
+    decision('accept', {
+      verdict: { type: 'choice', choice: 'accept', probabilities: { accept: 0.54 } },
+      has_cut_ending: { type: 'noul', noul: 0.24 },
+      voice_match: { type: 'score', score: 1.85 },
+      emotion_match: { type: 'score', score: 2.13 }
+    })
   ], [], 'decision-hybrid');
   const progress: Array<{ done: number; total: number } | undefined> = [];
   const report = await runTwoTierAudioJudge(request, {
@@ -173,8 +182,8 @@ test('DUB-83 accepts clean audio and routes high-confidence reference and origin
   assert.deepEqual(report.repairs[0].updates, [{ id: 'ref', referenceMode: 'fixed' }]);
   assert.equal(report.repairs[1].needsHuman, true);
   assert.equal(report.repairs[2].judgeAccepted, true);
-  assert.match(report.advice[2].reason, /Kesilme %8/);
-  assert.equal(report.advice[2].decisionMetrics?.voiceMatchScore, 3.5);
+  assert.match(report.advice[2].reason, /Kesilme %24/);
+  assert.equal(report.advice[2].decisionMetrics?.voiceMatchScore, 1.85);
   assert.deepEqual(progress, [1, 2, 3].map((done) => ({ done, total: report.selected.length })));
 });
 
@@ -193,6 +202,7 @@ test('DUB-83 escalates text and style repairs with screening findings and applie
   });
   assert.deepEqual(requests.map(({ url }) => url.slice(API.length)), ['/decisions', '/chat/completions', '/decisions', '/chat/completions']);
   assert.ok(flashRequests.every(({ model }) => model === FLASH_MODEL));
+  assert.deepEqual(flashRequests.map(({ reasoning }) => reasoning), [{ enabled: false }, { enabled: false }]);
   assert.match(flashRequests[0].messages[0].content[0].text!, /"verdict":"shorten_retry".*"hasCutEnding":0.08/);
   assert.match(flashRequests[1].messages[0].content[0].text!, /"verdict":"adjust_style".*"emotionMatchScore":3.25/);
   assert.equal(report.decisionScreenedCount, 2);
@@ -207,12 +217,12 @@ test('DUB-83 escalates text and style repairs with screening findings and applie
 
 test('DUB-83 fails closed on contradictory, uncertain, refused, incomplete and failed Decisions', async (t) => {
   const cases: Array<{ id: string; result: DecisionResponse | number; hint: string }> = [
-    { id: 'cut', result: decision('accept', { has_cut_ending: { type: 'noul', noul: 0.20 } }), hint: '"hasCutEnding":0.2' },
+    { id: 'cut', result: decision('accept', { has_cut_ending: { type: 'noul', noul: 0.30 } }), hint: '"hasCutEnding":0.3' },
     { id: 'overlap', result: decision('accept', { has_overlap_clash: { type: 'noul', noul: 0.25 } }), hint: '"hasOverlapClash":0.25' },
     { id: 'leak', result: decision('accept', { has_foreign_leak: { type: 'noul', noul: 0.20 } }), hint: '"hasForeignLeak":0.2' },
-    { id: 'voice', result: decision('accept', { voice_match: { type: 'score', score: 2.49 } }), hint: '"voiceMatchScore":2.49' },
-    { id: 'emotion', result: decision('accept', { emotion_match: { type: 'score', score: 2.24 } }), hint: '"emotionMatchScore":2.24' },
-    { id: 'accept-confidence', result: decision('accept', { verdict: { type: 'choice', choice: 'accept', confidence: 0.499 } }), hint: 'below threshold' },
+    { id: 'voice', result: decision('accept', { voice_match: { type: 'score', score: 1.74 } }), hint: '"voiceMatchScore":1.74' },
+    { id: 'emotion', result: decision('accept', { emotion_match: { type: 'score', score: 1.89 } }), hint: '"emotionMatchScore":1.89' },
+    { id: 'accept-confidence', result: decision('accept', { verdict: { type: 'choice', choice: 'accept', confidence: 0.449 } }), hint: 'below threshold' },
     { id: 'action-confidence', result: decision('keep_original', { verdict: { type: 'choice', choice: 'keep_original', confidence: 0.74 } }), hint: 'below threshold' },
     { id: 'ref-confidence', result: decision('change_ref_retry', { verdict: { type: 'choice', choice: 'change_ref_retry', confidence: 0.749 } }), hint: 'below threshold' },
     { id: 'human', result: decision('needs_human'), hint: 'could not identify a clear action' },

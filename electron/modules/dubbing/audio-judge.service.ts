@@ -29,12 +29,12 @@ const TRIAGE_REASONS = [
 ] as const;
 
 export const CALIBRATED_DECISION_AUDIO_THRESHOLDS = Object.freeze({
-  acceptConfidenceMin: 0.50,
-  cutEndingMax: 0.20,
+  acceptConfidenceMin: 0.45,
+  cutEndingMax: 0.30,
   foreignLeakMax: 0.20,
   overlapClashMax: 0.25,
-  voiceMatchMin: 2.50,
-  emotionMatchMin: 2.25
+  voiceMatchMin: 1.75,
+  emotionMatchMin: 1.90
 });
 
 export type AudioJudgeVerdict = typeof VERDICTS[number];
@@ -432,7 +432,7 @@ export async function judgeClipWithAudioLlm(options: ClipJudgeOptions & {
         'HTTP-Referer': 'https://dubai.local', 'X-Title': 'DubAI Studio'
       },
       body: JSON.stringify({
-        model, temperature: 0.1, usage: { include: true },
+        model, temperature: 0.1, usage: { include: true }, reasoning: { enabled: false },
         messages: [{ role: 'user', content: [
           { type: 'text', text: prompt }, audioContent(dubAudio), ...(sourceAudio ? [audioContent(sourceAudio)] : [])
         ] }]

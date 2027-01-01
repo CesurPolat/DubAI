@@ -113,13 +113,13 @@ test('DUB-87 scans mono WAV windows with four concurrent requests and maps defec
     peak = Math.max(peak, ++inFlight);
     await delay(20 - index, undefined, { signal: signal ?? undefined });
     inFlight--;
-    if (index === 0) return windowResponse({ has_cut_ending: { type: 'noul', noul: 0.20 } });
+    if (index === 0) return windowResponse({ has_cut_ending: { type: 'noul', noul: 0.30 } });
     if (index === 1) return windowResponse({ has_foreign_leak: { type: 'noul', noul: 0.20 } });
     if (index === 2) return windowResponse({ has_overlap_clash: { type: 'noul', noul: 0.25 } });
     if (index === 3) return windowResponse({ has_voice_glitch: { type: 'noul', noul: 0.45 } });
     if (index === 4) return windowResponse({ has_foreign_leak: { type: 'refusal' } });
     if (index === 5) return windowResponse({}, true);
-    return windowResponse({ has_cut_ending: { type: 'noul', noul: 0.19 } });
+    return windowResponse({ has_cut_ending: { type: 'noul', noul: 0.29 } });
   });
   const result = await scanFullDubTrackWithDecision2({ groups, duration, dubTrackPath, vocalPath });
   assert.equal(peak, 4);
@@ -146,7 +146,7 @@ test('DUB-87 surfaces clean, fitted line #202 and skips keep-original-only windo
     assert.match(url, /\/decisions$/);
     if (body.questions.has_voice_glitch) {
       calls.push('scan');
-      return windowResponse({ has_cut_ending: { type: 'noul', noul: 0.227 } });
+      return windowResponse({ has_cut_ending: { type: 'noul', noul: 0.327 } });
     }
     calls.push('clip');
     assert.match(body.state[0], /"id":"202"/);
