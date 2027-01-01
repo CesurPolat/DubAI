@@ -434,7 +434,7 @@ export class LlmClientService {
       pitchGuidance,
       'Give scene-specific speakingStyle in English ONLY (never Turkish). Quiet means low measured volume. Use Whisper only with independent evidence of actual whispering.',
       'Give a concise Turkish speakerReason grounded in the supplied evidence.',
-      'Fit speech to durationSec and maxChars when given. Use the episode glossary, appropriate register and address rules. Replace double hyphens with "...".',
+      'Fit speech to durationSec and maxChars when given, but NEVER drop essential question particles (e.g. Turkish mı/mi/mu/mü, mıyız) or natural grammar suffixes just to shave 2-4 characters; natural spoken phrasing beats broken telegraphic cuts. Use the episode glossary, appropriate register and address rules. Replace double hyphens with "...".',
       'Previous lines are context only. Return one JSON row for each item ID, without translating context or inventing a new line.',
       `Choose voices from: ${OPENAI_VOICE_CATALOG.map(({ id, gender, ageGroup }) => `${id} (${gender}, ${ageGroup})`).join(', ')}.`,
       formatSeriesNotesBlock(seriesNotes),
@@ -453,7 +453,7 @@ export class LlmClientService {
           ...speakerHints(item), energyHint: item.energyHint,
           prosodyHint: item.prosodyHint, audioEmotion: item.audioEmotion, continuesNext: item.continuesNext,
           durationSec: Math.round(durationSec * 100) / 100,
-          ...(hasDurationBudget ? { maxChars: Math.max(8, Math.round(durationSec * settings.charsPerSecTarget)) } : {})
+          ...(hasDurationBudget ? { maxChars: Math.max(15, Math.round(durationSec * settings.charsPerSecTarget)) } : {})
         };
       })
     };
@@ -524,7 +524,7 @@ export class LlmClientService {
         ...(item.audioEmotion ? { audioEmotion: item.audioEmotion } : {}),
         durationSec,
         ...(hasDurationBudget
-          ? { maxChars: Math.max(8, Math.round(durationSec * translationSettings.charsPerSecTarget)) }
+          ? { maxChars: Math.max(15, Math.round(durationSec * translationSettings.charsPerSecTarget)) }
           : {}),
         ...(item.continuesNext ? { continuesNext: true } : {}),
         text: item.text
