@@ -70,6 +70,7 @@ type ReferenceBankOptions = {
   seriesId?: string;
   settings?: StudioSettings['dubbing'];
   allowSeriesPromotion?: boolean;
+  speakerKeys?: ReadonlySet<string>;
   signal?: AbortSignal;
   embedFile?: (filePath: string) => Promise<{ embedding: number[]; pitchHz?: number } | null>;
 };
@@ -398,13 +399,16 @@ export class TtsReferenceService {
     options?: ReferenceBankOptions
   ): Promise<SpeakerReferenceBankSnapshot[]> {
     const source = req.vocalPath && fs.existsSync(req.vocalPath) ? req.vocalPath : req.sourceFilePath;
+    const speakerKeys = req.speakerKeys ? new Set(req.speakerKeys) : undefined;
     const { bank, overridden } = await this.buildSpeakerReferenceBank(req.projectId, source, req.segments, 3, undefined,
-      { ...options, seriesId: req.seriesId, allowSeriesPromotion: false });
+      { ...options, seriesId: req.seriesId, allowSeriesPromotion: false, speakerKeys });
     const names = new Map<string, string>();
     for (const seg of req.segments) {
       const speaker = seg.speaker?.trim() || 'konuşmacı 1';
       const key = resolveVoiceIdentityKey(speaker, seg);
-      if (!names.has(key)) names.set(key, key === resolveVoiceIdentityKey(speaker) ? speaker : key);
+      if ((!speakerKeys || speakerKeys.has(key)) && !names.has(key)) {
+        names.set(key, key === resolveVoiceIdentityKey(speaker) ? speaker : key);
+      }
     }
     return [...names].map(([speakerKey, displayName]) => {
       const candidates = bank.get(speakerKey) ?? [];
@@ -712,6 +716,7 @@ export class TtsReferenceService {
         }
       }
       const key = resolveVoiceIdentityKey(seg.speaker?.trim() || 'konuşmacı 1', seg);
+      if (options?.speakerKeys && !options.speakerKeys.has(key)) continue;
       const name = seg.speaker?.trim();
       if (seriesId && isVoiceprintName(name) && isVoiceprintName(key) && !names.has(key)) {
         names.set(key, resolveVoiceIdentityKey(name) === key ? name : key);

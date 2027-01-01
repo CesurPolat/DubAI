@@ -111,3 +111,19 @@ test('preview prefers vocals and returns clip provenance, acoustic scores and sp
   assert.deepEqual(fallback, paul);
   assert.deepEqual(service.getSpeakerReferenceBank('paul'), []);
 });
+
+test('scoped previews prepare only the requested variant and respect the full timeline', async (t) => {
+  const { service, request, getProjectSubDir } = await fixture(t);
+  request.segments = [
+    { id: 'child', start: 0, end: 4, speaker: 'Child Ari', translatedText: 'Bekle.' },
+    { id: 'adult', start: 2, end: 6, speaker: 'Adult Ari', translatedText: 'Biliyorum.' }
+  ];
+  const results = await service.previewSpeakerReferenceBank({ ...request, speakerKeys: ['child ari'] });
+  assert.equal(results.length, 1);
+  const [child] = results;
+  assert.equal(child.displayName, 'Child Ari');
+  assert.equal(child.candidates[0].durationSec, 2);
+  assert.equal(child.candidates[0].endSec, 2);
+  const clips = fs.readdirSync(getProjectSubDir(request.projectId)).filter((name) => name.endsWith('.wav'));
+  assert.deepEqual(clips, [path.basename(child.primaryPath)]);
+});

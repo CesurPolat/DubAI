@@ -285,6 +285,9 @@ export class DubbingService {
     ipcMain.handle('extractVoiceVectors', (_e, req: VoiceVectorRequest) =>
       this.extractVoiceVectors(req)
     );
+    ipcMain.handle('dubbing:preview-voice', (_e, voice: string) =>
+      this.ctx.voiceCalibrationService.previewVoice(voice)
+    );
     ipcMain.handle('getVoiceCatalogStatus', () =>
       this.diarization.getVoiceCatalogStatus()
     );

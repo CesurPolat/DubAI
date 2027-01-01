@@ -1197,78 +1197,53 @@ export class WorkspaceStoreService {
     this.statusMessage.set(this.i18n.instant('studio.feedback.linesUpdated', { count: segmentIds.length, changes: parts.join(' • ') }));
   }
 
-  mergeVoiceVectorClusters(sourceClusterIds: string[], targetClusterId: string): void {
+  moveVoiceVectorPoints(segmentIds: string[], targetClusterId?: string): string | undefined {
     const projectId = this.activeProjectId();
-    const current = this.voiceVectorMapByProject()[projectId];
-    if (!current || !targetClusterId || sourceClusterIds.length === 0) return;
+    const current = this.activeVoiceVectorMap();
+    const selected = new Set(segmentIds);
+    const moved = current?.points.filter((point) => selected.has(point.segmentId));
+    if (!current || !moved?.length) return;
 
-    const srcSet = new Set(sourceClusterIds.filter((id) => id !== targetClusterId));
-    if (srcSet.size === 0) return;
-
-    const nextPoints = current.points.map((p) =>
-      srcSet.has(p.clusterId) ? { ...p, clusterId: targetClusterId } : p
+    const clusterIds = new Set(current.clusters.map((cluster) => cluster.clusterId));
+    let index = 1;
+    while (!targetClusterId && clusterIds.has('SPK_' + index)) index++;
+    const nextId = targetClusterId ?? 'SPK_' + index;
+    const affected = new Set([...moved.map((point) => point.clusterId), nextId]);
+    const points = current.points.map((point) =>
+      selected.has(point.segmentId) && point.clusterId !== nextId
+        ? { ...point, clusterId: nextId, centroidSim: moved.length === 1 && !targetClusterId ? 1 : point.centroidSim }
+        : point
     );
-
-    // Recompute target cluster centroid (2D) & count, drop absorbed clusters
-    const targetMembers = nextPoints.filter((p) => p.clusterId === targetClusterId);
-    const avgX =
-      targetMembers.length > 0
-        ? targetMembers.reduce((sum, p) => sum + p.x, 0) / targetMembers.length
-        : 0;
-    const avgY =
-      targetMembers.length > 0
-        ? targetMembers.reduce((sum, p) => sum + p.y, 0) / targetMembers.length
-        : 0;
-
-    const nextClusters = current.clusters
-      .filter((c) => !srcSet.has(c.clusterId))
-      .map((c) =>
-        c.clusterId === targetClusterId
-          ? {
-              ...c,
-              count: targetMembers.length,
-              x: Math.round(avgX * 10000) / 10000,
-              y: Math.round(avgY * 10000) / 10000
-            }
-          : c
-      );
-
-    this.voiceVectorMapByProject.update((map) => ({
-      ...map,
-      [projectId]: {
-        ...current,
-        points: nextPoints,
-        clusters: nextClusters
-      }
-    }));
-  }
-
-  reassignVoiceVectorPoint(segmentId: string, targetClusterId: string): void {
-    const projectId = this.activeProjectId();
-    const current = this.voiceVectorMapByProject()[projectId];
-    if (!current || !segmentId || !targetClusterId) return;
-
-    const nextPoints = current.points.map((p) =>
-      p.segmentId === segmentId ? { ...p, clusterId: targetClusterId } : p
-    );
-
-    const counts = new Map<string, number>();
-    for (const p of nextPoints) {
-      counts.set(p.clusterId, (counts.get(p.clusterId) || 0) + 1);
+    const members = new Map<string, typeof points>();
+    for (const point of points) {
+      if (!affected.has(point.clusterId)) continue;
+      const group = members.get(point.clusterId) ?? [];
+      group.push(point);
+      members.set(point.clusterId, group);
     }
 
-    const nextClusters = current.clusters
-      .map((c) => ({ ...c, count: counts.get(c.clusterId) || 0 }))
-      .filter((c) => c.count > 0);
-
+    const clusters = current.clusters.filter((cluster) => !affected.has(cluster.clusterId) || members.has(cluster.clusterId));
+    if (!targetClusterId) {
+      clusters.push({
+        clusterId: nextId, count: 0, x: 0, y: 0, medianPitchHz: null, genderHint: moved[0].genderHint,
+        similarities: {}, matchedSpeaker: null, matchedVoice: null, matchScore: null
+      });
+    }
+    const updatedClusters = clusters.map((cluster) => {
+      const group = members.get(cluster.clusterId);
+      if (!group) return cluster;
+      const pitches = group.flatMap((point) => point.pitchHz ? [point.pitchHz] : []).sort((a, b) => a - b);
+      return {
+        ...cluster, count: group.length,
+        x: group.reduce((sum, point) => sum + point.x, 0) / group.length,
+        y: group.reduce((sum, point) => sum + point.y, 0) / group.length,
+        medianPitchHz: pitches[Math.floor(pitches.length / 2)] ?? null
+      };
+    });
     this.voiceVectorMapByProject.update((map) => ({
-      ...map,
-      [projectId]: {
-        ...current,
-        points: nextPoints,
-        clusters: nextClusters
-      }
+      ...map, [projectId]: { ...current, points, clusters: updatedClusters }
     }));
+    return nextId;
   }
 
   pushVectorUndoSnapshot(label: string): void {

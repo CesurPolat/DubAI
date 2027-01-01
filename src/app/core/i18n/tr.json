@@ -43,7 +43,7 @@
       "searchPlaceholder": "Satır no, konuşmacı veya metin ara..."
     },
     "refs": {
-      "title": "Altın Ses Referansları (DUB-75)",
+      "title": "Altın Ses Referansları",
       "load": "Referansları Hazırla / Yenile",
       "loading": "Referanslar hazırlanıyor…",
       "custom": "Özel",
@@ -1279,6 +1279,19 @@
     }
   },
   "voiceMap": {
+    "openStudioSettings": "Stüdyo Ayarları",
+    "splitPoint": "Yeni Konuşmacıya Ayır",
+    "splitCluster": "Kümeyi Yeni Konuşmacıya Ayır",
+    "newSpeaker": "Konuşmacı",
+    "previewVoice": "Yapay sesi önizle",
+    "voicePreviewError": "Ses önizlenemedi. Etkin TTS ayarlarını kontrol edin.",
+    "referenceClips": "Referans Klipleri",
+    "useInProject": "Projede Kullan",
+    "projectOverride": "Projeye Özel Referans",
+    "resetProjectReference": "Proje Referansını Sıfırla",
+    "pinToSeries": "Seriye Sabitle",
+    "savedVoiceprint": "Ses İzi Kayıtlı",
+    "referenceSaveError": "Ses referansı kaydedilemedi. Tekrar deneyin.",
     "pointCount": "{{count}} nokta",
     "clusterCount": "{{count}} küme",
     "space": "2D Ses Vektör Uzayı",
@@ -1326,6 +1339,7 @@
     "undo": "Geri Al (Ctrl+Z): {{action}}",
     "noUndo": "Geri alınacak işlem yok (Ctrl+Z)",
     "feedback": {
+      "split": "“{{name}}” etiketini yeni konuşmacı olarak ayır",
       "merged": "“{{source}}” → “{{target}}” birleştirme",
       "renamed": "“{{source}}” → “{{target}}” adlandırma",
       "voiceChanged": "“{{name}}” AI ses değişikliği",
@@ -1705,6 +1719,20 @@
         "recolorizeChapter": "Tüm Bölümü Yeniden Renklendir ({{count}} sayfa)"
       }
     }
+  },
+  "voiceMemory": {
+    "title": "Ses Hafızası",
+    "loading": "Ses hafızası yükleniyor…",
+    "loadError": "Ses hafızasının tamamı yüklenemedi.",
+    "deleteError": "Ses kaydı silinemedi. Tekrar deneyin.",
+    "pinned": "Seriye Sabitlendi",
+    "seriesReference": "Seri Referansı",
+    "voiceprints": "Ses İzleri",
+    "samples": "Örnek · {{count}}",
+    "emptyGoldenRefs": "Bu seri için kayıtlı altın ses referansı yok.",
+    "emptyVoiceprints": "Bu seri için kayıtlı ses izi yok.",
+    "deleteGoldenRef": "{{name}} için altın ses referansını sil",
+    "deleteVoiceprint": "{{name}} için ses izini sil"
   },
   "seriesBrain": {
     "topbar": {

@@ -149,6 +149,7 @@ export interface SynthesizeDubRequest {
 
 export interface PreviewSpeakerRefsRequest {
   seriesId?: string;
+  speakerKeys?: string[];
   projectId: string;
   sourceFilePath?: string;
   vocalPath?: string;

@@ -82,6 +82,7 @@ interface Voiceprint {
   gender: 'female' | 'male';
   embedding: number[];
   samples: number;
+  pitchHz?: number;
 }
 
 export interface VoiceprintFilter {

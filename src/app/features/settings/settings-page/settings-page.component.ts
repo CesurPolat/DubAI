@@ -6,7 +6,7 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matArrowBack,
@@ -125,7 +125,9 @@ export class SettingsPageComponent implements OnInit {
 
   readonly config = signal<AppConfigSummary | null>(null);
   readonly isLoading = signal<boolean>(true);
-  readonly activeSection = signal<SettingsSection>('general');
+  readonly activeSection = signal<SettingsSection>(
+    inject(ActivatedRoute).snapshot.queryParamMap.get('section') === 'studio' ? 'studio' : 'general'
+  );
   readonly searchQuery = signal('');
   readonly searchResults = computed(() => filterSettingsSearchEntries(SETTINGS_SEARCH_ENTRIES, this.searchQuery()));
   readonly sectionLabels = SETTINGS_SECTION_LABELS;

@@ -1,8 +1,16 @@
 import { I18nService } from '../../../../core/services/i18n.service';
 import { TranslatePipe } from '@ngx-translate/core';
-import { Component, HostListener, computed, effect, inject, signal } from '@angular/core';
+import { Component, DestroyRef, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { resolveVoiceIdentityKey } from '../../../../../../electron/modules/dubbing/scene-emotion.service';
+import { isVoiceprintName } from '../../../../../../electron/modules/dubbing/speaker-labels';
+import type {
+  SeriesGoldenRefEntry, SpeakerReferenceBankSnapshot, VoiceprintEntry
+} from '../../../../../../electron/services/dubbing.service';
+import type { SpeakerReferenceEntry } from '../../../../../../electron/modules/dubbing/tts-reference.service';
+import { ElectronBridgeService } from '../../../../core/services/electron-bridge.service';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   matCallMerge,
@@ -19,6 +27,7 @@ import {
 import { WorkspaceStoreService } from '../../../../core/services/workspace-store.service';
 import {
   AI_VOICES,
+  StudioSettings,
   SubtitleSegment,
   VoiceVectorCluster,
   VoiceVectorPoint,
@@ -86,7 +95,7 @@ const PAD = 28;
 @Component({
   selector: 'app-voice-vector-map',
   standalone: true,
-  imports: [TranslatePipe, CommonModule, FormsModule, NgIcon],
+  imports: [TranslatePipe, CommonModule, FormsModule, NgIcon, RouterLink],
   providers: [
     provideIcons({
       matCallMerge,
@@ -105,7 +114,28 @@ const PAD = 28;
 })
 export class VoiceVectorMapComponent {
   private readonly i18n = inject(I18nService);
+  private readonly bridge = inject(ElectronBridgeService);
+  private readonly destroyRef = inject(DestroyRef);
   readonly store = inject(WorkspaceStoreService);
+  readonly studioSettings = signal<StudioSettings | null>(null);
+  readonly desktop = this.bridge.isElectron;
+  readonly refsOpen = signal(false);
+  readonly references = signal<SpeakerReferenceBankSnapshot[] | null>(null);
+  readonly refsBusy = signal(false);
+  readonly refsError = signal('');
+  readonly seriesRefs = signal<SeriesGoldenRefEntry[]>([]);
+  readonly voiceprints = signal<VoiceprintEntry[]>([]);
+  readonly previewKey = signal('');
+  readonly previewBusy = signal(false);
+  readonly previewError = signal('');
+  private audio?: HTMLAudioElement;
+  private previewRequest = 0;
+  private readonly refsRevision = signal(0);
+  private readonly projectContext = computed(() => {
+    const { id, seriesId } = this.store.activeProject();
+    return { id, seriesId };
+  }, { equal: (a, b) => a.id === b.id && a.seriesId === b.seriesId });
+
   readonly voices = AI_VOICES;
   readonly formatShortTime = formatShortTime;
   readonly viewW = VIEW_W;
@@ -325,135 +355,97 @@ export class VoiceVectorMapComponent {
   });
 
   readonly reassignTargets = computed(() => {
-    const allPts = this.renderedPoints();
     const byKey = new Map<string, RenderedVectorPoint[]>();
-    for (const p of allPts) {
-      const arr = byKey.get(p.groupKey) ?? [];
-      arr.push(p);
-      byKey.set(p.groupKey, arr);
+    for (const point of this.renderedPoints()) {
+      const members = byKey.get(point.groupKey) ?? [];
+      members.push(point);
+      byKey.set(point.groupKey, members);
     }
-
-    return Array.from(byKey.entries())
-      .map(([key, members]) => {
-        const speakerCounts = new Map<string, number>();
-        const voiceCounts = new Map<string, number>();
-        const clusterCounts = new Map<string, number>();
-        for (const m of members) {
-          const sp = (m.segment.speaker || '').trim();
-          if (sp) speakerCounts.set(sp, (speakerCounts.get(sp) || 0) + 1);
-          if (m.segment.voice) voiceCounts.set(m.segment.voice, (voiceCounts.get(m.segment.voice) || 0) + 1);
-          clusterCounts.set(m.point.clusterId, (clusterCounts.get(m.point.clusterId) || 0) + 1);
-        }
-        const topSpeaker =
-          Array.from(speakerCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].groupLabel;
-        const topVoice =
-          Array.from(voiceCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'nova';
-        const primaryClusterId =
-          Array.from(clusterCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].point.clusterId;
-
-        return {
-          key,
-          label: members[0].groupLabel,
-          count: members.length,
-          topSpeaker,
-          topVoice,
-          primaryClusterId
-        };
-      })
-      .sort((a, b) => b.count - a.count);
+    return [...byKey.entries()].map(([key, members]) => {
+      const speakerCounts = new Map<string, number>();
+      const voiceCounts = new Map<string, number>();
+      const clusterCounts = new Map<string, number>();
+      for (const member of members) {
+        const speaker = member.segment.speaker?.trim();
+        if (speaker) speakerCounts.set(speaker, (speakerCounts.get(speaker) ?? 0) + 1);
+        const { voice } = member.segment;
+        if (voice) voiceCounts.set(voice, (voiceCounts.get(voice) ?? 0) + 1);
+        const { clusterId } = member.point;
+        clusterCounts.set(clusterId, (clusterCounts.get(clusterId) ?? 0) + 1);
+      }
+      const first = members[0];
+      const clusterIds = [...clusterCounts.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+      return {
+        key,
+        label: first.groupLabel,
+        color: first.color,
+        count: members.length,
+        pointIds: members.map(({ point }) => point.segmentId),
+        topSpeaker: [...speakerCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? first.groupLabel,
+        topVoice: [...voiceCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'nova',
+        clusterIds,
+        primaryClusterId: clusterIds[0]
+      };
+    }).sort((a, b) => b.count - a.count);
   });
 
   readonly selectedGroupInfo = computed(() => {
     const key = this.isolatedGroup();
     if (!key) return null;
-    const members = this.renderedPoints().filter((p) => p.groupKey === key);
-    if (members.length === 0) return null;
+    const group = this.reassignTargets().find((target) => target.key === key);
+    if (!group) return null;
 
-    // Dominant speaker & voice among members
-    const speakerCounts = new Map<string, number>();
-    const voiceCounts = new Map<string, number>();
-    for (const m of members) {
-      const sp = (m.segment.speaker || '').trim();
-      if (sp) speakerCounts.set(sp, (speakerCounts.get(sp) || 0) + 1);
-      if (m.segment.voice) voiceCounts.set(m.segment.voice, (voiceCounts.get(m.segment.voice) || 0) + 1);
-    }
-    const topSpeaker =
-      Array.from(speakerCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].groupLabel;
-    const topVoice =
-      Array.from(voiceCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'nova';
-
-    const clusterIds = Array.from(new Set(members.map((m) => m.point.clusterId)));
-
-    return {
-      key,
-      label: members[0].groupLabel,
-      color: members[0].color,
-      count: members.length,
-      segmentIds: members.map((m) => m.point.segmentId),
-      clusterIds,
-      topSpeaker,
-      topVoice
-    };
+    const segmentIds = this.effectiveColorBy() === 'speaker' && key === group.topSpeaker
+      ? this.store.activeProject().segments.filter((segment) => segment.speaker?.trim() === key).map(({ id }) => id)
+      : group.pointIds;
+    return { ...group, segmentIds, count: segmentIds.length };
   });
 
-  readonly mergeCandidates = computed(() => {
-    const grp = this.selectedGroupInfo();
-    const vecMap = this.store.activeVoiceVectorMap();
-    if (!grp || !vecMap) return [];
+  readonly canRename = computed(() => {
+    const group = this.selectedGroupInfo();
+    const name = this.editGroupName().trim();
+    const segments = this.segmentLookup();
+    return !!group && !!name && group.segmentIds.some((id) => segments.get(id)?.segment.speaker !== name);
+  });
 
-    const allPts = this.renderedPoints();
-    const clusterById = new Map(vecMap.clusters.map((c) => [c.clusterId, c]));
-    const byKey = new Map<string, RenderedVectorPoint[]>();
-    for (const p of allPts) {
-      if (p.groupKey === grp.key) continue;
-      const arr = byKey.get(p.groupKey) ?? [];
-      arr.push(p);
-      byKey.set(p.groupKey, arr);
+  private readonly speakerKeys = computed(() => {
+    const group = this.selectedGroupInfo();
+    if (!group) return [];
+    const lookup = this.segmentLookup();
+    const keys = new Set<string>();
+    for (const id of group.segmentIds) {
+      const segment = lookup.get(id)?.segment;
+      if (segment) keys.add(resolveVoiceIdentityKey(segment.speaker || 'konuşmacı 1', segment));
     }
+    return [...keys].sort();
+  }, { equal: (a, b) => a.length === b.length && a.every((key, index) => key === b[index]) });
 
-    const candidates = Array.from(byKey.entries()).map(([key, members]) => {
-      const speakerCounts = new Map<string, number>();
-      const voiceCounts = new Map<string, number>();
-      const clusterCounts = new Map<string, number>();
-      for (const m of members) {
-        const sp = (m.segment.speaker || '').trim();
-        if (sp) speakerCounts.set(sp, (speakerCounts.get(sp) || 0) + 1);
-        if (m.segment.voice) voiceCounts.set(m.segment.voice, (voiceCounts.get(m.segment.voice) || 0) + 1);
-        clusterCounts.set(m.point.clusterId, (clusterCounts.get(m.point.clusterId) || 0) + 1);
-      }
+  readonly groupMemory = computed(() => {
+    const keys = this.speakerKeys();
+    const voiceprints = this.voiceprints().filter((entry) => keys.includes(resolveVoiceIdentityKey(entry.name)));
+    const pinnedRefs = this.seriesRefs().filter((entry) => entry.pinned && keys.includes(entry.speakerKey));
+    return { voiceprints, pinnedRefs };
+  });
 
-      const topSpeaker =
-        Array.from(speakerCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].groupLabel;
-      const topVoice =
-        Array.from(voiceCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'nova';
-      const primaryClusterId =
-        Array.from(clusterCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? members[0].point.clusterId;
+  readonly pinnedSpeakerNames = computed(() => this.groupMemory().pinnedRefs.map(({ speakerName }) => speakerName).join(', '));
+  readonly voiceprintNames = computed(() => [...new Set(this.groupMemory().voiceprints.map(({ name }) => name))].join(', '));
 
-      // Best 512D cosine similarity between any cluster in source group and any cluster in target group
-      let bestSim: number | null = null;
-      for (const srcCid of grp.clusterIds) {
-        const srcCl = clusterById.get(srcCid);
-        if (!srcCl?.similarities) continue;
-        for (const tgtCid of clusterCounts.keys()) {
-          const s = srcCl.similarities[tgtCid];
-          if (typeof s === 'number' && (bestSim === null || s > bestSim)) {
-            bestSim = s;
-          }
+  readonly mergeCandidates = computed(() => {
+    const group = this.selectedGroupInfo();
+    const vectorMap = this.store.activeVoiceVectorMap();
+    if (!group || !vectorMap) return [];
+
+    const clusters = new Map(vectorMap.clusters.map((cluster) => [cluster.clusterId, cluster]));
+    return this.reassignTargets().filter((target) => target.key !== group.key).map((target) => {
+      let similarity: number | null = null;
+      for (const sourceId of group.clusterIds) {
+        for (const targetId of target.clusterIds) {
+          const score = clusters.get(sourceId)?.similarities?.[targetId];
+          if (typeof score === 'number' && (similarity === null || score > similarity)) similarity = score;
         }
       }
-
-      return {
-        key,
-        label: members[0].groupLabel,
-        count: members.length,
-        topSpeaker,
-        topVoice,
-        primaryClusterId,
-        similarity: bestSim
-      };
-    });
-
-    return candidates.sort((a, b) => (b.similarity ?? -1) - (a.similarity ?? -1) || b.count - a.count);
+      return { ...target, similarity };
+    }).sort((a, b) => (b.similarity ?? -1) - (a.similarity ?? -1) || b.count - a.count);
   });
 
   // Background subtle centroid-to-point vectors
@@ -517,6 +509,56 @@ export class VoiceVectorMapComponent {
   });
 
   constructor() {
+    this.destroyRef.onDestroy(() => this.stopPreview());
+    effect((onCleanup) => {
+      const { id, seriesId } = this.projectContext();
+      this.selectGroup(null);
+      this.refsOpen.set(false);
+      this.seriesRefs.set([]);
+      this.voiceprints.set([]);
+      let active = true;
+      onCleanup(() => { active = false; });
+      void this.bridge.getStudioSettings().then((settings) => {
+        if (active) this.studioSettings.set(settings);
+      }).catch(() => {
+        if (active) this.studioSettings.set(null);
+      });
+      if (!this.desktop) return;
+      void this.bridge.listVoiceprints({ projectId: id, seriesId }).then((entries) => {
+        if (active) this.voiceprints.set(entries);
+      }).catch(() => {});
+      if (seriesId) {
+        void this.bridge.listSeriesGoldenRefs(seriesId).then((entries) => {
+          if (active) this.seriesRefs.set(entries);
+        }).catch(() => {});
+      }
+    });
+
+    effect((onCleanup) => {
+      if (!this.desktop || !this.refsOpen()) {
+        this.references.set(null);
+        return;
+      }
+      const { id, seriesId } = this.projectContext();
+      const speakerKeys = this.speakerKeys();
+      const media = this.store.activeMedia();
+      this.refsRevision();
+      this.references.set(null);
+      this.refsError.set('');
+      if (!speakerKeys.length) return;
+      let active = true;
+      onCleanup(() => { active = false; });
+      const segments = untracked(() => this.store.activeProject().segments);
+      void this.bridge.previewSpeakerReferenceBank({
+        projectId: id, seriesId, speakerKeys, segments,
+        sourceFilePath: media?.localFilePath, vocalPath: media?.vocalPath
+      }).then((bank) => {
+        if (active) this.references.set(bank);
+      }).catch(() => {
+        if (active) this.refsError.set('pipeline.refs.loadError');
+      });
+    });
+
     // Load multi-emotion TTS calibration status once the Vector tab is opened
     effect(() => {
       if (this.store.inspectorTab() === 'vectors') {
@@ -555,23 +597,28 @@ export class VoiceVectorMapComponent {
   onPointClick(rp: RenderedVectorPoint, event: MouseEvent): void {
     event.stopPropagation();
     if (this.didDrag) return;
+    this.selectGroup(rp.groupKey);
     this.store.jumpToSegmentAndPlay(rp.point.segmentId, this.jumpToSubtitleOnClick());
   }
 
+  changeColorMode(mode: 'speaker' | 'cluster'): void {
+    const representative = this.selectedGroupInfo()?.pointIds[0];
+    this.colorBy.set(mode);
+    this.selectGroup(this.renderedPoints().find(({ point }) => point.segmentId === representative)?.groupKey ?? null);
+  }
+
   toggleIsolateGroup(key: string): void {
-    const next = this.isolatedGroup() === key ? null : key;
-    this.isolatedGroup.set(next);
-    if (next) {
-      const info = this.selectedGroupInfo();
-      if (info) {
-        this.editGroupName.set(info.topSpeaker);
-        this.editGroupVoice.set(info.topVoice);
-      }
-      const firstCand = this.mergeCandidates()[0];
-      this.mergeTargetKey.set(firstCand?.key ?? '');
-    } else {
-      this.mergeTargetKey.set('');
-    }
+    this.selectGroup(this.isolatedGroup() === key ? null : key);
+  }
+
+  selectGroup(key: string | null): void {
+    this.stopPreview();
+    this.previewError.set('');
+    this.isolatedGroup.set(key);
+    const group = untracked(this.selectedGroupInfo);
+    this.editGroupName.set(group?.topSpeaker ?? '');
+    this.editGroupVoice.set(group?.topVoice ?? 'nova');
+    this.mergeTargetKey.set(untracked(this.mergeCandidates)[0]?.key ?? '');
   }
 
   @HostListener('window:keydown', ['$event'])
@@ -590,10 +637,7 @@ export class VoiceVectorMapComponent {
   }
 
   undoLastEdit(): void {
-    if (this.store.undoVectorEdit()) {
-      this.isolatedGroup.set(null);
-      this.mergeTargetKey.set('');
-    }
+    if (this.store.undoVectorEdit()) this.selectGroup(null);
   }
 
   mergeSelectedIntoTarget(): void {
@@ -608,34 +652,29 @@ export class VoiceVectorMapComponent {
       speaker: target.topSpeaker,
       voice: target.topVoice
     });
-    this.store.mergeVoiceVectorClusters(grp.clusterIds, target.primaryClusterId);
-
-    // Focus the target group after merge
-    this.isolatedGroup.set(target.key);
-    this.editGroupName.set(target.topSpeaker);
-    this.editGroupVoice.set(target.topVoice);
-    const nextCand = this.mergeCandidates()[0];
-    this.mergeTargetKey.set(nextCand?.key ?? '');
+    this.store.moveVoiceVectorPoints(grp.segmentIds, target.primaryClusterId);
+    this.selectGroup(this.effectiveColorBy() === 'speaker' ? target.topSpeaker : target.primaryClusterId);
   }
 
   applyGroupRename(): void {
     const info = this.selectedGroupInfo();
     const trimmed = this.editGroupName().trim();
-    if (!info || !trimmed) return;
+    if (!info || !this.canRename()) return;
     this.store.pushVectorUndoSnapshot(this.i18n.instant('voiceMap.feedback.renamed', { source: info.label, target: trimmed }));
     this.store.updateSegmentsBatch(info.segmentIds, {
       speaker: trimmed,
       voice: this.editGroupVoice()
     });
-    if (this.effectiveColorBy() === 'speaker') {
-      this.isolatedGroup.set(trimmed);
-    }
+    const renamed = this.renderedPoints().find(({ point }) => point.segmentId === info.pointIds[0]);
+    this.selectGroup(renamed?.groupKey ?? null);
   }
 
   onGroupVoiceChange(voice: string): void {
-    this.editGroupVoice.set(voice);
     const info = this.selectedGroupInfo();
-    if (!info) return;
+    if (!info || voice === this.editGroupVoice()) return;
+    this.stopPreview();
+    this.previewError.set('');
+    this.editGroupVoice.set(voice);
     this.store.pushVectorUndoSnapshot(this.i18n.instant('voiceMap.feedback.voiceChanged', { name: info.label }));
     this.store.updateSegmentsBatch(info.segmentIds, { voice });
   }
@@ -650,10 +689,132 @@ export class VoiceVectorMapComponent {
       speaker: target.topSpeaker,
       voice: target.topVoice
     });
-    this.store.reassignVoiceVectorPoint(rp.point.segmentId, target.primaryClusterId);
+    this.store.moveVoiceVectorPoints([rp.point.segmentId], target.primaryClusterId);
+    this.selectGroup(this.effectiveColorBy() === 'speaker' ? target.topSpeaker : target.primaryClusterId);
     this.store.statusMessage.set(
       this.i18n.instant('voiceMap.feedback.lineMoved', { index: rp.index, name: target.topSpeaker, voice: target.topVoice })
     );
+  }
+
+  splitGroup(): void {
+    const group = this.selectedGroupInfo();
+    if (group && this.effectiveColorBy() === 'cluster') this.splitSelection(group.segmentIds, group.topSpeaker);
+  }
+
+  splitPoint(point: RenderedVectorPoint): void {
+    if (point.point.segmentId === this.store.selectedSegmentId()) {
+      this.splitSelection([point.point.segmentId], point.segment.speaker);
+    }
+  }
+
+  private splitSelection(segmentIds: string[], speaker: string): void {
+    const names = new Set(this.store.activeProject().segments.map((segment) => resolveVoiceIdentityKey(segment.speaker || '')));
+    const base = speaker?.trim() || this.i18n.instant('voiceMap.newSpeaker');
+    let suffix = 2;
+    while (names.has(resolveVoiceIdentityKey(base + ' ' + suffix))) suffix++;
+    const name = base + ' ' + suffix;
+    this.store.pushVectorUndoSnapshot(this.i18n.instant('voiceMap.feedback.split', { name }));
+    this.store.updateSegmentsBatch(segmentIds, { speaker: name });
+    const clusterId = this.store.moveVoiceVectorPoints(segmentIds);
+    this.selectGroup(this.effectiveColorBy() === 'speaker' ? name : clusterId ?? null);
+  }
+
+  toggleReferences(): void {
+    this.refsOpen.update((open) => !open);
+    if (!this.refsOpen() && this.previewKey().startsWith('ref:')) this.stopPreview();
+  }
+
+  retryReferences(): void {
+    this.refsRevision.update((revision) => revision + 1);
+  }
+
+  async changeProjectReference(speakerKey: string, path: string | null): Promise<void> {
+    const context = this.projectContext();
+    if (this.refsBusy()) return;
+    this.refsBusy.set(true);
+    this.refsError.set('');
+    try {
+      await this.bridge.setSpeakerRefOverride(context.id, speakerKey, path);
+      if (context === this.projectContext()) this.retryReferences();
+    } catch {
+      if (context === this.projectContext()) this.refsError.set('voiceMap.referenceSaveError');
+    } finally {
+      this.refsBusy.set(false);
+    }
+  }
+
+  canPinReference(bank: SpeakerReferenceBankSnapshot, clip: SpeakerReferenceEntry): boolean {
+    return !!this.projectContext().seriesId && !clip.inheritedFromSeries && isVoiceprintName(bank.displayName);
+  }
+
+  async pinReference(bank: SpeakerReferenceBankSnapshot, clip: SpeakerReferenceEntry): Promise<void> {
+    const context = this.projectContext();
+    if (!context.seriesId || this.refsBusy() || !this.canPinReference(bank, clip)) return;
+    this.refsBusy.set(true);
+    this.refsError.set('');
+    try {
+      const entry = await this.bridge.promoteSeriesGoldenRef({
+        seriesId: context.seriesId, projectId: context.id, speakerName: bank.displayName,
+        sourcePath: clip.path, bucket: clip.bucket, sampleText: clip.sampleText, pinned: true
+      });
+      if (context.seriesId === this.projectContext().seriesId && !this.destroyRef.destroyed) {
+        this.seriesRefs.update((entries) => [...entries.filter(({ speakerKey }) => speakerKey !== entry.speakerKey), entry]);
+        this.retryReferences();
+      }
+    } catch {
+      if (context === this.projectContext()) this.refsError.set('voiceMap.referenceSaveError');
+    } finally {
+      this.refsBusy.set(false);
+    }
+  }
+
+  playLine(segmentId: string): void {
+    this.stopPreview();
+    this.store.jumpToSegmentAndPlay(segmentId, true);
+  }
+
+  previewGroupVoice(): void {
+    const voice = this.editGroupVoice();
+    void this.togglePreview('voice', () => this.bridge.previewVoice(voice));
+  }
+
+  previewReference(path: string): void {
+    void this.togglePreview('ref:' + path, () => path);
+  }
+
+  private async togglePreview(key: string, getPath: () => string | Promise<string>): Promise<void> {
+    const same = this.previewKey() === key;
+    this.stopPreview();
+    this.previewError.set('');
+    if (same) return;
+    const request = this.previewRequest;
+    this.previewKey.set(key);
+    this.previewBusy.set(key === 'voice');
+    this.store.pause();
+    try {
+      const path = await getPath();
+      if (request !== this.previewRequest) return;
+      const audio = this.audio = new Audio(this.bridge.getMediaUrl(path));
+      audio.onended = () => this.stopPreview();
+      await audio.play();
+    } catch {
+      if (request !== this.previewRequest) return;
+      this.stopPreview();
+      this.previewError.set(key === 'voice' ? 'voiceMap.voicePreviewError' : 'pipeline.refs.playError');
+    } finally {
+      if (request === this.previewRequest) this.previewBusy.set(false);
+    }
+  }
+
+  private stopPreview(): void {
+    this.previewRequest++;
+    if (this.audio) {
+      this.audio.onended = null;
+      this.audio.pause();
+      this.audio = undefined;
+    }
+    this.previewBusy.set(false);
+    this.previewKey.set('');
   }
 
   isDimmed(groupKey: string): boolean {

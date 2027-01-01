@@ -8,7 +8,7 @@ import type {
   WikiSearchHit
 } from '../../../../electron/services/series-brain.service';
 
-export type SeriesBrainTab = 'wiki' | 'documents';
+export type SeriesBrainTab = 'wiki' | 'documents' | 'voiceMemory';
 
 @Injectable({
   providedIn: 'root'

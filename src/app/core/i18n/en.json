@@ -43,7 +43,7 @@
       "searchPlaceholder": "Search line #, speaker, or text..."
     },
     "refs": {
-      "title": "Golden Voice References (DUB-75)",
+      "title": "Golden Voice References",
       "load": "Prepare / Refresh References",
       "loading": "Preparing references…",
       "custom": "Custom",
@@ -1279,6 +1279,19 @@
     }
   },
   "voiceMap": {
+    "openStudioSettings": "Studio Settings",
+    "splitPoint": "Split into New Speaker",
+    "splitCluster": "Split Cluster into New Speaker",
+    "newSpeaker": "Speaker",
+    "previewVoice": "Preview AI voice",
+    "voicePreviewError": "Could not preview this voice. Check the active TTS settings.",
+    "referenceClips": "Reference Clips",
+    "useInProject": "Use in Project",
+    "projectOverride": "Project Override",
+    "resetProjectReference": "Reset Project Override",
+    "pinToSeries": "Pin to Series",
+    "savedVoiceprint": "Voiceprint Saved",
+    "referenceSaveError": "Could not save the voice reference. Try again.",
     "pointCount": "{{count}} points",
     "clusterCount": "{{count}} clusters",
     "space": "2D Voice Vector Space",
@@ -1326,6 +1339,7 @@
     "undo": "Undo (Ctrl+Z): {{action}}",
     "noUndo": "Nothing to undo (Ctrl+Z)",
     "feedback": {
+      "split": "Split “{{name}}” into a new speaker",
       "merged": "Merge “{{source}}” into “{{target}}”",
       "renamed": "Rename “{{source}}” to “{{target}}”",
       "voiceChanged": "Change AI voice for “{{name}}”",
@@ -1705,6 +1719,20 @@
         "recolorizeChapter": "Recolorize Entire Chapter ({{count}} pages)"
       }
     }
+  },
+  "voiceMemory": {
+    "title": "Voice Memory",
+    "loading": "Loading voice memory…",
+    "loadError": "Could not load all voice memory.",
+    "deleteError": "Could not delete the saved voice entry. Try again.",
+    "pinned": "Pinned to Series",
+    "seriesReference": "Series Reference",
+    "voiceprints": "Voiceprints",
+    "samples": "Samples · {{count}}",
+    "emptyGoldenRefs": "No golden voice references saved for this series.",
+    "emptyVoiceprints": "No voiceprints saved for this series.",
+    "deleteGoldenRef": "Delete golden reference for {{name}}",
+    "deleteVoiceprint": "Delete voiceprint for {{name}}"
   },
   "seriesBrain": {
     "topbar": {

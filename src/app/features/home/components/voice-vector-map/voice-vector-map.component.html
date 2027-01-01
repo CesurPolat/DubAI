@@ -1,12 +1,29 @@
-<div class="flex-1 min-h-0 flex flex-col overflow-hidden">
-  <!-- Top Controls Bar -->
+<div class="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#0b0f19]">
+  <div class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-white/[0.08] px-2.5 py-2 text-[11px]">
+    @if (studioSettings(); as settings) {
+      <span class="rounded-full bg-white/[0.05] px-2 py-0.5 text-slate-400">
+        {{ 'studioSettings.voiceprintScope' | translate }}
+        <strong class="ml-1 font-medium text-slate-200">{{ ('studioSettings.referenceScopes.' + settings.speaker.voiceprintScope) | translate }}</strong>
+      </span>
+      <span class="rounded-full bg-white/[0.05] px-2 py-0.5 text-slate-400">
+        {{ 'studioSettings.ttsReferenceScope' | translate }}
+        <strong class="ml-1 font-medium text-slate-200">{{ ('studioSettings.referenceScopes.' + settings.dubbing.ttsRefScope) | translate }}</strong>
+      </span>
+    }
+    <a routerLink="/settings" [queryParams]="{ section: 'studio' }"
+      class="ml-auto rounded px-1 text-sky-300 hover:text-sky-200 focus-visible:outline-sky-400">
+      {{ 'voiceMap.openStudioSettings' | translate }}
+    </a>
+  </div>
+
+  <!-- Map controls -->
   <div class="px-2.5 py-2 border-b border-white/[0.06] flex items-center justify-between gap-1.5 shrink-0">
     <div class="flex items-center gap-1 min-w-0">
       @if (store.activeVoiceVectorMap(); as vm) {
-        <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 shrink-0">
+        <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-300 shrink-0">
           {{ 'voiceMap.pointCount' | translate : { count: vm.embeddedSegments } }}
         </span>
-        <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 shrink-0">
+        <span class="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-slate-300 shrink-0">
           {{ 'voiceMap.clusterCount' | translate : { count: vm.clusters.length } }}
         </span>
       } @else {
@@ -55,7 +72,7 @@
       <div class="px-2.5 py-1.5 border-b border-white/[0.05] flex items-center justify-between gap-1.5 shrink-0 bg-black/15">
         <div class="flex items-center gap-1">
           <button
-            (click)="colorBy.set('speaker')"
+            (click)="changeColorMode('speaker')"
             class="px-1.5 py-0.5 rounded text-[10px] font-medium transition cursor-pointer"
             [ngClass]="effectiveColorBy() === 'speaker'
               ? 'bg-sky-500/20 text-sky-300'
@@ -65,7 +82,7 @@
             {{ 'voiceMap.character' | translate }}
           </button>
           <button
-            (click)="colorBy.set('cluster')"
+            (click)="changeColorMode('cluster')"
             class="px-1.5 py-0.5 rounded text-[10px] font-medium transition cursor-pointer"
             [ngClass]="effectiveColorBy() === 'cluster'
               ? 'bg-sky-500/20 text-sky-300'
@@ -333,17 +350,41 @@
         </div>
       </div>
 
+      <!-- Classification Legend & Filter Chips -->
+      <div class="space-y-1.5">
+        <div class="flex flex-wrap gap-1.5">
+          @for (item of legendItems(); track item.key) {
+            <button
+              (click)="toggleIsolateGroup(item.key)"
+              class="flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] transition cursor-pointer"
+              [ngClass]="isolatedGroup() === item.key
+                ? 'bg-white/[0.1] border-white/30 text-white'
+                : isDimmed(item.key)
+                  ? 'bg-white/[0.01] border-white/[0.04] text-slate-500 opacity-50'
+                  : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.06]'"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" [style.background-color]="item.color"></span>
+              <span class="truncate max-w-[110px]">{{ item.label }}</span>
+              <span class="font-mono-code text-[10px] text-slate-400">({{ item.count }})</span>
+              @if (item.medianPitchHz) {
+                <span class="font-mono-code text-[9px] text-slate-500">{{ item.medianPitchHz }}Hz</span>
+              }
+            </button>
+          }
+        </div>
+      </div>
+
       <!-- Selected Cluster / Speaker Rename & Voice Editor -->
       @if (selectedGroupInfo(); as grp) {
-        <div class="rounded-xl border border-sky-400/35 bg-[#121c33] p-2.5 space-y-2 shrink-0">
+        <div class="rounded-xl border border-white/[0.08] bg-[#111827] p-2.5 space-y-2 shrink-0">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" [style.background-color]="grp.color"></span>
-              <span class="text-[11px] font-semibold text-sky-200 truncate">{{ 'voiceMap.editCluster' | translate }}</span>
+              <span class="text-xs font-semibold text-slate-100 truncate">{{ grp.label }}</span>
               <span class="font-mono-code text-[10px] text-slate-400 shrink-0">{{ 'voiceMap.lineCount' | translate : { count: grp.count } }}</span>
             </div>
             <button
-              (click)="isolatedGroup.set(null)"
+              (click)="selectGroup(null)"
               class="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/[0.08] cursor-pointer"
               [title]="'voiceMap.closeSelection' | translate"
             >
@@ -359,11 +400,13 @@
                 (ngModelChange)="editGroupName.set($event)"
                 (keydown.enter)="applyGroupRename()"
                 [placeholder]="'voiceMap.characterName' | translate"
+                [attr.aria-label]="'voiceMap.characterName' | translate"
                 class="flex-1 min-w-0 bg-black/35 border border-white/[0.1] focus:border-sky-400/60 rounded-md px-2 py-1 text-xs text-slate-100 outline-none"
               />
               <button
                 (click)="applyGroupRename()"
-                class="flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-[11px] text-sky-100 font-medium cursor-pointer shrink-0"
+                [disabled]="!canRename()"
+                class="disabled:opacity-40 flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-[11px] text-sky-100 font-medium cursor-pointer shrink-0"
                 [title]="'voiceMap.renameHint' | translate"
               >
                 <ng-icon name="matCheck" class="text-xs"></ng-icon>
@@ -383,8 +426,22 @@
                   <option [value]="v.id" class="bg-[#0f1524] text-slate-100">{{ ('studio.voices.' + v.id) | translate }}</option>
                 }
               </select>
+              @if (desktop) {
+                <button type="button" (click)="previewGroupVoice()"
+                  class="w-7 shrink-0 rounded py-1 text-xs text-sky-300 hover:bg-white/[0.08] cursor-pointer"
+                  [attr.aria-label]="(previewKey() === 'voice' ? 'pipeline.refs.stop' : 'voiceMap.previewVoice') | translate"
+                  [title]="(previewKey() === 'voice' ? 'pipeline.refs.stop' : 'voiceMap.previewVoice') | translate">
+                  {{ previewBusy() ? '…' : previewKey() === 'voice' ? '■' : '▶' }}
+                </button>
+              }
             </div>
 
+            @if (effectiveColorBy() === 'cluster') {
+              <button type="button" (click)="splitGroup()"
+                class="justify-self-start py-1 text-xs text-slate-300 hover:text-white cursor-pointer">
+                {{ 'voiceMap.splitCluster' | translate }}
+              </button>
+            }
             @if (mergeCandidates().length > 0) {
               <div class="flex items-center gap-1.5 pt-1 border-t border-white/[0.06]">
                 <select
@@ -402,7 +459,7 @@
                 <button
                   (click)="mergeSelectedIntoTarget()"
                   [disabled]="!mergeTargetKey()"
-                  class="flex items-center gap-1 px-2 py-1 rounded-md bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/40 text-[11px] text-violet-100 font-medium cursor-pointer disabled:opacity-40 shrink-0"
+                  class="flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-[11px] text-slate-100 font-medium cursor-pointer disabled:opacity-40 shrink-0"
                   [title]="'voiceMap.mergeHint' | translate"
                 >
                   <ng-icon name="matCallMerge" class="text-xs"></ng-icon>
@@ -411,6 +468,99 @@
               </div>
             }
           </div>
+
+          @if (desktop) {
+            <div class="border-t border-white/[0.08] pt-2 space-y-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" (click)="toggleReferences()" [attr.aria-expanded]="refsOpen()"
+                  class="mr-auto flex items-center gap-1 text-xs font-medium text-slate-200 hover:text-white cursor-pointer">
+                  <span aria-hidden="true">{{ refsOpen() ? '▾' : '▸' }}</span>
+                  {{ 'voiceMap.referenceClips' | translate }}
+                </button>
+                @if (groupMemory().pinnedRefs.length) {
+                  <span class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-200"
+                    [title]="pinnedSpeakerNames()">{{ 'voiceMemory.pinned' | translate }}</span>
+                }
+                @if (groupMemory().voiceprints.length) {
+                  <span class="rounded bg-white/[0.07] px-1.5 py-0.5 text-[10px] text-slate-200"
+                    [title]="voiceprintNames()">{{ 'voiceMap.savedVoiceprint' | translate }}</span>
+                }
+              </div>
+              @if (refsOpen()) {
+                @if (refsError()) {
+                  <p class="text-[11px] text-rose-300" role="alert">{{ refsError() | translate }}
+                    @if (!references()) {
+                      <button type="button" (click)="retryReferences()" class="ml-1 underline cursor-pointer">
+                        {{ 'voiceMap.retry' | translate }}
+                      </button>
+                    }
+                  </p>
+                }
+                @if (references(); as bank) {
+                  @for (entry of bank; track entry.speakerKey) {
+                    <div class="space-y-1.5">
+                      @if (bank.length > 1 || entry.overridden) {
+                        <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                          <span class="truncate">{{ entry.displayName }}</span>
+                          @if (entry.overridden) {
+                            <button type="button" (click)="changeProjectReference(entry.speakerKey, null)"
+                              [disabled]="refsBusy()" class="text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer">
+                              {{ 'voiceMap.resetProjectReference' | translate }}
+                            </button>
+                          }
+                        </div>
+                      }
+                      @for (clip of entry.candidates; track clip.path) {
+                        <div class="rounded-md border border-white/[0.08] px-2 py-1.5">
+                          <div class="flex items-center gap-2">
+                            <button type="button" (click)="previewReference(clip.path)"
+                              class="w-6 shrink-0 text-xs text-sky-300 hover:text-white cursor-pointer"
+                              [attr.aria-label]="(previewKey() === 'ref:' + clip.path ? 'pipeline.refs.stop' : 'pipeline.refs.play') | translate">
+                              {{ previewKey() === 'ref:' + clip.path ? '■' : '▶' }}
+                            </button>
+                            <div class="min-w-0 text-[11px] text-slate-300">
+                              <span>{{ ('pipeline.refs.bucket.' + clip.bucket) | translate }}</span>
+                              <span class="ml-1 text-slate-400">{{ 'pipeline.refs.duration' | translate : { value: clip.durationSec.toFixed(1) } }}</span>
+                              @if (clip.sampleText) {
+                                <p class="truncate text-slate-400" [title]="clip.sampleText">{{ clip.sampleText }}</p>
+                              }
+                            </div>
+                          </div>
+                          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 pl-8 text-[11px]">
+                            @if (clip.inheritedFromSeries) {
+                              <span class="text-sky-200">{{ 'voiceMemory.seriesReference' | translate }}</span>
+                            } @else if (entry.overridden && entry.primaryPath === clip.path) {
+                              <span class="text-sky-200">{{ 'voiceMap.projectOverride' | translate }}</span>
+                            } @else {
+                              <button type="button" (click)="changeProjectReference(entry.speakerKey, clip.path)"
+                                [disabled]="refsBusy()" class="text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer">
+                                {{ 'voiceMap.useInProject' | translate }}
+                              </button>
+                            }
+                            @if (canPinReference(entry, clip)) {
+                              <button type="button" (click)="pinReference(entry, clip)"
+                                [disabled]="refsBusy()" class="text-sky-300 hover:text-white disabled:opacity-40 cursor-pointer">
+                                {{ 'voiceMap.pinToSeries' | translate }}
+                              </button>
+                            }
+                          </div>
+                        </div>
+                      } @empty {
+                        <p class="text-[11px] text-slate-400">{{ 'pipeline.refs.empty' | translate }}</p>
+                      }
+                    </div>
+                  } @empty {
+                    <p class="text-[11px] text-slate-400">{{ 'pipeline.refs.empty' | translate }}</p>
+                  }
+                } @else if (!refsError()) {
+                  <p class="text-[11px] text-slate-400" role="status">{{ 'pipeline.refs.loading' | translate }}</p>
+                }
+              }
+            </div>
+          }
+          @if (previewError()) {
+            <p class="text-[11px] text-rose-300" role="alert">{{ previewError() | translate }}</p>
+          }
         </div>
       }
 
@@ -445,13 +595,20 @@
             </div>
 
             <button
-              (click)="store.jumpToSegmentAndPlay(fp.point.segmentId, true)"
+              (click)="playLine(fp.point.segmentId)"
               class="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 font-medium cursor-pointer"
             >
               <ng-icon name="matPlayArrow" class="text-xs"></ng-icon>
               <span>{{ 'voiceMap.play' | translate }}</span>
             </button>
           </div>
+
+          @if (fp.point.segmentId === store.selectedSegmentId()) {
+            <button type="button" (click)="splitPoint(fp)"
+              class="py-1 text-[11px] font-medium text-sky-300 hover:text-white cursor-pointer">
+              {{ 'voiceMap.splitPoint' | translate }}
+            </button>
+          }
 
           <!-- Single-point cluster/speaker reassignment -->
           @if (reassignTargets().length > 1) {
@@ -478,43 +635,6 @@
         </div>
       }
 
-      <!-- Classification Legend & Filter Chips -->
-      <div class="space-y-1.5">
-        <div class="flex items-center justify-between px-0.5">
-          <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-            {{ 'voiceMap.classification' | translate : { count: legendItems().length } }}
-          </span>
-          @if (isolatedGroup()) {
-            <button
-              (click)="isolatedGroup.set(null)"
-              class="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
-            >
-              {{ 'voiceMap.clearFilter' | translate }}
-            </button>
-          }
-        </div>
-
-        <div class="flex flex-wrap gap-1.5">
-          @for (item of legendItems(); track item.key) {
-            <button
-              (click)="toggleIsolateGroup(item.key)"
-              class="flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] transition cursor-pointer"
-              [ngClass]="isolatedGroup() === item.key
-                ? 'bg-white/[0.1] border-white/30 text-white'
-                : isDimmed(item.key)
-                  ? 'bg-white/[0.01] border-white/[0.04] text-slate-500 opacity-50'
-                  : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.06]'"
-            >
-              <span class="w-2 h-2 rounded-full shrink-0" [style.background-color]="item.color"></span>
-              <span class="truncate max-w-[110px]">{{ item.label }}</span>
-              <span class="font-mono-code text-[10px] text-slate-400">({{ item.count }})</span>
-              @if (item.medianPitchHz) {
-                <span class="font-mono-code text-[9px] text-slate-500">{{ item.medianPitchHz }}Hz</span>
-              }
-            </button>
-          }
-        </div>
-      </div>
     }
   </div>
 </div>

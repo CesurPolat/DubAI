@@ -650,6 +650,11 @@ export class ElectronBridgeService {
     return window.API.ExtractVoiceVectors(req);
   }
 
+  async previewVoice(voice: string): Promise<string> {
+    this.requireElectron('Voice Preview');
+    return window.API.PreviewVoice(voice);
+  }
+
   async getVoiceCatalogStatus(): Promise<VoiceCatalogStatus> {
     this.requireElectron('Ses kataloğu');
     return window.API.GetVoiceCatalogStatus();

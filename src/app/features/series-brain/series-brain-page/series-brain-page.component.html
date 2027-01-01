@@ -129,7 +129,7 @@
     <main class="flex-1 min-w-0 flex flex-col overflow-hidden">
       @if (store.activeSeries(); as series) {
         <!-- Series Header & Sub-Tabs -->
-        <div class="px-5 py-3 border-b border-white/[0.08] bg-white/[0.015] flex items-center justify-between gap-4 shrink-0">
+        <div class="px-5 py-3 border-b border-white/[0.08] bg-white/[0.015] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div class="min-w-0">
             <h1 class="text-sm font-semibold text-white truncate">{{ series.name }}</h1>
             <p class="text-[11px] text-slate-400">
@@ -158,8 +158,100 @@
               <ng-icon name="matMenuBook" class="text-sm"></ng-icon>
               <span>{{ 'seriesBrain.workspace.tabDocuments' | translate: { count: series.documents.length } }}</span>
             </button>
+            <button type="button"
+              (click)="store.activeTab.set('voiceMemory')" [attr.aria-pressed]="store.activeTab() === 'voiceMemory'"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer flex items-center gap-1.5"
+              [ngClass]="store.activeTab() === 'voiceMemory'
+                ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
+                : 'text-slate-400 hover:text-slate-200'">
+              <ng-icon name="matGraphicEq" class="text-sm"></ng-icon>
+              <span>{{ 'voiceMemory.title' | translate }}</span>
+            </button>
           </div>
         </div>
+
+        @if (store.activeTab() === 'voiceMemory') {
+          <div class="flex-1 overflow-y-auto bg-[#0b0f19] p-5">
+            @if (voiceMemoryLoading()) {
+              <p class="text-xs text-slate-400" role="status">{{ 'voiceMemory.loading' | translate }}</p>
+            } @else {
+              <div class="mx-auto max-w-3xl space-y-5">
+                @if (voiceMemoryError()) {
+                  <p class="text-xs text-rose-300" role="alert">{{ voiceMemoryError() | translate }}
+                    @if (voiceMemoryError() === 'voiceMemory.loadError') {
+                      <button type="button" class="ml-1 underline cursor-pointer" (click)="reloadVoiceMemory()">
+                        {{ 'voiceMap.retry' | translate }}
+                      </button>
+                    }
+                  </p>
+                }
+                @if (refPlaybackError()) {
+                  <p class="text-xs text-rose-300" role="alert">{{ 'pipeline.refs.playError' | translate }}</p>
+                }
+                <section class="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111827]">
+                  <h2 class="px-4 py-3 text-sm font-semibold text-slate-100">{{ 'pipeline.refs.title' | translate }}</h2>
+                  @for (entry of goldenRefs(); track entry.speakerKey) {
+                    <div class="flex items-center gap-3 border-t border-white/[0.08] px-4 py-2.5">
+                      <button type="button" (click)="toggleReferencePlayback(entry)"
+                        class="w-7 shrink-0 rounded py-1 text-xs text-sky-300 hover:bg-white/[0.08] cursor-pointer"
+                        [attr.aria-label]="(playingRef() === entry.path ? 'pipeline.refs.stop' : 'pipeline.refs.play') | translate"
+                        [title]="(playingRef() === entry.path ? 'pipeline.refs.stop' : 'pipeline.refs.play') | translate">
+                        {{ playingRef() === entry.path ? '■' : '▶' }}
+                      </button>
+                      <div class="flex flex-1 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <span class="text-xs font-medium text-slate-100 break-words">{{ entry.speakerName }}</span>
+                        <span class="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-300">
+                          {{ ('pipeline.refs.bucket.' + entry.bucket) | translate }}
+                        </span>
+                        @if (entry.pinned) {
+                          <span class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-200">
+                            {{ 'voiceMemory.pinned' | translate }}
+                          </span>
+                        }
+                      </div>
+                      <button type="button" (click)="deleteGoldenRef(entry)" [disabled]="deletingVoiceMemory()"
+                        [attr.aria-label]="'voiceMemory.deleteGoldenRef' | translate : { name: entry.speakerName }"
+                        [title]="'voiceMemory.deleteGoldenRef' | translate : { name: entry.speakerName }"
+                        class="p-1 text-slate-400 hover:text-rose-300 disabled:opacity-40 cursor-pointer">
+                        <ng-icon name="matDelete"></ng-icon>
+                      </button>
+                    </div>
+                  } @empty {
+                    <p class="border-t border-white/[0.08] px-4 py-3 text-xs text-slate-400">
+                      {{ 'voiceMemory.emptyGoldenRefs' | translate }}
+                    </p>
+                  }
+                </section>
+                <section class="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111827]">
+                  <h2 class="px-4 py-3 text-sm font-semibold text-slate-100">{{ 'voiceMemory.voiceprints' | translate }}</h2>
+                  @for (entry of voiceprints(); track entry.name) {
+                    <div class="flex items-center justify-between gap-3 border-t border-white/[0.08] px-4 py-2.5">
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span class="text-xs font-medium text-slate-100">{{ entry.name }}</span>
+                        <span class="font-mono-code text-[11px] text-slate-400">
+                          {{ 'voiceMemory.samples' | translate : { count: entry.samples } }}
+                        </span>
+                        @if (entry.pitchHz; as pitch) {
+                          <span class="font-mono-code text-[11px] text-slate-400">{{ pitch | number:'1.0-1' }} Hz</span>
+                        }
+                      </div>
+                      <button type="button" (click)="deleteVoiceprint(entry)" [disabled]="deletingVoiceMemory()"
+                        [attr.aria-label]="'voiceMemory.deleteVoiceprint' | translate : { name: entry.name }"
+                        [title]="'voiceMemory.deleteVoiceprint' | translate : { name: entry.name }"
+                        class="p-1 text-slate-400 hover:text-rose-300 disabled:opacity-40 cursor-pointer">
+                        <ng-icon name="matDelete"></ng-icon>
+                      </button>
+                    </div>
+                  } @empty {
+                    <p class="border-t border-white/[0.08] px-4 py-3 text-xs text-slate-400">
+                      {{ 'voiceMemory.emptyVoiceprints' | translate }}
+                    </p>
+                  }
+                </section>
+              </div>
+            }
+          </div>
+        }
 
         <!-- TAB 1: WIKI & VISUAL CATALOG -->
         @if (store.activeTab() === 'wiki') {

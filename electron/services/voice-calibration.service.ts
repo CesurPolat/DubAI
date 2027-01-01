@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { spawn } from 'child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { ConfigService } from './config.service';
 import { GptService, RateLimitError } from './gpt.service';
 import { SPEAKER_EMBED_PY } from './speaker-embed-script';
@@ -10,7 +11,8 @@ import {
   VoiceCatalogEntry,
   VoiceGender,
   VoiceProviderGroup,
-  getCatalogForProvider
+  getCatalogForProvider,
+  getVoiceEntry
 } from './voice-catalog';
 
 export interface CalibratedVoiceProfile {
@@ -157,6 +159,8 @@ function solveMaxWeightAssignment(scoreMatrix: number[][]): number[] {
 }
 
 export class VoiceCalibrationService {
+  private readonly pendingPreviews = new Map<string, Promise<string>>();
+
   constructor(
     private readonly gptService: GptService,
     private readonly getBaseWorkRoot: () => string,
@@ -172,6 +176,34 @@ export class VoiceCalibrationService {
       }
     }
     return 'openai';
+  }
+
+  async previewVoice(voice: string): Promise<string> {
+    const validVoice = typeof voice === 'string' && getVoiceEntry(voice);
+    if (!validVoice) throw new Error('Unknown studio voice');
+
+    const sample = CALIBRATION_EMOTION_PROMPTS.find(({ emotion }) => emotion === 'neutral')!;
+    const signature = this.gptService.getActiveTtsSignature().cacheSalt;
+    const key = createHash('sha256').update(JSON.stringify([signature, validVoice.id, sample])).digest('hex').slice(0, 24);
+    const dir = path.join(this.getCalibrationDir(), 'previews');
+    const clipPath = path.join(dir, key + '.mp3');
+    if (fs.statSync(clipPath, { throwIfNoEntry: false })?.size) return clipPath;
+    const pending = this.pendingPreviews.get(clipPath);
+    if (pending) return pending;
+
+    fs.mkdirSync(dir, { recursive: true });
+    const tempPath = path.join(dir, randomUUID() + '.mp3');
+    const preview = this.gptService.synthesizeSpeech(
+      sample.text, validVoice.id, tempPath, AbortSignal.timeout(30_000), sample.instructions
+    ).then(() => {
+      fs.renameSync(tempPath, clipPath);
+      return clipPath;
+    }).finally(() => {
+      this.pendingPreviews.delete(clipPath);
+      fs.rmSync(tempPath, { force: true });
+    });
+    this.pendingPreviews.set(clipPath, preview);
+    return preview;
   }
 
   private getCalibrationDir(): string {

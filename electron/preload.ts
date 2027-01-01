@@ -162,6 +162,7 @@ export interface IAPIs {
   ResolveStemPreview: (request: StemPreviewRequest) => Promise<StemPreviewSources>;
   ExtractWaveform: (filePath: string, maxSamples?: number, timelineSec?: number) => Promise<number[]>;
   ExtractVoiceVectors: (req: VoiceVectorRequest) => Promise<VoiceVectorMapResult>;
+  PreviewVoice: (voice: string) => Promise<string>;
   GetVoiceCatalogStatus: () => Promise<VoiceCatalogStatus>;
   CalibrateVoiceProfiles: (force?: boolean) => Promise<VoiceCatalogStatus>;
   AutoMatchClusterVoices: (clusters: ClusterMatchInput[]) => Promise<ClusterMatchResult>;
@@ -345,6 +346,7 @@ const APIs: IAPIs = {
     ipcRenderer.invoke('extractWaveform', filePath, maxSamples, timelineSec),
   ExtractVoiceVectors: (req: VoiceVectorRequest) =>
     ipcRenderer.invoke('extractVoiceVectors', req),
+  PreviewVoice: (voice: string) => ipcRenderer.invoke('dubbing:preview-voice', voice),
   GetVoiceCatalogStatus: () => ipcRenderer.invoke('getVoiceCatalogStatus'),
   CalibrateVoiceProfiles: (force?: boolean) => ipcRenderer.invoke('calibrateVoiceProfiles', force),
   AutoMatchClusterVoices: (clusters: ClusterMatchInput[]) =>
