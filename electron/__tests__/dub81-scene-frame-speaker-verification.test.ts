@@ -81,7 +81,9 @@ test('Recon exposes the optional tool and never captures or sends images without
 test('Recon sends tool metadata before low-detail images and caps total captures across tool calls', async () => {
   const requests: EpisodeReconChatRequest[] = [];
   const captured: number[][] = [];
-  const result = await runEpisodeRecon({ segments: [shot] }, {
+  const result = await runEpisodeRecon({
+    segments: [0, 1, 2, 3, 10, 11].map((start) => ({ start, end: start + 0.9, text: 'Who is there?' }))
+  }, {
     captureSceneFrames: async (timestampsSec, reason) => {
       assert.match(reason, /Check the unnamed character/);
       captured.push(timestampsSec);

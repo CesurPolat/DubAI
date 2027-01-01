@@ -92,7 +92,7 @@ test('disabled mode, missing video, and empty cast skip the opening scan entirel
   assert.equal(requestDecision.mock.callCount(), 0);
 });
 
-test('one Decisions request sends up to five early frames and four references, then feeds visible cast to Recon', async (t) => {
+test('one Decisions request sends up to five early frames and up to eight references, then feeds visible cast to Recon', async (t) => {
   const { dir, sourceFilePath } = await fixture(t);
   mockStudio(t, 'on-demand');
   const paths = new Map<string, string>();
@@ -113,7 +113,7 @@ test('one Decisions request sends up to five early frames and four references, t
   }));
   const hints = [
     { timestampSec: 36, characterName: roxy, confidence: 0.89 },
-    { timestampSec: 57, characterName: elinalise, confidence: 0.55 }
+    { timestampSec: 47, characterName: elinalise, confidence: 0.55 }
   ];
   const chat = t.mock.fn(async ({ messages }: EpisodeReconChatRequest) => {
     assert.match(String(messages[0].content), /visualCastHints.*visually spotted in opening frames/);
@@ -130,13 +130,13 @@ test('one Decisions request sends up to five early frames and four references, t
   assert.equal(capture.videoPath, sourceFilePath);
   assert.equal(capture.timestampsSec.length, 5);
   assert.equal(new Set(capture.timestampsSec).size, 5);
-  assert.ok(capture.timestampsSec.every((timestamp) => timestamp >= 35 && timestamp <= 360));
+  assert.ok(capture.timestampsSec.every((timestamp) => timestamp >= 35 && timestamp <= 120));
   assert.equal(requestDecision.mock.callCount(), 1);
   const [{ arguments: [request] }] = requestDecision.mock.calls;
   assert.equal(request.model, model);
   assert.ok(Array.isArray(request.state));
-  assert.equal(request.state.filter((part) => typeof part !== 'string' && part.type === 'image_url').length, 9);
-  assert.equal(request.state.filter((part) => typeof part === 'string' && part.startsWith('Character reference image')).length, 4);
+  assert.equal(request.state.filter((part) => typeof part !== 'string' && part.type === 'image_url').length, 10);
+  assert.equal(request.state.filter((part) => typeof part === 'string' && part.startsWith('Character reference image')).length, 5);
   assert.deepEqual(Object.keys(request.questions), capture.timestampsSec.map((_, index) => `frame_${index}_character`));
   const question = request.questions['frame_0_character'];
   assert.equal(question.type, 'choice');

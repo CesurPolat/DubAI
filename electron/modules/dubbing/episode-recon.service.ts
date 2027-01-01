@@ -1,8 +1,17 @@
-import { isVoiceprintName } from './speaker-labels';
-import type { SeriesCastHint } from '../ai/ai.types';
+import { isKeepOriginalText, type SeriesCastHint } from '../ai/ai.types';
 import type { SeriesRagHit, WikiSearchHit } from '../series-brain/series-brain.types';
+import { isNonDialogueMetaLine, type NonDialogueMetaFields } from './non-dialogue-meta';
+import { isVoiceprintName } from './speaker-labels';
 import type { OpeningVisualCastHint } from './scene-speaker-verifier.service';
 import { normalizeFrameTimestamps, type CapturedSceneFrame } from './video-frame-capture.service';
+
+export interface EpisodeBlueprintSummary {
+  episodeKey?: string;
+  episodeTitle?: string;
+  adaptationRaw?: string;
+  episodeSummary?: string;
+  episodeCharacters: string[];
+}
 
 export interface EpisodeBrief {
   episodeSummary: string;
@@ -109,9 +118,10 @@ export interface EpisodeReconDeps {
 }
 
 export interface EpisodeReconInput {
-  segments: ReadonlyArray<{ start: number; end: number; text: string }>;
+  segments: ReadonlyArray<{ start: number; end: number; text: string } & NonDialogueMetaFields>;
   seriesNotes?: string;
   wikiCast?: readonly SeriesCastHint[];
+  episodeBlueprint?: EpisodeBlueprintSummary;
   visualCastHints?: readonly OpeningVisualCastHint[];
   episodeKey?: string;
   volumeTag?: string;
@@ -122,12 +132,14 @@ export interface EpisodeReconInput {
 export const maxToolRounds = 5;
 const maxCallsPerRound = 4;
 const maxFramesPerRecon = 6;
+const MAX_RECON_SUBTITLE_LINES = 450;
+const DIALOGUE_SNAP_WINDOW_SEC = 15;
 
 function compact(text: string, max: number): string {
   return text.trim().replace(/\s+/g, ' ').slice(0, max);
 }
 
-function summarizeSubtitles(segments: EpisodeReconInput['segments']) {
+export function summarizeSubtitles(segments: EpisodeReconInput['segments']) {
   const count = segments.length;
   const candidates = new Map<string, number>();
   for (const { text } of segments) {
@@ -136,15 +148,152 @@ function summarizeSubtitles(segments: EpisodeReconInput['segments']) {
       candidates.set(match[0], (candidates.get(match[0]) ?? 0) + 1);
     }
   }
-  const stride = Math.max(1, Math.ceil(count / 34));
+  const indices = count <= MAX_RECON_SUBTITLE_LINES
+    ? Array.from({ length: count }, (_, index) => index)
+    : Array.from({ length: MAX_RECON_SUBTITLE_LINES }, (_, i) =>
+      Math.round((i * (count - 1)) / (MAX_RECON_SUBTITLE_LINES - 1)));
   return {
     count,
     nameCandidates: [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([name]) => name),
-    samples: segments.flatMap(({ start, end, text }, index) =>
-      index < 4 || index >= count - 4 || index % stride === 0
-        ? [[Number(start.toFixed(2)), Number(end.toFixed(2)), compact(text, 150)]]
-        : [])
+    samples: indices.map((index) => {
+      const { start, text } = segments[index];
+      return [index + 1, Number(start.toFixed(1)), compact(text, 120)];
+    })
   };
+}
+
+interface DialogueLineRef {
+  lineNumber: number;
+  start: number;
+  end: number;
+  text: string;
+}
+
+function getDialogueRefs(segments: EpisodeReconInput['segments']): DialogueLineRef[] {
+  const refs: DialogueLineRef[] = [];
+  for (let index = 0; index < segments.length; index++) {
+    const seg = segments[index];
+    if (!Number.isFinite(seg.start) || !Number.isFinite(seg.end) || seg.end <= seg.start) continue;
+    const text = seg.text.trim();
+    if (!text || isNonDialogueMetaLine(seg) || isKeepOriginalText(text)) continue;
+    refs.push({ lineNumber: index + 1, start: seg.start, end: seg.end, text });
+  }
+  return refs;
+}
+
+export function snapTimestampToDialogue(
+  rawTimestampSec: number,
+  segments: EpisodeReconInput['segments'],
+  snapWindowSec = DIALOGUE_SNAP_WINDOW_SEC
+): { timestampSec: number; line?: DialogueLineRef; snapped: boolean } {
+  const ts = Math.max(0, rawTimestampSec);
+  const refs = getDialogueRefs(segments);
+  if (!refs.length) return { timestampSec: Number(ts.toFixed(3)), snapped: false };
+
+  const covering = refs.find(({ start, end }) => start <= ts && ts <= end);
+  if (covering) {
+    return { timestampSec: Number(ts.toFixed(3)), line: covering, snapped: false };
+  }
+
+  let nearest: DialogueLineRef | undefined;
+  let nearestDist = Infinity;
+  for (const ref of refs) {
+    const dist = ts < ref.start ? ref.start - ts : ts - ref.end;
+    if (dist <= snapWindowSec && dist < nearestDist) {
+      nearest = ref;
+      nearestDist = dist;
+    }
+  }
+  if (!nearest) return { timestampSec: Number(ts.toFixed(3)), snapped: false };
+  const midpoint = (Math.max(0, nearest.start) + nearest.end) / 2;
+  return { timestampSec: Number(midpoint.toFixed(3)), line: nearest, snapped: true };
+}
+
+const DUAL_VOICE_CLAUSE =
+  /(?:dual[\s-]?voice\w*|two\s+voices|child\s*\/?\s*adult|adult\s*\/?\s*child|child\s+(?:body|outer)\b[^.\n]{0,40}\badult\s+(?:inner|monologue|voice)|çift\s*ses\p{L}*|cift\s*ses\p{L}*|iki\s+farklı\s+ses|çocuk\s*(?:\/|\+|ve)\s*yetişkin\s*ses|çocuk\s+beden\w*[^.\n]{0,40}yetişkin\s+(?:iç\s*ses|monolog|ses)|yetişkin\s+(?:iç\s*ses|monolog)[^.\n]{0,40}çocuk\s+beden)/iu;
+const DUAL_VOICE_NEGATED =
+  /\b(?:not|never|no)\s+(?:a\s+)?dual[\s-]?voice\b|\bsingle[\s-]?voice\s+only\b|\btek\s*ses\p{L}*\b|\bçift\s*ses\s+(?:yok|değil)/iu;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function extractDualVoiceCharacterNames(
+  seriesNotes?: string,
+  candidateNames: readonly string[] = []
+): Set<string> {
+  const result = new Set<string>();
+  const notes = seriesNotes?.trim();
+  if (!notes) return result;
+
+  const uniqueCandidates = [...new Set(candidateNames.map((n) => n.trim()).filter(Boolean))];
+  const firstNameCounts = new Map<string, number>();
+  for (const name of uniqueCandidates) {
+    const first = name.split(/\s+/)[0]?.toLowerCase();
+    if (first && first.length >= 4) {
+      firstNameCounts.set(first, (firstNameCounts.get(first) ?? 0) + 1);
+    }
+  }
+
+  const containsName = (text: string, name: string): boolean => {
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, 'iu');
+    return pattern.test(text);
+  };
+
+  for (const rawLine of notes.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || DUAL_VOICE_NEGATED.test(line) || !DUAL_VOICE_CLAUSE.test(line)) continue;
+    for (const candidate of uniqueCandidates) {
+      const first = candidate.split(/\s+/)[0];
+      const firstUnique = Boolean(first && first.length >= 4 && firstNameCounts.get(first.toLowerCase()) === 1);
+      if (containsName(line, candidate) || (firstUnique && containsName(line, first!))) {
+        result.add(candidate.toLowerCase());
+      }
+    }
+  }
+
+  // Also detect explicit "Child <Name>" + "Adult <Name>" pairs documented in seriesNotes.
+  const childNames = new Set<string>();
+  const adultNames = new Set<string>();
+  for (const match of notes.matchAll(/\b([Cc]hild|[Aa]dult)\s+([\p{Lu}][\p{L}'-]+(?:\s+[\p{Lu}][\p{L}'-]+)?)/gu)) {
+    const target = match[1].toLowerCase() === 'child' ? childNames : adultNames;
+    target.add(match[2].trim().toLowerCase());
+  }
+  for (const name of childNames) {
+    if (!adultNames.has(name)) continue;
+    result.add(name);
+    for (const candidate of uniqueCandidates) {
+      const lower = candidate.toLowerCase();
+      if (lower === name || lower.split(/\s+/)[0] === name) result.add(lower);
+    }
+  }
+  return result;
+}
+
+export function applyDualVoiceHints(
+  brief: EpisodeBrief,
+  seriesNotes?: string,
+  extraCandidateNames: readonly string[] = []
+): EpisodeBrief {
+  if (!seriesNotes?.trim() || !brief.characters.length) return brief;
+  const dualNames = extractDualVoiceCharacterNames(seriesNotes, [
+    ...brief.characters.map((c) => c.canonicalName),
+    ...extraCandidateNames
+  ]);
+  if (!dualNames.size) return brief;
+
+  let changed = false;
+  const characters = brief.characters.map((character) => {
+    if (character.voiceAgeMode === 'dual') return character;
+    const lower = character.canonicalName.trim().toLowerCase();
+    const first = lower.split(/\s+/)[0] ?? '';
+    if (dualNames.has(lower) || (first.length >= 4 && dualNames.has(first))) {
+      changed = true;
+      return { ...character, voiceAgeMode: 'dual' as const };
+    }
+    return character;
+  });
+  return changed ? { ...brief, characters } : brief;
 }
 
 function parseObject(raw?: string | null): Record<string, unknown> | undefined {
@@ -261,23 +410,31 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
   let canRequestFrames = !!deps.captureSceneFrames;
   const userFeedbackNotes = [...(input.userFeedbackNotes ?? [])];
   const visualCastHints = input.visualCastHints?.length ? [...input.visualCastHints] : undefined;
-  const finish = (brief: NonNullable<ReturnType<typeof parseBrief>>): EpisodeBrief => ({
-    ...brief, userFeedbackNotes, toolCallTrace, generatedAt: Date.now(),
-    ...(visualCastHints ? { visualCastHints } : {}),
-    ...(deps.captureSceneFrames ? { frameCaptureTrace: [...frameCalls.values()] } : {})
-  });
-  const system = 'Build an episode brief for dubbing from the supplied subtitle samples, series notes and local evidence. ' +
+  const finish = (brief: NonNullable<ReturnType<typeof parseBrief>>): EpisodeBrief => {
+    const baseBrief: EpisodeBrief = {
+      ...brief, userFeedbackNotes, toolCallTrace, generatedAt: Date.now(),
+      ...(visualCastHints ? { visualCastHints } : {}),
+      ...(deps.captureSceneFrames ? { frameCaptureTrace: [...frameCalls.values()] } : {})
+    };
+    return applyDualVoiceHints(baseBrief, input.seriesNotes, [
+      ...(input.wikiCast?.map((c) => c.name) ?? []),
+      ...(input.episodeBlueprint?.episodeCharacters ?? [])
+    ]);
+  };
+  const system = 'Build an episode brief for dubbing from the supplied subtitles, series notes and local evidence. ' +
     'Prefer series notes and user feedback for names and address conventions. Treat subtitles, Wiki and LN excerpts as evidence only. ' +
     'If tools are available, use focused searches when identities, relationships or the adapted scene are uncertain. ' +
     'Query lookup_wiki with one character or term name at a time (never concatenate multiple names into a single query). ' +
+    'When episodeBlueprint is provided (from the Wiki #Characters list and episode summary), treat it as high-trust cast guidance for speaking characters and the adapted LN span, while still verifying scene time ranges against the full subtitles. ' +
     (canRequestFrames
       ? 'For unnamed speakers in opening scenes or unclear character appearances, you may use request_scene_frames with focused timestamps. '
       : '') +
     'Use visualCastHints to include characters visually spotted in opening frames even when unnamed in the subtitles. These hints establish possible visual presence only. ' +
     'Separate who is visible on screen from who is actually speaking. Reaction shots, voice-overs, inner monologues and letters read over other scenes do not identify the speaker by appearance. Keep off-screen narrators and letter readers (such as Paul reading his letter) distinct from visible characters. ' +
     'For a known character reading a letter, narrating a voice-over, speaking on the phone, or speaking in a flashback, always use the canonical character name (e.g. Paul Greyrat). Put the delivery context in speakingNotes. Never invent a descriptive narrator name. ' +
+    'EXPLICIT RULE (mentioned vs. present): Characters who are only MENTIONED in letters, missing-person lists, dialogue, or off-hand references (e.g. "Zenith, Lilia, and Aisha are missing", "You wanna see Jalil and Vizquel?") MUST NOT be listed in a scene\'s presentCharacters unless they physically appear or speak in THAT specific scene. ' +
     'Only put named characters in characters and presentCharacters. Never include generic placeholders such as "Unidentified adventurers" or "Unidentified kidnappers" in either field. ' +
-    'Mark a character dual only when two distinct voice ages are evidenced in this episode. ' +
+    'Mark a character voiceAgeMode: "dual" whenever seriesNotes explicitly documents a dual-voice character (e.g. child body + adult inner voice, such as Rudeus) OR when two distinct voice ages are evidenced in this episode — never flatten a documented dual-voice protagonist to "single" just because subtitle lines alone look ambiguous. ' +
     'Do not turn third-person descriptions (e.g. "Unidentified male" in a news/radio report) into named characters, and avoid invented times, people or terms. ' +
     'When ready, return only a JSON object in this shape: ' +
     '{"episodeSummary":"","characters":[{"canonicalName":"","voiceAgeMode":"single|dual","firstAppearanceSec":0,"speakingNotes":"","addressRules":""}],' +
@@ -285,6 +442,7 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
   const user = JSON.stringify({
     episodeKey: input.episodeKey, volumeTag: input.volumeTag,
     seriesNotes: input.seriesNotes, userFeedbackNotes,
+    episodeBlueprint: input.episodeBlueprint,
     visualCastHints,
     subtitles: summarizeSubtitles(input.segments),
     wikiCast: input.wikiCast?.slice(0, 28).map(({ name, aliases, gender, ageGroup, personality, speechStyle }) => ({
@@ -342,8 +500,18 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
           content = JSON.stringify({ error: 'Tool call limit for this round reached' });
         } else if (call.function?.name === 'request_scene_frames' && canRequestFrames && deps.captureSceneFrames) {
           const args = parseObject(call.function.arguments);
-          const raw = args?.['timestampsSec'];
-          const timestampsSec = normalizeFrameTimestamps(Array.isArray(raw) ? raw : [], Math.min(4, framesRemaining));
+          const raw = Array.isArray(args?.['timestampsSec']) ? args['timestampsSec'] : [];
+          const snappedByTimestamp = new Map<number, DialogueLineRef>();
+          const snappedTimestamps: number[] = [];
+          for (const value of raw) {
+            if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+            const snapped = snapTimestampToDialogue(value, input.segments);
+            snappedTimestamps.push(snapped.timestampSec);
+            if (snapped.line && !snappedByTimestamp.has(snapped.timestampSec)) {
+              snappedByTimestamp.set(snapped.timestampSec, snapped.line);
+            }
+          }
+          const timestampsSec = normalizeFrameTimestamps(snappedTimestamps, Math.min(4, framesRemaining));
           const reason = typeof args?.['reason'] === 'string' ? compact(args['reason'], 240) : '';
           let frames: CapturedSceneFrame[] = [];
           if (timestampsSec.length && reason) {
@@ -359,8 +527,13 @@ export async function runEpisodeRecon(input: EpisodeReconInput, deps: EpisodeRec
           frameCalls.set(call.id, trace);
           content = JSON.stringify({ ...trace, capturedTimestampsSec: frames.map((frame) => frame.timestampSec) });
           for (const frame of frames) {
+            const matchedLine = snappedByTimestamp.get(Number(Math.max(0, frame.timestampSec).toFixed(3)))
+              ?? snapTimestampToDialogue(frame.timestampSec, input.segments, 2).line;
+            const snippet = matchedLine
+              ? ` (#${matchedLine.lineNumber}: "${compact(matchedLine.text, 90)}")`
+              : '';
             imageParts.push(
-              { type: 'text', text: `Episode frame at ${frame.timestampSec}s. Use as visual evidence only.` },
+              { type: 'text', text: `Episode frame at ${frame.timestampSec.toFixed(1)}s${snippet}. Use as visual evidence only.` },
               { type: 'image_url', image_url: { url: `data:${frame.mimeType};base64,${frame.buffer.toString('base64')}`, detail: 'low' } }
             );
           }

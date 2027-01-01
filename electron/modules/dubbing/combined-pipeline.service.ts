@@ -7,9 +7,11 @@ import {
   isNonVerbalVocalization,
   type CombinedBatchItem,
   type CombinedLineResult,
+  type SeriesCastHint,
   type TranslationContextWindow,
   type TranslationInputItem
 } from '../ai/ai.types';
+import type { EpisodeSharedContext } from '../series-brain/series-brain.types';
 import {
   analyzeBatchWithMissingRetry,
   buildEpisodeSeriesCast,
@@ -23,7 +25,13 @@ import {
 } from './diarization.service';
 import type { DubbingContext } from './dubbing-context';
 import type { AnalyzeCharactersRequest } from './dubbing.types';
-import { formatEpisodeBriefForPrompt, runEpisodeRecon, type EpisodeBrief } from './episode-recon.service';
+import {
+  applyDualVoiceHints,
+  formatEpisodeBriefForPrompt,
+  runEpisodeRecon,
+  type EpisodeBlueprintSummary,
+  type EpisodeBrief
+} from './episode-recon.service';
 import { isNonDialogueMetaLine } from './non-dialogue-meta';
 import { applyOverlapDecisionGate } from './overlap-decision-gate.service';
 import {
@@ -79,6 +87,147 @@ type TranslateWithContext = (
 
 const COMBINED_BATCH_SIZE = 28;
 const DELTA_BATCH_SIZE = 12;
+
+function normalizeEpisodeTitleText(text: string): string {
+  return text.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').replace(/\s+/g, ' ').toLowerCase();
+}
+
+function guessEpisodeKeyFromText(text: string): string | undefined {
+  const s = text.trim();
+  if (!s) return undefined;
+  const se =
+    s.match(/\bS0*(\d+)\s*[._-]?\s*E0*(\d+)\b/i) ||
+    s.match(/season\s*0*(\d+)\D+ep(?:isode)?\s*0*(\d+)/i);
+  if (se) return `S${Number(se[1])}E${String(Number(se[2])).padStart(2, '0')}`;
+  const epOnly = s.match(/\b(?:ep(?:isode)?|b[öo]l[üu]m)\s*[-_.]?\s*0*(\d{1,3})\b/i);
+  if (epOnly) return `S1E${String(Number(epOnly[1])).padStart(2, '0')}`;
+  return undefined;
+}
+
+function inferEpisodeKeyFromSubtitles(
+  segments: AnalyzeCharactersRequest['segments'],
+  brain: NonNullable<DubbingContext['seriesBrainService']>,
+  seriesId: string
+): string | undefined {
+  const candidates = segments.length <= 60 ? segments : [...segments.slice(0, 40), ...segments.slice(-20)];
+  if (!candidates.length) return undefined;
+
+  const episodes = typeof brain.listWikiEpisodes === 'function' ? brain.listWikiEpisodes(seriesId) : [];
+  let bestTitleMatch: { key: string; titleLen: number; index: number } | undefined;
+  if (episodes.length) {
+    for (let index = 0; index < candidates.length; index++) {
+      const normLine = normalizeEpisodeTitleText(candidates[index].text);
+      if (normLine.length < 6) continue;
+      for (const ep of episodes) {
+        const normTitle = normalizeEpisodeTitleText(ep.title || '');
+        if (normTitle.length < 6) continue;
+        if (normLine === normTitle || (normLine.includes(normTitle) && normLine.length <= normTitle.length + 20)) {
+          if (!bestTitleMatch || normTitle.length > bestTitleMatch.titleLen) {
+            bestTitleMatch = { key: ep.key, titleLen: normTitle.length, index };
+          }
+        }
+      }
+    }
+    if (bestTitleMatch) return bestTitleMatch.key;
+  }
+
+  for (const seg of candidates) {
+    const text = seg.text.trim();
+    if (!text || text.length > 80) continue;
+    const isTitleLike = isNonDialogueMetaLine(seg) ||
+      /^(?:ep(?:isode)?|b[öo]l[üu]m|season)\s*\d|\bS0*\d+\s*[._-]?\s*E0*\d+\b/i.test(text);
+    if (!isTitleLike) continue;
+    const guessed = (typeof brain.guessEpisodeKeyFromName === 'function'
+      ? brain.guessEpisodeKeyFromName(text)
+      : null) ?? guessEpisodeKeyFromText(text);
+    if (guessed) return guessed;
+  }
+  return undefined;
+}
+
+function inferVolumeTag(
+  explicitVolumeTag: string | undefined,
+  episodeContext: EpisodeSharedContext | null
+): string | undefined {
+  if (explicitVolumeTag?.trim()) return explicitVolumeTag.trim();
+  if (!episodeContext) return undefined;
+  if (episodeContext.volumeTag?.trim()) return episodeContext.volumeTag.trim();
+  const spanVol = episodeContext.lnSpans?.find((span) => span.volumeTag?.trim())?.volumeTag?.trim();
+  if (spanVol) return spanVol;
+  const raw = episodeContext.adaptationRaw ?? '';
+  const match = /\b(?:vol(?:ume)?\.?\s*)0*(\d{1,3})\b/i.exec(raw);
+  return match ? `Vol ${Number(match[1])}` : undefined;
+}
+
+function buildEpisodeBlueprintSummary(
+  episodeContext: EpisodeSharedContext | null
+): EpisodeBlueprintSummary | undefined {
+  if (!episodeContext) return undefined;
+  const episodeCharacters = (episodeContext.episodeCharacters ?? [])
+    .map((c) => c.name.trim())
+    .filter(Boolean);
+  const hasAny = Boolean(
+    episodeContext.episodeKey ||
+    episodeContext.episodeTitle ||
+    episodeContext.adaptationRaw ||
+    episodeContext.plot ||
+    episodeCharacters.length
+  );
+  if (!hasAny) return undefined;
+  return {
+    ...(episodeContext.episodeKey ? { episodeKey: episodeContext.episodeKey } : {}),
+    ...(episodeContext.episodeTitle ? { episodeTitle: episodeContext.episodeTitle } : {}),
+    ...(episodeContext.adaptationRaw ? { adaptationRaw: episodeContext.adaptationRaw } : {}),
+    ...(episodeContext.plot ? { episodeSummary: episodeContext.plot } : {}),
+    episodeCharacters
+  };
+}
+
+function prioritizeCastForEpisode(
+  rawWikiCast: readonly SeriesCastHint[],
+  episodeCharacters: EpisodeSharedContext['episodeCharacters'] | undefined
+): SeriesCastHint[] {
+  if (!episodeCharacters?.length) return [...rawWikiCast];
+  const byName = new Map<string, SeriesCastHint>();
+  const byAlias = new Map<string, SeriesCastHint>();
+  for (const entry of rawWikiCast) {
+    byName.set(entry.name.trim().toLowerCase(), entry);
+    for (const alias of entry.aliases ?? []) {
+      const key = alias.trim().toLowerCase();
+      if (key && !byAlias.has(key)) byAlias.set(key, entry);
+    }
+  }
+  const seen = new Set<string>();
+  const prioritized: SeriesCastHint[] = [];
+  for (const epChar of episodeCharacters) {
+    const key = epChar.name.trim().toLowerCase();
+    if (!key) continue;
+    const match = byName.get(key) ?? byAlias.get(key);
+    const canonicalKey = (match?.name ?? epChar.name).trim().toLowerCase();
+    if (seen.has(canonicalKey)) continue;
+    seen.add(canonicalKey);
+    if (match) {
+      prioritized.push(match);
+    } else {
+      const gender = epChar.gender === 'female' || epChar.gender === 'male' ? epChar.gender : 'unknown';
+      prioritized.push({
+        name: epChar.name.trim(),
+        aliases: [],
+        gender,
+        ageGroup: 'unknown',
+        personality: epChar.personality ?? epChar.summary
+      });
+    }
+  }
+  for (const entry of rawWikiCast) {
+    const key = entry.name.trim().toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      prioritized.push(entry);
+    }
+  }
+  return prioritized;
+}
 
 function isMaterialSpeakerChange(before: string, after: string, canonicalName = (name: string) => name): boolean {
   const prev = sceneSpeakerIdentity(before, canonicalName);
@@ -205,7 +354,40 @@ export class CombinedPipelineService {
     const capture = mode !== 'off' &&
       sourceFilePath && existsSync(sourceFilePath);
     this.ctx.emitProgress('combined', 'Bölüm keşfi hazırlanıyor...', 2);
-    const wikiCast = brain && seriesId ? brain.buildAnimeCastContext(seriesId) : [];
+    const rawWikiCast = brain && seriesId ? brain.buildAnimeCastContext(seriesId) : [];
+    const seriesNotes = brain && seriesId ? brain.getSeries(seriesId)?.notes : undefined;
+
+    let episodeContext: EpisodeSharedContext | null = null;
+    if (
+      brain &&
+      seriesId &&
+      req.episodeKey !== 'off' &&
+      typeof brain.resolveEpisodeSharedContext === 'function'
+    ) {
+      const explicitKey = req.episodeKey && req.episodeKey !== 'auto' ? req.episodeKey.trim() : undefined;
+      const projectKey = !explicitKey
+        ? ((typeof brain.guessEpisodeKeyFromName === 'function'
+          ? brain.guessEpisodeKeyFromName(req.projectName || '')
+          : null) ?? guessEpisodeKeyFromText(req.projectName || ''))
+        : undefined;
+      const effectiveEpisodeKey = explicitKey || projectKey || inferEpisodeKeyFromSubtitles(req.segments, brain, seriesId);
+      episodeContext = await brain.resolveEpisodeSharedContext({
+        projectId: req.projectId || '_global',
+        projectName: req.projectName,
+        seriesId,
+        episodeKey: effectiveEpisodeKey,
+        volumeTag: req.volumeTag,
+        originalLines: req.segments.map((s) => s.text),
+        wikiOnly: studio.rag.contextMode !== 'auto',
+        episodeTokenBudget: studio.rag.episodeTokenBudget
+      }).catch(() => null);
+      signal.throwIfAborted();
+    }
+
+    const episodeBlueprint = buildEpisodeBlueprintSummary(episodeContext);
+    const effectiveVolumeTag = inferVolumeTag(req.volumeTag, episodeContext);
+    const wikiCast = prioritizeCastForEpisode(rawWikiCast, episodeContext?.episodeCharacters);
+
     const visualCastHints = capture ? await detectOpeningVisualCast({
       mode, sourceFilePath, segments: req.segments, wikiCast, signal,
       decisionModel: studio.dubbing.openRouterDecisionModel, projectId: req.projectId, projectName: req.projectName,
@@ -213,9 +395,13 @@ export class CombinedPipelineService {
         .find(({ title }) => title.toLowerCase() === name.toLowerCase()) : undefined
     }, this.sceneVerifierDeps) : undefined;
     return runEpisodeRecon({
-      segments: req.segments, episodeKey: req.episodeKey, volumeTag: req.volumeTag, signal,
-      seriesNotes: brain && seriesId ? brain.getSeries(seriesId)?.notes : undefined,
+      segments: req.segments,
+      episodeKey: episodeBlueprint?.episodeKey ?? req.episodeKey,
+      volumeTag: effectiveVolumeTag,
+      signal,
+      seriesNotes,
       wikiCast: brain && seriesId ? wikiCast : undefined,
+      episodeBlueprint,
       visualCastHints,
       userFeedbackNotes: req.userFeedbackNotes
     }, {
@@ -263,7 +449,8 @@ export class CombinedPipelineService {
       const brain = this.ctx.seriesBrainService;
       const seriesNotes = brain && seriesId ? brain.getSeries(seriesId)?.notes : undefined;
       const wikiCast = brain && seriesId ? brain.buildAnimeCastContext(seriesId) : [];
-      const brief = req.episodeBrief ?? await this.reconEpisode({ ...req, segments }, signal);
+      const rawBrief = req.episodeBrief ?? await this.reconEpisode({ ...req, segments }, signal);
+      const brief = applyDualVoiceHints(rawBrief, seriesNotes, wikiCast.map(({ name }) => name));
       const feedback = new Set([...(req.userFeedbackNotes ?? []), ...brief.userFeedbackNotes]);
       const resolveWikiName = createCastNameResolver(wikiCast);
       const episodeCharacters = brief.characters.map(({ canonicalName }) => ({

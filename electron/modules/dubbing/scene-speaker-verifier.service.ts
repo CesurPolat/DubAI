@@ -47,7 +47,8 @@ const NARRATION_REASON = /\b(?:letter|narrat\w*|off[- ]?screen|voice[- ]?over|in
 const APOLOGY = /\b(?:sorry|apologi[sz]\w*|forgive|gomen\w*|özür|kusura bakma|affet\w*)\b/iu;
 const MAX_REFERENCE_BYTES = 350_000;
 const MAX_OPENING_FRAMES = 5;
-const OPENING_WINDOW_SEC = 360;
+const OPENING_WINDOW_SEC = 120;
+const MAX_OPENING_REFERENCE_IMAGES = 8;
 const MAX_FALLBACK_LINES = 3;
 
 export function sceneSpeakerIdentity(name: string, canonicalName: Identity): { name: string; base: string; age?: 'Child' | 'Adult' } {
@@ -286,13 +287,20 @@ interface OpeningVisualCastOptions {
   signal?: AbortSignal;
 }
 
-function openingTimestamps(segments: OpeningVisualCastOptions['segments']): number[] {
-  const midpoints = normalizeFrameTimestamps(segments
-    .filter((segment) => Number.isFinite(segment.start) && Number.isFinite(segment.end) &&
-      segment.start >= 0 && segment.start < OPENING_WINDOW_SEC && segment.end > segment.start &&
-      segment.text.trim() && !isNonDialogueMetaLine(segment) && !isKeepOriginalText(segment.text))
-    .map(({ start, end }) => (start + Math.min(end, OPENING_WINDOW_SEC)) / 2)
-    .sort((a, b) => a - b), segments.length);
+export function openingTimestamps(segments: OpeningVisualCastOptions['segments']): number[] {
+  const dialogue = segments.filter((segment) =>
+    Number.isFinite(segment.start) && Number.isFinite(segment.end) &&
+    segment.start >= 0 && segment.end > segment.start &&
+    segment.text.trim() && !isNonDialogueMetaLine(segment) && !isKeepOriginalText(segment.text)
+  );
+  const openingDialogue = dialogue.filter((segment) => segment.start < OPENING_WINDOW_SEC);
+  const useOpening = openingDialogue.length >= 3;
+  const pool = useOpening ? openingDialogue : dialogue;
+  const windowCap = useOpening ? OPENING_WINDOW_SEC : Infinity;
+  const midpoints = normalizeFrameTimestamps(
+    pool.map(({ start, end }) => (start + Math.min(end, windowCap)) / 2).sort((a, b) => a - b),
+    segments.length
+  );
   if (midpoints.length <= MAX_OPENING_FRAMES) return midpoints;
 
   const first = midpoints[0];
@@ -333,7 +341,7 @@ export async function detectOpeningVisualCast(
         const details = options.lookupCharacter?.(character.name);
         appearance = details?.appearance;
         const path = character.refImagePath ?? details?.refImagePath;
-        if (path && referencePaths.size < 4 && !referencePaths.has(path)) {
+        if (path && referencePaths.size < MAX_OPENING_REFERENCE_IMAGES && !referencePaths.has(path)) {
           const image = await readReferenceImage(path);
           if (image) {
             references.push(`Character reference image for ${character.name}:`, image);

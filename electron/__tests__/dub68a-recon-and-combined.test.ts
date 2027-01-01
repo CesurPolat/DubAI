@@ -72,7 +72,8 @@ test('Episode Recon refines LN search and replays all matching tool replies befo
   const promptInput = JSON.parse(rounds[0].messages[1].content!);
   assert.equal(promptInput.seriesNotes, 'Kapı adlarını koru.');
   assert.equal(promptInput.subtitles.count, 420);
-  assert.ok(promptInput.subtitles.samples.length < 43);
+  assert.equal(promptInput.subtitles.samples.length, 420);
+  assert.deepEqual(promptInput.subtitles.samples[0], [1, 0, 'Line 0 addressed to Ayla Kaya.']);
   assert.match(JSON.stringify(promptInput.subtitles.samples.at(-1)), /Line 419/);
   assert.ok(promptInput.subtitles.nameCandidates.includes('Ayla Kaya'));
   const replies = rounds[2].messages.filter((message) => message.role === 'tool');
